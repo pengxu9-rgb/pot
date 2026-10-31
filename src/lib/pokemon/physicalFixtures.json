@@ -1,0 +1,46 @@
+[
+  {
+    "card_id": "ja:SV2A:173/165:holo", "language": "ja", "set_code": "SV2A", "collector_number": "173/165", "variant": "holo",
+    "name": "ピカチュウ", "rarity": "Illustration rare", "label": "Pikachu Illustration rare · SV2A 173/165",
+    "unit": {"condition_bucket": "a", "grade_company": "RAW", "grade_value": "raw"}, "budget_minor": 26000,
+    "listings": [
+      {"native_id": "demo-2", "ask_minor": 380000, "items": 21000, "local_shipping": 0, "international_shipping": 1800, "duties": 0, "bns_service_fee": 1260, "available": true},
+      {"native_id": "demo-3", "ask_minor": 400000, "items": 22000, "local_shipping": 0, "international_shipping": 1800, "duties": 0, "bns_service_fee": 1320, "available": true}
+    ]
+  },
+  {
+    "card_id": "ja:SV4A:327/190:holo", "language": "ja", "set_code": "SV4A", "collector_number": "327/190", "variant": "holo",
+    "name": "ミュウex", "rarity": "SSR", "label": "Mew ex SSR · SV4A 327/190",
+    "unit": {"condition_bucket": "b", "grade_company": "RAW", "grade_value": "raw"}, "budget_minor": 20000,
+    "listings": [
+      {"native_id": "mew-ssr-1", "ask_minor": 2200, "items": 12000, "local_shipping": 300, "international_shipping": 1800, "duties": 0, "bns_service_fee": 720, "available": true},
+      {"native_id": "mew-ssr-2", "ask_minor": 2400, "items": 13000, "local_shipping": 0, "international_shipping": 1800, "duties": 0, "bns_service_fee": 780, "available": true}
+    ]
+  },
+  {
+    "card_id": "ja:SV4A:347/190:holo", "language": "ja", "set_code": "SV4A", "collector_number": "347/190", "variant": "holo",
+    "name": "ミュウex", "rarity": "SAR", "label": "Mew ex SAR · SV4A 347/190",
+    "unit": {"condition_bucket": "a", "grade_company": "RAW", "grade_value": "raw"}, "budget_minor": 30000,
+    "listings": [
+      {"native_id": "mew-sar-1", "ask_minor": 4600, "items": 25000, "local_shipping": 0, "international_shipping": 1800, "duties": 0, "bns_service_fee": 1500, "available": true},
+      {"native_id": "mew-sar-2", "ask_minor": 4800, "items": 26000, "local_shipping": 200, "international_shipping": 1800, "duties": 0, "bns_service_fee": 1560, "available": true}
+    ]
+  },
+  {
+    "card_id": "ja:SV4A:349/190:holo", "language": "ja", "set_code": "SV4A", "collector_number": "349/190", "variant": "holo",
+    "name": "リザードンex", "rarity": "SAR", "label": "Charizard ex SAR · SV4A 349/190",
+    "unit": {"condition_bucket": "graded", "grade_company": "PSA", "grade_value": "10"}, "budget_minor": 80000,
+    "listings": [
+      {"native_id": "charizard-psa10-1", "ask_minor": 13000, "items": 70000, "local_shipping": 300, "international_shipping": 2400, "duties": 0, "bns_service_fee": 4200, "available": true},
+      {"native_id": "charizard-psa10-2", "ask_minor": 14000, "items": 74000, "local_shipping": 0, "international_shipping": 2400, "duties": 0, "bns_service_fee": 4440, "available": true}
+    ]
+  },
+  {
+    "card_id": "ja:SV4A:236/190:holo", "language": "ja", "set_code": "SV4A", "collector_number": "236/190", "variant": "holo",
+    "name": "ピカチュウ", "rarity": "S", "label": "Pikachu S · SV4A 236/190",
+    "unit": {"condition_bucket": "a", "grade_company": "RAW", "grade_value": "raw"}, "budget_minor": 10000,
+    "listings": [
+      {"native_id": "pikachu-s-unavailable", "ask_minor": 1100, "items": 6000, "local_shipping": 0, "international_shipping": 1800, "duties": 0, "bns_service_fee": 360, "available": false}
+    ]
+  }
+]
