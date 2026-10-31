@@ -11,10 +11,14 @@ function normalize(text,maximum) {
 }
 
 function standaloneCardGoal(text) {
-  // Replies about physical copies, choice, coordinates or source variants must
-  // continue through the catalog's existing evidence/clarification handling.
-  if (/\d|[:/]|\b(?:psa|bgs|cgc|grade[ds]?|grading|certificates?|authentic\w*|verify|verified|prices?|offers?|sellers?|buy|purchase|sell|shipping|payment|checkout|budget|holo\w*|reverse|foil|normal|master\s*ball|pok[eé]\s*ball|yes|confirm|select|choose|compare|instead|and|or|not|no|never|avoid|stop|without|except|exclude\w*|[a-z]+n['‘’ʼ]t|dont|cannot|do not|same|more|another|other|these|those|this|that)\b/i.test(text)) return false;
+  // Physical-copy claims, choices and partial coordinate/variant replies stay
+  // in the catalog's existing evidence and clarification handling.
+  if (/[:]|\b(?:psa|bgs|cgc|grade[ds]?|grading|certificates?|authentic\w*|verify|verified|prices?|offers?|sellers?|buy|purchase|sell|shipping|payment|checkout|budget|holo\w*|reverse|foil|normal|master\s*ball|pok[eé]\s*ball|yes|confirm|select|choose|compare|instead|and|or|not|no|never|avoid|stop|without|except|exclude\w*|[a-z]+n['‘’ʼ]t|dont|cannot|do not|same|more|another|other|these|those|this|that)\b/i.test(text)) return false;
   const query=text.trim().replace(/[.!?。！]+$/u,'').replace(/^(?:please\s+)?(?:recommend|find|show(?:\s+me)?|search(?:\s+for)?)\s+/i,'');
+  // A complete catalog coordinate request is a new question, never a saved
+  // physical-copy choice. The backend still resolves every name and coordinate.
+  if (/^(?:(?:Japanese|English)\s+)?[\p{L}\p{M}][\p{L}\p{M} '’.-]{0,79}\s+[a-z0-9.\-]{1,32}\s+\d{1,3}\/[a-z0-9\-]{1,32}$/iu.test(query)) return true;
+  if (/\d|\//.test(query)) return false;
   const match=/^(?:(?:Japanese|English)\s+)?([\p{L}\p{M}][\p{L}\p{M} '’.-]{0,79})\s+cards?$/iu.exec(query);
   if (!match) return false;
   const subject=match[1].trim();
@@ -40,7 +44,8 @@ function conversationText(text,result) {
   const bounded=text.length<=200&&value.length<=200;
   const explicit=/^(?:new\s+(?:collection\s+)?question)\s*(?:[:：]\s*|\s+)(.+)$/i.exec(value);
   const question=explicit?.[1].trim();
-  const restart=bounded&&((question&&standaloneCardGoal(question))||(!explicit&&missingSubject(result)&&standaloneCardGoal(value)));
+  const freshRequest=/^(?:please\s+)?(?:recommend|find|show(?:\s+me)?|search(?:\s+for)?)\s+/i.test(value);
+  const restart=bounded&&((question&&standaloneCardGoal(question))||(!explicit&&(freshRequest||missingSubject(result))&&standaloneCardGoal(value)));
   return {action:restart?{type:'ask',question:question||value}:{type:'reply',text:value},notice:interpreted.notice};
 }
 

@@ -30,6 +30,8 @@ jobs:
         run: npm run check:types
       - name: Backend synthetic acceptance
         run: python3 scripts/check-commerce.py
+      - name: Independent catalog build sealing guards
+        run: python3 cloud/pokemon/catalog/test_prepare_guard.py
       - name: Operator controller synthetic checks
         run: python3 -B tests/pot-release-test.py -q
       - name: Same-commit seller, variant and quote journey

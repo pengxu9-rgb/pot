@@ -8,7 +8,7 @@ from unittest.mock import patch
 from pokemon_index.commerce_loop import CommerceError, CommerceLoop
 from pokemon_index.marketplace_crawl import Crawler
 from pokemon_index.seller_evidence import extracted_seller, profile_url, validate_seller
-from tests.test_marketplace_crawl import FixtureFetch
+from tests.test_marketplace_crawl import FixtureFetch, product_html
 
 STAMP = datetime(2026, 10, 26, 1, 0, tzinfo=timezone.utc)
 MERCARI = "https://jp.mercari.com/item/m1001"
@@ -45,6 +45,21 @@ def flight(seller=None, *, listing=30335981, related=None):
 
 
 class SellerEvidenceTests(unittest.TestCase):
+    def test_exact_listing_refresh_without_seller_identity_updates_price_and_sold_state(self):
+        # Neither an image path nor a commission-rate code identifies a seller.
+        # Re-reading the exact listing URL needs no fabricated seller account.
+        fetch=FixtureFetch({SNKR:product_html(price='12000')})
+        crawler=Crawler(fetch,now=lambda:STAMP)
+        first=crawler.detail(SNKR)
+        fetch.pages[SNKR]=product_html(price='13000')
+        changed=crawler.detail(SNKR)
+        fetch.pages[SNKR]=product_html(price='13000',availability='https://schema.org/SoldOut')
+        sold=crawler.detail(SNKR)
+        self.assertEqual([r['price_minor'] for r in (first,changed,sold)],[12000,13000,13000])
+        self.assertEqual([r['availability'] for r in (first,changed,sold)],['in_stock','in_stock','out_of_stock'])
+        self.assertEqual(fetch.calls.count(SNKR),3)
+        self.assertTrue(all(r['seller'] is None and r['native_id']=='30335981' for r in (first,changed,sold)))
+        self.assertTrue(all(not r['certificate_verified'] and not r['authenticity_verified'] for r in (first,changed,sold)))
     def setUp(self):
         for target in ("socket.create_connection", "socket.socket.connect", "socket.getaddrinfo"):
             guard = patch(target, side_effect=AssertionError("offline seller fixture only"))
