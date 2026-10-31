@@ -26,11 +26,12 @@ function commerceIntent(value) {
 }
 function catalogQuery(text) {
   return String(text).replace(SUPPORTED, " ").replace(/\bPSA\s*\d+(?:\.\d+)?\b/gi, " ")
-    .replace(/\b(?:please|can|could|would|you|me|my|find|search|research|show|compare|best|current|live|real|time|price|prices|pricing|offers?|listings?|buy|purchase|mercari|ebay|snkrdunk|for|on|across|the|a|an|and|from)\b/gi, " ")
+    .replace(/\b(?:please|can|could|would|you|me|my|find|search|research|show|recommend|suggest|compare|best|current|live|real|time|price|prices|pricing|offers?|sellers?|listings?|buy|purchase|mercari|ebay|snkrdunk|for|on|across|the|a|an|and|from)\b/gi, " ")
+    .replace(/\bJapanese\b/gi,"ja").replace(/\bEnglish\b/gi,"en")
     .replace(/\s+/g, " ").trim().slice(0, 240);
 }
 function cardResearchQuery(card, text = "") {
   const grade = String(text).match(/\bPSA\s*(\d+(?:\.\d+)?)\b/i);
-  return [card.name.replace(" · synthetic example", ""), card.collector_number, grade ? "PSA " + grade[1] : ""].filter(Boolean).join(" ").slice(0, 240);
+  return [card.name.replace(" · synthetic example", ""), card.set_code, card.collector_number, grade ? "PSA " + grade[1] : ""].filter(Boolean).join(" ").slice(0, 240);
 }
 module.exports = { commerceIntent, catalogQuery, cardResearchQuery };

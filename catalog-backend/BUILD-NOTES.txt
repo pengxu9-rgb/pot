@@ -1,0 +1,33 @@
+Pot service boundaries
+
+Pot UI + local read-only commerce sidecar: commerce-backend/.
+Independent private catalog/collector service: catalog-backend/.
+These are separately deployed runtimes. Updating the UI/sidecar alone does not
+ship catalog_search or collector_journey changes to the catalog service.
+
+The catalog closure is pinned to the existing private image in
+baseline-provenance.json. Keep every unchanged source byte; apply only the
+reviewed delta, derive the admission capsule policy digest, and rebuild the
+read model against the UNCHANGED reviewed database and manifest. Do not copy
+the older commerce package over the catalog package.
+
+cloud/pokemon/catalog/prepare_catalog_delta.py seals the catalog image context.
+Its installer and qualifier enforce the exact baseline, current source roster,
+source-family roots/counts, 4102 metadata cases, actual local HTTP queries,
+previous target withdrawal and old revision refusal. Database/captures/credentials
+are private external build inputs; none belongs in this repository.
+
+Build qualification requires the external exact-context verifier and docker
+build --network=none. A successful build is not a traffic-promotion approval.
+Record and verify BOTH catalog and UI image digests and unchanged IAM/IAP,
+provider settings, entry service and Creator service before rollout.
+
+Primary exact-identity contract
+- Exact names/series/numbers/qualifiers remain hard constraints through replies,
+  preferences, refinement, inventory, restoration and selection.
+- A no-match cannot be replaced by soft recommendations or fixture data.
+- Listing identity, reported seller identity, grade claims, certificate records
+  and physical authenticity remain distinct evidence layers.
+- Missing seller ID never becomes an invented account or seller count.
+- Source artwork is not substituted for seller photos.
+- Live source expansion, orders and payments require their separate approvals.

@@ -50,6 +50,7 @@ function assistantReply(workspace,action,now) {
   const r=workspace.result;let text;
   const comparisonNeedsRefresh=action?.type==='preferences'&&!!r?.discovery?.comparison;
   if(r?.status==='catalog_target_selected')text='You’ve set '+r.selected_catalog_target.name+' as your current catalog target. Physical copy, price and availability remain unverified.';
+  else if(r?.status==='followup_clarification_needed')text=r.next_step.prompt;
   else if(comparisonNeedsRefresh)text='I’ve updated your preferences. Your saved cards stay in place. '+(r?.next_step?.prompt||'Refresh the comparison before inspecting a side and setting a target again.');
   else if(r?.discovery?.comparison)text='Here are the recorded differences between these two cards. Open Details to inspect an exact record before deciding.';
   else if(r?.selection_blockers?.length)text=r.next_step.prompt;
