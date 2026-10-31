@@ -1,0 +1,50 @@
+{
+  "dataset": "CS-01",
+  "sample": true,
+  "note": "Synthetic chart data for the visual prototype. Independent of the five purchase fixtures. Never write to any verified-sale store.",
+  "as_of": "2026-10-10T00:00:00Z",
+  "units": {
+    "ja:SV4A:347/190:holo|RAW|raw|a": {
+      "markets": {
+        "JP": {
+          "status": "ok",
+          "currency": "JPY",
+          "coverage": { "sources": 1, "sampling": "daily snapshot", "updated_at": "2026-10-10" },
+          "gaps": [{ "from": "2026-08-21", "to": "2026-09-03" }],
+          "listed_weekly_median": [
+            { "t": "2026-07-13", "amount": 5200, "n": 6 }, { "t": "2026-07-20", "amount": 5150, "n": 7 },
+            { "t": "2026-07-27", "amount": 5100, "n": 6 }, { "t": "2026-08-03", "amount": 5180, "n": 8 },
+            { "t": "2026-08-10", "amount": 5050, "n": 7 }, { "t": "2026-08-17", "amount": 4980, "n": 7 },
+            { "t": "2026-09-07", "amount": 4880, "n": 8 }, { "t": "2026-09-14", "amount": 4800, "n": 8 },
+            { "t": "2026-09-21", "amount": 4760, "n": 9 }, { "t": "2026-09-28", "amount": 4820, "n": 9 },
+            { "t": "2026-10-05", "amount": 4700, "n": 9 }
+          ],
+          "sold": [
+            { "t": "2026-07-14", "amount": 4700, "proof": "confirmed" }, { "t": "2026-07-21", "amount": 4650, "proof": "confirmed" },
+            { "t": "2026-07-30", "amount": 4800, "proof": "confirmed" }, { "t": "2026-08-03", "amount": 4500, "proof": "confirmed" },
+            { "t": "2026-08-12", "amount": 4700, "proof": "confirmed" }, { "t": "2026-08-19", "amount": 4550, "proof": "confirmed" },
+            { "t": "2026-09-04", "amount": 4400, "proof": "confirmed" }, { "t": "2026-09-06", "amount": 4500, "proof": "confirmed" },
+            { "t": "2026-09-14", "amount": 4450, "proof": "confirmed" }, { "t": "2026-09-22", "amount": 4350, "proof": "confirmed_private" },
+            { "t": "2026-09-26", "amount": 4300, "proof": "confirmed" }, { "t": "2026-10-04", "amount": 4350, "proof": "confirmed" }
+          ],
+          "last_listed_at_transition": [
+            { "t": "2026-08-08", "amount": 4900 }, { "t": "2026-09-10", "amount": 4750 }, { "t": "2026-09-29", "amount": 4600 }
+          ],
+          "activity": { "for_sale_now": 9, "sold_30d": 4, "typical_90d": { "median": 4500, "iqr": [4375, 4675], "n": 12 }, "listing_departures_30d": 6, "elapsed_time_to_sale": null, "cohort_sell_through": null }
+        },
+        "HK": {
+          "status": "stale",
+          "currency": "HKD",
+          "coverage": { "sources": 1, "sampling": "weekly snapshot", "updated_at": "2026-10-06" },
+          "gaps": [],
+          "listed_points": [ { "t": "2026-08-20", "amount_minor": 28900 }, { "t": "2026-09-18", "amount_minor": 27900 }, { "t": "2026-10-06", "amount_minor": 27500 } ],
+          "sold": [ { "t": "2026-08-27", "amount_minor": 26500, "proof": "confirmed" }, { "t": "2026-09-30", "amount_minor": 24800, "proof": "confirmed" } ],
+          "activity": { "for_sale_now": 3, "sold_30d": 1, "typical_90d": "too_few", "listing_departures_30d": 2, "elapsed_time_to_sale": null, "cohort_sell_through": null }
+        },
+        "US": { "status": "not_covered" }
+      },
+      "unknown_attribution_rows": 4
+    }
+  },
+  "thresholds_placeholder": { "min_n_for_typical": 10, "stale_after_hours": 72 }
+}

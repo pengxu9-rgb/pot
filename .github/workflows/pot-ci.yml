@@ -1,0 +1,46 @@
+name: Pot private acceptance
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  offline-acceptance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      NEXT_TELEMETRY_DISABLED: '1'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: npm ci --ignore-scripts
+      - name: UI and guarded contracts offline
+        run: npm run check:offline
+      - name: TypeScript
+        run: npm run check:types
+      - name: Backend synthetic acceptance
+        run: python3 scripts/check-commerce.py
+      - name: Operator controller synthetic checks
+        run: python3 -B tests/pot-release-test.py -q
+      - name: Same-commit seller, variant and quote journey
+        run: node --require ./tests/helpers/offline-network-guard.cjs tests/live-offer-pair.cjs "$GITHUB_WORKSPACE/commerce-backend"
+      - name: Compose one-repository image
+        run: python3 cloud/pokemon/compose.py --source "$GITHUB_WORKSPACE" --output "$RUNNER_TEMP/pot-context"
+      - name: Build without deployment
+        run: docker build -t pot-private-ci "$RUNNER_TEMP/pot-context"
+      - name: Runtime smoke test without external networking
+        run: python3 tests/smoke-private-image.py pot-private-ci
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pot-source-context-manifest
+          path: ${{ runner.temp }}/pot-context/context-manifest.json
