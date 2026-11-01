@@ -89,6 +89,9 @@ function validateCommerceResponse(operation, value) {
     require('./certificateEvidence.cjs').validateCertificateEvidence(value.evidence,value.offer);
     if(value.order_created!==false||value.purchasable!==false||value.purchase_action!==null)fail();
   } else if (operation === "handoff") {
+    validateOffer(value.offer);
+    if (!timestamp(value.checked_at) || value.product_url !== value.offer.url ||
+        value.mode !== "synthetic_fixture" && value.offer.synthetic === true) fail();
     if (!["manual_handoff_required", "variant_selection_required", "quote_ready_for_review"].includes(value.status) ||
       (value.status === "quote_ready_for_review") !== (value.quote !== null) || !https(value.product_url) || !value.forwarder || !text(value.forwarder.label, 160) ||
       value.order_created !== false || value.purchasable !== false || value.purchase_action !== null ||

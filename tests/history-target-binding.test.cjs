@@ -26,6 +26,9 @@ test('requested exact proof retains the independent URL quote while mismatched r
   const offer=exactListing(sample.offer(),card);offer.listing_quantity=undefined;
   const selected=finish(researched(offer),'select',select(offer),{...sample.selection(),offer});
   const request={selection_id:sample.selection().selection_id,forwarder:'buyship',destination:{country:'HK'}},response=sample.preview();
+  // The refreshed full offer retains the selected copy proof; only the
+  // independent, frozen URL-quote listing stays an unverified candidate.
+  response.offer=structuredClone(offer);
   assert.equal(finish(selected,'handoff',request,response).messages.at(-1).commerce.status,'quote_ready_for_review');
   const corrupted=structuredClone(selected);corrupted.commerceAnchor.card_id=other;
   assert.throws(()=>finish(corrupted,'handoff',request,response),/invalid_commerce_response/);
