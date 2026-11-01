@@ -4,10 +4,11 @@ const {offerEvidence,canSelectForTarget}=require('./offerEvidence.cjs');
 const {sellerIdentityTuple}=require('./sellerEvidence.cjs');
 const {identityView}=require('./listingEvidence.cjs');
 function listingSemanticBinding(o){
-  const e=o?.identity_evidence,fields=['language','set_code','collector_number','finish','edition'];
+  const e=o?.identity_evidence,p=o?.platform_product_reference,fields=['language','set_code','collector_number','finish','edition'];
   return [o?.card_id??null,e?[e.status,e.target_card_id,fields.map(k=>e.target?.[k]??null),fields.map(k=>e.claims[k]),
     [...e.matched_fields].sort(),[...e.missing_fields].sort(),[...e.conflicting_fields].sort(),e.listing_url,e.basis]:null,
-    (o?.listing_photos??[]).map(p=>[p.url,p.role,p.listing_url]).sort((a,b)=>JSON.stringify(a).localeCompare(JSON.stringify(b)))];
+    (o?.listing_photos??[]).map(p=>[p.url,p.role,p.listing_url]).sort((a,b)=>JSON.stringify(a).localeCompare(JSON.stringify(b))),
+    p?[p.schema,p.source,p.source_product_id,p.listing_url,p.basis,p.status,p.set_code,p.collector_number,p.catalog_match_verified,p.physical_copy_verified]:null];
 }
 function urlQuoteIdentityStatus(o){return identityView(o).exact?'unverified_candidate':o?.identity_status;}
 // Only hashes of this tuple belong in persisted commerce history. Normalized
@@ -67,9 +68,9 @@ function handoffMatches(result,offer,cardId,forwarder,destination,variantKey,sel
   return q.card_id===cardId&&!!l&&l.url===offer.url&&l.title===offer.title&&l.source===offer.source&&l.native_id===offer.native_id&&observationIsCurrent(l.observed_at,offer.observed_at,q.buyship.quoted_at,now,selectionExpiresAt)&&(l.ask?l.ask.subunit_amount===offer.price_minor&&l.ask.currency===offer.currency:offer.price_minor===null)&&l.identity_status===urlQuoteIdentityStatus(offer)&&JSON.stringify(sellerEvidenceBinding(l,false))===JSON.stringify(sellerEvidenceBinding(offer,false))&&(!variantKey||q.buyship.variant_key===variantKey)&&!!d&&d.country===destination.country&&(d.state||'')===(destination.state||'');
 }
 function finalRecheckMatches(result,offer,selectionExpiresAt,now=Date.now()){
-  try{validateCommerceResponse('recheck-handoff',result);}catch{return false;}
+  try{validateOffer(offer);validateCommerceResponse('recheck-handoff',result);}catch{return false;}
   const current=result.offer;
-  const evidence=o=>[o.offer_id,o.source,o.native_id,o.title,o.url,o.price_minor,o.currency,o.availability,o.identity_status,o.scope,sellerEvidenceBinding(o,false)];
+  const evidence=o=>[o.offer_id,o.source,o.native_id,o.title,o.url,o.price_minor,o.currency,o.availability,o.identity_status,o.scope,sellerEvidenceBinding(o,false),sellerIdentityTuple(o),listingSemanticBinding(o)];
   return !!offer&&offerEvidence(current,now).canSelect&&observationIsCurrent(current.observed_at,offer.observed_at,result.checked_at,now,selectionExpiresAt)&&JSON.stringify(evidence(current))===JSON.stringify(evidence(offer));
 }
 module.exports={finalRecheckMatches,handoffView,selectionMatches,preferencePatch,handoffMatches,observationIsCurrent,sellerEvidenceBinding,listingSemanticBinding,urlQuoteIdentityStatus};
