@@ -32,3 +32,12 @@ test('real comparison component displays channel coverage and explicit missing c
  const r=research(),html=renderToStaticMarkup(React.createElement(exports.default,{research:r,offers:r.offers,cardId:r.card_id,clock:Date.parse(r.checked_at)}));
  for(const text of ['Cross-channel search coverage','3 channels requested','1 completed','1 channels returned listings','No request sent','Check unavailable','Missing results do not mean no listings exist','How grades and certificate checks affect comparison','PSA 10, PSA 9, BGS 10 and raw cards belong to separate groups','Matching only the grade does not match the card identity'])assert.ok(html.includes(text),text);
 });
+
+test('active SNKRDUNK-only private scope uses action budgets without seeds or wider marketplace access',()=>{
+ const e={...enabled(),POKEMON_COMMERCE_BETA_CRAWL:'snkrdunk_readonly_v1'},s=sidecar.configuration(e);
+ assert.deepEqual(s.args.filter((v,i)=>s.args[i-1]==='--source'),['snkrdunk']);
+ assert.equal(s.args[s.args.indexOf('--source-request-budget')+1],'12');
+ assert.equal(s.args[s.args.indexOf('--source-window-seconds')+1],'70');
+ for(const flag of ['--research-action-budget','--research-only','--approved-source-routing'])assert.ok(s.args.includes(flag));
+ for(const flag of ['--snkr-seed-url','--snkr-sitemap-url','--browser-renderer','--allow-live-ebay-browse','--allow-live-buyship','--allow-live-psa'])assert.equal(s.args.includes(flag),false);
+});

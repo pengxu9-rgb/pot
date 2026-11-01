@@ -147,7 +147,7 @@ function configuration(env = process.env, { catalogPreflight = readReviewedCatal
     "--source-access-approval", "snkrdunk=user-private-crawl-20261030",
     "--source-photo-display", "snkrdunk=user-private-photos-20261030",
     "--source-listing-url", "https://snkrdunk.com/apparels/162095/used/51736994",
-    "--source-request-budget", "100", "--source-window-seconds", "3600", "--allow-certificate-ocr");
+    "--source-request-budget", "12", "--source-window-seconds", "70", "--research-action-budget", "--allow-certificate-ocr");
   else if (crawl) args.push("--allow-live-crawl", "--browser-renderer", "--source", "mercari",
     "--source", "snkrdunk", "--source", "ebay_us");
   for (const url of browse) args.push("--ebay-browse-url", url);

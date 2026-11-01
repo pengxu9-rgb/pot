@@ -49,7 +49,8 @@ function recommendationReasons(result,cardId) {
 function assistantReply(workspace,action,now) {
   const r=workspace.result;let text;
   const comparisonNeedsRefresh=action?.type==='preferences'&&!!r?.discovery?.comparison;
-  if(r?.status==='catalog_target_selected')text='You’ve set '+r.selected_catalog_target.name+' as your current catalog target. Physical copy, price and availability remain unverified.';
+  if(!r)text=workspace.next_step?.prompt||'No catalog result was confirmed. Restate your card request to continue.';
+  else if(r.status==='catalog_target_selected')text='You’ve set '+r.selected_catalog_target.name+' as your current catalog target. Physical copy, price and availability remain unverified.';
   else if(r?.status==='followup_clarification_needed')text=r.next_step.prompt;
   else if(comparisonNeedsRefresh)text='I’ve updated your preferences. Your saved cards stay in place. '+(r?.next_step?.prompt||'Refresh the comparison before inspecting a side and setting a target again.');
   else if(r?.discovery?.comparison)text='Here are the recorded differences between these two cards. Open Details to inspect an exact record before deciding.';
@@ -179,7 +180,7 @@ function createConversationService({workspace,authenticate,store,now=Date.now,re
     async beginCommerce(context,payload){
       if(!exact(payload,['id','version','request_id','operation','request']))fail('invalid_commerce_request');
       const user=await owner(context),held=lock(user,payload.id);
-      try{const doc=await read(user,payload.id,false),next=commerceHistory.begin(doc,payload,now());await store.put(user,'chats',doc.id,next);return {event_id:next.commercePending.id,version:next.version};}finally{release(user,held);}
+      try{const doc=await read(user,payload.id,false),next=commerceHistory.begin(doc,payload,now());await store.put(user,'chats',doc.id,next);return {event_id:next.commercePending.id,version:next.version,started_at:next.messages.find(m=>m.id===next.commercePending.id).createdAt};}finally{release(user,held);}
     },
     async finishCommerce(context,payload){
       if(!payload||!exact(payload,['id','event_id','operation','request',...(Object.hasOwn(payload,'error')?['error']:['response'])]))fail('invalid_commerce_request');

@@ -38,6 +38,7 @@ RESEARCH_MESSAGES = {
     "source_access_not_authorized": "This marketplace is not enabled in the server's research configuration.",
     "public_discovery_seed_required": "SNKRDUNK discovery needs configured public seed pages or an allowed sitemap; a product URL can be researched directly.",
     "query_mapping_required": "No matching listing could be established. Include the card number and set, or paste the exact product URL.",
+    "public_search_query_discovery": "Candidates came from this query's public search page and their listing pages were checked. This is not an exhaustive market search or certificate verification.",
     "public_search_has_no_listing_links": "The public search page did not expose listing links. This does not establish that no listings exist.",
     "robots_disallowed": "The public page's robots policy blocks this research route.",
     "robots_unavailable": "The public page's robots policy could not be checked.",
@@ -420,6 +421,7 @@ class CommerceLoop:
         if type(self.crawler) is ApprovedSources:
             from .bns_errors import refusal
             from .source_readiness import MESSAGES, source_readiness
+            from .dispatch_budget import read_admission_blocker
             # API readiness can wait on a native API lock. Never acquire it
             # while holding source authority, which dispatch also needs.
             result["source_readiness"] = source_readiness(self.crawler)
@@ -430,16 +432,11 @@ class CommerceLoop:
             # take a budget lock or call a clock, so finish them before the
             # final authority lock and response/state projection.
             for readiness in result["source_readiness"]:
-                if readiness["blocker"] not in {None, "source_adapter_unavailable", "source_window_closed"}:
+                if readiness["blocker"] not in {None, "source_adapter_unavailable", "source_window_closed",
+                                                "source_read_deadline_elapsed", "source_request_allowance_exhausted"}:
                     continue
-                blocker = None
-                try:
-                    self.crawler.budget.check()
-                    if self.crawler.budget.remaining <= 0:
-                        raise ValueError()
-                except ValueError:
-                    blocker = "source_window_closed"
-                else:
+                blocker = read_admission_blocker(self.crawler.budget)
+                if blocker is None:
                     if readiness["listing_read_enabled"] and readiness["method"] == "api":
                         try:
                             api = self.crawler.api

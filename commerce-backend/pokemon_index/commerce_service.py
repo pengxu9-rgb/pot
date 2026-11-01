@@ -12,6 +12,7 @@ import ipaddress
 import json
 import os
 import socket
+import hashlib
 
 from .commerce_loop import CommerceError, CommerceLoop, FixtureCrawler, SCHEMA
 
@@ -125,7 +126,24 @@ def create_server(loop, *, token, host="127.0.0.1", port=8766, research_only=Fal
                     payload = _json(raw)
                 except (ValueError, UnicodeError, RecursionError) as exc:
                     raise CommerceError("invalid_request", "A bounded unambiguous JSON object is required.") from exc
-                result = routes[self.path](owner, payload)
+                budget = getattr(loop.crawler, 'budget', None)
+                if budget is not None and budget.lifecycle is not None:
+                    from .dispatch_budget import DispatchDenied
+                    from .source_readiness import MESSAGES
+                    actions = self.headers.get_all('X-Commerce-Action') or []
+                    starts = self.headers.get_all('X-Commerce-Action-Started') or []
+                    if len(actions) != 1 or len(starts) != 1:
+                        raise CommerceError('invalid_request', 'A saved user research action is required.')
+                    fingerprint = hashlib.sha256((self.path+json.dumps(payload,sort_keys=True,separators=(',',':'))).encode()).hexdigest()
+                    try:
+                        with budget.action(owner, actions[0], starts[0], fingerprint):
+                            result = routes[self.path](owner, payload)
+                    except DispatchDenied as exc:
+                        code = {'shared allowance exhausted':'source_shared_allowance_exhausted',
+                                'shared budget unavailable':'source_shared_budget_unavailable'}.get(str(exc),'source_window_closed')
+                        raise CommerceError(code, MESSAGES[code], 409) from None
+                else:
+                    result = routes[self.path](owner, payload)
                 if research_only:
                     result = {**result, "forwarders": []}
                 self._send(200, result)
@@ -212,7 +230,16 @@ def _approved_sources(args, env):
     from .dispatch_budget import DispatchBudget
     from .marketplace_crawl import Crawler
     from .approved_sources import ApprovedSources
-    budget = DispatchBudget(max_requests=args.source_request_budget, seconds=args.source_window_seconds)
+    lifecycle = None
+    if getattr(args, 'research_action_budget', False):
+        if (args.source != ['snkrdunk'] or not args.research_only or args.allow_live_ebay_browse
+                or args.source_request_budget != 12 or args.source_window_seconds != 70
+                or env.get('K_SERVICE') != 'pot-beta-app' or env.get('GOOGLE_CLOUD_PROJECT') != 'pivota-prod'
+                or env.get('POKEMON_CREATOR_STATE_BUCKET') != 'pivota-prod-pot-beta-state-388293626878'):
+            raise ValueError('action budgets require the private SNKRDUNK research scope')
+        from .research_budget import ResearchBudget, ResearchStore
+        lifecycle = ResearchBudget(ResearchStore())
+    budget = DispatchBudget(max_requests=args.source_request_budget, seconds=args.source_window_seconds, lifecycle=lifecycle)
     crawler = None
     if args.allow_live_crawl:
         crawler = Crawler(allow_network=True, authorized_sources=args.source,
@@ -246,6 +273,7 @@ def main():
     parser.add_argument("--source-listing-url", action="append", default=[], help="exact canonical URL allowlist for direct listing onboarding")
     parser.add_argument("--source-request-budget", type=int, help="shared finite HTTP request budget")
     parser.add_argument("--source-window-seconds", type=int, help="finite shared read window")
+    parser.add_argument('--research-action-budget', action='store_true', help='private SNKRDUNK user-action timer and durable shared rolling allowance')
     parser.add_argument("--source-access-approval", action="append", default=[], help="source=operator-record-reference; records source-use authorization, grants nothing")
     parser.add_argument("--source-photo-display", action="append", default=[], help="source=separate-photo-display-approval; absent strips seller photo URLs")
     parser.add_argument("--source-partner-handoff", action="append", default=[], help="source=separate-BNS-handoff-approval; absent prevents provider calls")
@@ -263,6 +291,8 @@ def main():
     parser.add_argument("--allow-live-psa", action="store_true", help="enable configured read-only PSA certificate lookup")
     parser.add_argument("--allow-certificate-ocr", action="store_true", help="read at most two retained listing photos; never calls PSA")
     args = parser.parse_args()
+    if args.research_action_budget and not args.approved_source_routing:
+        parser.error('action budgets require approved source routing')
     if args.allow_certificate_ocr and (args.fixture or not args.approved_source_routing or not args.allow_live_crawl):
         parser.error('certificate OCR requires approved public research routing')
     if args.research_only and (args.fixture or args.allow_live_buyship or args.allow_live_psa

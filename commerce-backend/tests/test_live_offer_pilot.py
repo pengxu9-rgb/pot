@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 from pokemon_index import bns_url_preview, commerce_service
 from pokemon_index.approved_sources import ApprovedSources, SourceWiringError
-from pokemon_index.dispatch_budget import DispatchBudget
+from pokemon_index.dispatch_budget import DispatchBudget, read_admission_blocker
 from pokemon_index.marketplace_crawl import Crawler, PublicHTMLFetch
 from pokemon_index.source_readiness import source_readiness
 from tests.live_offer_rehearsal import CARD, URL, Pilot, policy, rehearsal
@@ -106,7 +106,7 @@ class LiveOfferPilotTests(unittest.TestCase):
             self.assertEqual(source_readiness(pilot.sources)[0]["status"], "configured_offline")
             pilot.budget.remaining = 0
             row = source_readiness(pilot.sources)[0]
-            self.assertEqual(row["blocker"], "source_window_closed")
+            self.assertEqual(row["blocker"], "source_request_allowance_exhausted")
             self.assertEqual(row["photo_display"], "authorized_only")
             self.assertFalse(row["listing_read_enabled"])
             pilot.budget.remaining = 5; pilot.api._token = "expired"
@@ -114,6 +114,30 @@ class LiveOfferPilotTests(unittest.TestCase):
             self.assertEqual(source_readiness(pilot.sources)[0]["status"], "configured_offline")
             self.assertEqual(len(pilot.marketplace_paths), before)
             self.assertNotIn("synthetic-operator-record", json.dumps(source_readiness(pilot.sources)))
+
+    def test_idle_process_timer_and_used_allowance_are_distinct_without_renewing_either(self):
+        instant = [0]
+        budget = DispatchBudget(max_requests=5, seconds=60, clock=lambda: instant[0])
+        self.assertIsNone(read_admission_blocker(budget))
+        instant[0] = 61
+        self.assertEqual(read_admission_blocker(budget), "source_read_deadline_elapsed")
+        self.assertEqual(budget.remaining, 5)
+        self.assertEqual(budget.deadline, 60)
+        fresh = DispatchBudget(max_requests=1, seconds=60, clock=lambda: instant[0])
+        fresh.consume()
+        self.assertEqual(read_admission_blocker(fresh), "source_request_allowance_exhausted")
+        self.assertEqual(fresh.remaining, 0)
+        with self.assertRaises(ValueError): fresh.consume()
+        self.assertEqual(fresh.remaining, 0)
+        with Pilot() as pilot:
+            before = list(pilot.marketplace_paths)
+            pilot.budget.deadline = 0
+            row = source_readiness(pilot.sources)[0]
+            self.assertEqual(row["blocker"], "source_read_deadline_elapsed")
+            self.assertIn("listing-read timer has ended", row["message"])
+            self.assertNotIn("approved read window", row["message"])
+            self.assertEqual(pilot.marketplace_paths, before)
+            self.assertFalse(row["listing_read_enabled"])
 
     def test_direct_url_onboarding_requires_exact_server_allowlist_and_sticky_identity(self):
         with Pilot() as pilot:

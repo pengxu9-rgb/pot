@@ -30,11 +30,12 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ ope
     if(localReadOnly&&!["research","psa"].includes(operation))return json(403,{error:"collector_caller_denied"});
     if(!localReadOnly)history.context(conversation);payload={...payload};delete payload.conversation;
     validateCommerceRequest(operation, payload);
-    const invoke=async()=>{
+    const invoke=async(reservation?:{event_id:string;started_at?:number})=>{
     const config = commerceConfiguration();
     const response = await fetch(config.url + "/commerce/" + operation, { method: "POST", redirect: "error", cache: "no-store",
       headers: { "Content-Type": "application/json", Authorization: "Bearer " + config.token,
-        "X-Commerce-Owner": createHash("sha256").update("pokemon-commerce:" + session).digest("hex") },
+        "X-Commerce-Owner": createHash("sha256").update("pokemon-commerce:" + session).digest("hex"),
+        ...(reservation?{"X-Commerce-Action":reservation.event_id,"X-Commerce-Action-Started":String(reservation.started_at)}:{}) },
       body: JSON.stringify(payload), signal: AbortSignal.any([req.signal, AbortSignal.timeout(operation === "research" ? 60000 : 25000)]) });
     const bodyReader = response.body?.getReader(); if (!bodyReader) throw Error("commerce_unavailable");
     const parts: Uint8Array[] = []; let length = 0;
@@ -43,7 +44,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ ope
     } finally { bodyReader.releaseLock(); }
     const value = JSON.parse(Buffer.concat(parts).toString("utf8"));
     if (!response.ok) {
-      const safe = ["read_only_scope", "grade_review_required", "offer_changed", "offer_unavailable", "refresh_unavailable", "stock_not_confirmed", "selection_expired", "selection_not_found", "invalid_request", "unsupported_url", "unsupported_forwarder", "quote_unavailable"];
+      const safe = ["source_shared_allowance_exhausted", "source_shared_budget_unavailable", "source_window_closed", "read_only_scope", "grade_review_required", "offer_changed", "offer_unavailable", "refresh_unavailable", "stock_not_confirmed", "selection_expired", "selection_not_found", "invalid_request", "unsupported_url", "unsupported_forwarder", "quote_unavailable"];
       const error=safe.includes(value.error)?value.error:"commerce_unavailable";throw Object.assign(Error(error),{status:response.status===409?409:503});
     }
     validateCommerceResponse(operation, value);
@@ -60,6 +61,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ ope
     return json(200,value);
   } catch (e) {
     const code = e instanceof Error ? e.message : "";
+    if(["source_shared_allowance_exhausted","source_shared_budget_unavailable","source_window_closed"].includes(code))return json(409,{error:code});
     if(code==="read_only_scope")return json(403,{error:code});
     if(["grade_review_required","chat_version_conflict","logical_turn_in_progress","commerce_check_already_recorded","commerce_reselection_required","commerce_history_limit","commerce_reservation_expired","offer_changed","offer_unavailable","selection_expired","selection_not_found"].includes(code))return json(409,{error:code});
     return json(code === "invalid_commerce_request" ? 400 : 503, { error:

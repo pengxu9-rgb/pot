@@ -34,6 +34,16 @@ test("readiness never equates an enabled source with inventory or physical authe
   assert.equal(photosAllowed(undefined,"mercari"),false);assert.equal(photosAllowed({source_readiness:[{}]},"mercari"),false);assert.equal(photosAllowed(research(),"mercari"),true);assert.equal(photosAllowed(research(),"snkrdunk"),false);
   assert.equal(sourceReadinessView({source_readiness:[{}]}).live,false);
 });
+test("technical timer and request allowance are distinct, stay blocked and do not claim permission expiry",()=>{
+  for(const [blocker,phrase] of [["source_read_deadline_elapsed",/listing-read timer ended/],["source_request_allowance_exhausted",/request allowance is used up/],["source_window_closed",/read allowance is blocked/]]){
+    const r={...research(),source_readiness:readiness({enabled:false,blocker})};
+    assert.doesNotThrow(()=>validateCommerceResponse("research",r));
+    const v=sourceReadinessView(r);assert.equal(v.live,false);assert.match(v.message,/source is configured/i);
+    assert.match(v.sources.find(s=>s.source==="mercari").message,phrase);
+    const html=render({research:r});assert.doesNotMatch(html,/approved source access window ended|An approved connection is needed/);
+    assert.match(html,/Orders and payments disabled/);
+  }
+});
 
 // Real commerce hook and validators, with only React scheduling and IO replaced.
 // There is no network or cloud/provider configuration in this rehearsal.

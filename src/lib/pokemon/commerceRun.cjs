@@ -5,7 +5,7 @@ async function runCommerce({begin,invoke,finish,signal}){
   const reservation=await begin();
   let finishing=false;
   try{
-    const value=await invoke();
+    const value=await invoke(reservation);
     if(signal?.aborted)throw Error('cancelled');
     if(reservation){finishing=true;const ack=await finish(reservation,{response:value});if(ack?.accepted===false)throw Error('commerce_reservation_expired');}
     return value;
