@@ -9,11 +9,11 @@ function validateSourceReadiness(value, offers = [], mode = "on_demand_research"
   // Older producers do not report this capability. Absence is never presented
   // as proof of a configured or enabled live source.
   if (value === undefined) return;
-  if (!Array.isArray(value) || value.length !== SOURCES.length) fail();
+  if (!Array.isArray(value) || ![SOURCES.length,SOURCES.length+1].includes(value.length)) fail();
   const seen = new Set();
   for (const row of value) {
     if (!row || typeof row !== "object" || Array.isArray(row) || Object.keys(row).sort().join(",") !== fields ||
-        !SOURCES.includes(row.source) || seen.has(row.source) ||
+        ![...SOURCES,'shopify'].includes(row.source) || seen.has(row.source) ||
         !["not_configured", "configured_offline", "enabled"].includes(row.status) ||
         !["api", "crawl", "none"].includes(row.method) || typeof row.listing_read_enabled !== "boolean" ||
         !["not_approved", "authorized_only"].includes(row.photo_display) ||
@@ -25,13 +25,14 @@ function validateSourceReadiness(value, offers = [], mode = "on_demand_research"
         (row.status === "not_configured" || row.blocker === "source_revoked") && row.photo_display !== "not_approved") fail();
     seen.add(row.source);
   }
+  if(SOURCES.some(s=>!seen.has(s))||value.length===4&&!seen.has('shopify'))fail();
   if (mode !== "synthetic_fixture") for (const offer of offers) {
     const row = value.find(r => r.source === sourceId(offer.source));
     if (!row || offer.listing_photos?.length && row.photo_display !== "authorized_only") fail();
   }
 }
 
-const sourceLabel = source => ({ebay_us:"eBay", mercari:"Mercari", snkrdunk:"SNKRDUNK"}[sourceId(source)] || "Marketplace");
+const sourceLabel = source => ({ebay_us:"eBay", mercari:"Mercari", snkrdunk:"SNKRDUNK",shopify:"Shopify stores"}[sourceId(source)] || "Marketplace");
 const blockerLabel = code => ({
   source_access_required:"Approved source access is needed before listing checks can run.",
   source_disabled:"Listing checks are switched off for this source.",

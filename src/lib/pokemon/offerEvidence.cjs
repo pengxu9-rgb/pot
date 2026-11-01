@@ -168,6 +168,7 @@ function groupComparableOffers(offers, cardId, clock = Date.now(), options = {})
       ["language", "set_code", "collector_number", "finish", "edition"].map(field => evidence.identityEvidence.target[field]) : null;
     const key = JSON.stringify([
       target, evidence.cardId, printing,
+      offer?.source==='shopify'?[offer.identity_evidence?.claims,offer.identity_evidence?.status]:null,
       !printing&&evidence.platformProduct?[evidence.platformProduct.source,evidence.platformProduct.source_product_id,evidence.platformProduct.status,evidence.platformProduct.set_code,evidence.platformProduct.collector_number]:null,
       text(offer?.scope), evidence.gradeKind, evidence.gradeCompany, evidence.gradeValue,
       evidence.specialLabel?.toLowerCase().replace(/[\s_]+/g, " ") || null,
@@ -217,6 +218,7 @@ function certificateBlocksSelection(result) {
 // research context. A proven different printing must not bypass the board via
 // chat, restored state or a direct handoff call.
 function canSelectForTarget(offer,targetCardId,clock=Date.now(),certificateResult) {
+  if(offer?.source==='shopify')return false;
   const target=text(targetCardId),e=offerEvidence(offer,clock);
   if(!target||target!==targetCardId||!e.canSelect||certificateBlocksSelection(certificateResult)||certificateRecordView(offer,certificateResult,clock).blocked)return false;
   return (!e.cardId||e.cardId===target)&&(!e.identityEvidence?.target_card_id||e.identityEvidence.target_card_id===target);

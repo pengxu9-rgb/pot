@@ -58,7 +58,8 @@ function harness(initialId=null,{browsingBeta=true}={}){
   const compiled=ts.transpileModule(fs.readFileSync(filename,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020}}).outputText;
   const moduleValue={exports:{}};
   vm.runInNewContext(compiled,{exports:moduleValue.exports,module:moduleValue,window:browser,require(id){
-    if(id==='react')return React;
+    if(id==='./useShopifyCatalog')return require('./helpers/disabledShopifyHook.cjs');
+      if(id==='react')return React;
     if(id==='next/navigation')return{useRouter:()=>({replace:url=>routerNavigations.push(url)}),useSearchParams:()=>({get:()=>desired})};
     if(id==='../../pokemonClient')return{pokemonApi:api};
     if(id==='../live/useCommerceFlow')return{__esModule:true,default:()=>flow};

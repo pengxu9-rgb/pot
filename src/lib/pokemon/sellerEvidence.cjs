@@ -19,6 +19,7 @@ const platformOnly = (seller, source) => seller.url === null && [seller.id, sell
   typeof value === "string" && platformNames[platformIdentity(source)]?.includes(value.normalize("NFKC").toLowerCase()));
 
 function sellerProfileUrl(value, source) {
+  if(source==='shopify')return require('./shopifyCatalog.cjs').publicUrl(value,{root:true});
   if (!boundedText(value, 2048)) return null;
   try {
     const u = new URL(value);

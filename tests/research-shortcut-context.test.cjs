@@ -25,6 +25,7 @@ function runtime(relative,dependencies={}){
     file=path.resolve(__dirname,'../src/components/creator/pokemon',file);if(modules.has(file))return modules.get(file).exports;
     const m={exports:{}};modules.set(file,m);const code=ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020}}).outputText;
     vm.runInNewContext(code,{module:m,exports:m.exports,require(id){
+      if(id==='./useShopifyCatalog')return require('./helpers/disabledShopifyHook.cjs');
       if(id==='react')return hooks;if(id in dependencies)return dependencies[id];
       if(id==='next/navigation')return{useRouter:()=>({replace(){}}),useSearchParams:()=>({get:()=>null})};
       if(id.startsWith('@/lib/'))return require(path.resolve(__dirname,'../src/lib',id.slice(6)));

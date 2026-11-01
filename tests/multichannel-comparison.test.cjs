@@ -41,3 +41,10 @@ test('active SNKRDUNK-only private scope uses action budgets without seeds or wi
  for(const flag of ['--research-action-budget','--research-only','--approved-source-routing'])assert.ok(s.args.includes(flag));
  for(const flag of ['--snkr-seed-url','--snkr-sitemap-url','--browser-renderer','--allow-live-ebay-browse','--allow-live-buyship','--allow-live-psa'])assert.equal(s.args.includes(flag),false);
 });
+
+test('Shopify opt-in stays private and read-only without changing the existing crawl scope or grants',()=>{
+ const {enabled:shopifyEnabled}=require('../src/lib/pokemon/shopifyCatalogServer.cjs'),e={...enabled(),POKEMON_COMMERCE_BETA_CRAWL:'snkrdunk_readonly_v1'};
+ assert.equal(shopifyEnabled(e),false);assert.equal(shopifyEnabled({...e,POKEMON_SHOPIFY_CATALOG_ENABLED:'true'}),true);assert.deepEqual(scope.betaScope({...e,POKEMON_SHOPIFY_CATALOG_ENABLED:'true'}).researchSources,['snkrdunk']);
+ for(const update of [{K_SERVICE:'creator-ui'},{POKEMON_CREATOR_BETA_MODE:'false'},{POKEMON_COMMERCE_BNS_ENABLED:'true'},{POKEMON_COMMERCE_PSA_ENABLED:'true'},{POKEMON_SHOPIFY_CATALOG_ENABLED:'yes'}])assert.throws(()=>shopifyEnabled({...e,POKEMON_SHOPIFY_CATALOG_ENABLED:'true',...update}));
+ for(const op of ['select','handoff','recheck-handoff','psa','order','payment'])assert.equal(contract.publicReadOperationAllowed(op,{...e,POKEMON_SHOPIFY_CATALOG_ENABLED:'true'}),false);
+});
