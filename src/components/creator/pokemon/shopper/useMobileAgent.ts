@@ -114,14 +114,24 @@ export default function useMobileAgent({browsingBeta=false,readOnlyOffers=false,
     clearCurrent();
     await task("catalog",async(signal,current)=>{const result=await api<{cards:Card[];total:number}>("catalog/search",{q:query,offset:0},signal);if(current())setDraft({text:query,cards:result.cards.slice(0,12),product_urls:[],grade:"",catalogOnly:true,total:result.total});});
   }
-  async function researchCard(value:Card,urls?:string[]){
+  async function researchCard(value:Card,urls?:string[],requestedGrade?:"10"){
     if(browsingBeta&&!readOnlyOffers){setSheet("offers");return;}
     if(!canAct())return;
     const productUrls=shared.urlsForResearch({cardId:value.card_id,explicit:urls,draft,active:researchUrlContext.current});
     researchUrlContext.current={cardId:value.card_id,urls:productUrls};
-    const grade=shared.gradeForResearch({cardId:value.card_id,draft,currentCardId:card?.card_id,researchCardId:flow.research?.card_id,currentGrade:flow.grade,preferences:threadRef.current?.workspace?.result?.preferences});
+    const grade=requestedGrade??shared.gradeForResearch({cardId:value.card_id,draft,currentCardId:card?.card_id,researchCardId:flow.research?.card_id,currentGrade:flow.grade,preferences:threadRef.current?.workspace?.result?.preferences});
     flow.setGrade(grade);setDraft(null);setCard(value);setCertificate("");setSheet("compare");setError("");
     await flow.researchOffers({card_id:value.card_id,query:shared.cardResearchQuery(value,grade?`PSA ${grade}`:""),platforms:readOnlyOffers?readOnlySources:["mercari","snkrdunk","ebay"],...(productUrls.length?{product_urls:productUrls}:{})});
+  }
+  async function researchPsa10(){
+    if(!canAct())return;
+    const active=threadRef.current;
+    if(active?.workspace?.needs_reconfirmation){setError("The catalog changed. Reconfirm the exact printing before checking seller claims.");return;}
+    const message=[...(active?.messages||[])].reverse().find(m=>m.role==="assistant"&&!m.commerce&&m.status==="accepted");
+    const value=shared.researchShortcutCard({activeCard:card,draft,message,targetId:active?.target?.card_id,workspace:active?.workspace,researchCardId:flow.research?.card_id});
+    if(!value){if(draft)setDraft({...draft,grade:"10"});setError("Choose an exact catalog printing before finding PSA 10 seller claims.");return;}
+    // This explicit search is for this printing and grade, not an earlier URL.
+    await researchCard(value,[],"10");
   }
   async function historicalResearch(id:string){
     let value:Card|undefined;
@@ -176,5 +186,5 @@ export default function useMobileAgent({browsingBeta=false,readOnlyOffers=false,
     latestCatalogMessage=[...messages].reverse().find(m=>m.role==="assistant"&&!m.commerce&&m.status==="accepted"),feedback=thread?.workspace?.collecting_feedback||{};
   const restoringConversation=!ready&&!!desired&&!thread;
   return {ready,restoringConversation,error:error||flow.error,pending:pending||flow.pending||(transportPending?"commerce":"")||(psaPending?"psa":""),thread,history,bookmarks,bookmarkUnverified,messages,cards,draft,card,sheet,certificate,certificateOfferId,openCertificate,certificateEvidenceOffer,openCertificateEvidence,useCertificateNumber,budget,budgetCurrency,gradePreference,compareIds,feedback,latestCatalogMessage,flow,
-    transport,setPsaPending,setSheet,setError,setCertificate,send,researchCard,historicalResearch,prepareHandoff,saveCard,updatePreferences,newChat,resume,toggleCompare,catalogAction,refreshConversation,stop};
+    transport,setPsaPending,setSheet,setError,setCertificate,send,researchCard,researchPsa10,historicalResearch,prepareHandoff,saveCard,updatePreferences,newChat,resume,toggleCompare,catalogAction,refreshConversation,stop};
 }

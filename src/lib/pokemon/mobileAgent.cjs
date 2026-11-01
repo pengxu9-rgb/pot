@@ -40,6 +40,19 @@ function budgetMinorFromDraft(text,currency){
 }
 function nativePsaGrade(preferences){return preferences?.grade_company==='PSA'&&typeof preferences.grade_value==='string'?preferences.grade_value:'';}
 function requestedResearchGrade(text,preferences){return text.normalize('NFKC').match(/\bPSA\s*(\d+(?:\.\d+)?)\b/i)?.[1]??nativePsaGrade(preferences);}
+function researchShortcutCard({activeCard,researchCardId,draft,message,targetId,workspace}){
+  if(workspace&&(workspace.needs_reconfirmation||workspace.busy||!workspace.result))return null;
+  // A newer unresolved/ambiguous draft must never borrow an older chat card.
+  if(draft)return Array.isArray(draft.cards)&&draft.cards.length===1?draft.cards[0]:null;
+  const result=workspace?.result;
+  if(!result||!Array.isArray(result.candidate_cards)||message?.role!=='assistant'||message.status!=='accepted'||message.commerce||
+      !Number.isInteger(workspace.version)||message.workspaceVersion!==workspace.version||
+      typeof result.catalog_revision!=='string'||!/^[a-f0-9]{64}$/.test(result.catalog_revision)||message.catalogRevision!==result.catalog_revision||!Array.isArray(message.cards))return null;
+  const current=result.candidate_cards.filter(c=>message.cards.some(v=>v.card_id===c.card_id));
+  if(targetId)return current.find(c=>c.card_id===targetId)||null;
+  if(result.candidate_cards.length===1)return current[0]||null;
+  return activeCard&&researchCardId===activeCard.card_id?current.find(c=>c.card_id===activeCard.card_id)||null:null;
+}
 function gradeForResearch({cardId,draft,currentCardId,researchCardId,currentGrade,preferences}){
   if(draft?.cards.some(card=>card.card_id===cardId))return draft.grade;
   if(currentCardId===cardId&&researchCardId===cardId)return currentGrade;
@@ -68,4 +81,4 @@ function sameEvidence(a, b) {
   return a.url === b.url && a.source === b.source && a.price_minor === b.price_minor &&
     a.currency === b.currency && a.grade?.company === b.grade?.company && a.grade?.value === b.grade?.value;
 }
-module.exports = { catalogSearchCommand, savedBudget, hasBudget, budgetFormDraft, budgetMinorFromDraft, nativePsaGrade, requestedResearchGrade, gradeForResearch, urlsForResearch, mutationReady, visibleOffers, money, selectionRequest, sameEvidence, commerceIntent, catalogQuery, cardResearchQuery };
+module.exports = { researchShortcutCard, catalogSearchCommand, savedBudget, hasBudget, budgetFormDraft, budgetMinorFromDraft, nativePsaGrade, requestedResearchGrade, gradeForResearch, urlsForResearch, mutationReady, visibleOffers, money, selectionRequest, sameEvidence, commerceIntent, catalogQuery, cardResearchQuery };
