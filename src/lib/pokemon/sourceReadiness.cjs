@@ -1,7 +1,7 @@
 "use strict";
 
 const SOURCES = ["ebay_us", "mercari", "snkrdunk"];
-const BLOCKERS = ["source_access_required", "source_disabled", "source_revoked", "source_window_closed", "source_adapter_unavailable"];
+const BLOCKERS = ["source_access_required", "source_disabled", "source_revoked", "source_window_closed", "source_read_deadline_elapsed", "source_request_allowance_exhausted", "source_adapter_unavailable"];
 const sourceId = source => source === "ebay" ? "ebay_us" : source;
 const fail = () => { throw Object.assign(new Error("invalid_commerce_response"), {code:"invalid_commerce_response"}); };
 const fields = "blocker,listing_read_enabled,message,method,photo_display,source,status";
@@ -36,7 +36,9 @@ const blockerLabel = code => ({
   source_access_required:"Approved source access is needed before listing checks can run.",
   source_disabled:"Listing checks are switched off for this source.",
   source_revoked:"Source access was withdrawn. Earlier offers need a new check.",
-  source_window_closed:"The approved source access window ended or its request allowance was reached.",
+  source_window_closed:"The listing-read allowance is blocked.",
+  source_read_deadline_elapsed:"The listing-read timer ended. This does not establish that source permission expired.",
+  source_request_allowance_exhausted:"The listing-read request allowance is used up.",
   source_adapter_unavailable:"This source connection is unavailable. No current result is confirmed.",
 }[code] || "Source readiness has not been reported. A connection does not confirm available inventory.");
 
@@ -48,7 +50,8 @@ function sourceReadinessView(research, browsingBeta = false) {
   const rows = research?.source_readiness;
   if (!rows) return {kind:"unknown", title:"Live source access has not been confirmed", message:"Approved listing access and permission to display seller photos are needed. Catalog coverage does not establish live seller inventory.", sources:[], live:false};
   const live = rows.some(row => row.listing_read_enabled);
-  return {kind:live?"enabled":"blocked", title:live?"Source access for this check":"Listing checks are not active", message:live?"Enabled means listing reads are allowed for this check. It does not guarantee stock, card authenticity or whole-market coverage.":"No listing source is enabled. An approved connection is needed before a live offer check can run.", live,
+  const configured = rows.some(row => row.status === "configured_offline");
+  return {kind:live?"enabled":"blocked", title:live?"Source access for this check":"Listing checks are not active", message:live?"Enabled means listing reads are allowed for this check. It does not guarantee stock, card authenticity or whole-market coverage.":configured?"A source is configured but cannot currently be read. Review its timer, allowance or adapter status below.":"No listing source is enabled. An approved connection is needed before a live offer check can run.", live,
     sources:rows.map(row => ({source:row.source, label:sourceLabel(row.source), status:row.status === "enabled" ? "Listing reads enabled" : row.status === "configured_offline" ? "Configured · listing reads off" : "Not connected", method:row.method === "api" ? "API" : row.method === "crawl" ? "Crawl adapter" : "No active method", photos:row.photo_display === "authorized_only" ? "Authorized listing photos only" : "Seller photo display not approved", message:row.blocker === null ? "Availability and price still require a fresh exact-listing check." : blockerLabel(row.blocker)}))};
 }
 

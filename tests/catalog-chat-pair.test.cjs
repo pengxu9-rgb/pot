@@ -13,14 +13,28 @@ function python(value){
 }
 function harness(){
   const calls=[],records=new Map(),authenticate=async c=>({id:c.id});
+  let rejectNextRevision=false;
   const client=createCollectorClient({baseUrl:'http://127.0.0.1',allowLoopback:true,maxAttempts:1,timeoutMs:30000,
     fetchImpl:async(url,options)=>{assert.equal(new URL(url).pathname,'/collector-journey');const request=JSON.parse(options.body);calls.push(request);
+      if(rejectNextRevision){rejectNextRevision=false;assert.ok(request.expected_revision);return new Response(JSON.stringify({error:'catalog or journey policy changed; replay without the old revision and reconfirm the target'}),{status:400,headers:{'content-type':'application/json'}});}
       const result=python({operation:'replay',request});return new Response(JSON.stringify(result),{status:result.error?400:200,headers:{'content-type':'application/json'}});}});
   const workspace=createPrivateCollectorWorkspace({client,authenticate,store:createMemoryStore()});
   const store={async get(o,k,id){return structuredClone(records.get(o+'/'+k+'/'+id)||null);},async put(o,k,id,v){records.set(o+'/'+k+'/'+id,structuredClone(v));},async list(){return[];},async delete(o,k,id){records.delete(o+'/'+k+'/'+id);}};
-  return{calls,workspace,chats:createConversationService({workspace,authenticate,store}),ctx:{id:'offline-catalog-test'}};
+  return{calls,workspace,chats:createConversationService({workspace,authenticate,store}),ctx:{id:'offline-catalog-test'},rejectNextRevision(){rejectNextRevision=true;}};
 }
 const send=(h,c,text)=>h.chats.send(h.ctx,{id:c.id,version:c.version,text});
+test('a real connector revision rejection is shown in chat, withdraws authority and requires an explicit new ask',async()=>{
+  const h=harness();let c=await send(h,await h.chats.create(h.ctx,{}),'pikacu card');
+  c=await h.chats.action(h.ctx,{id:c.id,version:c.version,action:{type:'select',card_id:c.workspace.result.candidate_cards[0].card_id}});assert.ok(c.target);
+  h.rejectNextRevision();c=await send(h,c,'Recommend English Charizard ex SV4A 349/190');
+  assert.equal(c.workspace.result,null);assert.equal(c.target,null);assert.equal(c.workspace.saved_decision,null);assert.equal(c.workspace.needs_reconfirmation,true);
+  assert.equal(c.messages.at(-1).text,'The catalog changed. Start the collection question again and reconfirm the target.');
+  assert.deepEqual(c.messages.at(-1).cards,[]);assert.equal(c.messages.at(-1).selectionAllowed,false);
+  const restored=await h.chats.get(h.ctx,{id:c.id});assert.equal(restored.messages.at(-1).text,c.messages.at(-1).text);assert.equal(restored.target,null);
+  c=await send(h,c,'Recommend English Charizard ex SV4A 349/190');
+  assert.equal(h.calls.at(-1).expected_revision,undefined);assert.equal(c.workspace.result.discovery.task,'exact_coordinates');assert.equal(c.workspace.result.recommendation,null);
+  assert.deepEqual(c.workspace.result.candidate_cards.map(r=>r.card_id),['en:SV4A:349/190:holo']);assert.equal(c.target,null);
+});
 test('Pikachu → explicit exact Charizard request persists the new goal and withdraws the prior target',async()=>{
   const h=harness();let c=await send(h,await h.chats.create(h.ctx,{}),'pikacu card');
   assert.ok(c.workspace.result.candidate_cards.length);assert.ok(c.workspace.result.candidate_cards.every(r=>/Pikachu|ピカチュウ/.test(r.name)));

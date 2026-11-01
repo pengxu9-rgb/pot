@@ -1,12 +1,17 @@
 """Safe read-only capability projection; never permissions, credentials or URLs."""
 from .approved_sources import ApprovedSources
+from .dispatch_budget import read_admission_blocker
 
 SOURCES = ("ebay_us", "mercari", "snkrdunk")
 MESSAGES = {
     "source_access_required": "Live listings are not connected. Approved source access is required.",
     "source_disabled": "This listing source is configured but switched off.",
     "source_revoked": "Access to this listing source has been revoked.",
-    "source_window_closed": "The approved read window or request allowance has ended.",
+    "source_window_closed": "This read attempt is blocked by its technical allowance.",
+    "source_read_deadline_elapsed": "The listing-read timer has ended. This does not establish that source permission expired.",
+    "source_request_allowance_exhausted": "The listing-read request allowance is used up.",
+    "source_shared_allowance_exhausted": "The shared listing-read allowance is used up. Restarting or retrying cannot reset it.",
+    "source_shared_budget_unavailable": "The shared listing-read allowance could not be safely checked. No new action was admitted.",
     "source_adapter_unavailable": "This listing source is configured but cannot currently be read.",
 }
 
@@ -28,13 +33,8 @@ def source_readiness(crawler):
             elif mode == "disabled":
                 blocker = "source_disabled"
             else:
-                try:
-                    crawler.budget.check()
-                    if crawler.budget.remaining <= 0:
-                        raise ValueError()
-                except ValueError:
-                    blocker = "source_window_closed"
-                else:
+                blocker = read_admission_blocker(crawler.budget)
+                if blocker is None:
                     try:
                         crawler._guard()
                         crawler._method(source)

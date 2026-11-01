@@ -314,7 +314,8 @@ class SourceFixTests(unittest.TestCase):
                         self.assertEqual(body["source_readiness"][0]["photo_display"], "not_approved")
                         self.assert_reusable_photos_absent(pilot)
                     else:
-                        self.assertEqual(body["source_readiness"][0]["blocker"], "source_window_closed")
+                        self.assertEqual(body["source_readiness"][0]["blocker"],
+                                         "source_request_allowance_exhausted" if name == "budget" else "source_read_deadline_elapsed")
                         self.assertTrue(body["offer"]["listing_photos"])
                 self.assertEqual(pilot.marketplace_paths, paths)
                 self.assertEqual(pilot.provider_paths, [])
@@ -479,15 +480,16 @@ class SourceFixTests(unittest.TestCase):
             self.assertTrue(all(row["listing_photos"] for row in result["offers"]))
 
     def test_ended_read_budget_preserves_captures_and_reports_offline_readiness(self):
-        for change in (lambda route: setattr(route.budget, "remaining", 0),
-                       lambda route: setattr(route.budget, "deadline", 0)):
+        for expected, change in (("source_request_allowance_exhausted", lambda route: setattr(route.budget, "remaining", 0)),
+                                 ("source_read_deadline_elapsed", lambda route: setattr(route.budget, "deadline", 0))):
             with self.subTest(change=change), Pilot() as pilot, later_source(pilot, change):
                 status, result = self.research_all(pilot)
                 self.assertEqual(status, 200)
                 self.assertEqual(len(result["offers"]), 2)
                 self.assertEqual(len(pilot.loop._offers), 2)
                 self.assertTrue(all(row["listing_photos"] for row in result["offers"]))
-                self.assertEqual(result["source_readiness"][0]["blocker"], "source_window_closed")
+                self.assertEqual(result["source_readiness"][0]["blocker"], expected)
+                self.assertNotIn("No new page was requested", result["source_readiness"][0]["message"])
                 self.assertFalse(result["source_readiness"][0]["listing_read_enabled"])
                 self.assertEqual(result["marketplace_connections"][0]["status"], "configured_offline")
                 self.assertEqual(pilot.provider_paths, [])
