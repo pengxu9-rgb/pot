@@ -8,3 +8,27 @@ test('actual comparison renders separate currencies, merchant IDs, direct images
  const markup=renderToStaticMarkup(React.createElement(Board,{offers:r.offers,cardId:card.card_id,research:r,clock:Date.now(),onShopifyDetail(){}}));
  assert.match(markup,/Shopify stores/);assert.match(markup,/Synthetic seller 1/);assert.match(markup,/Shared catalog product images/);assert.match(markup,/seller\/copy unconfirmed/);assert.match(markup,/Merchant discloses stock photos/);assert.match(markup,/certificate numbers may vary/);assert.match(markup,/USD/);assert.match(markup,/JPY/);assert.match(markup,/Recheck variant/);assert.doesNotMatch(markup,/Lowest in this sample/);assert.doesNotMatch(markup,/Select listing|Check BNS quote|Read number from listing photos/);assert.match(markup,/src="https:\/\/cdn.shopify.com/);assert.doesNotMatch(markup,/\/_next\/image|media_path/);
 });
+
+test('actual mobile comparison keeps a later independent response fresh without moving the quote clock',()=>{
+ const clock=Date.now(),oldClock=clock-120000;
+ function render(age){
+  const r=normalizeCatalog({products:[product()]},card,{now:clock-age}),flow={research:null,clock:oldClock,grade:'10',pending:'',error:'',currency:'JPY',country:'HK',rows:[],certificateResults:{}},a={flow,shopify:{research:r,pending:false,error:'',notice:'',detail(){}},card,sheet:'compare',cards:[],messages:[],bookmarks:[],history:[],compareIds:[],feedback:{},ready:true,pending:'',error:'',thread:null};
+  const file=path.resolve(__dirname,'../src/components/creator/pokemon/shopper/MobileAgent.tsx'),m={exports:{}},source=fs.readFileSync(file,'utf8'),code=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020,jsx:ts.JsxEmit.ReactJSX,esModuleInterop:true}}).outputText,empty=()=>null;
+  vm.runInNewContext(code,{module:m,exports:m.exports,Date,Set,Map,Intl,require(id){
+   if(id==='react'||id==='react/jsx-runtime')return require(id);
+   if(id==='lucide-react')return new Proxy({},{get:()=>empty});
+   if(id==='next/link')return {__esModule:true,default:empty};
+   if(id==='./useMobileAgent')return {__esModule:true,default:()=>a};
+   if(id==='./OfferEvidenceBoard')return {__esModule:true,default:board()};
+   if(id.endsWith('/LiveCollector'))return {CurrentCards:({children})=>children,CatalogArtwork:empty};
+   if(id.endsWith('.css'))return new Proxy({},{get:(_t,k)=>String(k)});
+   if(id.startsWith('@/lib/'))return require(path.resolve(__dirname,'../src/lib',id.slice(6)));
+   if(id.startsWith('.'))return {__esModule:true,default:empty};
+   throw Error('Unexpected '+id);
+  }});
+  const markup=renderToStaticMarkup(React.createElement(m.exports.default,{browsingBeta:true,readOnlyOffers:true,shopifyEnabled:true}));
+  assert.equal(flow.clock,oldClock,'quote lifecycle clock must not be rewritten');return markup;
+ }
+ const current=render(1000);assert.doesNotMatch(current,/Freshness unreported/);assert.match(current,/<button type="button">Recheck variant &amp; photos<\/button>/);
+ const expired=render(120000);assert.match(expired,/Observation expired/);assert.match(expired,/<button type="button" disabled="">Recheck variant &amp; photos<\/button>/);
+});
