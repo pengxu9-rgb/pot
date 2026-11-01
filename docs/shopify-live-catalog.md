@@ -1,0 +1,61 @@
+# Private query-time Shopify catalog lane
+
+`POKEMON_SHOPIFY_CATALOG_ENABLED=true` opts the existing private, read-only beta
+into this lane. It defaults off and refuses outside that private scope. The
+public Creator app is not a deployment target. BNS, PSA, orders and payments stay
+off; Shopify offers cannot be selected or handed off through commerce mutations.
+
+The mobile journey dispatches Shopify and the existing requested marketplaces
+independently on an explicit listing-research action. Each reports its own
+completion, failure or empty result. Shopify is never an empty-result/error
+fallback. The comparison keeps non-USD results in separate currency groups and
+does not turn merchant title claims into exact printing or authenticated cards.
+
+The existing `commerce/research` route authenticates the private session and
+checks caller intent before its narrowly scoped Shopify branch. That branch
+re-reads the catalog anchor, permits one fixed-host MCP search or exact-variant
+detail request, and returns directly without the durable commerce/chat history
+path. A mixed platform request, arbitrary merchant URL, saved conversation or
+caller-supplied target facts is refused. The existing runtime's generation-CAS
+account/global request quota admits each POST before dispatch, across replicas
+and restarts. No SNKRDUNK ledger, quota reset, new IAM grant or access window is
+needed. Each Shopify request has at most one outgoing call, a20-second deadline,
+a2MiB response bound, redirects disabled and no automatic retry.
+
+The official Global Catalog MCP endpoint is
+`https://catalog.shopify.com/api/ucp/mcp`. The selected mode is Shopify's documented
+keyless access using Pivota's existing hosted agent profile at
+`https://ucp.pivota.cc/.well-known/ucp-agent`. It never switches to a demo profile
+or another endpoint. No client secret, customer identity or private conversation
+is transmitted. The beauty saved catalog is not used; no saved catalog is edited.
+The initial scope is US discovery, not a delivery-price or shipping guarantee.
+
+Merchant Shop GIDs, product GIDs and exact variant GIDs remain distinct. A detail
+read must resolve the same three coordinates. Seller names/IDs are source data,
+not a seller-trust endorsement. Title-derived language, set, number and grade
+claims retain uncertainty and contradiction flags. Inferred catalog marketing,
+general review ratings and `secondhand` are not grading evidence. Certificate
+option numbers are candidates; stock-photo and varying-certificate disclosures
+remain visible. Neither filenames nor SKU/barcode digits supply certificates.
+
+Only variant-scoped media becomes attached merchant listing image evidence.
+Product/UPID media stays separately labelled shared catalog imagery, without a
+merchant or physical-copy attribution. Direct CDN images remain associated with
+the unmodified merchant listing URL. There is no image download/proxy or rehost.
+
+Responses use `no-store`, are not written to chat, localStorage, a database or a
+search-result cache, and survive only in the currently displayed React view.
+The client purges them on60-second expiry, backgrounding, panel/context changes,
+unmount or disabling the feature. Late responses cannot restore a cleared view.
+An exact-variant detail read first releases the previous response and shows
+changed price/availability/grade warnings. Browser HTTP caching follows the
+merchant CDN; this implementation does not claim to disable native browser cache.
+
+Tests use wholly synthetic protocol fixtures and block external networking.
+Real read-only probes retain only counts/IDs/diagnostics, not raw catalog results
+or images. Reuse requires a fresh user-requested read.
+
+References:
+
+- https://shopify.dev/docs/agents/catalog/global-catalog
+- https://shopify.dev/docs/agents/catalog

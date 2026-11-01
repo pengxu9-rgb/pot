@@ -40,6 +40,7 @@ function validateOffer(o) {
   validateIdentityEvidence(o);
   validatePlatformProductReference(o);
   validateListingPhotos(o);
+  require('./shopifyCatalog.cjs').validateShopifyEvidence(o);
   if (g.kind !== undefined && (!["slab","raw","unknown"].includes(g.kind) ||
       g.kind === "slab" && (!g.company || !g.value) || g.kind === "raw" && (g.company !== null || g.value !== null))) fail();
   if (g.evidence !== undefined && !text(g.evidence,100) ||
@@ -142,12 +143,14 @@ function validateUrlQuote(q, productUrl) {
 }
 function validateCommerceRequest(operation, p) {
   if (!p || typeof p !== "object" || Array.isArray(p)) fail("invalid_commerce_request");
-  const fields = { research: ["card_id", "query", "platforms", "product_urls"],
+  const fields = { research: ["card_id", "query", "platforms", "product_urls", "shopify_request"],
     select: ["card_id", "offer_id", "expected_observed_at", "expected_price_minor", "currency"],
     'read-certificate': ["card_id", "offer_id", "expected_observed_at", "expected_price_minor", "currency"],
     handoff: ["selection_id", "forwarder", "destination", "variant_key"], "recheck-handoff": ["selection_id", "review_id", "forwarder", "destination"], psa: ["certificate_number", "offer_id"] }[operation];
   if (!fields || Object.keys(p).some((key) => !fields.includes(key))) fail("invalid_commerce_request");
   if (operation === "research") {
+    if(p.platforms?.includes('shopify'))return require('./shopifyCatalog.cjs').shopifyRequest(p);
+    if(p.shopify_request!==undefined)fail('invalid_commerce_request');
     if (!text(p.card_id, 240) || !text(p.query, 240) ||
       (p.platforms !== undefined && (!Array.isArray(p.platforms) || p.platforms.length > 10 || p.platforms.some((v) => !text(v, 100)))) ||
       (p.product_urls !== undefined && (!Array.isArray(p.product_urls) || p.product_urls.length > 5 || p.product_urls.some((v) => !https(v))))) fail("invalid_commerce_request");

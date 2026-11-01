@@ -29,12 +29,13 @@ function validateIdentityEvidence(o) {
   const e=o?.identity_evidence;
   if(e===undefined) { if(o?.identity_status==="exact_match" || o?.identity_status==="identity_conflict") fail(); return; }
   if(!exact(e,["status","target_card_id","target","claims","matched_fields","missing_fields","conflicting_fields","listing_url","evidence_ref","observed_at","basis","authenticity_verified"]) ||
-     !["exact_match","candidate","conflict"].includes(e.status) || !["exact_listing_structured","unavailable"].includes(e.basis) ||
+     !["exact_match","candidate","conflict"].includes(e.status) || !["exact_listing_structured","unavailable","merchant_title_claim"].includes(e.basis) ||
      e.authenticity_verified!==false || !before(e.observed_at,o.observed_at) ||
      !(e.target_card_id===null||text(e.target_card_id,256)) || (e.target===null)!==(e.target_card_id===null) ||
      !exact(e.claims,fields) || fields.some(f=>!canonicalClaim(f,e.claims[f]))) fail();
   if(e.target!==null && (!exact(e.target,[...fields,"evidence_ref"]) || fields.some(f=>!canonicalClaim(f,e.target[f])) || !text(e.target.evidence_ref))) fail();
   const arrays=[e.matched_fields,e.missing_fields,e.conflicting_fields];
+  if(e.basis==='merchant_title_claim'&&(o.source!=='shopify'||e.status==='exact_match'))fail();
   if(arrays.some(a=>!Array.isArray(a)||a.length>fields.length||new Set(a).size!==a.length||a.some(f=>!fields.includes(f))) ||
      arrays.flat().length!==fields.length || new Set(arrays.flat()).size!==fields.length) fail();
   if(e.basis==="unavailable") {
@@ -74,6 +75,7 @@ function validatePlatformProductReference(o) {
 function platformProductView(o) {try{return validatePlatformProductReference(o);}catch{return null;}}
 
 function listingPhotoUrl(value,source,synthetic=false) {
+  if(source==='shopify'&&!synthetic)return require('./shopifyCatalog.cjs').publicUrl(value,{image:true});
   if(!text(value,2048)||value.includes("\\"))return null;
   try {
     const u=new URL(value);

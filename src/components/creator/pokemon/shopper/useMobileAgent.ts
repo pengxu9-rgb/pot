@@ -3,6 +3,7 @@ import {useEffect,useRef,useState} from "react";
 import {useRouter,useSearchParams} from "next/navigation";
 import {pokemonApi as api} from "../../pokemonClient";
 import useCommerceFlow from "../live/useCommerceFlow";
+import useShopifyCatalog from "./useShopifyCatalog";
 import useConversationCommerce from "../live/useConversationCommerce";
 import type {Offer} from "@/lib/pokemon/commerceTypes";
 import type {Card,Conversation,ConversationSummary,Bookmark,CollectorAction} from "@/lib/pokemon/types";
@@ -12,7 +13,7 @@ const {preferencePatch}=require("@/lib/pokemon/bnsChatState.cjs");
 const ROOT="/creator/pokemon-collector/shopper";
 type Sheet="offers"|"compare"|"preferences"|"saved"|"history"|"handoff"|"psa"|"certificate-evidence"|null;
 export type CatalogDraft={text:string;cards:Card[];product_urls:string[];grade:string;catalogOnly?:boolean;total?:number};
-export default function useMobileAgent({browsingBeta=false,readOnlyOffers=false,readOnlySources=["snkrdunk"]}:{browsingBeta?:boolean;readOnlyOffers?:boolean;readOnlySources?:string[]}={}){
+export default function useMobileAgent({browsingBeta=false,readOnlyOffers=false,readOnlySources=["snkrdunk"],shopifyEnabled=false}:{browsingBeta?:boolean;readOnlyOffers?:boolean;readOnlySources?:string[];shopifyEnabled?:boolean}={}){
   const router=useRouter(),params=useSearchParams(),desired=params.get("conversation");
   const [transportPending,setTransportPending]=useState(false),[psaPending,setPsaPending]=useState(false),[ready,setReady]=useState(false),[error,setError]=useState(""),[pending,setPending]=useState(""),[thread,setThread]=useState<Conversation|null>(null),
     [history,setHistory]=useState<ConversationSummary[]>([]),[bookmarks,setBookmarks]=useState<Bookmark[]>([]),[bookmarkUnverified,setBookmarkUnverified]=useState(false),
@@ -22,6 +23,8 @@ export default function useMobileAgent({browsingBeta=false,readOnlyOffers=false,
   const transportRunning=useRef(false);
   const transport=useConversationCommerce(thread,adopt,()=>setReady(false),busy=>{transportRunning.current=busy;setTransportPending(busy);});
   const flow=useCommerceFlow({transport,canStart:()=>canAct()});
+  const shopify=useShopifyCatalog({enabled:shopifyEnabled});
+  useEffect(()=>{if(sheet!=="compare")shopify.reset();},[sheet,shopify.reset]);
   function hydrate(value:Conversation,syncGrade=false){
     const grade=shared.nativePsaGrade(value.workspace?.result?.preferences);
     // Empty conversation adoption during the first research must preserve its explicit grade.
@@ -39,7 +42,7 @@ export default function useMobileAgent({browsingBeta=false,readOnlyOffers=false,
     // Next's native-history wrapper keeps useSearchParams in sync without a fetch.
     if(desired!==value.id&&typeof window!=="undefined")window.history.replaceState(null,"",ROOT+"?conversation="+encodeURIComponent(value.id));
   }
-  function clearCurrent(){setCertificateEvidenceOffer(null);flow.reset();researchUrlContext.current=null;setCard(null);setDraft(null);setCertificate("");setCertificateOfferId("");setSheet(null);setCompareIds([]);}
+  function clearCurrent(){setCertificateEvidenceOffer(null);shopify.reset();flow.reset();researchUrlContext.current=null;setCard(null);setDraft(null);setCertificate("");setCertificateOfferId("");setSheet(null);setCompareIds([]);}
   useEffect(()=>{
     if(desired&&loaded.current===desired)return;
     const c=new AbortController(),mine=++generation.current;flight.current?.abort();flight.current=c;running.current=true;
@@ -61,7 +64,7 @@ export default function useMobileAgent({browsingBeta=false,readOnlyOffers=false,
   },[desired]);
   useEffect(()=>()=>{generation.current++;flight.current?.abort();},[]);
   useEffect(()=>{setCertificate("");setCertificateOfferId("");if(sheet==="psa"||sheet==="certificate-evidence")setSheet(null);setCertificateEvidenceOffer(null);},[flow.bindingKey]); // eslint-disable-line react-hooks/exhaustive-deps
-  function canAct(){return shared.mutationReady({ready,pending:running.current||flow.running.current||psaPending||transportRunning.current,conversationBusy:threadRef.current?.busy,bookmarkUnverified});}
+  function canAct(){return shared.mutationReady({ready,pending:running.current||flow.running.current||shopify.running.current||psaPending||transportRunning.current,conversationBusy:threadRef.current?.busy,bookmarkUnverified});}
   async function task(kind:string,work:(signal:AbortSignal,current:()=>boolean)=>Promise<void>){
     if(!canAct())return;
     running.current=true;const c=new AbortController(),mine=++generation.current;flight.current=c;setPending(kind);setError("");
@@ -80,6 +83,7 @@ export default function useMobileAgent({browsingBeta=false,readOnlyOffers=false,
     finally{if(current())setPending("");}
   }
   async function stop(){
+    shopify.reset();
     transport.invalidate?.();
     if(sheet==='certificate-evidence'){setSheet(null);setCertificateEvidenceOffer(null);setPsaPending(false);}
     const active=threadRef.current,mine=++generation.current;flight.current?.abort();running.current=true;setPending("stopping");flow.stop();setReady(false);
@@ -121,7 +125,11 @@ export default function useMobileAgent({browsingBeta=false,readOnlyOffers=false,
     researchUrlContext.current={cardId:value.card_id,urls:productUrls};
     const grade=requestedGrade??shared.gradeForResearch({cardId:value.card_id,draft,currentCardId:card?.card_id,researchCardId:flow.research?.card_id,currentGrade:flow.grade,preferences:threadRef.current?.workspace?.result?.preferences});
     flow.setGrade(grade);setDraft(null);setCard(value);setCertificate("");setSheet("compare");setError("");
-    await flow.researchOffers({card_id:value.card_id,query:shared.cardResearchQuery(value,grade?`PSA ${grade}`:""),platforms:readOnlyOffers?readOnlySources:["mercari","snkrdunk","ebay"],...(productUrls.length?{product_urls:productUrls}:{})});
+    const query=shared.cardResearchQuery(value,grade?`PSA ${grade}`:"");
+    shopify.reset();
+    // Both are primary, independent reads. Never trigger Shopify after an empty
+    // or failed crawl. Its response bypasses the durable commerce transport.
+    await Promise.all([flow.researchOffers({card_id:value.card_id,query,platforms:readOnlyOffers?readOnlySources:["mercari","snkrdunk","ebay"],...(productUrls.length?{product_urls:productUrls}:{})}),...(shopifyEnabled?[shopify.check(value.card_id,query)]:[])]);
   }
   async function researchPsa10(){
     if(!canAct())return;
@@ -179,12 +187,12 @@ export default function useMobileAgent({browsingBeta=false,readOnlyOffers=false,
     if(!threadRef.current?.workspace){setError("Ask a collecting question before sending preferences to the catalog agent.");return;}
     await catalogAction({type:"preferences",preferences:preferencePatch(nextBudget,currency,grade,country)});flow.setRegion(region);
   }
-  function newChat(){if(running.current||flow.running.current||psaPending||transportRunning.current)return;if(desired){running.current=true;setReady(false);}generation.current++;flight.current?.abort();loaded.current=null;setThread(null);threadRef.current=null;clearCurrent();nativeGrade.current="";flow.setGrade("");setBudget(null);setBudgetCurrency(null);setGradePreference("");flow.setCountry("HK");flow.setRegion("");setError("");router.replace(ROOT,{scroll:false});}
-  function resume(id:string){if(running.current||flow.running.current||psaPending||transportRunning.current)return;setSheet(null);if(id!==thread?.id)router.replace(ROOT+"?conversation="+encodeURIComponent(id),{scroll:false});}
+  function newChat(){if(running.current||flow.running.current||shopify.running.current||psaPending||transportRunning.current)return;if(desired){running.current=true;setReady(false);}generation.current++;flight.current?.abort();loaded.current=null;setThread(null);threadRef.current=null;clearCurrent();nativeGrade.current="";flow.setGrade("");setBudget(null);setBudgetCurrency(null);setGradePreference("");flow.setCountry("HK");flow.setRegion("");setError("");router.replace(ROOT,{scroll:false});}
+  function resume(id:string){if(running.current||flow.running.current||shopify.running.current||psaPending||transportRunning.current)return;setSheet(null);if(id!==thread?.id)router.replace(ROOT+"?conversation="+encodeURIComponent(id),{scroll:false});}
   function toggleCompare(id:string){if(!canAct())return;setCompareIds(prev=>prev.includes(id)?prev.filter(v=>v!==id):prev.length<2?[...prev,id]:[prev[1],id]);}
   const messages=thread?.messages||[],cards=[...new Map([...messages.flatMap(m=>m.cards||[]),...(draft?.cards||[]),...bookmarks.map(b=>b.card),...(card?[card]:[])].map(c=>[c.card_id,c])).values()].slice(0,100),
     latestCatalogMessage=[...messages].reverse().find(m=>m.role==="assistant"&&!m.commerce&&m.status==="accepted"),feedback=thread?.workspace?.collecting_feedback||{};
   const restoringConversation=!ready&&!!desired&&!thread;
-  return {ready,restoringConversation,error:error||flow.error,pending:pending||flow.pending||(transportPending?"commerce":"")||(psaPending?"psa":""),thread,history,bookmarks,bookmarkUnverified,messages,cards,draft,card,sheet,certificate,certificateOfferId,openCertificate,certificateEvidenceOffer,openCertificateEvidence,useCertificateNumber,budget,budgetCurrency,gradePreference,compareIds,feedback,latestCatalogMessage,flow,
+  return {ready,restoringConversation,error:error||flow.error,pending:pending||flow.pending||(shopify.pending?"shopify":"")||(transportPending?"commerce":"")||(psaPending?"psa":""),thread,history,bookmarks,bookmarkUnverified,messages,cards,draft,card,sheet,certificate,certificateOfferId,openCertificate,certificateEvidenceOffer,openCertificateEvidence,useCertificateNumber,budget,budgetCurrency,gradePreference,compareIds,feedback,latestCatalogMessage,flow,shopify,
     transport,setPsaPending,setSheet,setError,setCertificate,send,researchCard,researchPsa10,historicalResearch,prepareHandoff,saveCard,updatePreferences,newChat,resume,toggleCompare,catalogAction,refreshConversation,stop};
 }
