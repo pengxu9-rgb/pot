@@ -35,7 +35,7 @@ test('normalization bounds 60 variants and refuses excess rather than presenting
 });
 
 test('quantity claims require explicit single-card or lot wording and ambiguity remains unknown',()=>{
- for(const [title,want] of [['Japanese PSA 10 Single card',1],['PSA 10 lot of 3 cards',3],['3 card lot PSA10',3],['PSA10 3枚セット',3],['PSA10 #12345678',null],['Not a single card',null],['2 card lot, set of 3 cards',null],['101 card lot',null],['1001 card lot',null],['1003枚セット',null],['1.5 card lot',null],['-3 card lot',null],['1/2 card lot',null],['2 x Single card',null],['2 Single card',null],['Single card x 2',null]])assert.equal(s.quantityClaim(title),want,title);
+ for(const [title,want] of [['Japanese PSA 10 Single card',1],['PSA 10 lot of 3 cards',3],['3 card lot PSA10',3],['PSA10 3枚セット',3],['PSA10 #12345678',null],['Not a single card',null],['2 card lot, set of 3 cards',null],['101 card lot',null],['1001 card lot',null],['1003枚セット',null],['1.5 card lot',null],['-3 card lot',null],['1/2 card lot',null],['2 x Single card',null],['2 Single card',null],['Single card x 2',null],['2 packs of Single card PSA10',null],['2 boxes of single card PSA10',null],['100 × 3 card lot PSA10',null],['two packs of single card',null],['100 * 3 card lot',null],['2セットの単品1枚',null],['100 - 3 card lot',null],['100 / 3 card lot',null]])assert.equal(s.quantityClaim(title),want,title);
  assert.equal(normalize([product()]).offers[0].listing_quantity,null);
 });
 
