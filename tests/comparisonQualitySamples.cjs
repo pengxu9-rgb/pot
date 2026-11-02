@@ -19,6 +19,12 @@ function conflicting(field, value) {
   return o;
 }
 const candidate = id => {const o=listing(id);delete o.identity_evidence;o.identity_status="unverified_candidate";return o;};
+function vintage(id, suffix, edition) {
+  const o=listing(id), key="en:BASE1:4/102:holo"+suffix;
+  o.card_id=key;o.identity_evidence.target_card_id=key;
+  for(const record of [o.identity_evidence.target,o.identity_evidence.claims])Object.assign(record,{language:"en",set_code:"BASE1",collector_number:"4/102",finish:"holo",edition});
+  return o;
+}
 const cases = [
   {id:"matching-single", expected:"available", offer:listing("matching-single")},
   {id:"another-seller-same-platform", expected:"available", offer:listing("another-seller", {price_minor:9500})},
@@ -55,6 +61,13 @@ const cases = [
   {id:"raw-with-condition", expected:"available", grade:"", offer:listing("raw-NM",{grade:{kind:"raw",company:null,value:null},seller_condition:"Near mint"})},
   {id:"raw-missing-condition", expected:"review", grade:"", offer:listing("raw-unknown",{grade:{kind:"raw",company:null,value:null}})},
   {id:"no-bound-target", expected:"review", target:null, offer:listing("no-target")},
+  {id:"first-edition-positive", expected:"available", target:"en:BASE1:4/102:holo_1st_edition", offer:vintage("first", "_1st_edition", "first_edition")},
+  {id:"unlimited-positive", expected:"available", target:"en:BASE1:4/102:holo_unlimited", offer:vintage("unlimited", "_unlimited", "unlimited")},
+  {id:"shadowless-positive", expected:"available", target:"en:BASE1:4/102:holo_shadowless", offer:vintage("shadowless", "_shadowless", "shadowless")},
+  {id:"first-edition-anchor-unlimited-proof", expected:"excluded", target:"en:BASE1:4/102:holo_1st_edition", offer:vintage("bad-first", "_1st_edition", "unlimited")},
+  {id:"unlimited-anchor-first-edition-proof", expected:"excluded", target:"en:BASE1:4/102:holo_unlimited", offer:vintage("bad-unlimited", "_unlimited", "first_edition")},
+  {id:"shadowless-anchor-unlimited-proof", expected:"excluded", target:"en:BASE1:4/102:holo_shadowless", offer:vintage("bad-shadowless", "_shadowless", "unlimited")},
+  {id:"undecodable-catalog-variant", expected:"review", target:"en:BASE1:4/102:holo_mystery", offer:vintage("mystery", "_mystery", "unlimited")},
   {id:"invalid-grade-filter", expected:"review", grade:"PSA ten", offer:listing("bad-filter")},
 ];
 module.exports={cardId,clock,listing,candidate,cases};

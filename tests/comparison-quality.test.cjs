@@ -16,7 +16,7 @@ test("manually labeled synthetic validity set: wrong printings, grades, lots and
     assert.equal(a.section,c.expected,c.id);assert.equal(JSON.stringify(c.offer),before,"assessment must not edit evidence");
     if(c.expected!=="available")assert.ok(a.labels.length,c.id+" needs an explanation");
   }
-  assert.equal(cases.length,36);assert.equal(falseAccepts,0);assert.equal(falseRejects,0);
+  assert.equal(cases.length,43);assert.equal(falseAccepts,0);assert.equal(falseRejects,0);
 });
 
 test("all title matches remain discovery candidates even after exact merchant/variant normalization",()=>{

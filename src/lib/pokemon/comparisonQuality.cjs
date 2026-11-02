@@ -7,6 +7,7 @@ const SECTIONS = ["available", "review", "excluded", "sold"];
 const REASONS = {
   target_missing: "No catalog printing is bound to this comparison",
   target_mismatch: "This listing refers to a different catalog card",
+  target_dimensions_unknown: "The catalog variant cannot be interpreted safely for comparison",
   identity_conflict: "Printing or language evidence conflicts",
   certificate_conflict: "Certificate evidence blocks this listing",
   multiple_cards: "Multi-card listing excluded from single-card comparison; no unit price is inferred",
@@ -27,14 +28,20 @@ const REASONS = {
 
 function targetCoordinates(cardId) {
   if (typeof cardId !== "string") return null;
-  const [language, set, number, finish, extra] = cardId.split(":");
-  // Only interpret the established four-part catalog key. Never infer an
-  // edition (or identity for a different opaque key format) from the query.
+  const [language, set, number, variant, extra] = cardId.split(":");
+  // Match the server's catalog_identity_target variant decoding. Plain finishes
+  // do not imply standard/unlimited edition; exact structured proof still has
+  // to supply that dimension. An explicit vintage suffix must agree as well.
+  let finish = variant?.normalize("NFKC").trim().toLowerCase(), edition = null;
+  for (const [suffix, value] of [["_1st_edition", "first_edition"], ["_unlimited", "unlimited"], ["_shadowless", "shadowless"]]) {
+    if (finish?.endsWith(suffix)) { finish = finish.slice(0, -suffix.length); edition = value; break; }
+  }
+  finish = {"non-holo":"normal", "non holo":"normal", nonfoil:"normal", "non-foil":"normal", "non foil":"normal", "no holo":"normal", "ノンホロ":"normal", "ホロ":"holo", "reverse holo":"reverse", "マスターボールミラー":"reverse_masterball", "モンスターボールミラー":"reverse_pokeball"}[finish] || finish;
   if (extra !== undefined || !["ja", "en", "zh-Hans", "zh-Hant", "ko", "fr", "de", "es", "it", "pt"].includes(language) ||
       !/^[A-Z0-9][A-Z0-9._-]{0,39}$/i.test(set || "") ||
       !/^[A-Z]?[0-9]{1,4}[A-Z]?(?:\/[A-Z]?[0-9]{1,4}[A-Z]?)?$/i.test(number || "") ||
       !["normal", "holo", "reverse", "reverse_masterball", "reverse_pokeball", "cosmos_holo", "alternate_holo"].includes(finish)) return null;
-  return {language, set_code: set.toUpperCase(), collector_number: number.toUpperCase().replace(/[0-9]+/g, n => String(Number(n))), finish};
+  return {language, set_code: set.toUpperCase(), collector_number: number.toUpperCase().replace(/[0-9]+/g, n => String(Number(n))), finish, ...(edition ? {edition} : {})};
 }
 
 // This gate is narrower than informational selection. It admits single-card
@@ -63,6 +70,7 @@ function comparisonAssessment(offer, cardId, clock = Date.now(), certificateResu
     add("inactive"); return {section: "sold", reasons, labels: reasons.map(code => REASONS[code])};
   }
   if (!target) add("target_missing");
+  else if (!coordinates) add("target_dimensions_unknown");
   if (gradeRequested && !gradeValid) add("grade_filter_invalid");
   if (!e.identityEvidence || e.identityEvidence.status !== "exact_match" || e.cardId !== target) add("printing_unverified");
   if (e.lotQuantity === null) add("quantity_unknown");
