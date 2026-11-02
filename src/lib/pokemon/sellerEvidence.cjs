@@ -79,7 +79,7 @@ function sellerSummaryView(offer) {
     if(v.account_id_check_reported===true)lines.push("Platform reports account ID check");
     if(v.account_id_check_reported===false)lines.push("Account ID-check badge not reported as passed");
     if(v.business_account_reported===true)lines.push("Platform reports business account");
-    return {lines,parseStatus:v.summary_parse_status,observedAt:v.observed_at,evidenceRef:v.evidence_ref};
+    return {lines,completedTransactions:v.completed_transactions,parseStatus:v.summary_parse_status,observedAt:v.observed_at,evidenceRef:v.evidence_ref};
   }catch{return null;}
 }
 
