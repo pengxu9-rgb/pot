@@ -21,7 +21,7 @@ const component=()=>{
   return m.exports.default;
 };
 const Board=component(),React=localRequire("react"),{renderToStaticMarkup}=localRequire("react-dom/server");
-const render=(offers,props={})=>renderToStaticMarkup(React.createElement(Board,{offers,cardId,clock,onSelect(){},onCertificate(){},research:{...sample.research(),offers,source_readiness:[...readiness(),].map(row=>({...row,status:"enabled",method:row.source==="ebay_us"?"api":"crawl",listing_read_enabled:true,photo_display:"authorized_only",blocker:null}))},...props}));
+const render=(offers,props={})=>renderToStaticMarkup(React.createElement(Board,{initialSection:"all",offers,cardId,clock,onSelect(){},onCertificate(){},research:{...sample.research(),offers,source_readiness:[...readiness(),].map(row=>({...row,status:"enabled",method:row.source==="ebay_us"?"api":"crawl",listing_read_enabled:true,photo_display:"authorized_only",blocker:null}))},...props}));
 const articles=html=>html.match(/<article\b[\s\S]*?<\/article>/g)||[];
 const chooseButtons=html=>html.match(/<button\b[^>]*class="choose"[^>]*>[\s\S]*?<\/button>/g)||[];
 
@@ -145,9 +145,9 @@ test("seller names are escaped and unsafe profile links are not rendered even by
   const unsafe=render([offer("unsafe",{seller:seller("a",{url:"javascript:alert(1)"})})]);assert.doesNotMatch(unsafe,/href="javascript|Seller profile ↗/);assert.match(unsafe,/Seller not reported/);
 });
 
-test("a valid exact match for another printing stays in review with choice disabled and no price winner",()=>{
+test("a valid exact match for another printing is explicitly excluded with choice disabled and no price winner",()=>{
   const other="ja:SV2A:174/165:holo",offers=[exactListing(offer("other-a"),other),exactListing(offer("other-b",{price_minor:1000}),other)],html=render(offers);
-  assert.equal(articles(html).length,2);assert.match(html,/<option value="available">Comparable available \(0\)<\/option>/);assert.match(html,/<option value="review">Needs verification \(2\)<\/option>/);
+  assert.equal(articles(html).length,2);assert.match(html,/<option value="available">Comparable available \(0\)<\/option>/);assert.match(html,/<option value="excluded">Excluded from comparison \(2\)<\/option>/);
   assert.match(html,/Different catalog printing/);assert.doesNotMatch(html,/class="lowest"|class="stats"/);assert.ok(chooseButtons(html).every(button=>/disabled=""/.test(button)));
 });
 
@@ -157,7 +157,7 @@ test("certificate-conflicted exact offers leave the available section and cannot
     certificate_verified:false,authenticity_verified:false,physical_authenticity_verified:false,reason:"not_found",message:"No PSA record found.",record:null,comparison:{status:"not_compared",matched_fields:[],mismatched_fields:[],missing_fields:[]}};
   assert.doesNotThrow(()=>validateCommerceResponse("psa",{schema:"pokemon.agent-commerce.v1",mode:"on_demand_research",verification:record}));
   const html=render([good,bad],{certificateResults:{[bad.offer_id]:record}}),rows=articles(html),goodRow=rows.find(row=>row.includes("listing good,")),badRow=rows.find(row=>row.includes("listing bad,"));
-  assert.match(html,/<option value="available">Comparable available \(1\)<\/option>/);assert.match(html,/<option value="review">Needs verification \(1\)<\/option>/);
+  assert.match(html,/<option value="available">Comparable available \(1\)<\/option>/);assert.match(html,/<option value="excluded">Excluded from comparison \(1\)<\/option>/);
   assert.ok(goodRow&&badRow);assert.ok(!/disabled=""/.test(chooseButtons(goodRow)[0]));assert.match(chooseButtons(badRow)[0],/disabled=""/);
   assert.match(badRow,/No record found/);assert.doesNotMatch(badRow,/class="lowest"/);assert.doesNotMatch(html,/class="stats"/,"one eligible ask has no distribution summary");
 });

@@ -1,0 +1,100 @@
+"use strict";
+const {offerEvidence, listingObservations, groupComparableOffers} = require("./offerEvidence.cjs");
+const {certificateRecordView} = require("./certificateRecordView.cjs");
+const {platformIdentity} = require("./sellerEvidence.cjs");
+
+const SECTIONS = ["available", "review", "excluded", "sold"];
+const REASONS = {
+  target_missing: "No catalog printing is bound to this comparison",
+  target_mismatch: "This listing refers to a different catalog card",
+  identity_conflict: "Printing or language evidence conflicts",
+  certificate_conflict: "Certificate evidence blocks this listing",
+  multiple_cards: "Multi-card listing excluded from single-card comparison; no unit price is inferred",
+  grade_mismatch: "Seller grade claim differs from the requested PSA grade",
+  grade_filter_invalid: "The requested PSA grade cannot be interpreted",
+  printing_unverified: "Exact printing, language, finish and edition are not established",
+  quantity_unknown: "Number of cards in this listing is not established",
+  grade_unknown: "Seller grade claim is missing or ambiguous",
+  grade_unsupported: "Grader or grade value is outside the supported comparison groups",
+  raw_condition_unknown: "Raw-card condition is not reported",
+  stale: "Availability or price needs a fresh observation",
+  stock_unknown: "Availability is not established",
+  inactive: "Sold or unavailable; retained for inspection only",
+  price_missing: "Item price and currency are required",
+  not_listing: "This is a product reference, not an exact listing",
+  evidence_review: "Conflicting or incomplete seller evidence needs review",
+};
+
+function targetCoordinates(cardId) {
+  if (typeof cardId !== "string") return null;
+  const [language, set, number, finish, extra] = cardId.split(":");
+  // Only interpret the established four-part catalog key. Never infer an
+  // edition (or identity for a different opaque key format) from the query.
+  if (extra !== undefined || !["ja", "en", "zh-Hans", "zh-Hant", "ko", "fr", "de", "es", "it", "pt"].includes(language) ||
+      !/^[A-Z0-9][A-Z0-9._-]{0,39}$/i.test(set || "") ||
+      !/^[A-Z]?[0-9]{1,4}[A-Z]?(?:\/[A-Z]?[0-9]{1,4}[A-Z]?)?$/i.test(number || "") ||
+      !["normal", "holo", "reverse", "reverse_masterball", "reverse_pokeball", "cosmos_holo", "alternate_holo"].includes(finish)) return null;
+  return {language, set_code: set.toUpperCase(), collector_number: number.toUpperCase().replace(/[0-9]+/g, n => String(Number(n))), finish};
+}
+
+// This gate is narrower than informational selection. It admits single-card
+// asking prices only; a search hit, a title claim or a lot total cannot qualify.
+// Certificate matching is deliberately separate from a seller's grade claim.
+function comparisonAssessment(offer, cardId, clock = Date.now(), certificateResult, requestedPsaGrade = "") {
+  const e = offerEvidence(offer, clock), reasons = [];
+  const add = code => { if (!reasons.includes(code)) reasons.push(code); };
+  const target = typeof cardId === "string" && cardId.trim() === cardId && cardId ? cardId : null;
+  const coordinates = targetCoordinates(target);
+  const excluded = () => ({section: "excluded", reasons, labels: reasons.map(code => REASONS[code])});
+  if (e.identityStatus === "identity_conflict" || e.identityEvidence?.status === "conflict" ||
+      e.catalogCoordinates?.status === "conflict" || e.platformProduct?.status === "conflict" ||
+      ["Card identity evidence is invalid", "Card identity evidence conflicts", "Platform product and exact listing fields disagree", "Catalog coordinate evidence is invalid"].some(r => e.reviewReasons.includes(r))) add("identity_conflict");
+  if (target && (e.cardId && e.cardId !== target || e.identityEvidence?.target_card_id && e.identityEvidence.target_card_id !== target)) add("target_mismatch");
+  if (coordinates && e.identityEvidence?.target && Object.keys(coordinates).some(field =>
+      e.identityEvidence.target[field] != null && e.identityEvidence.target[field] !== coordinates[field])) add("target_mismatch");
+  if (certificateRecordView(offer, certificateResult, clock).blocked) add("certificate_conflict");
+  if (e.lotQuantity !== null && e.lotQuantity !== 1) add("multiple_cards");
+  const gradeRequested = requestedPsaGrade !== "" && requestedPsaGrade != null;
+  const gradeValid = typeof requestedPsaGrade === "string" && /^(?:10|[1-9](?:\.5)?)$/.test(requestedPsaGrade);
+  if (gradeRequested && gradeValid && e.gradeKind !== "unknown" &&
+      (e.gradeKind !== "slab" || e.gradeCompany !== "PSA" || e.gradeValue !== requestedPsaGrade)) add("grade_mismatch");
+  if (reasons.length) return excluded();
+  if (["sold_out", "unavailable", "withdrawn"].includes(e.availability)) {
+    add("inactive"); return {section: "sold", reasons, labels: reasons.map(code => REASONS[code])};
+  }
+  if (!target) add("target_missing");
+  if (gradeRequested && !gradeValid) add("grade_filter_invalid");
+  if (!e.identityEvidence || e.identityEvidence.status !== "exact_match" || e.cardId !== target) add("printing_unverified");
+  if (e.lotQuantity === null) add("quantity_unknown");
+  if (e.gradeKind === "unknown") add("grade_unknown");
+  if (e.gradeKind === "slab" && (!["PSA", "BGS", "CGC", "ARS"].includes(e.gradeCompany) || !/^(?:10|[1-9](?:\.5)?)$/.test(e.gradeValue || ""))) add("grade_unsupported");
+  if (e.gradeKind === "raw" && !e.sellerCondition) add("raw_condition_unknown");
+  if (e.freshness !== "current") add("stale");
+  if (e.availability !== "available") add("stock_unknown");
+  if (!e.hasPrice) add("price_missing");
+  if (offer?.scope !== "listing") add("not_listing");
+  if (e.reviewRequired || !e.priceComparable && !reasons.length) add("evidence_review");
+  return {section: reasons.length ? "review" : "available", reasons, labels: reasons.map(code => REASONS[code])};
+}
+
+function comparisonQuality(offers, cardId, clock = Date.now(), certificateResults = {}, requestedPsaGrade = "") {
+  const rows = listingObservations(offers).offers.map(offer => ({offer,
+    ...comparisonAssessment(offer, cardId, clock, certificateResults[offer.offer_id], requestedPsaGrade)}));
+  const counts = {available: 0, review: 0, excluded: 0, sold: 0}, gaps = {};
+  for (const row of rows) {
+    counts[row.section]++;
+    for (const reason of row.reasons) gaps[reason] = (gaps[reason] || 0) + 1;
+  }
+  return {rows, counts, gaps};
+}
+
+function qualityOffers(quality, {section = "available", source = "all", sort = "source"} = {}, cardId, clock = Date.now()) {
+  // Unknown filters fail closed to the default qualified view.
+  const selected = SECTIONS.includes(section) || section === "all" ? section : "available";
+  const rows = quality.rows.filter(r => (selected === "all" || r.section === selected) &&
+    (source === "all" || platformIdentity(r.offer.source) === platformIdentity(source)));
+  return SECTIONS.flatMap(status => groupComparableOffers(rows.filter(r => r.section === status).map(r => r.offer), cardId, clock,
+    {sort: status === "available" ? sort : "source"}).flatMap(g => g.offers));
+}
+
+module.exports = {SECTIONS, REASONS, comparisonAssessment, comparisonQuality, qualityOffers};

@@ -53,13 +53,15 @@ test('the read-only preview states its scope once and never as browsing-beta or 
   assert.doesNotMatch(html,/Cross-channel read-only|INVITE-ONLY BROWSING BETA|browsing beta|Live source access has not been confirmed/);}
 });
 
-test('the comparison renders listing prices before channel explanations and drops the empty read-only footer',()=>{
+test('the default comparison explains zero qualifying offers before exposing unverified item prices',()=>{
  const html=mobile(agent({shopify:{...agent().shopify,research:three()}}),preview);
- const price=html.indexOf('item ask'),about=html.indexOf('About these prices');
- assert.ok(price>0&&about>price,'first price precedes the explanations');
+ const quality=html.indexOf('No valid comparable offers yet'),about=html.indexOf('About these prices');
+ assert.ok(quality>0&&about>quality,'quality verdict precedes the explanations');
+ assert.doesNotMatch(html,/<article|cdn\.shopify|Recheck variant/);
+ assert.match(html,/Inspect 3 unverified candidates/);
  for(const text of ['How grades and certificate checks affect comparison','This catalog record anchors the comparison','2 · Quotes after selection','Shopify stores are read through a live API'])assert.ok(html.indexOf(text)>about,text);
- assert.ok(html.indexOf('Channel status')<price,'channel strip sits above the rows');
- assert.match(html,/Shopify stores<\/strong><span[^>]*><span[^>]*>3 listings[^<]*live, not saved/);
+ assert.ok(html.indexOf('Channel status')<quality,'channel strip precedes quality verdict');
+ assert.match(html,/Shopify stores<\/strong><span[^>]*><span[^>]*>0 shown \/ 3 returned[^<]*live, not saved/);
  assert.doesNotMatch(html,/Read-only seller observations|Compare item asks/);
 });
 
@@ -70,8 +72,8 @@ test('pending channels say Checking… instead of an unconfirmed-access warning'
 
 test('one viewer clock: no fixed KST or CST zone anywhere and relative listing ages',()=>{
  const r=three(),html=mobile(agent({shopify:{...agent().shopify,research:r},messages:[{id:'e',role:'assistant',status:'accepted',text:'Research recorded',commerce:{schema:'pokemon.chat-commerce-summary.v1',actor:'user_action',operation:'research',started_at:r.checked_at,recorded_at:r.checked_at,status:'researched',requires_refresh:true,card_id:card.card_id,offer_count:3,platforms:[{source:'snkrdunk',status:'researched'}]}}]}),preview);
- assert.doesNotMatch(html,/ KST| CST/);assert.match(html,/Checked (just now|\d+ min ago)/);
- assert.match(html,/3 listings from SNKRDUNK saved to history\. 3 Shopify stores listings shown live, not saved\./);
+ assert.doesNotMatch(html,/ KST| CST/);assert.match(html,/No valid comparable offers yet/);
+ assert.match(html,/3 listings from SNKRDUNK saved to history\. 0 Shopify stores listings shown live, not saved \(3 returned before filters\)\./);
 });
 
 test('released Shopify rows leave a data-free placeholder and a Read again action in place',()=>{
@@ -82,12 +84,12 @@ test('released Shopify rows leave a data-free placeholder and a Read again actio
  for(const o of r.offers){assert.ok(!html.includes(o.title),'no title');assert.ok(!html.includes(o.url),'no URL');}
  assert.doesNotMatch(html,/\$|USD|cdn\.shopify|<img/);
  assert.equal((block.match(/<div aria-hidden="true"><\/div>/g)||[]).length,3,'one empty placeholder per released row');
- assert.doesNotMatch(html,/No returned observations match these filters/);
+ assert.doesNotMatch(html,/No qualified listings in this view/);
 });
 
 test('a later channel is appended below rows already on screen',()=>{
  const r=three(),snkr={...r.offers[0],offer_id:'snkrdunk:1',source:'snkrdunk',native_id:'snk-1',title:'SNKRDUNK row',currency:'JPY',price_minor:99880,url:'https://snkrdunk.com/en/trading-cards/1',shopify_catalog:undefined};
- const order=first=>{const html=renderToStaticMarkup(React.createElement(Board(),{offers:[snkr,...r.offers],cardId:card.card_id,research:r,clock:Date.now(),shopifyFirst:first}));return html.indexOf('aria-label="Shopify stores listings"')<html.indexOf('snk-1');};
+ const order=first=>{const html=renderToStaticMarkup(React.createElement(Board(),{initialSection:'all',offers:[snkr,...r.offers],cardId:card.card_id,research:r,clock:Date.now(),shopifyFirst:first}));return html.indexOf('aria-label="Shopify stores listings"')<html.indexOf('snk-1');};
  assert.equal(order(true),true);assert.equal(order(false),false);
 });
 
@@ -156,7 +158,7 @@ test('a failed or interrupted single-variant recheck counts every released row',
 
 test('an expired zero-listing Shopify read keeps the empty-result messages visible',()=>{
  const r=normalizeCatalog({products:[]},card),html=mobile(agent({flow:{...agent().flow,research:{...r,offers:[],platforms:[{source:'snkrdunk',status:'no_results',method:'crawl',message:'No listings.'}]}},shopify:{...agent().shopify,released:{count:0,reason:'expired'}}}),preview);
- assert.match(html,/No matching candidates returned/);assert.match(html,/No returned observations match these filters/);assert.doesNotMatch(html,/0 Shopify listings/);
+ assert.match(html,/No matching candidates returned/);assert.match(html,/No qualified listings in this view/);assert.doesNotMatch(html,/0 Shopify listings/);
 });
 
 test('release copy agrees in number and the header shows no zero count',()=>{
@@ -189,10 +191,13 @@ test('grade-filtered Shopify counts distinguish visible listings from the return
  const r=normalizeCatalog({products},card),commerce={schema:'pokemon.chat-commerce-summary.v1',actor:'user_action',operation:'research',started_at:r.checked_at,recorded_at:r.checked_at,status:'researched',requires_refresh:true,card_id:card.card_id,offer_count:3,platforms:[{source:'snkrdunk',status:'researched'}]};
  for(const [grade,count]of [['10',7],['9',3],['',10]]){
   const html=mobile(agent({flow:{...agent().flow,grade},shopify:{...agent().shopify,research:r},messages:[{id:'e',role:'assistant',status:'accepted',text:'Research recorded',commerce}]}),preview);
-  assert.equal((html.match(/aria-label="Shopify stores listing /g)||[]).length,count);
-  assert.ok(html.includes(`${count} Shopify stores listings shown live, not saved${count===10?'':' (10 returned before filters)'}.`));
+  assert.equal((html.match(/aria-label="Shopify stores listing /g)||[]).length,0,'unverified rows stay behind inspection');
+  assert.ok(html.includes(`${count} need verification`));
+  assert.ok(html.includes(`${10-count} excluded`));
+  assert.ok(html.includes('0 Shopify stores listings shown live, not saved (10 returned before filters).'));
   assert.match(html,/3 listings from SNKRDUNK saved to history/);
-  assert.ok(html.includes(count===10?'10 listings':'shown / 10 returned'));
+  assert.ok(html.includes('0 shown / 10 returned'));
+  assert.match(html,/No valid comparable offers yet/);
  }
 });
 

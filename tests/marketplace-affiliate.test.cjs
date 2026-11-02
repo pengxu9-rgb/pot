@@ -23,7 +23,7 @@ function component(relative,stubs={}) {
 }
 const React=localRequire("react"),{renderToStaticMarkup}=localRequire("react-dom/server");
 function render(offers,research,props={}) {
-  return renderToStaticMarkup(React.createElement(component("pokemon/shopper/OfferEvidenceBoard.tsx"),{offers,research,cardId,clock,onSelect(){},...props}));
+  return renderToStaticMarkup(React.createElement(component("pokemon/shopper/OfferEvidenceBoard.tsx"),{initialSection:"all",offers,research,cardId,clock,onSelect(){},...props}));
 }
 
 test("official EPN link remains separate from canonical selection and BNS URL",()=>{
