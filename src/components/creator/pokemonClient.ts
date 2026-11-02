@@ -5,6 +5,8 @@ const ERRORS: Record<string, string> = {
   shopify_unavailable:"Shopify did not complete this live check. No saved or substitute results were used.",
   shopify_rate_limited:"Shopify temporarily limited this check. Wait before starting a fresh read.",
   shopify_listing_changed:"The Shopify product, merchant or variant identity changed. Search again before continuing.",
+  shopify_product_changed:"This product reference changed. Search again before comparing stores.",
+  shopify_result_limit:"This product returned too many variants for one safe comparison. Refine the card and grade, then search again.",
   shopify_listing_unavailable:"This exact Shopify variant did not resolve. Its availability is unconfirmed; search again.",
   beta_usage_limit: "This beta has reached its usage limit. Please try again later.",
   beta_limit_unavailable: "The beta could not check its usage limit. Please try again shortly.",

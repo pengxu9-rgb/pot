@@ -145,14 +145,14 @@ function validateUrlQuote(q, productUrl) {
 }
 function validateCommerceRequest(operation, p) {
   if (!p || typeof p !== "object" || Array.isArray(p)) fail("invalid_commerce_request");
-  const fields = { research: ["card_id", "query", "platforms", "product_urls", "shopify_request"],
+  const fields = { research: ["card_id", "query", "platforms", "product_urls", "shopify_request", "shopify_product_request"],
     select: ["card_id", "offer_id", "expected_observed_at", "expected_price_minor", "currency"],
     'read-certificate': ["card_id", "offer_id", "expected_observed_at", "expected_price_minor", "currency"],
     handoff: ["selection_id", "forwarder", "destination", "variant_key"], "recheck-handoff": ["selection_id", "review_id", "forwarder", "destination"], psa: ["certificate_number", "offer_id"] }[operation];
   if (!fields || Object.keys(p).some((key) => !fields.includes(key))) fail("invalid_commerce_request");
   if (operation === "research") {
     if(p.platforms?.includes('shopify'))return require('./shopifyCatalog.cjs').shopifyRequest(p);
-    if(p.shopify_request!==undefined)fail('invalid_commerce_request');
+    if(p.shopify_request!==undefined||p.shopify_product_request!==undefined)fail('invalid_commerce_request');
     if (!text(p.card_id, 240) || !text(p.query, 240) ||
       (p.platforms !== undefined && (!Array.isArray(p.platforms) || p.platforms.length > 10 || p.platforms.some((v) => !text(v, 100)))) ||
       (p.product_urls !== undefined && (!Array.isArray(p.product_urls) || p.product_urls.length > 5 || p.product_urls.some((v) => !https(v))))) fail("invalid_commerce_request");

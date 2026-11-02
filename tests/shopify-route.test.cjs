@@ -23,6 +23,12 @@ const payload=()=>({card_id:card.card_id,query:'Charizard PSA 10',platforms:['sh
 test('actual private route performs one ephemeral Shopify read and never enters chat/history storage',async()=>{
  const h=route(),r=await h.post(payload());assert.equal(r.status,200);assert.deepEqual(h.calls,['anchor','query']);assert.equal(r.headers['Cache-Control'],'no-store');assert.equal(r.value.offers[0].source,'shopify');
 });
+test('product-store exploration uses the same authenticated main route and no persistence shortcut',async()=>{
+ const p={...payload(),shopify_product_request:{product_id:product().id}},h=route(),r=await h.post(p);
+ assert.equal(r.status,200);assert.deepEqual(h.calls,['anchor','query']);assert.equal(r.headers['Cache-Control'],'no-store');
+ for(const options of [{authenticated:false},{allowed:false},{enabled:false}]){const blocked=route(options),v=await blocked.post(p);assert.equal(v.status,403);assert.deepEqual(blocked.calls,[]);}
+ for(const invalid of [{...p,conversation:{id:'saved'}},{...p,platforms:['snkrdunk','shopify']},{...p,shopify_product_request:{product_id:product().id,url:'https://other.example.org'}}]){const blocked=route(),v=await blocked.post(invalid);assert.equal(v.status,400);assert.deepEqual(blocked.calls,[]);}
+});
 test('existing caller, session and feature gates refuse before any catalog or merchant read',async()=>{
  for(const options of [{authenticated:false},{allowed:false},{enabled:false}]){const h=route(options),r=await h.post(payload());assert.equal(r.status,403);assert.deepEqual(h.calls,[]);}
 });

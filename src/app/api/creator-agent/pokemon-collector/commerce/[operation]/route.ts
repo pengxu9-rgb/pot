@@ -70,7 +70,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ ope
     return json(200,value);
   } catch (e) {
     const code = e instanceof Error ? e.message : "";
-    if(["shopify_rate_limited","shopify_unavailable","shopify_listing_changed","shopify_listing_unavailable"].includes(code))return json(code==="shopify_rate_limited"?429:code.startsWith("shopify_listing_")?409:503,{error:code});
+    if(["shopify_rate_limited","shopify_unavailable","shopify_listing_changed","shopify_listing_unavailable","shopify_product_changed","shopify_result_limit"].includes(code))return json(code==="shopify_rate_limited"?429:code.startsWith("shopify_listing_")||code==="shopify_product_changed"?409:503,{error:code});
     if(["source_shared_allowance_exhausted","source_shared_budget_unavailable","source_window_closed"].includes(code))return json(409,{error:code});
     if(code==="read_only_scope")return json(403,{error:code});
     if(["grade_review_required","chat_version_conflict","logical_turn_in_progress","commerce_check_already_recorded","commerce_reselection_required","commerce_history_limit","commerce_reservation_expired","offer_changed","offer_unavailable","selection_expired","selection_not_found"].includes(code))return json(409,{error:code});

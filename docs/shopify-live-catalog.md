@@ -59,3 +59,26 @@ References:
 
 - https://shopify.dev/docs/agents/catalog/global-catalog
 - https://shopify.dev/docs/agents/catalog
+
+## Multi-merchant coverage
+
+Search requests a bounded sample of up to 20 product clusters in one official
+API call. Normalization accepts at most 60 merchant variants; larger responses
+fail explicitly instead of silently dropping offers. No automatic paging or retries
+are added, and the existing account/global admission and 2 MiB/20-second limits remain.
+
+`Find other stores` is an explicit current-view product-detail read, distinct from
+`Recheck variant & photos`. It sends only the selected product GID to the fixed
+API, verifies that the product GID is unchanged, and displays its merchant variants.
+It releases the preceding results before IO. Exact variant checks still bind
+product, merchant and variant together. Neither action accepts stale callbacks
+after release or a backgrounded view, and neither creates selection or checkout.
+
+The board reports listings and distinct reported Shop GIDs separately. Evidence
+coverage counts are computed from the currently visible rows and are cleared with
+them. Multiple-store candidate groups require matching title language/set/number,
+grade, explicit quantity, currency and fresh available observations; they remain
+unverified for finish, edition and physical copy and receive no cheapest badge.
+The current response does not establish a structured listing quantity. It remains
+unknown; titles such as single-card or multiple-pack text never default it to one. Variant images, shared reference-only imagery and missing imagery have
+separate counts; certificate numbers remain unverified claims.

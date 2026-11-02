@@ -22,18 +22,18 @@ async function query(p,{card,signal,fetchImpl=fetch,now=Date.now()}={}){
  shopifyRequest(p);
  if(card?.card_id!==p.card_id)fail('catalog_record_unavailable');
  const c=AbortSignal.any([...(signal?[signal]:[]),AbortSignal.timeout(20000)]);c.throwIfAborted();
- const detail=p.shopify_request||null,grade=p.query.match(/\bPSA\s*(10|[1-9](?:\.5)?)\b/i)?.[1]||'';
- const catalog=detail?{id:detail.variant_id}:{query:require('./commerceChat.cjs').cardResearchQuery(card,grade?`PSA ${grade}`:''),pagination:{limit:10}};
+ const detail=p.shopify_request||null,product=p.shopify_product_request||null,grade=p.query.match(/\bPSA\s*(10|[1-9](?:\.5)?)\b/i)?.[1]||'';
+ const catalog=detail?{id:detail.variant_id}:product?{id:product.product_id}:{query:require('./commerceChat.cjs').cardResearchQuery(card,grade?`PSA ${grade}`:''),pagination:{limit:20}};
  catalog.context={address_country:'US',currency:'USD'};
- if(!detail)catalog.filters={available:true,ships_to:{country:'US'}};
+ if(!detail&&!product)catalog.filters={available:true,ships_to:{country:'US'}};
  // Documented keyless mode with our registered profile, not a sample profile,
  // token fallback, saved beauty catalog or merchant-URL fetch. One read only.
- const response=await fetchImpl(ENDPOINT,{method:'POST',redirect:'error',cache:'no-store',credentials:'omit',signal:c,headers:{'Content-Type':'application/json',Accept:'application/json'},body:JSON.stringify({jsonrpc:'2.0',method:'tools/call',id:1,params:{name:detail?'get_product':'search_catalog',arguments:{meta:{'ucp-agent':{profile:PROFILE}},catalog}}})});
+ const response=await fetchImpl(ENDPOINT,{method:'POST',redirect:'error',cache:'no-store',credentials:'omit',signal:c,headers:{'Content-Type':'application/json',Accept:'application/json'},body:JSON.stringify({jsonrpc:'2.0',method:'tools/call',id:1,params:{name:detail||product?'get_product':'search_catalog',arguments:{meta:{'ucp-agent':{profile:PROFILE}},catalog}}})});
  const result=await readJson(response,c);c.throwIfAborted();
  if(result.error||result.result?.isError)fail('shopify_unavailable');
  let sc=result.result?.structuredContent;
  if(!sc){try{const content=result.result?.content;if(!Array.isArray(content)||content.length!==1||content[0].type!=='text')fail('invalid_commerce_response');sc=JSON.parse(content[0].text);}catch{fail('invalid_commerce_response');}}
- const value=normalizeCatalog(sc,card,{now,detail});
+ const value=normalizeCatalog(sc,card,{now,detail,product});
  require('./commerceContract.cjs').validateCommerceResponse('research',value);
  return value;
 }
