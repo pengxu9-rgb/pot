@@ -103,7 +103,7 @@ export type Conversation = {
   target:Workspace["saved_decision"];
   research_resume?:{event_id:string;card_id:string;grade_filter:string};
 };
-export type ConversationSummary = Pick<Conversation,"id"|"title"|"updatedAt"|"expiresAt">;
+export type ConversationSummary = Pick<Conversation,"id"|"title"|"updatedAt"|"expiresAt"> & {unavailable?:true};
 export type Bookmark = {
   id:string;kind:"catalog_bookmark";card:Card;catalogRevision:string;conversationId:string;messageId:string;
   savedAt:number;expiresAt:number;ownershipVerified:false;transactionReady:false;

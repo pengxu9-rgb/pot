@@ -78,7 +78,8 @@ if (commerce) Object.assign(nextEnv, commerce.env);
 for (const key of ["PSA_API_TOKEN", "BNS_PARTNER_BASE_URL", "BNS_PARTNER_CLIENT_ID", "BNS_PARTNER_CLIENT_SECRET", "POKEMON_COMMERCE_QUOTE_DB"])
   delete nextEnv[key];
 for (const key of Object.keys(nextEnv))
-  if (/^(?:EBAY_|POKEMON_COMMERCE_EBAY_)/.test(key)) delete nextEnv[key];
+  if (/^(?:EBAY_|POKEMON_COMMERCE_EBAY_)/.test(key)&&
+    !['EBAY_DELETION_STATE_GUARD_ENABLED','EBAY_DELETION_HASH_KEY','EBAY_DELETION_QUEUE_BUCKET'].includes(key)) delete nextEnv[key];
 const child = spawn(
   process.execPath,
   env.POKEMON_NEXT_STANDALONE === "true"

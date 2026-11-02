@@ -28,6 +28,74 @@ function context(value){
   if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).sort().join(',')!=='id,request_id,version'||!uuid(value.id)||!uuid(value.request_id)||!Number.isInteger(value.version)||value.version<0)fail('invalid_commerce_request');
   return value;
 }
+// Internal persistence hints only. These are never public commerce-summary
+// fields, and callers use them only after the normal request/response validators.
+const ORIGIN_HOSTS={mercari:new Set(['jp.mercari.com','www.mercari.com']),snkrdunk:new Set(['snkrdunk.com'])};
+const originExact=(value,fields)=>value&&typeof value==='object'&&!Array.isArray(value)&&Object.keys(value).sort().join(',')===[...fields].sort().join(',');
+const explicitEbay=v=>typeof v==='string'&&/\bebay(?:_us|img|static)?\b/i.test(v.normalize('NFKC'));
+const inactiveMessages={
+ source_access_required:'Live listings are not connected. Approved source access is required.',
+ source_disabled:'This listing source is configured but switched off.',
+ source_revoked:'Access to this listing source has been revoked.',
+ source_window_closed:'This read attempt is blocked by its technical allowance.',
+ source_read_deadline_elapsed:'The listing-read timer has ended. This does not establish that source permission expired.',
+ source_request_allowance_exhausted:'The listing-read request allowance is used up.',
+ source_adapter_unavailable:'This listing source is configured but cannot currently be read.',
+};
+function sourceUrl(value,source){
+ try{const u=new URL(value);return u.protocol==='https:'&&!u.username&&!u.password&&!u.port&&!u.search&&!u.hash&&!explicitEbay(value)&&ORIGIN_HOSTS[source]?.has(u.hostname)===true;}
+ catch{return false;}
+}
+function requestOriginSources(operation,request){
+ if(operation!=='research')return [];
+ const sources=request?.platforms;
+ // Shopify research bypasses chat history and has separate approved merchants;
+ // do not invent a merchant allowlist for this generic persistence path.
+ if(!Array.isArray(sources)||sources.length===0||sources.some(s=>!Object.hasOwn(ORIGIN_HOSTS,s))||
+   typeof request.query!=='string'||explicitEbay(request.query))return null;
+ // Canonicalize URL tokens before trusting the declared source. Schemes are
+ // case-insensitive, and scheme-relative foreign hosts remain unproven.
+ const query=request.query.normalize('NFKC');
+ const urls=[...(Array.isArray(request.product_urls)?request.product_urls:[]),...(query.match(/(?:https?:)?\/\/[^\s<>"']+/gi)||[])];
+ if(urls.some(url=>!sources.some(source=>sourceUrl(url,source))))return null;
+ return [...new Set(sources)].sort();
+}
+function knownOfferOrigin(offer,allowed){
+ if(!offer||!allowed.includes(offer.source)||!sourceUrl(offer.url,offer.source)||explicitEbay(JSON.stringify(offer)))return false;
+ if(offer.identity_evidence?.listing_url!==undefined&&offer.identity_evidence.listing_url!==offer.url)return false;
+ if(offer.seller?.url!=null&&!sourceUrl(offer.seller.url,offer.source))return false;
+ if(offer.listing_photos?.some(p=>!require('./listingEvidence.cjs').listingPhotoUrl(p.url,offer.source,offer.synthetic)||p.listing_url!==undefined&&p.listing_url!==offer.url))return false;
+ const ref=offer.evidence_ref;
+ if(typeof ref==='string'&&/^https?:\/\//i.test(ref)&&!sourceUrl(ref,offer.source))return false;
+ return true;
+}
+function readinessOrigin(rows,allowed){
+ if(rows===undefined)return true;if(!Array.isArray(rows))return false;
+ return rows.every(row=>{
+  if(row?.listing_read_enabled===true)return allowed.includes(row.source)&&row.status==='enabled';
+  return originExact(row,['source','status','method','listing_read_enabled','photo_display','blocker','message'])&&
+   ['ebay_us','mercari','snkrdunk','shopify'].includes(row.source)&&['not_configured','configured_offline'].includes(row.status)&&
+   ['none','api','crawl'].includes(row.method)&&row.listing_read_enabled===false&&row.photo_display==='not_approved'&&
+   Object.hasOwn(inactiveMessages,row.blocker)&&row.message===inactiveMessages[row.blocker];
+ });
+}
+function responseOriginSources(operation,request,response){
+ if(!response||typeof response!=='object')return null;
+ if(operation==='research'){
+  const allowed=requestOriginSources(operation,request);if(!allowed||!Array.isArray(response.offers)||!Array.isArray(response.platforms))return null;
+  if(response.offers.some(offer=>!knownOfferOrigin(offer,allowed))||response.platforms.some(p=>!allowed.includes(p?.source))||
+    !readinessOrigin(response.source_readiness,allowed))return null;
+  // Every observed offer also needs the matching platform row. A trustworthy
+  // request alone cannot attest a response labeled with a different source.
+  if(response.offers.some(o=>!response.platforms.some(p=>p.source===o.source)))return null;
+  return [...new Set([...allowed,...response.offers.map(o=>o.source),...response.platforms.map(p=>p.source)])].sort();
+ }
+ const listings=[response.offer,response.quote?.listing].filter(v=>v!==undefined&&v!==null);
+ if(listings.some(o=>!knownOfferOrigin(o,Object.keys(ORIGIN_HOSTS))))return null;
+ const sources=[...new Set(listings.map(o=>o.source))].sort();
+ if(!readinessOrigin(response.source_readiness,sources))return null;
+ return sources;
+}
 function begin(doc,{version,request_id,operation,request},now=Date.now()){
   validateCommerceRequest(operation,request);
   if(['research','select','read-certificate'].includes(operation)&&!catalogAnchor(request.card_id))fail('invalid_commerce_request');
@@ -121,4 +189,4 @@ function resumeContext(doc){
   return null;
 }
 function publicMessages(messages){return messages.map(({commerceInternal,...message})=>{if(message.commerce)validateSummary(message.commerce);return message;});}
-module.exports={context,begin,finish,expire,cancel,publicMessages,validateSummary,resumeContext};
+module.exports={context,begin,finish,expire,cancel,publicMessages,validateSummary,resumeContext,requestOriginSources,responseOriginSources};

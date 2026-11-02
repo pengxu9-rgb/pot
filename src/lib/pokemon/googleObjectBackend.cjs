@@ -1,4 +1,10 @@
 'use strict';
+const {createHash}=require('node:crypto');
+// Identity is issued with the actual transport handle, never accepted from a
+// caller-supplied resource label. Keeping the registry private also prevents a
+// spread/copy/wrapper from silently acquiring the original backend's authority.
+const backendIdentities=new WeakMap();
+function getObjectBackendIdentity(backend){return backendIdentities.get(backend)||null;}
 const fail=code=>{throw Object.assign(new Error(code),{code});};
 async function boundedJSON(response,maxBytes){
   const reader=response.body?.getReader();if(!reader)fail('state_unavailable');
@@ -38,7 +44,9 @@ function createGoogleObjectBackend({bucket,endpoint='https://storage.googleapis.
   if(!/^[a-z0-9-]{3,63}$/.test(bucket))fail('invalid_state_configuration');
   if(!Number.isInteger(rateLimitRetryMs)||rateLimitRetryMs<0||rateLimitRetryMs>1000)fail('invalid_state_configuration');
   if(!Number.isInteger(mutationIntervalMs)||mutationIntervalMs<0||mutationIntervalMs>1000)fail('invalid_state_configuration');
-  const base=endpoint.replace(/\/$/,'');
+  let url;try{url=new URL(endpoint);}catch{fail('invalid_state_configuration');}
+  if(!['http:','https:'].includes(url.protocol)||url.username||url.password||url.search||url.hash||url.pathname!=='/')fail('invalid_state_configuration');
+  const base=url.origin;
   const objectPath=key=>'/storage/v1/b/'+bucket+'/o/'+encodeURIComponent(key);
   // Cloud Storage permits one write per second to a single object name. This
   // queue contains timing/ownership only, never object values or read results.
@@ -92,7 +100,14 @@ function createGoogleObjectBackend({bucket,endpoint='https://storage.googleapis.
     }
     finally{clearTimeout(timer);if(entry){entry.pending--;release();}}
   }
-  return {
+  const backend={
+    async listPage(prefix,cursor,deadline){return transaction(async request=>{
+      const data=await request('/storage/v1/b/'+bucket+'/o?prefix='+encodeURIComponent(prefix)+'&maxResults=200&fields=items(name),nextPageToken'+(cursor?'&pageToken='+encodeURIComponent(cursor):''));
+      if(!data)fail('state_unavailable');
+      const names=(data.items||[]).map(item=>item.name);
+      if(names.some(name=>typeof name!=='string'||!name.startsWith(prefix)))fail('state_unavailable');
+      return {names,cursor:data.nextPageToken||null};
+    },deadline,'list');},
     async read(key,deadline){return transaction(async request=>{
       const metadata=await request(objectPath(key)+'?fields=generation,size',{limit:4096,phase:'metadata'});if(!metadata)return null;
       if(!/^\d+$/.test(metadata.generation)||Number(metadata.size)>2097152)fail('state_storage_limit');
@@ -116,5 +131,8 @@ function createGoogleObjectBackend({bucket,endpoint='https://storage.googleapis.
       }fail('state_storage_limit');
     },deadline,'list');},
   };
+  const scope={schema:'pot.object-backend-identity.v1',provider:'gcs',bucket,endpoint:base};
+  backendIdentities.set(backend,Object.freeze({...scope,identitySha256:createHash('sha256').update(JSON.stringify(scope)).digest('hex')}));
+  return Object.freeze(backend);
 }
-module.exports={createGoogleObjectBackend,metadataToken,boundedJSON};
+module.exports={createGoogleObjectBackend,getObjectBackendIdentity,metadataToken,boundedJSON};

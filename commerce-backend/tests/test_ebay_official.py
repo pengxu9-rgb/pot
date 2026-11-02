@@ -187,6 +187,8 @@ class OfficialEbayTests(unittest.TestCase):
         self.assertEqual(len(fake.calls), 1)
 
     def test_tls_connect_crossing_cutoff_sends_no_http_credentials(self):
+        from pokemon_index.ebay_deletion_guard import SharedDeletionGuard
+        from tests.ebay_guard_fixtures import Authority, KEY
         clock, events = [NOW], []
         class Connection:
             def __init__(self, host, timeout):
@@ -199,7 +201,7 @@ class OfficialEbayTests(unittest.TestCase):
                 raise AssertionError("HTTP must not start after cutoff")
             def close(self):
                 events.append(("close",))
-        c = client(None, now=lambda: clock[0])
+        c = client(None, now=lambda: clock[0], deletion_guard=SharedDeletionGuard(Authority(), KEY))
         with patch("pokemon_index.ebay_official.http.client.HTTPSConnection", Connection):
             with self.assertRaisesRegex(OfficialEbayError, "window_expired"):
                 c.search("Pikachu")
@@ -238,14 +240,17 @@ class OfficialEbayTests(unittest.TestCase):
                 EbayOfficialCrawler(restricted, client(Fake()))
 
     def test_config_requires_production_and_display_approval_not_credential_presence(self):
+        from pokemon_index.ebay_deletion_guard import SharedDeletionGuard
+        from tests.ebay_guard_fixtures import Authority, KEY
+        guard = SharedDeletionGuard(Authority(), KEY)
         env = {"EBAY_CLIENT_ID": "synthetic-id", "EBAY_CLIENT_SECRET": "synthetic-secret"}
         with self.assertRaisesRegex(OfficialEbayError, "approval_required"):
             configure_official_ebay(Fallback(), env, allow_network=True,
-                                    read_until=NOW + timedelta(minutes=1), request_budget=2, now=lambda: NOW)
+                                    read_until=NOW + timedelta(minutes=1), request_budget=2, now=lambda: NOW, deletion_guard=guard)
         env.update(EBAY_PRODUCTION_APPROVED="true", EBAY_DISPLAY_APPROVED="true")
         fake = Fake()
         wrapper = configure_official_ebay(Fallback(), env, allow_network=True,
-            read_until=NOW + timedelta(minutes=1), request_budget=2, now=lambda: NOW, transport=fake)
+            read_until=NOW + timedelta(minutes=1), request_budget=2, now=lambda: NOW, transport=fake, deletion_guard=guard)
         self.assertTrue(wrapper.official_ebay_configured)
         self.assertTrue(wrapper.official_ebay_enabled)
         self.assertEqual(fake.calls, [])
