@@ -1,6 +1,6 @@
 # eBay account deletion receiver and release gate
 
-Local eBay implementation only. This implementation has not been deployed; no IAM change, secret creation, push or eBay live request has been performed by this work. The release gate is **blocked**, including the real container build/smoke.
+Implemented and published for code review in [Draft PR #16](https://github.com/pengxu9-rgb/pot/pull/16). The independent receiver image build and 21 offline smoke checks passed; complete Pot/Python image acceptance is tracked by the PR's CI. The production release gate remains **blocked** by the resource, deletion-scope and recovery requirements below. No production deployment, IAM change, secret creation or eBay live request has been performed by this work.
 
 ## Recommended topology
 
