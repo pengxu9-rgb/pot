@@ -19,7 +19,7 @@ const configuration = stateConfiguration();
 const { betaScope, bindPrincipalHeaders, APP_HOST } = require("../creator/src/lib/pokemon/betaScope.cjs");
 const beta = betaScope(env);
 const verifyBeta = beta ? require("./beta-entry/access.cjs").createBetaVerifier() : null;
-const betaQuota = beta ? require("../creator/src/lib/pokemon/betaQuota.cjs").createBetaQuota({config:configuration}) : null;
+const betaQuota = beta ? require("../creator/src/lib/pokemon/betaQuota.cjs").createBetaQuota({config:configuration,onFailure:details=>process.stderr.write(JSON.stringify({event:"pokemon_beta_quota_failure",...details})+"\n")}) : null;
 if (!configuration || (!local && (!env.K_SERVICE || configuration.mock)))
   throw new Error("durable_google_state_required");
 liveConfiguration(env);
@@ -262,8 +262,12 @@ function proxy(req, res) {
             res.writeHead(503,{"Content-Type":"application/json","Cache-Control":"no-store"});
             res.end(JSON.stringify({error:"browsing_beta_only"}));return;
           }
-          try{await betaQuota.admit(req.headers["x-pot-beta-principal"]);}
-          catch(error){const limited=error.code==="beta_usage_limit";res.writeHead(limited?429:503,{"Content-Type":"application/json","Cache-Control":"no-store","Retry-After":String(Number.isInteger(error.retryAfter)?Math.max(1,error.retryAfter):60)});res.end(JSON.stringify({error:limited?"beta_usage_limit":"beta_limit_unavailable"}));return;}
+          const quotaStop=new AbortController(),disconnected=()=>quotaStop.abort();
+          req.once("aborted",disconnected);res.once("close",disconnected);
+          try{await betaQuota.admit(req.headers["x-pot-beta-principal"],{signal:quotaStop.signal});}
+          catch(error){if(req.aborted||res.destroyed)return;const limited=error.code==="beta_usage_limit";res.writeHead(limited?429:503,{"Content-Type":"application/json","Cache-Control":"no-store","Retry-After":String(Number.isInteger(error.retryAfter)?Math.max(1,error.retryAfter):60)});res.end(JSON.stringify({error:limited?"beta_usage_limit":"beta_limit_unavailable"}));return;}
+          finally{req.removeListener("aborted",disconnected);res.removeListener("close",disconnected);}
+          if(req.aborted||res.destroyed)return;
         }
         proxy(req, res);
       });

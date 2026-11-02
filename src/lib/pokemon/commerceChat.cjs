@@ -34,4 +34,11 @@ function cardResearchQuery(card, text = "") {
   const grade = String(text).match(/\bPSA\s*(\d+(?:\.\d+)?)\b/i);
   return [card.name.replace(" · synthetic example", ""), card.set_code, card.collector_number, grade ? "PSA " + grade[1] : ""].filter(Boolean).join(" ").slice(0, 240);
 }
-module.exports = { commerceIntent, catalogQuery, cardResearchQuery };
+// A saved filter is the user's query intent, never a seller's grade evidence.
+function researchGradeFilter(query){
+  if(typeof query!=="string")return "";
+  const claims=[...query.matchAll(/\b(PSA|BGS|CGC|ARS)\s*(\d+(?:\.\d+)?)/gi)];
+  if(!claims.length||claims.some(c=>c[1].toUpperCase()!=="PSA")||new Set(claims.map(c=>c[2])).size!==1)return "";
+  const grade=claims[0][2];return /^\d{1,2}(?:\.\d)?$/.test(grade)&&Number(grade)>0&&Number(grade)<=10?grade:"";
+}
+module.exports = { commerceIntent, catalogQuery, cardResearchQuery, researchGradeFilter };
