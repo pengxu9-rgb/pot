@@ -81,4 +81,17 @@ function sameEvidence(a, b) {
   return a.url === b.url && a.source === b.source && a.price_minor === b.price_minor &&
     a.currency === b.currency && a.grade?.company === b.grade?.company && a.grade?.value === b.grade?.value;
 }
-module.exports = { researchShortcutCard, catalogSearchCommand, savedBudget, hasBudget, budgetFormDraft, budgetMinorFromDraft, nativePsaGrade, requestedResearchGrade, gradeForResearch, urlsForResearch, mutationReady, visibleOffers, money, selectionRequest, sameEvidence, commerceIntent, catalogQuery, cardResearchQuery };
+// The first-screen research example must resolve to a catalog printing and
+// return listings on every connected channel. Verified live 2026-11-01; re-run
+// it on staging before each release (README, "Release smoke").
+const WELCOME_RESEARCH = Object.freeze({label:"Find Charizard ex 349/190 PSA 10 listings", text:"Find Charizard ex SV4a 349/190 PSA 10 offers"});
+const CHANNEL_NAMES = {snkrdunk:"SNKRDUNK", mercari:"Mercari", ebay:"eBay", ebay_us:"eBay", shopify:"Shopify stores"};
+// The one capability statement on the page. Keep every other surface free of scope claims.
+function previewScope({browsingBeta = false, readOnlyOffers = false, readOnlySources = [], shopifyEnabled = false} = {}) {
+  if (readOnlyOffers) {
+    const names = [...new Set([...readOnlySources, ...(shopifyEnabled ? ["shopify"] : [])].map(v => CHANNEL_NAMES[v] || v))];
+    return `Private preview · Item prices from ${names.length > 1 ? names.slice(0, -1).join(", ") + " and " + names.at(-1) : names[0] || "approved channels"} · No quotes or orders yet`;
+  }
+  return browsingBeta ? "Seller offers and BNS quotes off · Orders and payments disabled" : "Orders and payments disabled";
+}
+module.exports = { WELCOME_RESEARCH, previewScope, researchShortcutCard, catalogSearchCommand, savedBudget, hasBudget, budgetFormDraft, budgetMinorFromDraft, nativePsaGrade, requestedResearchGrade, gradeForResearch, urlsForResearch, mutationReady, visibleOffers, money, selectionRequest, sameEvidence, commerceIntent, catalogQuery, cardResearchQuery };
