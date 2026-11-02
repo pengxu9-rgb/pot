@@ -90,7 +90,8 @@ main()
     ["-B", "-c", bootstrap, ...args.slice(2), "--allow-live-crawl", "--approved-source-routing",
       "--source", "snkrdunk", "--source-route", "snkrdunk=crawl_only", "--source-request-budget", "12",
       "--source-window-seconds", "70", "--source-access-approval", "snkrdunk=synthetic-image-test",
-      "--source-photo-display", "snkrdunk=synthetic-image-photo-test", "--research-only"], options) });
+      "--source-photo-display", "snkrdunk=synthetic-image-photo-test",
+      "--source-listing-url", goodUrl, "--source-listing-url", conflictUrl, "--research-only"], options) });
   try {
     await ready(service);
     const card = "ja:SV4A:349/190:holo";
@@ -98,7 +99,7 @@ main()
       ["ja:SV4A:999/190:holo", goodUrl, null], [card, conflictUrl, "conflict"]]) {
       const response = await request(service, "/commerce/research", { card_id: cardId, query: "Synthetic PSA10 image qualification",
         platforms: ["snkrdunk"], product_urls: [url] });
-      assert.equal(response.status, 200); validateCommerceResponse("research", response.body);
+      assert.equal(response.status, 200, JSON.stringify(response.body)); validateCommerceResponse("research", response.body);
       assert.equal(response.body.offers.length, 1);
       const offer = response.body.offers[0];
       assert.equal(offer.catalog_coordinate_match?.status ?? null, expected);

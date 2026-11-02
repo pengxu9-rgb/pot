@@ -123,6 +123,19 @@ class CommerceCatalogArtifactTests(unittest.TestCase):
                 self.assertFalse(offer["grade"]["certificate_verified"])
                 self.assertIsNone(offer["seller"])
 
+    def test_missing_configured_directory_is_an_error_instead_of_a_missing_card_fallback(self):
+        with tempfile.TemporaryDirectory() as root:
+            directory, pin = fixture(root)
+            lookup = artifact.ReviewedPrivateCatalogLookup(directory, pin)
+            loop = CommerceLoop(Crawler(FixtureFetch({URL: document()}), now=lambda: STAMP),
+                now=lambda: STAMP.isoformat(), catalog_lookup=lookup)
+            directory.rename(directory.with_name("artifact-moved"))
+            for operation in (lambda: loop._target(CARD), lambda: loop.research("offline-owner", {
+                    "card_id": CARD, "query": "Synthetic PSA10", "platforms": ["snkrdunk"], "product_urls": [URL]})):
+                with self.assertRaises(CommerceError) as failure: operation()
+                self.assertEqual(failure.exception.code, "catalog_unavailable")
+                self.assertEqual(failure.exception.status, 503)
+
     def test_cli_loads_pinned_reader_and_rejects_partial_fixture_or_legacy_mix_before_startup(self):
         with tempfile.TemporaryDirectory() as root:
             directory, pin = fixture(root)
