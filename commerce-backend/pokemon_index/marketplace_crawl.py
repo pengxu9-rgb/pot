@@ -27,7 +27,7 @@ from .marketplace_quality import grade_details
 from .ebay_discovery import browse_urls as validate_ebay_browse_urls, listing_anchor as ebay_listing_anchor
 from .mercari_discovery import preload_product_urls
 from .public_robots import RobotsPolicy
-from .seller_evidence import extracted_seller, seller_identity
+from .seller_evidence import extracted_seller, seller_identity, snkr_seller_summary
 from .listing_evidence import extracted_listing_evidence, platform_product_reference
 
 USER_AGENT = "PokemonPublicResearch/1.0"
@@ -300,7 +300,7 @@ def _primary_title(page):
     return str(products[0].get("name") or page.title) if len(products) == 1 else page.title
 
 
-def _snkr_used_item(page, url):
+def _snkr_used_data(page, url):
     """Decode public React Flight JSON only, binding the complete used-item path.
 
     No JavaScript execution, loose price regexes or unrelated product floor reads.
@@ -333,10 +333,17 @@ def _snkr_used_item(page, url):
                 if (node.get("apparelId") == apparel_id and node.get("listingId") == listing_id
                         and isinstance(item, dict) and item.get("id") == listing_id
                         and isinstance(item.get("apparel"), dict) and item["apparel"].get("id") == apparel_id):
-                    matches[json.dumps(item, sort_keys=True, ensure_ascii=False)] = item
+                    # The seller summary is a sibling of apparelUsedItem. Bind
+                    # the whole envelope, not a convenient page-wide seller.
+                    matches[json.dumps(data, sort_keys=True, ensure_ascii=False)] = data
         except (ValueError, RecursionError, TypeError):
             continue
     return next(iter(matches.values())) if len(matches) == 1 else None
+
+
+def _snkr_used_item(page, url):
+    data = _snkr_used_data(page, url)
+    return data.get("apparelUsedItem") if data else None
 
 
 def _snkr_used_quality(item, title, evidence):
@@ -636,7 +643,8 @@ class Crawler:
             except (ValueError, TypeError):
                 reasons.append("product_url_mismatch")
         valid = [o for o in offers if isinstance(o, dict) and _typed(o, "Offer")]
-        rsc_item = _snkr_used_item(page, url) if snkr_used else None
+        rsc_data = _snkr_used_data(page, url) if snkr_used else None
+        rsc_item = rsc_data.get("apparelUsedItem") if rsc_data else None
         rsc_money = []
         if rsc_item:
             amount, displayed = rsc_item.get("price"), rsc_item.get("commaPrice")
@@ -764,6 +772,8 @@ class Crawler:
                 "source_status_text": rsc_item.get("statusText") if rsc_item else None,
                 "listing_quantity": listing_quantity,
                 "seller": seller,
+                **({"seller_summary": snkr_seller_summary(rsc_data.get("sellerSummary"), url, stamp, evidence)}
+                   if rsc_data and isinstance(rsc_data.get("sellerSummary"), dict) else {}),
                 "listing_identity": listing_identity, "listing_photos": listing_photos,
                 "platform_product_reference": product_reference,
                 "evidence_ref": evidence, "marketplace_quality": quality,

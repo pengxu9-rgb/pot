@@ -311,6 +311,31 @@ def _title_conflicts(title, claims):
     return result
 
 
+def catalog_coordinate_match(reference, target):
+    """Join reported platform coordinates to the server catalog, not the copy.
+
+    This is deliberately separate from exact-listing claims. A product-number
+    match cannot supply language, finish, edition, certificate or authenticity.
+    """
+    if reference is None or target is None:
+        return None
+    coordinates = ("set_code", "collector_number")
+    matched, conflicts = [], []
+    for field in coordinates:
+        claim, expected = reference[field], target[field]
+        if reference["status"] == "conflict":
+            conflicts.append(field)
+        elif claim is not None and expected is not None:
+            (matched if claim == expected else conflicts).append(field)
+    return {"schema": "pokemon.catalog-coordinate-match.v1", "target_card_id": target["card_id"],
+        "source_product_id": reference["source_product_id"],
+        "status": "conflict" if conflicts else "coordinates_match" if len(matched) == 2 else "unavailable",
+        "matched_fields": matched, "conflicting_fields": conflicts,
+        "missing_fields": [field for field in FIELDS if field not in matched and field not in conflicts],
+        "source_evidence_ref": reference["evidence_ref"], "catalog_evidence_ref": target["evidence_ref"],
+        "printing_verified": False, "physical_copy_verified": False}
+
+
 def identity_evidence(raw, source, listing_url, observed_at, target):
     claims = {field: None for field in FIELDS}
     conflicts, evidence, claim_url = set(), None, None

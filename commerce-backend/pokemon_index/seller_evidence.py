@@ -178,6 +178,46 @@ def extracted_seller(value, source, evidence_ref, observed_at):
     return validate_seller(result, source, observed_at)
 
 
+def snkr_seller_summary(value, listing_url, observed_at, evidence_ref):
+    """Anonymous, exact-listing platform claims; never a seller identifier.
+
+    Public sellerSummary omits an account ID. Its transaction count is not a
+    review count, rating or trust score; isIdentified describes a platform badge.
+    """
+    text = value.get("completedTransactionsSummary")
+    parsed = re.fullmatch(r"取引完了 ([0-9]+(?:,[0-9]{3})*) / 発送までの平均日数 ([^\x00-\x1f\x7f]{1,80})", text) if isinstance(text, str) and len(text) <= 200 else None
+    count = int(parsed[1].replace(",", "")) if parsed else None
+    if parsed and (count > MAX_INTEGER or not _text(parsed[2], 80)):
+        parsed, count = None, None
+    result = {"schema": "pokemon.snkr-seller-summary.v1", "source": "snkrdunk",
+        "listing_url": listing_url, "observed_at": observed_at, "evidence_ref": evidence_ref,
+        "account_id_check_reported": value.get("isIdentified") if type(value.get("isIdentified")) is bool else None,
+        "business_account_reported": value.get("isBusinessAccount") if type(value.get("isBusinessAccount")) is bool else None,
+        "completed_transactions": count, "average_dispatch_claim": parsed[2] if parsed else None,
+        "summary_parse_status": "parsed" if parsed else "missing" if text is None or text == "" else "unrecognized"}
+    return validate_snkr_seller_summary(result, "snkrdunk", listing_url, observed_at)
+
+
+def validate_snkr_seller_summary(value, source, listing_url, observed_at, native_id=None):
+    keys = {"schema", "source", "listing_url", "observed_at", "evidence_ref", "account_id_check_reported",
+        "business_account_reported", "completed_transactions", "average_dispatch_claim", "summary_parse_status"}
+    if (not isinstance(value, dict) or set(value) != keys or source != "snkrdunk"
+            or value["schema"] != "pokemon.snkr-seller-summary.v1" or value["source"] != source
+            or value["listing_url"] != listing_url or not re.fullmatch(r"https://snkrdunk\.com/apparels/[0-9]+/used/[0-9]+", listing_url)
+            or native_id is not None and listing_url.rsplit("/", 1)[-1] != native_id
+            or not _text(value["evidence_ref"], 2048) or _stamp(value["observed_at"]) > _stamp(observed_at)
+            or any(v is not None and type(v) is not bool for v in (value["account_id_check_reported"], value["business_account_reported"]))
+            or value["summary_parse_status"] not in {"parsed", "missing", "unrecognized"}):
+        raise ValueError("invalid listing-bound seller summary")
+    if value["summary_parse_status"] == "parsed":
+        if (type(value["completed_transactions"]) is not int or not 0 <= value["completed_transactions"] <= MAX_INTEGER
+                or not _text(value["average_dispatch_claim"], 80)):
+            raise ValueError("invalid seller summary metrics")
+    elif value["completed_transactions"] is not None or value["average_dispatch_claim"] is not None:
+        raise ValueError("unparsed seller summary cannot invent metrics")
+    return value
+
+
 def seller_for_listing(raw, source, observed_at):
     """Carry normalized public claims or existing explicit export seller fields."""
     if raw.get("scope", "listing") != "listing":

@@ -60,10 +60,33 @@ function sellerIdentityTuple(offer) {
   return [seller?.id ?? null, seller?.display_name ?? null, seller?.url ?? null];
 }
 
+function validateSellerSummary(offer) {
+  const v=offer?.seller_summary;
+  if(v===undefined||v===null)return null;
+  if(!exact(v,["schema","source","listing_url","observed_at","evidence_ref","account_id_check_reported","business_account_reported","completed_transactions","average_dispatch_claim","summary_parse_status"])||
+    offer.source!=="snkrdunk"||offer.scope!=="listing"||v.source!==offer.source||v.schema!=="pokemon.snkr-seller-summary.v1"||v.listing_url!==offer.url||
+    !/^https:\/\/snkrdunk\.com\/apparels\/[0-9]+\/used\/[0-9]+$/.test(v.listing_url)||
+    v.listing_url.split('/').at(-1)!==offer.native_id||!boundedText(v.evidence_ref,2048)||v.evidence_ref!==offer.evidence_ref||!instant(v.observed_at)||!instant(offer.observed_at)||instantMicros(v.observed_at)!==instantMicros(offer.observed_at)||
+    [v.account_id_check_reported,v.business_account_reported].some(x=>x!==null&&typeof x!=="boolean")||!["parsed","missing","unrecognized"].includes(v.summary_parse_status))fail();
+  if(v.summary_parse_status==="parsed"?!count(v.completed_transactions)||!boundedText(v.average_dispatch_claim,80):v.completed_transactions!==null||v.average_dispatch_claim!==null)fail();
+  return v;
+}
+function sellerSummaryView(offer) {
+  try{const v=validateSellerSummary(offer);if(!v)return null;
+    const lines=[];
+    if(v.completed_transactions!==null)lines.push(`${v.completed_transactions} completed transactions reported by SNKRDUNK`);
+    if(v.average_dispatch_claim!==null)lines.push(`Average dispatch reported: ${v.average_dispatch_claim}`);
+    if(v.account_id_check_reported===true)lines.push("Platform reports account ID check");
+    if(v.account_id_check_reported===false)lines.push("Account ID-check badge not reported as passed");
+    if(v.business_account_reported===true)lines.push("Platform reports business account");
+    return {lines,completedTransactions:v.completed_transactions,parseStatus:v.summary_parse_status,observedAt:v.observed_at,evidenceRef:v.evidence_ref};
+  }catch{return null;}
+}
+
 function sellerView(offer) {
   let seller = offer?.scope === "listing" ? offer.seller ?? null : null;
   try { validateSeller(seller, offer?.source, offer?.observed_at); } catch { seller = null; }
-  if (!seller) return {reported: false, label: "Seller not reported", profileUrl: null, identityKey: null,
+  if (!seller) return {reported: false, label: sellerSummaryView(offer)?"Seller identity not disclosed":"Seller not reported", profileUrl: null, identityKey: null,
     reputationLines: [], reputationLabel: "Seller reputation not reported", observedAt: null, evidenceRef: null, reputationObservedAt: null, reputationEvidenceRef: null};
   const r = seller.reputation, lines = [];
   if (r?.rating) lines.push(`Rating ${r.rating.value} / ${r.rating.scale}`);
@@ -77,4 +100,4 @@ function sellerView(offer) {
     reputationObservedAt: r?.observed_at ?? null, reputationEvidenceRef: r?.evidence_ref ?? null};
 }
 
-module.exports = {validateSeller, sellerProfileUrl, sellerView, sellerIdentityTuple, platformIdentity};
+module.exports = {validateSeller,validateSellerSummary,sellerSummaryView, sellerProfileUrl, sellerView, sellerIdentityTuple, platformIdentity};

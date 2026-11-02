@@ -74,6 +74,26 @@ function validatePlatformProductReference(o) {
 
 function platformProductView(o) {try{return validatePlatformProductReference(o);}catch{return null;}}
 
+function validateCatalogCoordinateMatch(o) {
+  const c=o?.catalog_coordinate_match;
+  if(c===undefined||c===null)return null;
+  validateIdentityEvidence(o);
+  const p=validatePlatformProductReference(o),target=o.identity_evidence?.target;
+  if(!p||!target||!o.card_id||o.identity_evidence.target_card_id!==o.card_id)fail();
+  const matched=[],conflicts=[];
+  for(const f of ["set_code","collector_number"]){
+    if(p.status==="conflict")conflicts.push(f);
+    else if(p[f]!==null&&target[f]!==null)(p[f]===target[f]?matched:conflicts).push(f);
+  }
+  const expected={schema:"pokemon.catalog-coordinate-match.v1",target_card_id:o.card_id,source_product_id:p.source_product_id,
+    status:conflicts.length?"conflict":matched.length===2?"coordinates_match":"unavailable",matched_fields:matched,conflicting_fields:conflicts,
+    missing_fields:fields.filter(f=>!matched.includes(f)&&!conflicts.includes(f)),source_evidence_ref:p.evidence_ref,catalog_evidence_ref:target.evidence_ref,
+    printing_verified:false,physical_copy_verified:false};
+  if(!exact(c,Object.keys(expected))||Object.keys(expected).some(k=>JSON.stringify(c[k])!==JSON.stringify(expected[k])))fail();
+  return c;
+}
+function catalogCoordinateView(o) {try{return validateCatalogCoordinateMatch(o);}catch{return null;}}
+
 function listingPhotoUrl(value,source,synthetic=false) {
   if(source==='shopify'&&!synthetic)return require('./shopifyCatalog.cjs').publicUrl(value,{image:true});
   if(!text(value,2048)||value.includes("\\"))return null;
@@ -117,4 +137,4 @@ function validateCoverage(research) {
   return c;
 }
 
-module.exports={validateIdentityEvidence,identityView,validatePlatformProductReference,platformProductView,listingPhotoUrl,validateListingPhotos,listingPhotos,validateCoverage};
+module.exports={validateIdentityEvidence,identityView,validatePlatformProductReference,platformProductView,validateCatalogCoordinateMatch,catalogCoordinateView,listingPhotoUrl,validateListingPhotos,listingPhotos,validateCoverage};
