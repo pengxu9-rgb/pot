@@ -37,6 +37,7 @@ test('normalization bounds 60 variants and refuses excess rather than presenting
 test('unstructured single-card and package wording never supplies a listing quantity',()=>{
  for(const title of ['PSA 10 Single card','3 card lot PSA10','3枚セット PSA10','1001 card lot','1.5 card lot','2 packs of Single card PSA10','2×単品1枚 PSA10','単品1枚×2 PSA10','2x单张卡 PSA10','两份单张卡']){const p=product();p.variants[0].title=title;const r=normalize([p]);assert.equal(r.offers[0].listing_quantity,null);assert.equal(shopifyCoverage(r.offers,card.card_id).quantityClaims,0);assert.equal(shopifyCoverage(r.offers,card.card_id).multiStoreCandidateGroups,0);}
  const forged=normalize([product()]);forged.offers[0].listing_quantity=1;assert.throws(()=>validateCommerceResponse('research',forged));
+ for(const lot of [1,null]){const legacy=normalize([product()]);legacy.offers[0].lot_quantity=lot;assert.throws(()=>validateCommerceResponse('research',legacy));assert.equal(shopifyCoverage(legacy.offers,card.card_id).multiStoreCandidateGroups,0);}
 });
 
 test('coverage counts merchants separately, distinguishes images and requires a compatible fresh candidate group',()=>{
