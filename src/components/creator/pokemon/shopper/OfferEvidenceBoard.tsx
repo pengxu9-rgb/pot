@@ -29,7 +29,7 @@ function platformProductLabel(e:any){const p=e.platformProduct;return p?[`SNKRDU
 function certState(offer:Offer,record:PsaVerification|undefined,clock:number){
   return certificateRecordView(offer,record,clock);
 }
-export default function OfferEvidenceBoard({offers,cardId,selectedId="",busy=false,clock=Date.now(),onSelect,onCertificate,onReadCertificate,onShopifyDetail,certificateResults={},research,mode,photoDisplayUrl=(url:string)=>url,controls,about,shopifyFirst=false,shopifyReleased=null,shopifyPending=false,onShopifyReadAgain}:{offers:Offer[];cardId:string;selectedId?:string;busy?:boolean;clock?:number;onSelect?:(offerId:string)=>void;onCertificate?:(offer:Offer)=>void;onReadCertificate?:(offer:Offer)=>void;onShopifyDetail?:(offer:Offer)=>void;certificateResults?:Record<string,PsaVerification>;research?:Research;mode?:string;photoDisplayUrl?:(url:string)=>string;controls?:React.ReactNode;about?:React.ReactNode;shopifyFirst?:boolean;shopifyReleased?:ShopifyRelease|null;shopifyPending?:boolean;onShopifyReadAgain?:()=>void}){
+export default function OfferEvidenceBoard({offers,cardId,selectedId="",busy=false,clock=Date.now(),onSelect,onCertificate,onReadCertificate,onShopifyDetail,certificateResults={},research,mode,photoDisplayUrl=(url:string)=>url,controls,about,shopifyFirst=false,shopifyReleased=null,shopifyPending=false,onShopifyReadAgain,shopifyBlockHeight,onShopifyVisibleCountChange}:{offers:Offer[];cardId:string;selectedId?:string;busy?:boolean;clock?:number;onSelect?:(offerId:string)=>void;onCertificate?:(offer:Offer)=>void;onReadCertificate?:(offer:Offer)=>void;onShopifyDetail?:(offer:Offer)=>void;certificateResults?:Record<string,PsaVerification>;research?:Research;mode?:string;photoDisplayUrl?:(url:string)=>string;controls?:React.ReactNode;about?:React.ReactNode;shopifyFirst?:boolean;shopifyReleased?:ShopifyRelease|null;shopifyPending?:boolean;onShopifyReadAgain?:()=>void;shopifyBlockHeight?:{current:number};onShopifyVisibleCountChange?:(count:number)=>void}){
   const [section,setSection]=useState<Section>("all"),[source,setSource]=useState("all"),[sort,setSort]=useState("source"),[pins,setPins]=useState<string[]>([]);
   const channelCoverage=comparisonChannels(research);
   const allGroups=isolatedGroups(offers,cardId,clock) as Group[],all=allGroups.flatMap(g=>g.offers),coverage=listingCoverage(offers);
@@ -42,13 +42,14 @@ export default function OfferEvidenceBoard({offers,cardId,selectedId="",busy=fal
   const restGroups=groups.filter(g=>channelClass(g.offers[0])!=="shopify"),shopGroups=groups.filter(g=>channelClass(g.offers[0])==="shopify"),shopRows=shopGroups.reduce((n,g)=>n+g.offers.length,0);
   // Released Shopify rows leave a data-free placeholder of the same height, so
   // nothing the reader is looking at moves. Only a count and a pixel height remain.
-  const shopBlock=useRef<HTMLElement>(null),shopHeight=useRef(0);
+  const shopBlock=useRef<HTMLElement>(null),localShopHeight=useRef(0),shopHeight=shopifyBlockHeight||localShopHeight;
+  useBrowserLayoutEffect(()=>{onShopifyVisibleCountChange?.(shopRows);},[shopRows,onShopifyVisibleCountChange]);
   useBrowserLayoutEffect(()=>{
     const el=shopBlock.current;if(!shopRows||!el){if(!shopifyReleased&&!shopifyPending)shopHeight.current=0;return;}
-    shopHeight.current=el.offsetHeight;if(typeof ResizeObserver==="undefined")return;
+    shopHeight.current=el.getBoundingClientRect().height;if(typeof ResizeObserver==="undefined")return;
     // Opened evidence panels change the height; track it until the rows are released.
-    const observer=new ResizeObserver(()=>{if(el.isConnected)shopHeight.current=el.offsetHeight;});observer.observe(el);return()=>observer.disconnect();
-  },[shopRows,shopifyReleased,shopifyPending]);
+    const observer=new ResizeObserver(()=>{if(el.isConnected)shopHeight.current=el.getBoundingClientRect().height;});observer.observe(el);return()=>observer.disconnect();
+  },[shopRows,shopifyReleased,shopifyPending,shopHeight]);
   const counts=Object.fromEntries(sectionOrder.map(key=>[key,all.filter(o=>offerSection(o,clock,certificateResults[o.offer_id],cardId)===key).length]));
   const shownKey=all.map(o=>o.offer_id).join("|"),pinKey=pins.join("|");
   // A pin is only an ID. Drop it with its row, so released Shopify IDs are not kept.

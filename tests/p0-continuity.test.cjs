@@ -46,7 +46,7 @@ test('the comparison renders listing prices before channel explanations and drop
  assert.ok(price>0&&about>price,'first price precedes the explanations');
  for(const text of ['How grades and certificate checks affect comparison','This catalog record anchors the comparison','2 · Quotes after selection','Shopify stores are read through a live API'])assert.ok(html.indexOf(text)>about,text);
  assert.ok(html.indexOf('Channel status')<price,'channel strip sits above the rows');
- assert.match(html,/Shopify stores<\/strong><span[^>]*>3 listings[^<]*live, not saved/);
+ assert.match(html,/Shopify stores<\/strong><span[^>]*><span[^>]*>3 listings[^<]*live, not saved/);
  assert.doesNotMatch(html,/Read-only seller observations|Compare item asks/);
 });
 
@@ -149,4 +149,44 @@ test('an expired zero-listing Shopify read keeps the empty-result messages visib
 test('release copy agrees in number and the header shows no zero count',()=>{
  const html=renderToStaticMarkup(React.createElement(Board(),{offers:[],cardId:card.card_id,research:three(),clock:Date.now(),shopifyReleased:{count:1,reason:'closed'}}));
  assert.match(html,/1 Shopify listing was cleared when the comparison closed/);assert.doesNotMatch(html,/Shopify stores <span>0/);
+});
+
+
+test('measured Shopify height survives close, expiry and hide without retaining row content; a new context clears it',async t=>{
+ for(const reason of ['closed','expired','hidden']){
+  const h=harness('shopper/useShopifyCatalog.ts',{props:{enabled:true,transport:async()=>three()}});t.after(()=>h.dispose());await h.settle();
+  await h.value.check(card.card_id,'PSA 10');await h.settle();const height=h.value.blockHeight;height.current=1907;
+  h.value.release(reason);await h.settle();
+  assert.equal(h.value.blockHeight,height,'the layout ref survives the panel lifecycle');assert.equal(height.current,1907);
+  assert.equal(h.value.research,null);assert.deepEqual({...h.value.released},{count:3,reason});
+  await h.value.check(card.card_id,'PSA 10');await h.settle();assert.equal(height.current,1907,'same-printing read holds the space until fresh rows are measured');
+  h.value.reset();await h.settle();assert.equal(height.current,0);assert.equal(h.value.released,null);assert.equal(h.value.research,null);
+ }
+});
+
+test('a different printing clears measured height before IO and a late response cannot restore released rows',async t=>{
+ let finish;const signals=[];const h=harness('shopper/useShopifyCatalog.ts',{props:{enabled:true,transport:async(_op,_payload,signal)=>{signals.push(signal);if(signals.length===1)return three();return new Promise(resolve=>{finish=resolve;});}}});t.after(()=>h.dispose());await h.settle();
+ await h.value.check(card.card_id,'PSA 10');await h.settle();h.value.blockHeight.current=1907;
+ void h.value.check('en:OTHER:1/2:holo','another printing');await h.settle();assert.equal(h.value.blockHeight.current,0);
+ h.value.release('closed');await h.settle();assert.equal(signals[1].aborted,true);finish(three());await h.settle();assert.equal(h.value.research,null,'generation and abort checks still reject late data');
+});
+
+test('grade-filtered Shopify counts distinguish visible listings from the returned response and saved history',()=>{
+ const products=Array.from({length:10},(_,i)=>product({id:String(i+1)}));for(const p of products.slice(7)){p.title=p.title.replace('PSA 10','PSA 9');p.variants[0].title=p.variants[0].title.replace('PSA 10','PSA 9');}
+ const r=normalizeCatalog({products},card),commerce={schema:'pokemon.chat-commerce-summary.v1',actor:'user_action',operation:'research',started_at:r.checked_at,recorded_at:r.checked_at,status:'researched',requires_refresh:true,card_id:card.card_id,offer_count:3,platforms:[{source:'snkrdunk',status:'researched'}]};
+ for(const [grade,count]of [['10',7],['9',3],['',10]]){
+  const html=mobile(agent({flow:{...agent().flow,grade},shopify:{...agent().shopify,research:r},messages:[{id:'e',role:'assistant',status:'accepted',text:'Research recorded',commerce}]}),preview);
+  assert.equal((html.match(/aria-label="Shopify stores listing /g)||[]).length,count);
+  assert.ok(html.includes(`${count} Shopify stores listings shown live, not saved${count===10?'':' (10 returned before filters)'}.`));
+  assert.match(html,/3 listings from SNKRDUNK saved to history/);
+  assert.ok(html.includes(count===10?'10 listings':'shown / 10 returned'));
+ }
+});
+
+
+test('released Shopify rows keep their measured block even when no other channel returned research',()=>{
+ const html=mobile(agent({flow:{...agent().flow,error:'Primary channel did not respond'},shopify:{...agent().shopify,released:{count:7,reason:'closed'},blockHeight:{current:1907}}}),preview);
+ assert.match(html,/aria-label="Shopify stores listings"[^>]*min-height:1907px/);
+ assert.match(html,/7 Shopify listings were cleared when the comparison closed/);
+ assert.doesNotMatch(html,/No current research|Synthetic seller|\$100/);
 });
