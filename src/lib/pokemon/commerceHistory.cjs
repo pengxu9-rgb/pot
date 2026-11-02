@@ -1,6 +1,7 @@
 'use strict';
 const {createHash,randomUUID}=require('node:crypto');
 const {validateCommerceRequest,validateCommerceResponse}=require('./commerceContract.cjs');
+const {researchGradeFilter}=require('./commerceChat.cjs');
 const {observationIsCurrent,sellerEvidenceBinding,listingSemanticBinding,urlQuoteIdentityStatus}=require('./bnsChatState.cjs');
 const {sellerIdentityTuple}=require('./sellerEvidence.cjs');
 const {offerEvidence,canSelectForTarget}=require('./offerEvidence.cjs');
@@ -44,7 +45,7 @@ function begin(doc,{version,request_id,operation,request},now=Date.now()){
   const summary={schema:'pokemon.chat-commerce-summary.v1',actor:'user_action',operation,started_at:new Date(now).toISOString(),recorded_at:new Date(now).toISOString(),status:'pending',requires_refresh:true,...(anchor?{card_id:anchor}:{})};
   validateSummary(summary);
   const message={id,role:'assistant',status:'submitted',text:labels[operation]+' is running.',createdAt:now,commerce:summary,commerceInternal:{request_id,request_hash:hash}};
-  return {...doc,commerceAnchor:operation==='recheck-handoff'?{...doc.commerceAnchor,review_hash:null}:doc.commerceAnchor,version:doc.version+1,updatedAt:now,title:doc.messages.length?doc.title:labels[operation],messages:[...doc.messages,message],commercePending:{id,operation,request_hash:hash,version:doc.version+1,expiresAt:now+(operation==='research'?75000:40000)}};
+  return {...doc,...(operation==='research'?{researchResume:{event_id:id,card_id:request.card_id,grade_filter:researchGradeFilter(request.query)}}:{}),commerceAnchor:operation==='recheck-handoff'?{...doc.commerceAnchor,review_hash:null}:doc.commerceAnchor,version:doc.version+1,updatedAt:now,title:doc.messages.length?doc.title:labels[operation],messages:[...doc.messages,message],commercePending:{id,operation,request_hash:hash,version:doc.version+1,expiresAt:now+(operation==='research'?75000:40000)}};
 }
 function finish(doc,{event_id,operation,request,response,error},now=Date.now()){
   const held=doc.commercePending;
@@ -106,5 +107,18 @@ function validateSummary(v){
   if(v.platforms!==undefined&&(!Array.isArray(v.platforms)||v.platforms.length>32||v.platforms.some(p=>!p||Object.keys(p).sort().join(',')!=='source,status'||!['mercari','ebay_us','ebay','snkrdunk','other'].includes(p.source)||!['ok','partial','unavailable','blocked','researched','synthetic_fixture','no_results','reported'].includes(p.status))))fail('invalid_commerce_history');
   return v;
 }
+// Private intent metadata is bound to its own research event. The v1 commerce
+// summary stays byte-compatible with older readers and rollback images.
+function resumeContext(doc){
+  const c=doc.researchResume;
+  if(doc.pending||doc.commercePending||!c||Object.keys(c).sort().join(',')!=='card_id,event_id,grade_filter'||!uuid(c.event_id)||!catalogAnchor(c.card_id)||typeof c.grade_filter!=='string'||c.grade_filter!==''&&researchGradeFilter('PSA '+c.grade_filter)!==c.grade_filter)return null;
+  for(const m of [...doc.messages].reverse()){
+    if(!m.commerce)return null;
+    if(m.commerce.operation!=='research')continue;
+    if(m.id!==c.event_id||m.role!=='assistant'||!['accepted','failed'].includes(m.status)||!['researched','failed','interrupted'].includes(m.commerce.status)||m.commerce.card_id!==c.card_id)return null;
+    validateSummary(m.commerce);return {...c};
+  }
+  return null;
+}
 function publicMessages(messages){return messages.map(({commerceInternal,...message})=>{if(message.commerce)validateSummary(message.commerce);return message;});}
-module.exports={context,begin,finish,expire,cancel,publicMessages,validateSummary};
+module.exports={context,begin,finish,expire,cancel,publicMessages,validateSummary,resumeContext};

@@ -22,7 +22,7 @@ export default function useMobileAgent({browsingBeta=false,readOnlyOffers=false,
   const router=useRouter(),params=useSearchParams(),desired=params.get("conversation");
   const [transportPending,setTransportPending]=useState(false),[psaPending,setPsaPending]=useState(false),[ready,setReady]=useState(false),[error,setError]=useState(""),[pending,setPending]=useState(""),[thread,setThread]=useState<Conversation|null>(null),
     [history,setHistory]=useState<ConversationSummary[]>([]),[bookmarks,setBookmarks]=useState<Bookmark[]>([]),[bookmarkUnverified,setBookmarkUnverified]=useState(false),
-    [draft,setDraft]=useState<CatalogDraft|null>(null),[card,setCard]=useState<Card|null>(null),[sheet,setSheet]=useState<Sheet>(null),[certificate,setCertificate]=useState(""),[certificateOfferId,setCertificateOfferId]=useState(""),
+    [draft,setDraft]=useState<CatalogDraft|null>(null),[card,setCard]=useState<Card|null>(null),[sheet,setSheet]=useState<Sheet>(null),[restoredResearchAnchor,setRestoredResearchAnchor]=useState(false),[certificate,setCertificate]=useState(""),[certificateOfferId,setCertificateOfferId]=useState(""),
     [certificateEvidenceOffer,setCertificateEvidenceOffer]=useState<Offer|null>(null),[budget,setBudget]=useState<number|null>(null),[boot,setBoot]=useState(0),[budgetCurrency,setBudgetCurrency]=useState<string|null>(null),[gradePreference,setGradePreference]=useState(""),[compareIds,setCompareIds]=useState<string[]>([]);
   const generation=useRef(0),refreshRead=useRef(0),flight=useRef<AbortController|null>(null),running=useRef(false),loaded=useRef<string|null>(null),nativeGrade=useRef(""),researchUrlContext=useRef<{cardId:string;urls:string[]}|null>(null),threadRef=useRef(thread);threadRef.current=thread;
   const transportRunning=useRef(false);
@@ -47,7 +47,7 @@ export default function useMobileAgent({browsingBeta=false,readOnlyOffers=false,
     // Next's native-history wrapper keeps useSearchParams in sync without a fetch.
     if(desired!==value.id&&typeof window!=="undefined")window.history.replaceState(null,"",ROOT+"?conversation="+encodeURIComponent(value.id));
   }
-  function clearCurrent(){setCertificateEvidenceOffer(null);shopify.reset();flow.reset();researchUrlContext.current=null;setCard(null);setDraft(null);setCertificate("");setCertificateOfferId("");setSheet(null);setCompareIds([]);}
+  function clearCurrent(){setRestoredResearchAnchor(false);setCertificateEvidenceOffer(null);shopify.reset();flow.reset();researchUrlContext.current=null;setCard(null);setDraft(null);setCertificate("");setCertificateOfferId("");setSheet(null);setCompareIds([]);}
   useEffect(()=>{
     if(desired&&loaded.current===desired)return;
     const c=new AbortController(),mine=++generation.current;flight.current?.abort();flight.current=c;running.current=true;
@@ -60,7 +60,19 @@ export default function useMobileAgent({browsingBeta=false,readOnlyOffers=false,
           const session=await api<{synthetic_demo?:boolean}>("bootstrap",{},step.signal);if(session.synthetic_demo)throw Error("This route requires a connected catalog session.");
           const [saved,chats,current]=await Promise.all([api<Bookmark[]>("bookmark-list",{},step.signal),api<ConversationSummary[]>("chat-list",{},step.signal),desired?api<Conversation>("chat-get",{id:desired},step.signal):Promise.resolve(null)]);
           if(mine!==generation.current||c.signal.aborted)return;
-          setBookmarks(saved);setBookmarkUnverified(false);setHistory(chats);setThread(current);threadRef.current=current;loaded.current=current?.id||null;if(current)hydrate(current,true);else{setBudget(null);setBudgetCurrency(null);setGradePreference("");flow.setCountry("HK");flow.setRegion("");}setReady(true);return;
+          setBookmarks(saved);setBookmarkUnverified(false);setHistory(chats);setThread(current);threadRef.current=current;loaded.current=current?.id||null;if(current)hydrate(current,true);else{setBudget(null);setBudgetCurrency(null);setGradePreference("");flow.setCountry("HK");flow.setRegion("");}if(current&&(!browsingBeta||readOnlyOffers)){
+            const resume=shared.researchResumeContext(current);
+            if(resume){
+              try{
+                const fresh=await api<{card:Card}>("catalog/card",{card_id:resume.cardId},step.signal);
+                if(mine!==generation.current||c.signal.aborted)return;
+                if(fresh.card?.card_id!==resume.cardId)throw Error("printing_mismatch");
+                setCard(fresh.card);flow.setGrade(resume.grade);setRestoredResearchAnchor(true);
+              }catch{if(mine===generation.current&&!c.signal.aborted)setError("The previous printing could not be restored from the current catalog. Use Research again to retry; previous listings remain cleared.");}
+            }
+          }
+          if(mine!==generation.current||c.signal.aborted)return;
+          setReady(true);return;
         }catch(e){
           step.abort();
           if(attempt+1>=BOOT_ATTEMPTS||(e as {code?:string})?.code!==BOOT_RETRY||mine!==generation.current||c.signal.aborted)throw e;
@@ -138,8 +150,8 @@ export default function useMobileAgent({browsingBeta=false,readOnlyOffers=false,
     if(!canAct())return;
     const productUrls=shared.urlsForResearch({cardId:value.card_id,explicit:urls,draft,active:researchUrlContext.current});
     researchUrlContext.current={cardId:value.card_id,urls:productUrls};
-    const grade=requestedGrade??shared.gradeForResearch({cardId:value.card_id,draft,currentCardId:card?.card_id,researchCardId:flow.research?.card_id,currentGrade:flow.grade,preferences:threadRef.current?.workspace?.result?.preferences});
-    flow.setGrade(grade);setDraft(null);setCard(value);setCertificate("");setSheet("compare");setError("");
+    const grade=requestedGrade??shared.gradeForResearch({cardId:value.card_id,draft,currentCardId:card?.card_id,researchCardId:flow.research?.card_id,currentGrade:flow.grade,restored:restoredResearchAnchor,preferences:threadRef.current?.workspace?.result?.preferences});
+    flow.setGrade(grade);setRestoredResearchAnchor(false);setDraft(null);setCard(value);setCertificate("");setSheet("compare");setError("");
     const query=shared.cardResearchQuery(value,grade?`PSA ${grade}`:"");
     shopify.reset();
     // Both are primary, independent reads. Never trigger Shopify after an empty
@@ -208,6 +220,6 @@ export default function useMobileAgent({browsingBeta=false,readOnlyOffers=false,
   const messages=thread?.messages||[],cards=[...new Map([...messages.flatMap(m=>m.cards||[]),...(draft?.cards||[]),...bookmarks.map(b=>b.card),...(card?[card]:[])].map(c=>[c.card_id,c])).values()].slice(0,100),
     latestCatalogMessage=[...messages].reverse().find(m=>m.role==="assistant"&&!m.commerce&&m.status==="accepted"),feedback=thread?.workspace?.collecting_feedback||{};
   const restoringConversation=!ready&&!!desired&&!thread;
-  return {ready,restoringConversation,error:error||flow.error,pending:pending||flow.pending||(shopify.pending?"shopify":"")||(transportPending?"commerce":"")||(psaPending?"psa":""),thread,history,bookmarks,bookmarkUnverified,messages,cards,draft,card,sheet,certificate,certificateOfferId,openCertificate,certificateEvidenceOffer,openCertificateEvidence,useCertificateNumber,budget,budgetCurrency,gradePreference,compareIds,feedback,latestCatalogMessage,flow,shopify,
+  return {ready,restoringConversation,error:error||flow.error,pending:pending||flow.pending||(shopify.pending?"shopify":"")||(transportPending?"commerce":"")||(psaPending?"psa":""),thread,history,bookmarks,bookmarkUnverified,messages,cards,draft,card,sheet,restoredResearchAnchor,certificate,certificateOfferId,openCertificate,certificateEvidenceOffer,openCertificateEvidence,useCertificateNumber,budget,budgetCurrency,gradePreference,compareIds,feedback,latestCatalogMessage,flow,shopify,
     transport,setPsaPending,setSheet,setError,setCertificate,send,researchCard,researchPsa10,historicalResearch,prepareHandoff,saveCard,updatePreferences,newChat,resume,toggleCompare,catalogAction,refreshConversation,stop};
 }

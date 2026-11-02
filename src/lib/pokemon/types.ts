@@ -101,6 +101,7 @@ export type Conversation = {
   id:string;version:number;title:string;createdAt:number;updatedAt:number;expiresAt:number;
   messages:ChatMessage[];busy:boolean;workspace:Workspace|null;requiresRestart:boolean;
   target:Workspace["saved_decision"];
+  research_resume?:{event_id:string;card_id:string;grade_filter:string};
 };
 export type ConversationSummary = Pick<Conversation,"id"|"title"|"updatedAt"|"expiresAt">;
 export type Bookmark = {

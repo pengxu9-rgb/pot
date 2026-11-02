@@ -33,6 +33,19 @@ test('the first-screen research example is the verified exact printing with an e
  assert.ok(html.includes(label));assert.doesNotMatch(html,/Pikachu 173\/165|Find Pikachu PSA 10 seller claims/);
 });
 
+test('restored research shows an explicit fresh-listings action without reviving seller evidence',()=>{
+ for(const ready of [true,false]){
+  const html=mobile(agent({sheet:null,ready,restoredResearchAnchor:true}),preview);
+  const notice=html.slice(html.indexOf('aria-label="Restored research printing"'),html.indexOf('Check fresh listings')+20);
+  assert.match(notice,/Previous research printing restored/);
+  assert.match(notice,/Seller listings and grade claims need a fresh check/);
+  assert.equal(notice.includes('disabled=""'),!ready);
+  assert.doesNotMatch(notice,/https:|verified certificate|selection_id/);
+ }
+ const html=mobile(agent({sheet:null,restoredResearchAnchor:false}),preview);
+ assert.doesNotMatch(html,/Restored research printing/);
+});
+
 test('the read-only preview states its scope once and never as browsing-beta or cross-channel read-only copy',()=>{
  for(const sheet of [null,'compare']){const html=mobile(agent({sheet,shopify:{...agent().shopify,research:three()}}),preview);
   assert.equal(html.split('No quotes or orders yet').length-1,1,sheet||'chat');

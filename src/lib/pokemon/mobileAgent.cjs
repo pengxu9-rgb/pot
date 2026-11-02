@@ -1,5 +1,5 @@
 "use strict";
-const { commerceIntent, catalogQuery, cardResearchQuery } = require("./commerceChat.cjs");
+const { commerceIntent, catalogQuery, cardResearchQuery, researchGradeFilter } = require("./commerceChat.cjs");
 function catalogSearchCommand(value){
   if(typeof value!=="string")return null;
   const text=value.normalize("NFKC").trim();
@@ -53,9 +53,27 @@ function researchShortcutCard({activeCard,researchCardId,draft,message,targetId,
   if(result.candidate_cards.length===1)return current[0]||null;
   return activeCard&&researchCardId===activeCard.card_id?current.find(c=>c.card_id===activeCard.card_id)||null:null;
 }
-function gradeForResearch({cardId,draft,currentCardId,researchCardId,currentGrade,preferences}){
+// Resume a catalog research anchor only. Nothing here restores seller data,
+// selection handles, URLs, certificate results or purchase authority.
+function researchResumeContext(conversation){
+  if(!conversation||conversation.busy||conversation.requiresRestart||!Array.isArray(conversation.messages))return null;
+  const validId=id=>typeof id==="string"&&id.length<=240&&/^[a-z]{2}:[^:\s/\\?#]{1,80}:[A-Za-z0-9/._-]{1,80}:[^:\s/\\?#]{1,80}$/.test(id);
+  const grade=nativePsaGrade(conversation.workspace?.result?.preferences);
+  const legacyGrade=grade&&researchGradeFilter('PSA '+grade)===grade?grade:"";
+  for(const message of [...conversation.messages].reverse()){
+    if(!message.commerce)break; // A newer catalog turn invalidates earlier research intent.
+    const c=message.commerce;if(c.operation!=="research")continue;
+    if(message.role!=="assistant"||!["accepted","failed"].includes(message.status)||c.schema!=="pokemon.chat-commerce-summary.v1"||c.actor!=="user_action"||c.requires_refresh!==true||!["researched","failed","interrupted"].includes(c.status)||!validId(c.card_id))return null;
+    const resume=conversation.research_resume;
+    if(resume!==undefined&&(resume?.event_id!==message.id||resume.card_id!==c.card_id||typeof resume.grade_filter!=="string"||resume.grade_filter!==""&&researchGradeFilter('PSA '+resume.grade_filter)!==resume.grade_filter))return null;
+    return {cardId:c.card_id,grade:resume?.grade_filter??legacyGrade};
+  }
+  const w=conversation.workspace,t=conversation.target;
+  return !w?.busy&&w?.needs_reconfirmation===false&&t?.transaction_ready===false&&validId(t.card_id)&&w.saved_decision?.card_id===t.card_id&&w.result?.selected_catalog_target?.card_id===t.card_id?{cardId:t.card_id,grade:legacyGrade}:null;
+}
+function gradeForResearch({cardId,draft,currentCardId,researchCardId,currentGrade,preferences,restored=false}){
   if(draft?.cards.some(card=>card.card_id===cardId))return draft.grade;
-  if(currentCardId===cardId&&researchCardId===cardId)return currentGrade;
+  if(currentCardId===cardId&&(researchCardId===cardId||restored))return currentGrade;
   return nativePsaGrade(preferences);
 }
 function urlsForResearch({cardId,explicit,draft,active}){
@@ -94,4 +112,4 @@ function previewScope({browsingBeta = false, readOnlyOffers = false, readOnlySou
   }
   return browsingBeta ? "Seller offers and BNS quotes off · Orders and payments disabled" : "Orders and payments disabled";
 }
-module.exports = { WELCOME_RESEARCH, previewScope, researchShortcutCard, catalogSearchCommand, savedBudget, hasBudget, budgetFormDraft, budgetMinorFromDraft, nativePsaGrade, requestedResearchGrade, gradeForResearch, urlsForResearch, mutationReady, visibleOffers, money, selectionRequest, sameEvidence, commerceIntent, catalogQuery, cardResearchQuery };
+module.exports = { WELCOME_RESEARCH, previewScope, researchResumeContext, researchShortcutCard, catalogSearchCommand, savedBudget, hasBudget, budgetFormDraft, budgetMinorFromDraft, nativePsaGrade, requestedResearchGrade, gradeForResearch, urlsForResearch, mutationReady, visibleOffers, money, selectionRequest, sameEvidence, commerceIntent, catalogQuery, cardResearchQuery };
