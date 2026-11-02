@@ -35,7 +35,7 @@ test('normalization bounds 60 variants and refuses excess rather than presenting
 });
 
 test('quantity claims require explicit single-card or lot wording and ambiguity remains unknown',()=>{
- for(const [title,want] of [['Japanese PSA 10 Single card',1],['PSA 10 lot of 3 cards',3],['3 card lot PSA10',3],['PSA10 3枚セット',3],['PSA10 #12345678',null],['Not a single card',null],['2 card lot, set of 3 cards',null],['101 card lot',null]])assert.equal(s.quantityClaim(title),want,title);
+ for(const [title,want] of [['Japanese PSA 10 Single card',1],['PSA 10 lot of 3 cards',3],['3 card lot PSA10',3],['PSA10 3枚セット',3],['PSA10 #12345678',null],['Not a single card',null],['2 card lot, set of 3 cards',null],['101 card lot',null],['1001 card lot',null],['1003枚セット',null],['1.5 card lot',null],['-3 card lot',null],['1/2 card lot',null],['2 x Single card',null],['2 Single card',null],['Single card x 2',null]])assert.equal(s.quantityClaim(title),want,title);
  assert.equal(normalize([product()]).offers[0].listing_quantity,null);
 });
 
@@ -66,4 +66,13 @@ test('actual board shows coverage and product exploration without a cheapest bad
  const r=normalize([single(),single({id:'2',shop:'2'})]),render=props=>renderToStaticMarkup(React.createElement(m.exports.default,{cardId:card.card_id,onShopifyProduct(){},onShopifyDetail(){},...props}));
  const live=render({offers:r.offers,research:r});assert.match(live,/2 listings · 2 reported stores/);assert.match(live,/Find other stores/);assert.match(live,/Evidence coverage for these listings/);assert.match(live,/0 exact printings verified/);assert.doesNotMatch(live,/Lowest in this sample|Select listing|Check BNS quote/);
  const cleared=render({offers:[],shopifyReleased:{count:2,reason:'product'}});assert.match(cleared,/released before checking other stores/);assert.doesNotMatch(cleared,/Synthetic seller|cdn\.shopify|Find other stores|Evidence coverage|gid:\/\/shopify/);
+});
+
+test('unmount clears the live binding and old product/detail callbacks cannot start reads',async()=>{
+ let calls=0;const h=harness('shopper/useShopifyCatalog.ts',{props:{enabled:true,transport:async()=>{calls++;return normalize([single()]);}}});await h.settle();await h.value.check(card.card_id,'PSA 10');await h.settle();
+ const offer=h.value.research.offers[0],product=h.value.product,detail=h.value.detail,check=h.value.check;h.dispose();product(offer);detail(offer);await check(card.card_id,'PSA 10');await h.settle();assert.equal(calls,1);
+});
+
+test('grade ambiguity is evidence review, not a card identity conflict',()=>{
+ const p=single();p.variants[0].title+=' ungraded candidate';const r=normalize([p]),v=shopifyCoverage(r.offers,card.card_id);assert.equal(v.identityConflicts,0);assert.equal(v.needsReview,1);assert.equal(v.multiStoreCandidateGroups,0);
 });

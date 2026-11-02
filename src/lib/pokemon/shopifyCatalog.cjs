@@ -49,10 +49,13 @@ function identity(card,claims,url,stamp,reference){
 }
 function quantityClaim(title){
  const t=title.normalize("NFKC");if(/\b(?:not|no|without|excluding)\b|ではない|ではありません|不是|非单张/i.test(t))return null;
- const values=[...t.matchAll(/\b(?:lot|set|bundle)\s+of\s+([0-9]{1,3})\s+cards?\b/gi)].map(m=>Number(m[1]));
- for(const m of t.matchAll(/([0-9]{1,3})\s*(?:cards?\s+(?:lot|set|bundle)\b|枚(?:セット|組))/gi))values.push(Number(m[1]));
- if(/\bsingle\s+card\b|単品1枚|单张卡/i.test(t))values.push(1);
- const unique=[...new Set(values)];return unique.length===1&&unique[0]>=1&&unique[0]<=100?unique[0]:null;
+ const q=t.replace(/\b(?:PSA|BGS|CGC|ARS)\s*[0-9]+(?:\.[0-9]+)?\b/gi," [grade] ");
+ const single=/\bsingle\s+card\b|単品1枚|单张卡/i.test(q);
+ if(single&&/(?:[0-9]+\s*(?:[x×]\s*)?single\s+cards?\b|\bsingle\s+cards?\s*[x×]\s*[0-9]+)/i.test(q))return null;
+ const values=[...q.matchAll(/\b(?:lot|set|bundle)\s+of\s+([-+]?[0-9]+(?:[.,/][0-9]+)?)\s+cards?\b/gi)].map(m=>Number(m[1]));
+ for(const m of q.matchAll(/(?<![\p{L}\p{N}.,/])([-+]?[0-9]+(?:[.,/][0-9]+)?)\s*(?:cards?\s+(?:lot|set|bundle)\b|枚(?:セット|組))/giu))values.push(Number(m[1]));
+ if(single)values.push(1);
+ const unique=[...new Set(values)];return unique.length===1&&Number.isInteger(unique[0])&&unique[0]>=1&&unique[0]<=100?unique[0]:null;
 }
 function normalizeCatalog(sc,card,{now=Date.now(),detail=null,product=null}={}){
  const ps=Array.isArray(sc?.products)?sc.products:sc?.product?[sc.product]:null;

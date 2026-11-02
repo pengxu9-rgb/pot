@@ -4,7 +4,7 @@ const {validateShopifyEvidence}=require('./shopifyCatalog.cjs');
 const {offerEvidence,listingObservations}=require('./offerEvidence.cjs');
 function shopifyCoverage(offers,cardId,clock=Date.now()){
  const rows=listingObservations((offers||[]).filter(o=>o.source==='shopify')).offers,stores=new Set(),candidates=new Map();
- const result={listings:rows.length,reportedStores:0,invalid:0,currentAvailable:0,variantImages:0,sharedImagesOnly:0,missingImages:0,gradeClaims:0,certificateNumberClaims:0,quantityClaims:0,coordinateClaims:0,identityConflicts:0,exactPrinting:0,multiStoreCandidateGroups:0};
+ const result={listings:rows.length,reportedStores:0,invalid:0,currentAvailable:0,variantImages:0,sharedImagesOnly:0,missingImages:0,gradeClaims:0,certificateNumberClaims:0,quantityClaims:0,coordinateClaims:0,identityConflicts:0,needsReview:0,exactPrinting:0,multiStoreCandidateGroups:0};
  for(const o of rows){
   try{validateShopifyEvidence(o);}catch{result.invalid++;continue;}
   const e=offerEvidence(o,clock);stores.add(o.shopify_catalog.merchant_id);
@@ -12,7 +12,8 @@ function shopifyCoverage(offers,cardId,clock=Date.now()){
   if(e.gradeKind==='slab'&&!e.reviewRequired)result.gradeClaims++;
   if(e.certificateNumberClaim)result.certificateNumberClaims++;
   if(e.lotQuantity!==null)result.quantityClaims++;
-  if(e.identityStatus==='identity_conflict'||e.reviewRequired)result.identityConflicts++;
+  if(e.identityStatus==='identity_conflict')result.identityConflicts++;
+  if(e.reviewRequired)result.needsReview++;
   const fields=o.identity_evidence?.matched_fields||[],coordinates=['language','set_code','collector_number'].every(f=>fields.includes(f));
   if(coordinates)result.coordinateClaims++;
   if(o.card_id===cardId&&e.identityStatus==='exact_match')result.exactPrinting++;
