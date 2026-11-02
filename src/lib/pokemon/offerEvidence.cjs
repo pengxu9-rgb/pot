@@ -1,6 +1,6 @@
 "use strict";
 const {sellerView, platformIdentity} = require("./sellerEvidence.cjs");
-const {identityView,platformProductView,listingPhotos}=require("./listingEvidence.cjs");
+const {identityView,platformProductView,catalogCoordinateView,listingPhotos}=require("./listingEvidence.cjs");
 const {certificateRecordView}=require("./certificateRecordView.cjs");
 const listingConflict = Symbol("conflicting listing observations");
 
@@ -39,6 +39,9 @@ function offerEvidence(offer, clock = Date.now()) {
   const identity=identityView(o);
   if(identity.conflict) reviewReasons.push(o.identity_status==="identity_conflict"?"Card identity evidence conflicts":"Card identity evidence is invalid");
   const platformProduct=platformProductView(o);
+  const catalogCoordinates=catalogCoordinateView(o);
+  if(catalogCoordinates?.status==="conflict")reviewReasons.push("Platform product coordinates conflict with the catalog");
+  if(o.catalog_coordinate_match!=null&&!catalogCoordinates)reviewReasons.push("Catalog coordinate evidence is invalid");
   if(platformProduct?.status==="conflict")reviewReasons.push("Platform product fields conflict");
   if(platformProduct?.status==="reported"&&identity.exact&&["set_code","collector_number"].some(f=>platformProduct[f]!==identity.evidence.target[f]))reviewReasons.push("Platform product and exact listing fields disagree");
   let availability = Object.hasOwn(STOCK_LABELS, o.availability) ? o.availability : "unknown";
@@ -90,7 +93,7 @@ function offerEvidence(offer, clock = Date.now()) {
     reviewLabel: reviewRequired ? "Seller evidence needs review" : "",
     availability, availabilityLabel: STOCK_LABELS[availability],
     freshness, freshnessLabel: freshness === "current" ? "Observation within freshness window · stock can change" : freshness === "expired" ? "Observation expired" : "Freshness unreported",
-    identityStatus, identityLabel, cardId, identityEvidence:identity.evidence, platformProduct, listingPhotos:listingPhotos(o),
+    identityStatus, identityLabel, cardId, identityEvidence:identity.evidence, platformProduct, catalogCoordinates, listingPhotos:listingPhotos(o),
     certificateStatus, certificateNumberClaim,
     certificateLabel: certificateNumberClaim ? "Certificate number claimed · not checked" : "Certificate number not extracted",
     physicalAuthenticityLabel: "Physical card authenticity not verified",

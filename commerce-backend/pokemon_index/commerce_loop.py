@@ -18,8 +18,8 @@ import threading
 import time
 from urllib.parse import urlsplit
 
-from .seller_evidence import seller_for_listing, seller_identity
-from .listing_evidence import FIELDS as IDENTITY_FIELDS, identity_evidence, normalized, research_coverage, semantic_binding, validate_photos, validate_platform_product_reference
+from .seller_evidence import seller_for_listing, seller_identity, validate_snkr_seller_summary
+from .listing_evidence import FIELDS as IDENTITY_FIELDS, identity_evidence, normalized, research_coverage, semantic_binding, validate_photos, validate_platform_product_reference, catalog_coordinate_match
 
 SCHEMA = "pokemon.agent-commerce.v1"
 SOURCES = ("mercari", "ebay_us", "snkrdunk")
@@ -697,6 +697,12 @@ class CommerceLoop:
             "status": "not_checked" if result["certificate_number_claim"] else "number_missing",
             "physical_authenticity": "not_verified"}
         result["seller"] = seller_for_listing(raw, source, observed.isoformat())
+        if raw.get("seller_summary") is not None:
+            if scope != "listing":
+                raise ValueError("seller summary requires a bound listing")
+            result["seller_summary"] = copy.deepcopy(validate_snkr_seller_summary(raw["seller_summary"], source, result["url"], observed.isoformat(), result["native_id"]))
+            if result["seller_summary"]["evidence_ref"] != result["evidence_ref"] or _time(result["seller_summary"]["observed_at"]) != observed:
+                raise ValueError("seller summary must belong to this exact capture")
         if raw.get("platform_product_reference") is not None:
             if scope != "listing":
                 raise ValueError("platform product reference requires a bound listing")
@@ -705,6 +711,9 @@ class CommerceLoop:
         if _time(result["identity_evidence"]["observed_at"]) < instant - timedelta(seconds=self.freshness_seconds):
             raise ValueError("producer returned stale identity evidence")
         result["card_id"] = target["card_id"] if target else None
+        coordinate_match = catalog_coordinate_match(result.get("platform_product_reference"), target)
+        if coordinate_match is not None:
+            result["catalog_coordinate_match"] = coordinate_match
         result["listing_photos"] = validate_photos(raw.get("listing_photos"), source, result["url"], observed.isoformat(),
             synthetic=self.mode == "synthetic_fixture") if scope == "listing" else []
         if raw.get("purchase_link") is not None:
@@ -726,7 +735,7 @@ class CommerceLoop:
         offer and outer fingerprint retain the exact-card proof and photos.
         """
         proof = offer.get("identity_evidence") or {}
-        if proof.get("status") == "conflict" or offer.get("identity_status") == "identity_conflict":
+        if proof.get("status") == "conflict" or offer.get("identity_status") == "identity_conflict" or offer.get("catalog_coordinate_match", {}).get("status") == "conflict":
             raise ValueError("conflicting listing identity cannot reach quote provider")
         projected = copy.deepcopy(offer)
         if offer.get("identity_status") == "exact_match":
@@ -748,7 +757,7 @@ class CommerceLoop:
         if proof.get("basis") == "exact_listing_structured":
             projected["source_printing_evidence"] = copy.deepcopy({key: proof.get(key) for key in
                 ("claims", "listing_url", "evidence_ref", "observed_at", "basis")})
-        for field in ("identity_evidence", "listing_photos", "card_id", "platform_product_reference"):
+        for field in ("identity_evidence", "listing_photos", "card_id", "platform_product_reference", "catalog_coordinate_match", "seller_summary"):
             projected.pop(field, None)
         return projected
 
@@ -874,7 +883,7 @@ class CommerceLoop:
                 raise CommerceError("offer_changed", "The selected listing differs from the displayed evidence. Research again.", 409)
             if offer["availability"] in {"sold_out", "unavailable"}:
                 raise CommerceError("offer_unavailable", "This listing is not available.", 409)
-            if offer.get("identity_evidence", {}).get("status") == "conflict":
+            if offer.get("identity_evidence", {}).get("status") == "conflict" or offer.get("catalog_coordinate_match", {}).get("status") == "conflict":
                 raise CommerceError("identity_conflict", "The listing's identity claims conflict. Review another listing.", 409)
             if offer["grade"]["review_required"]:
                 raise CommerceError("grade_review_required", "Review the listing's grading evidence before selecting it.", 409)

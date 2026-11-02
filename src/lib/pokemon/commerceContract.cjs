@@ -1,7 +1,7 @@
 "use strict";
 const { validateProviderResult, validateVariants, money } = require("./bnsPreview.cjs");
-const { validateSeller } = require("./sellerEvidence.cjs");
-const {validateIdentityEvidence,validatePlatformProductReference,validateListingPhotos,validateCoverage}=require("./listingEvidence.cjs");
+const { validateSeller,validateSellerSummary } = require("./sellerEvidence.cjs");
+const {validateIdentityEvidence,validatePlatformProductReference,validateCatalogCoordinateMatch,validateListingPhotos,validateCoverage}=require("./listingEvidence.cjs");
 const {validatePurchaseLink,validateMarketplaceConnections}=require("./purchaseLink.cjs");
 const {validateSourceReadiness}=require("./sourceReadiness.cjs");
 const fail = (code = "invalid_commerce_response") => { throw Object.assign(new Error(code), { code }); };
@@ -37,8 +37,10 @@ function validateOffer(o) {
   const g=o.grade;
   if (o.scope !== "listing" && o.seller != null) fail();
   validateSeller(o.seller, o.source, o.observed_at);
+  validateSellerSummary(o);
   validateIdentityEvidence(o);
   validatePlatformProductReference(o);
+  validateCatalogCoordinateMatch(o);
   validateListingPhotos(o);
   require('./shopifyCatalog.cjs').validateShopifyEvidence(o);
   if (g.kind !== undefined && (!["slab","raw","unknown"].includes(g.kind) ||
