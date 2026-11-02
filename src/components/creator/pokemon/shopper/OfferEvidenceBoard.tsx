@@ -18,7 +18,7 @@ function isolatedGroups(rows:Offer[],cardId:string,clock:number,options?:{sort:s
 const useBrowserLayoutEffect=typeof window==="undefined"?useEffect:useLayoutEffect;
 const {absoluteTime:when,relativeTime}=require("@/lib/pokemon/displayTime.cjs");
 export type ShopifyRelease={count:number;reason:"expired"|"recheck"|"closed"|"hidden"};
-const releaseText:Record<ShopifyRelease["reason"],string>={expired:"expired after 60 seconds",recheck:"were released before the single-variant recheck",closed:"were cleared when the comparison closed",hidden:"were cleared when this tab was hidden"};
+function releaseText(reason:ShopifyRelease["reason"],count:number){const verb=count===1?"was":"were";return reason==="expired"?"expired after 60 seconds":reason==="recheck"?`${verb} released before the single-variant recheck`:reason==="closed"?`${verb} cleared when the comparison closed`:`${verb} cleared when this tab was hidden`;}
 const evidenceName:Record<string,string>={snkr_used_condition:"Exact listing condition field",structured_seller_claim:"Structured seller claim",seller_title_claim:"Listing title",no_grade_claim:"No grade evidence reported",ambiguous_seller_title_claim:"Conflicting or ambiguous title"};
 type Group={key:string;label:string;offers:Offer[];comparisonNote:string;priceComparable:boolean;section?:string};
 type Section="all"|"available"|"review"|"sold";
@@ -50,6 +50,9 @@ export default function OfferEvidenceBoard({offers,cardId,selectedId="",busy=fal
     const observer=new ResizeObserver(()=>{if(el.isConnected)shopHeight.current=el.offsetHeight;});observer.observe(el);return()=>observer.disconnect();
   },[shopRows,shopifyReleased,shopifyPending]);
   const counts=Object.fromEntries(sectionOrder.map(key=>[key,all.filter(o=>offerSection(o,clock,certificateResults[o.offer_id],cardId)===key).length]));
+  const shownKey=all.map(o=>o.offer_id).join("|"),pinKey=pins.join("|");
+  // A pin is only an ID. Drop it with its row, so released Shopify IDs are not kept.
+  useEffect(()=>{if(pins.some(id=>!all.some(o=>o.offer_id===id)))setPins(old=>old.filter(id=>all.some(o=>o.offer_id===id)));},[shownKey,pinKey]); // eslint-disable-line react-hooks/exhaustive-deps
   function togglePin(id:string){setPins(old=>{const fresh=old.filter(key=>all.some(o=>o.offer_id===key));return fresh.includes(id)?fresh.filter(key=>key!==id):fresh.length<2?[...fresh,id]:fresh;});}
   function action(offer:Offer){const e=offerEvidence(offer,clock),canSelect=sourceReadAllowed(research,offer.source)&&canSelectForTarget(offer,cardId,clock,certificateResults[offer.offer_id]),label=selectedId===offer.offer_id?"Selected":e.availability==="sold_out"?"Sold":!canSelect?"Unavailable for selection":e.priceComparable?"Select listing":"Select for review";return onSelect&&<button type="button" className={s.choose} disabled={busy||!canSelect} aria-label={`${label}: ${sourceName(offer.source)} listing ${offer.native_id}, ${e.seller.label}`} aria-pressed={selectedId===offer.offer_id} onClick={()=>onSelect(offer.offer_id)}>{label}</button>;}
   function renderGroup(group:Group){const ebay=isEbay(group.offers[0].source),first=offerEvidence(group.offers[0],clock),stats=ebay?null:comparableAskStats(group,clock,certificateResults);return <section className={s.group} key={group.key} aria-label={(ebay?"eBay listings · ":channelClass(group.offers[0])==="shopify"?"Shopify stores listings · ":"Other marketplace listings · ")+group.label}>
@@ -78,10 +81,10 @@ export default function OfferEvidenceBoard({offers,cardId,selectedId="",busy=fal
   // A pending read holds the block's last height too, so a recheck never collapses it.
   const holding=!!released||shopifyPending&&shopHeight.current>0;
   const shopifySection=(shopGroups.length>0||holding)&&<section ref={shopBlock} className={s.section+" "+s.channelBlock} aria-label="Shopify stores listings" aria-busy={shopifyPending||undefined} style={holding&&shopHeight.current?{minHeight:shopHeight.current}:undefined}>
-    <h3 className={s.sectionTitle}>Shopify stores <span>{shopRows}</span><small>Live display only · not saved</small></h3>
+    <h3 className={s.sectionTitle}>Shopify stores {shopRows>0&&<span>{shopRows}</span>}<small>Live display only · not saved</small></h3>
     {shopGroups.map(renderGroup)}
     {!released&&shopifyPending&&!shopRows&&<div className={s.released} role="status"><p>Reading Shopify stores again…</p></div>}
-    {released&&<div className={s.released} role="status"><p>{released.reason==="recheck"&&shopRows?`${released.count} other Shopify ${released.count===1?"listing":"listings"} ${releaseText.recheck}.`:`${released.count} Shopify ${released.count===1?"listing":"listings"} ${releaseText[released.reason]}.`} Prices, titles and images are not kept.</p>{readAgain}{!shopRows&&!shopHeight.current&&Array.from({length:Math.min(released.count,20)},(_,i)=><div key={i} className={s.placeholderRow} aria-hidden="true"/>)}</div>}
+    {released&&<div className={s.released} role="status"><p>{released.reason==="recheck"&&shopRows?`${released.count} other Shopify ${released.count===1?"listing":"listings"} ${releaseText("recheck",released.count)}.`:`${released.count} Shopify ${released.count===1?"listing":"listings"} ${releaseText(released.reason,released.count)}.`} Prices, titles and images are not kept.</p>{readAgain}{!shopRows&&!shopHeight.current&&Array.from({length:Math.min(released.count,20)},(_,i)=><div key={i} className={s.placeholderRow} aria-hidden="true"/>)}</div>}
   </section>;
   return <section className={s.board} aria-label="Seller offer comparison">
     <div className={s.toolbar}><span className={s.step}>1 · ITEM PRICES</span><strong>{all.length} {all.length===1?"listing":"listings"}</strong><span>Seller asks · original currencies</span></div>
@@ -100,7 +103,7 @@ export default function OfferEvidenceBoard({offers,cardId,selectedId="",busy=fal
     {shopifyFirst&&shopifySection}
     {sectionOrder.map(status=>{const inSection=restGroups.filter(g=>offerSection(g.offers[0],clock,certificateResults[g.offers[0].offer_id],cardId)===status);return inSection.length>0&&<section className={s.section} key={status} aria-label={sectionName[status]}><h3 className={s.sectionTitle}>{sectionName[status]} <span>{inSection.reduce((n,g)=>n+g.offers.length,0)}</span></h3>{inSection.map(renderGroup)}</section>;})}
     {!shopifyFirst&&shopifySection}
-    {!groups.length&&!shopifyReleased&&<p className={s.empty}>No returned observations match these filters. Change the filters to inspect other candidates; this does not establish that no listings exist.</p>}
+    {!groups.length&&!released&&<p className={s.empty}>No returned observations match these filters. Change the filters to inspect other candidates; this does not establish that no listings exist.</p>}
     <details className={s.about}><summary>About these prices</summary><div className={s.detailsBody}>
     <p>Shipping and provider fees come later. Prices below are seller asks.</p>
     <details className={s.details}><summary>How grades and certificate checks affect comparison</summary><div className={s.detailsBody}><p>Compare the same printing, language, grading company, numeric grade, special label and quantity. PSA 10, PSA 9, BGS 10 and raw cards belong to separate groups; their scores are not interchangeable.</p><p>A seller grade claim stays a claim. A PSA lookup checks an existing certificate record, not the current condition or authenticity of the physical card or slab. Matching only the grade does not match the card identity. Missing, expired and mismatched evidence stays visible.</p></div></details>

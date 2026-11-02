@@ -95,24 +95,58 @@ test('a single-variant recheck replaces one row and counts the released others',
  h.expire();await h.settle();assert.deepEqual({...h.value.released},{count:3,reason:'expired'},'expiry counts the rechecked row and the released others');
 });
 
-function bootHarness(api){const flow={running:{current:false},grade:'',country:'HK',region:'',research:null,bindingKey:'',error:'',pending:'',rows:[],reset(){},setError(){},setGrade(v){this.grade=v;},setCountry(){},setRegion(){},clearStoppedError(){}};
- return harness('shopper/useMobileAgent.ts',{props:{},api,dependencies:{'../live/useCommerceFlow':{__esModule:true,default:()=>flow},'../live/useConversationCommerce':{__esModule:true,default:()=>()=>{throw Error('commerce must not run');}},'./useShopifyCatalog':require('./helpers/disabledShopifyHook.cjs')}});}
+function bootHarness(api,shopify=require('./helpers/disabledShopifyHook.cjs')){const flow={running:{current:false},grade:'',country:'HK',region:'',research:null,bindingKey:'',error:'',pending:'',rows:[],reset(){},setError(){},setGrade(v){this.grade=v;},setCountry(){},setRegion(){},clearStoppedError(){}};
+ return harness('shopper/useMobileAgent.ts',{props:{},api,dependencies:{'../live/useCommerceFlow':{__esModule:true,default:()=>flow},'../live/useConversationCommerce':{__esModule:true,default:()=>()=>{throw Error('commerce must not run');}},'./useShopifyCatalog':shopify}});}
 const limited=()=>Object.assign(Error('The beta could not check its usage limit. Please try again shortly.'),{code:'beta_limit_unavailable'});
 
-test('page load retries a transient usage-limit failure with the same reads and never shows the error',async t=>{
- const calls=[];let boots=0;const h=bootHarness(async op=>{calls.push(op);if(op==='bootstrap'){if(++boots<3)throw limited();return {synthetic_demo:false};}if(op==='bookmark-list'||op==='chat-list')return [];throw Error('unexpected '+op);});t.after(()=>h.dispose());
+test('page load retries a usage-limit race once with the same reads and never shows the error',async t=>{
+ const calls=[];let boots=0;const h=bootHarness(async op=>{calls.push(op);if(op==='bootstrap'){if(++boots<2)throw limited();return {synthetic_demo:false};}if(op==='bookmark-list'||op==='chat-list')return [];throw Error('unexpected '+op);});t.after(()=>h.dispose());
  await h.settle();assert.equal(h.value.ready,false);assert.equal(h.value.error,'');
- h.expire();await h.settle();assert.equal(h.value.error,'');h.expire();await h.settle();
- assert.equal(boots,3);assert.equal(h.value.ready,true);assert.equal(h.value.error,'');
- assert.deepEqual(calls,['bootstrap','bootstrap','bootstrap','bookmark-list','chat-list']);
+ h.expire();await h.settle();
+ assert.equal(boots,2);assert.equal(h.value.ready,true);assert.equal(h.value.error,'');
+ assert.deepEqual(calls,['bootstrap','bootstrap','bookmark-list','chat-list']);
+});
+
+test('a failed attempt aborts its sibling reads, and state errors are not re-retried by the page loop',async t=>{
+ const signals=[];let lists=0;const h=bootHarness(async (op,_p,signal)=>{if(op==='bootstrap')return {synthetic_demo:false};if(op==='bookmark-list'){signals.push(signal);return new Promise(()=>{});}if(op==='chat-list'){lists++;throw limited();}throw Error('unexpected '+op);});t.after(()=>h.dispose());
+ await h.settle();assert.equal(signals[0].aborted,true,'the hanging sibling read is aborted');
+ h.expire();await h.settle();assert.equal(lists,2);assert.equal(signals.length,2);assert.equal(signals[1].aborted,true);assert.match(h.value.error,/usage limit/);
+ let boots=0;const state=bootHarness(async op=>{boots++;throw Object.assign(Error('state'),{code:'state_unavailable'});});t.after(()=>state.dispose());
+ await state.settle();assert.equal(boots,1);assert.match(state.value.error,/state/);
 });
 
 test('after retries are spent, Try again reloads the session instead of dead-ending',async t=>{
  let boots=0,fail=true;const h=bootHarness(async op=>{if(op==='bootstrap'){boots++;if(fail)throw limited();return {synthetic_demo:false};}if(op==='bookmark-list'||op==='chat-list')return [];throw Error('unexpected '+op);});t.after(()=>h.dispose());
- await h.settle();h.expire();await h.settle();h.expire();await h.settle();
- assert.equal(boots,3);assert.equal(h.value.ready,false);assert.match(h.value.error,/usage limit/);
+ await h.settle();h.expire();await h.settle();
+ assert.equal(boots,2);assert.equal(h.value.ready,false);assert.match(h.value.error,/usage limit/);
  fail=false;await h.value.refreshConversation();await h.settle();
- assert.equal(boots,4);assert.equal(h.value.ready,true);assert.equal(h.value.error,'');
+ assert.equal(boots,3);assert.equal(h.value.ready,true);assert.equal(h.value.error,'');
  const other=bootHarness(async op=>{if(op==='bootstrap')throw Object.assign(Error('denied'),{code:'beta_sign_in_required'});return [];});t.after(()=>other.dispose());
  await other.settle();assert.match(other.value.error,/denied/,'non-transient failures are not retried');
+});
+
+test('closing the comparison releases Shopify rows to a placeholder instead of a full reset',async t=>{
+ const calls=[],spy={research:null,released:null,pending:false,error:'',notice:'',running:{current:false},reset(){calls.push('reset');},release(r){calls.push('release:'+r);},async check(){},detail(){}};
+ const h=bootHarness(async op=>op==='bootstrap'?{synthetic_demo:false}:[],{__esModule:true,default:()=>spy});t.after(()=>h.dispose());
+ await h.settle();h.value.setSheet('compare');await h.settle();calls.length=0;h.value.setSheet(null);await h.settle();
+ assert.deepEqual(calls,['release:closed']);
+});
+
+test('a failed or interrupted single-variant recheck counts every released row',async t=>{
+ let n=0;const h=harness('shopper/useShopifyCatalog.ts',{props:{enabled:true,transport:async()=>{if(++n===1)return three();throw Error('Shopify did not complete this check.');}}});t.after(()=>h.dispose());await h.settle();
+ await h.value.check(card.card_id,'PSA 10');await h.settle();h.value.detail(h.value.research.offers[1]);await h.settle();
+ assert.deepEqual({...h.value.released},{count:3,reason:'recheck'});
+ const hold=new Promise(()=>{});let m=0;const g=harness('shopper/useShopifyCatalog.ts',{props:{enabled:true,transport:async()=>++m===1?three():hold}});t.after(()=>g.dispose());await g.settle();
+ await g.value.check(card.card_id,'PSA 10');await g.settle();void g.value.detail(g.value.research.offers[1]);await g.settle();g.hide();await g.settle();
+ assert.deepEqual({...g.value.released},{count:3,reason:'hidden'});
+});
+
+test('an expired zero-listing Shopify read keeps the empty-result messages visible',()=>{
+ const r=normalizeCatalog({products:[]},card),html=mobile(agent({flow:{...agent().flow,research:{...r,offers:[],platforms:[{source:'snkrdunk',status:'no_results',method:'crawl',message:'No listings.'}]}},shopify:{...agent().shopify,released:{count:0,reason:'expired'}}}),preview);
+ assert.match(html,/No matching candidates returned/);assert.match(html,/No returned observations match these filters/);assert.doesNotMatch(html,/0 Shopify listings/);
+});
+
+test('release copy agrees in number and the header shows no zero count',()=>{
+ const html=renderToStaticMarkup(React.createElement(Board(),{offers:[],cardId:card.card_id,research:three(),clock:Date.now(),shopifyReleased:{count:1,reason:'closed'}}));
+ assert.match(html,/1 Shopify listing was cleared when the comparison closed/);assert.doesNotMatch(html,/Shopify stores <span>0/);
 });

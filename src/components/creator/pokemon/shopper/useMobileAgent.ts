@@ -11,9 +11,11 @@ const shared=require("@/lib/pokemon/mobileAgent.cjs");
 const {changeBookmark}=require("@/lib/pokemon/bookmarkChange.cjs");
 const {preferencePatch}=require("@/lib/pokemon/bnsChatState.cjs");
 const ROOT="/creator/pokemon-collector/shopper";
-// Transient admission or state-store failures on page load. The same reads are
-// retried; nothing is substituted and no write is replayed.
-const BOOT_RETRY=new Set(["beta_limit_unavailable","state_unavailable","state_timeout"]);
+// The usage-limit check can lose a race with this page's own parallel reads.
+// One delayed retry of the same reads; nothing is substituted and no write is
+// replayed. Each attempt costs quota, so state_* codes stay with readRetry and
+// the generic Retry-After (60 s) is not honoured: contention clears in seconds.
+const BOOT_RETRY="beta_limit_unavailable",BOOT_ATTEMPTS=2,BOOT_BACKOFF_MS=1500;
 type Sheet="offers"|"compare"|"preferences"|"saved"|"history"|"handoff"|"psa"|"certificate-evidence"|null;
 export type CatalogDraft={text:string;cards:Card[];product_urls:string[];grade:string;catalogOnly?:boolean;total?:number};
 export default function useMobileAgent({browsingBeta=false,readOnlyOffers=false,readOnlySources=["snkrdunk"],shopifyEnabled=false}:{browsingBeta?:boolean;readOnlyOffers?:boolean;readOnlySources?:string[];shopifyEnabled?:boolean}={}){
@@ -51,15 +53,20 @@ export default function useMobileAgent({browsingBeta=false,readOnlyOffers=false,
     const c=new AbortController(),mine=++generation.current;flight.current?.abort();flight.current=c;running.current=true;
     setReady(false);setPending("");setError("");setThread(null);threadRef.current=null;clearCurrent();nativeGrade.current="";flow.setGrade("");
     void(async()=>{
-      try{for(let attempt=0;;attempt++){try{
-        const session=await api<{synthetic_demo?:boolean}>("bootstrap",{},c.signal);if(session.synthetic_demo)throw Error("This route requires a connected catalog session.");
-        const [saved,chats,current]=await Promise.all([api<Bookmark[]>("bookmark-list",{},c.signal),api<ConversationSummary[]>("chat-list",{},c.signal),desired?api<Conversation>("chat-get",{id:desired},c.signal):Promise.resolve(null)]);
-        if(mine!==generation.current||c.signal.aborted)return;
-        setBookmarks(saved);setBookmarkUnverified(false);setHistory(chats);setThread(current);threadRef.current=current;loaded.current=current?.id||null;if(current)hydrate(current,true);else{setBudget(null);setBudgetCurrency(null);setGradePreference("");flow.setCountry("HK");flow.setRegion("");}setReady(true);return;
-      }catch(e){
-        if(attempt>=2||!BOOT_RETRY.has((e as {code?:string})?.code||"")||mine!==generation.current||c.signal.aborted)throw e;
-        await new Promise(resolve=>setTimeout(resolve,1000*(attempt+1)));if(mine!==generation.current||c.signal.aborted)return;
-      }}}catch(e){if(mine===generation.current&&!c.signal.aborted)setError(e instanceof Error?e.message:"This session is unavailable.");}
+      try{for(let attempt=0;;attempt++){
+        // A failed attempt aborts its sibling reads so they stop contending for quota.
+        const step=new AbortController(),stop=()=>step.abort();c.signal.addEventListener("abort",stop,{once:true});
+        try{
+          const session=await api<{synthetic_demo?:boolean}>("bootstrap",{},step.signal);if(session.synthetic_demo)throw Error("This route requires a connected catalog session.");
+          const [saved,chats,current]=await Promise.all([api<Bookmark[]>("bookmark-list",{},step.signal),api<ConversationSummary[]>("chat-list",{},step.signal),desired?api<Conversation>("chat-get",{id:desired},step.signal):Promise.resolve(null)]);
+          if(mine!==generation.current||c.signal.aborted)return;
+          setBookmarks(saved);setBookmarkUnverified(false);setHistory(chats);setThread(current);threadRef.current=current;loaded.current=current?.id||null;if(current)hydrate(current,true);else{setBudget(null);setBudgetCurrency(null);setGradePreference("");flow.setCountry("HK");flow.setRegion("");}setReady(true);return;
+        }catch(e){
+          step.abort();
+          if(attempt+1>=BOOT_ATTEMPTS||(e as {code?:string})?.code!==BOOT_RETRY||mine!==generation.current||c.signal.aborted)throw e;
+          await new Promise(resolve=>setTimeout(resolve,BOOT_BACKOFF_MS));if(mine!==generation.current||c.signal.aborted)return;
+        }finally{c.signal.removeEventListener("abort",stop);}
+      }}catch(e){if(mine===generation.current&&!c.signal.aborted)setError(e instanceof Error?e.message:"This session is unavailable.");}
       finally{if(mine===generation.current)running.current=false;}
     // A self-authored URL update may arrive after the next turn has started.
     // Cancel this bootstrap only; actual navigation aborts the current turn at
