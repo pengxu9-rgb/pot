@@ -79,6 +79,6 @@ coverage counts are computed from the currently visible rows and are cleared wit
 them. Multiple-store candidate groups require matching title language/set/number,
 grade, explicit quantity, currency and fresh available observations; they remain
 unverified for finish, edition and physical copy and receive no cheapest badge.
-Quantity is extracted only from explicit single-card/lot text, never defaulted to
-one. Variant images, shared reference-only imagery and missing imagery have
+The current response does not establish a structured listing quantity. It remains
+unknown; titles such as single-card or multiple-pack text never default it to one. Variant images, shared reference-only imagery and missing imagery have
 separate counts; certificate numbers remain unverified claims.

@@ -34,15 +34,15 @@ test('normalization bounds 60 variants and refuses excess rather than presenting
  p.variants.push(single({id:'61'}).variants[0]);assert.throws(()=>normalize([p]),/shopify_result_limit/);
 });
 
-test('quantity claims require explicit single-card or lot wording and ambiguity remains unknown',()=>{
- for(const [title,want] of [['Japanese PSA 10 Single card',1],['PSA 10 lot of 3 cards',3],['3 card lot PSA10',3],['PSA10 3枚セット',3],['PSA10 #12345678',null],['Not a single card',null],['2 card lot, set of 3 cards',null],['101 card lot',null],['1001 card lot',null],['1003枚セット',null],['1.5 card lot',null],['-3 card lot',null],['1/2 card lot',null],['2 x Single card',null],['2 Single card',null],['Single card x 2',null],['2 packs of Single card PSA10',null],['2 boxes of single card PSA10',null],['100 × 3 card lot PSA10',null],['two packs of single card',null],['100 * 3 card lot',null],['2セットの単品1枚',null],['100 - 3 card lot',null],['100 / 3 card lot',null]])assert.equal(s.quantityClaim(title),want,title);
- assert.equal(normalize([product()]).offers[0].listing_quantity,null);
+test('unstructured single-card and package wording never supplies a listing quantity',()=>{
+ for(const title of ['PSA 10 Single card','3 card lot PSA10','3枚セット PSA10','1001 card lot','1.5 card lot','2 packs of Single card PSA10','2×単品1枚 PSA10','単品1枚×2 PSA10','2x单张卡 PSA10','两份单张卡']){const p=product();p.variants[0].title=title;const r=normalize([p]);assert.equal(r.offers[0].listing_quantity,null);assert.equal(shopifyCoverage(r.offers,card.card_id).quantityClaims,0);assert.equal(shopifyCoverage(r.offers,card.card_id).multiStoreCandidateGroups,0);}
+ const forged=normalize([product()]);forged.offers[0].listing_quantity=1;assert.throws(()=>validateCommerceResponse('research',forged));
 });
 
 test('coverage counts merchants separately, distinguishes images and requires a compatible fresh candidate group',()=>{
  const a=single(),b=single({id:'2',shop:'1'}),c=single({id:'3',shop:'2'}),d=single({id:'4',shop:'3'});b.variants[0].media=[];c.variants[0].media=[];c.media=[];d.variants[0].title=d.variants[0].title.replace('Japanese','English');
  const r=normalize([a,b,c,d]),v=shopifyCoverage([...r.offers,r.offers[0]],card.card_id);
- assert.equal(v.listings,4);assert.equal(v.reportedStores,3);assert.equal(v.variantImages,2);assert.equal(v.sharedImagesOnly,1);assert.equal(v.missingImages,1);assert.equal(v.identityConflicts,1);assert.equal(v.multiStoreCandidateGroups,1);assert.equal(v.exactPrinting,0);
+ assert.equal(v.listings,4);assert.equal(v.reportedStores,3);assert.equal(v.variantImages,2);assert.equal(v.sharedImagesOnly,1);assert.equal(v.missingImages,1);assert.equal(v.identityConflicts,1);assert.equal(v.multiStoreCandidateGroups,0);assert.equal(v.exactPrinting,0);
  const expired=shopifyCoverage(r.offers,card.card_id,Date.now()+120000);assert.equal(expired.currentAvailable,0);assert.equal(expired.multiStoreCandidateGroups,0);
  for(const mutate of [o=>{o.listing_quantity=null;},o=>{o.currency='JPY';},o=>{o.grade.value='9';},o=>{o.availability='unavailable';}]){const rows=structuredClone(r.offers.slice(0,3));mutate(rows[2]);assert.equal(shopifyCoverage(rows,card.card_id).multiStoreCandidateGroups,0);}
  assert.equal(shopifyCoverage(r.offers,'another-card').multiStoreCandidateGroups,0);

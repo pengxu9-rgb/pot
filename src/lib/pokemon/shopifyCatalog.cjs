@@ -47,19 +47,6 @@ function identity(card,claims,url,stamp,reference){
  // happens to agree. It cannot satisfy exact_listing_structured proof.
  return {status:conflicts.length?"conflict":"candidate",target_card_id:id,target,claims,matched_fields:matched,missing_fields:missing,conflicting_fields:conflicts,listing_url:url,evidence_ref:reference,observed_at:stamp,basis:"merchant_title_claim",authenticity_verified:false};
 }
-function quantityClaim(title){
- const t=title.normalize("NFKC");if(/\b(?:not|no|without|excluding)\b|ではない|ではありません|不是|非单张/i.test(t))return null;
- const q=t.replace(/\b(?:PSA|BGS|CGC|ARS)\s*[0-9]+(?:\.[0-9]+)?\b/gi," [grade] ");
- // Packages, repeated lots and arithmetic are not a single-card quantity.
- if(/(?:[0-9]\s*[*x×+−-]\s*[0-9]|[0-9]\s+\/\s*[0-9])|\b(?:packs?|boxes?|cases?)\b|\b(?:[0-9]+|two|three|four|five|six|seven|eight|nine|ten|several|multiple)\s+(?:sets?|bundles?|lots?)\b|[0-9]+\s*(?:セット|箱|パック|組)|[一二两三四五六七八九十百0-9]+\s*(?:包|盒|套|组)/iu.test(q))return null;
- const count=v=>/^[1-9][0-9]{0,2}$/.test(v)?Number(v):NaN;
- const single=/\bsingle\s+card\b|単品1枚|单张卡/i.test(q);
- if(single&&/(?:[0-9]+\s*(?:[x×]\s*)?single\s+cards?\b|\bsingle\s+cards?\s*[x×]\s*[0-9]+)/i.test(q))return null;
- const values=[...q.matchAll(/\b(?:lot|set|bundle)\s+of\s+([-+]?[0-9]+(?:[.,/][0-9]+)?)\s+cards?\b/gi)].map(m=>count(m[1]));
- for(const m of q.matchAll(/(?<![\p{L}\p{N}.,/])([-+]?[0-9]+(?:[.,/][0-9]+)?)\s*(?:cards?\s+(?:lot|set|bundle)\b|枚(?:セット|組))/giu))values.push(count(m[1]));
- if(single)values.push(1);
- const unique=[...new Set(values)];return unique.length===1&&Number.isInteger(unique[0])&&unique[0]>=1&&unique[0]<=100?unique[0]:null;
-}
 function normalizeCatalog(sc,card,{now=Date.now(),detail=null,product=null}={}){
  const ps=Array.isArray(sc?.products)?sc.products:sc?.product?[sc.product]:null;
  if(!ps||ps.length>50||!text(card?.card_id,240)||detail&&product)fail();
@@ -86,7 +73,7 @@ function normalizeCatalog(sc,card,{now=Date.now(),detail=null,product=null}={}){
    // a variant as seller evidence; preserve it separately as a catalog reference.
    const productImages=[...new Set((Array.isArray(p.media)?p.media:[]).filter(m=>m?.type==='image'&&publicUrl(m.url,{image:true})&&!photos.some(a=>a.url===m.url)).map(m=>m.url))].slice(0,8);
    const evidence={schema:SCHEMA,product_id:p.id,variant_id:v.id,merchant_id:v.seller.id,stock_photo_disclosed:stock,certificate_varies:varies,physical_copy_verified:false,certificate_record_verified:false,product_images:productImages};
-   offers.push({offer_id:"shopify:"+v.id.split("/").at(-1),source:SOURCE,native_id:v.id.split("/").at(-1),title,url:v.url,price_minor:price?.amount??null,currency:price?.currency??null,availability:v.availability?.available===true?"available":v.availability?.available===false?"unavailable":"unknown",observed_at:stamp,fresh_until:until,scope:"listing",identity_status:proof.status==="conflict"?"identity_conflict":"unverified_candidate",card_id:card.card_id,identity_evidence:proof,listing_photos:photos,listing_quantity:quantityClaim(title),seller:{id:v.seller.id,display_name:clean(v.seller.name,160),url:sellerUrl,evidence_ref:ref,observed_at:stamp,reputation:null},grade,certificate_number_claim:cert,certificate:{number_claim:cert,status:cert?"not_checked":"number_missing",physical_authenticity:"not_verified"},evidence_ref:ref,shopify_catalog:evidence});
+   offers.push({offer_id:"shopify:"+v.id.split("/").at(-1),source:SOURCE,native_id:v.id.split("/").at(-1),title,url:v.url,price_minor:price?.amount??null,currency:price?.currency??null,availability:v.availability?.available===true?"available":v.availability?.available===false?"unavailable":"unknown",observed_at:stamp,fresh_until:until,scope:"listing",identity_status:proof.status==="conflict"?"identity_conflict":"unverified_candidate",card_id:card.card_id,identity_evidence:proof,listing_photos:photos,listing_quantity:null,seller:{id:v.seller.id,display_name:clean(v.seller.name,160),url:sellerUrl,evidence_ref:ref,observed_at:stamp,reputation:null},grade,certificate_number_claim:cert,certificate:{number_claim:cert,status:cert?"not_checked":"number_missing",physical_authenticity:"not_verified"},evidence_ref:ref,shopify_catalog:evidence});
   }
  }
  if(detail&&offers.length!==1)fail("shopify_listing_unavailable");
@@ -96,7 +83,7 @@ function normalizeCatalog(sc,card,{now=Date.now(),detail=null,product=null}={}){
 }
 function validateShopifyEvidence(o){
  const e=o?.shopify_catalog;if(e===undefined){if(o?.source===SOURCE)fail();return;}
- if(o.source!==SOURCE||!e||Object.keys(e).sort().join()!=="certificate_record_verified,certificate_varies,merchant_id,physical_copy_verified,product_id,product_images,schema,stock_photo_disclosed,variant_id"||e.schema!==SCHEMA||!productId(e.product_id)||!variantId(e.variant_id)||!merchantId(e.merchant_id)||o.native_id!==e.variant_id.split('/').at(-1)||o.offer_id!=="shopify:"+o.native_id||o.seller?.id!==e.merchant_id||e.physical_copy_verified!==false||e.certificate_record_verified!==false||typeof e.stock_photo_disclosed!=="boolean"||typeof e.certificate_varies!=="boolean"||!Array.isArray(e.product_images)||e.product_images.length>8||e.product_images.some(u=>!publicUrl(u,{image:true}))||new Set(e.product_images).size!==e.product_images.length||o.identity_status==="exact_match"||o.synthetic===true)fail();
+ if(o.source!==SOURCE||!e||Object.keys(e).sort().join()!=="certificate_record_verified,certificate_varies,merchant_id,physical_copy_verified,product_id,product_images,schema,stock_photo_disclosed,variant_id"||e.schema!==SCHEMA||!productId(e.product_id)||!variantId(e.variant_id)||!merchantId(e.merchant_id)||o.native_id!==e.variant_id.split('/').at(-1)||o.offer_id!=="shopify:"+o.native_id||o.seller?.id!==e.merchant_id||o.listing_quantity!==null||e.physical_copy_verified!==false||e.certificate_record_verified!==false||typeof e.stock_photo_disclosed!=="boolean"||typeof e.certificate_varies!=="boolean"||!Array.isArray(e.product_images)||e.product_images.length>8||e.product_images.some(u=>!publicUrl(u,{image:true}))||new Set(e.product_images).size!==e.product_images.length||o.identity_status==="exact_match"||o.synthetic===true)fail();
 }
 function mergeResearch(base,shopify,cardId,{requestedSources=[],primaryPending=false,primaryError="",shopifyPending=false,shopifyError=""}={}){
  const a=base?.card_id===cardId?base:null,b=shopify?.card_id===cardId?shopify:null;
@@ -107,4 +94,4 @@ function mergeResearch(base,shopify,cardId,{requestedSources=[],primaryPending=f
  return result;
 }
 const currencyForView=(value,currencies)=>value==='all'||currencies.includes(value)?value:'all';
-module.exports={SOURCE,TTL,MAX_OFFERS,quantityClaim,publicUrl,variantId,productId,merchantId,shopifyRequest,normalizeCatalog,validateShopifyEvidence,mergeResearch,claimsFromTitle,gradeClaim,currencyForView};
+module.exports={SOURCE,TTL,MAX_OFFERS,publicUrl,variantId,productId,merchantId,shopifyRequest,normalizeCatalog,validateShopifyEvidence,mergeResearch,claimsFromTitle,gradeClaim,currencyForView};
