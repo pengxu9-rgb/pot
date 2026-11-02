@@ -20,6 +20,7 @@ from urllib.parse import urlsplit
 
 from .seller_evidence import seller_for_listing, seller_identity, validate_snkr_seller_summary
 from .listing_evidence import FIELDS as IDENTITY_FIELDS, identity_evidence, normalized, research_coverage, semantic_binding, validate_photos, validate_platform_product_reference, catalog_coordinate_match
+from .commerce_catalog_artifact import ArtifactInvalid
 
 SCHEMA = "pokemon.agent-commerce.v1"
 SOURCES = ("mercari", "ebay_us", "snkrdunk")
@@ -618,6 +619,8 @@ class CommerceLoop:
                     or any(value is not None and normalized(field, value) != value for field, value in target.items() if field in IDENTITY_FIELDS)):
                 return None
             return copy.deepcopy(target)
+        except ArtifactInvalid as exc:
+            raise CommerceError("catalog_unavailable", "The reviewed identity catalog is unavailable.", 503) from exc
         except Exception:
             # A missing, held, malformed or unavailable catalog never becomes
             # a target reconstructed from the request/query or a listing title.

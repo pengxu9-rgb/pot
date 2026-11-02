@@ -13,6 +13,7 @@ import json
 import os
 import socket
 import hashlib
+import sqlite3
 
 from .commerce_loop import CommerceError, CommerceLoop, FixtureCrawler, SCHEMA
 
@@ -160,10 +161,17 @@ def create_server(loop, *, token, host="127.0.0.1", port=8766, research_only=Fal
                 if self.path != "/commerce/health":
                     raise CommerceError("not_found", "Unknown commerce route.", 404)
                 from .source_readiness import source_readiness
-                self._send(200, {"schema": SCHEMA, "ok": True, "mode": loop.mode,
-                                 "source_readiness": source_readiness(loop.crawler)})
+                result = {"schema": SCHEMA, "ok": True, "mode": loop.mode,
+                          "source_readiness": source_readiness(loop.crawler)}
+                catalog_health = getattr(loop.catalog_lookup, "health", None)
+                if catalog_health is not None:
+                    result["catalog"] = catalog_health()
+                self._send(200, result)
             except CommerceError as exc:
                 self._send(exc.status, {"schema": SCHEMA, "error": exc.code, "message": exc.message})
+            except Exception:
+                self._send(503, {"schema": SCHEMA, "error": "catalog_unavailable",
+                                 "message": "Commerce catalog health is unavailable."})
 
     class Server(ThreadingHTTPServer):
         daemon_threads = True
@@ -262,7 +270,10 @@ def main():
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8766)
     parser.add_argument("--fixture", action="store_true", help="synthetic .invalid examples; no marketplace or provider calls")
-    parser.add_argument("--catalog-db", help="existing operator-supplied read-only catalog for listing identity checks")
+    catalogs = parser.add_mutually_exclusive_group()
+    catalogs.add_argument("--catalog-db", help="existing operator-supplied read-only catalog for listing identity checks")
+    catalogs.add_argument("--catalog-artifact", help="externally pinned private identity catalog; no public, image or purchase rights")
+    parser.add_argument("--catalog-manifest-sha256", help="reviewed external artifact manifest SHA256")
     parser.add_argument("--allow-live-crawl", action="store_true", help="opt in to bounded public-page research")
     parser.add_argument("--research-only", action="store_true", help="deny selection, handoff and certificate operations")
     parser.add_argument("--allow-live-ebay-browse", action="store_true", help="opt in to an approved bounded official eBay Browse session; separate from crawling")
@@ -299,6 +310,10 @@ def main():
                               or args.quote_db or args.buyship_url_preview):
         parser.error("research-only mode cannot mix with fixtures or provider operations")
     fixture = args.fixture or os.environ.get("POKEMON_COMMERCE_FIXTURE") == "true"
+    if (args.catalog_artifact is None) != (args.catalog_manifest_sha256 is None) or (args.catalog_artifact is not None and (not args.catalog_artifact or not args.catalog_manifest_sha256)):
+        parser.error("catalog artifact and manifest digest must be supplied together")
+    if args.catalog_artifact is not None and (fixture or args.host != "127.0.0.1"):
+        parser.error("reviewed private catalog requires the authenticated loopback sidecar")
     if not args.allow_live_ebay_browse and (args.ebay_read_until is not None or args.ebay_request_budget is not None):
         parser.error("eBay session bounds require --allow-live-ebay-browse")
     if args.allow_live_ebay_browse and fixture:
@@ -314,7 +329,13 @@ def main():
     if not token:
         parser.error("set the server-only POKEMON_COMMERCE_TOKEN environment variable")
     catalog_lookup = None
-    if args.catalog_db is not None:
+    if args.catalog_artifact is not None:
+        from .commerce_catalog_artifact import ReviewedPrivateCatalogLookup
+        try:
+            catalog_lookup = ReviewedPrivateCatalogLookup(args.catalog_artifact, args.catalog_manifest_sha256)
+        except (ValueError, OSError, sqlite3.Error):
+            parser.error("invalid reviewed private catalog artifact")
+    elif args.catalog_db is not None:
         if not args.catalog_db:
             parser.error("catalog database path cannot be empty")
         from .listing_evidence import CatalogIdentityLookup
