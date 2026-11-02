@@ -44,7 +44,7 @@ export default function OfferEvidenceBoard({offers,cardId,selectedId="",busy=fal
   const restGroups=groups.filter(g=>channelClass(g.offers[0])!=="shopify"),shopGroups=groups.filter(g=>channelClass(g.offers[0])==="shopify"),shopRows=shopGroups.reduce((n,g)=>n+g.offers.length,0);
   // Released Shopify rows leave a data-free placeholder of the same height, so
   // nothing the reader is looking at moves. Only a count and a pixel height remain.
-  const shopBlock=useRef<HTMLElement>(null),localShopHeight=useRef(0),shopHeight=shopifyBlockHeight||localShopHeight;
+  const shopBlock=useRef<HTMLElement>(null),otherListings=useRef<HTMLElement>(null),localShopHeight=useRef(0),shopHeight=shopifyBlockHeight||localShopHeight;
   useBrowserLayoutEffect(()=>{onShopifyVisibleCountChange?.(shopRows);},[shopRows,onShopifyVisibleCountChange]);
   useBrowserLayoutEffect(()=>{
     const el=shopBlock.current;if(!shopRows||!el){if(!shopifyReleased&&!shopifyPending)shopHeight.current=0;return;}
@@ -83,11 +83,13 @@ export default function OfferEvidenceBoard({offers,cardId,selectedId="",busy=fal
   const released=shopifyReleased&&shopifyReleased.count>0?shopifyReleased:null,readAgain=onShopifyReadAgain&&<button type="button" disabled={busy||shopifyPending} onClick={onShopifyReadAgain}>{shopifyPending?"Reading Shopify…":"Read again"}</button>;
   // A pending read holds the block's last height too, so a recheck never collapses it.
   const holding=!!released||shopifyPending&&shopHeight.current>0;
-  const shopifySection=(shopGroups.length>0||holding)&&<section ref={shopBlock} className={s.section+" "+s.channelBlock} aria-label="Shopify stores listings" aria-busy={shopifyPending||undefined} style={holding&&shopHeight.current?{minHeight:shopHeight.current}:undefined}>
+  const firstOtherSection=restGroups.length?offerSection(restGroups[0].offers[0],clock,certificateResults[restGroups[0].offers[0].offer_id],cardId):null;
+  const showOtherListings=restGroups.length>0&&<button type="button" onClick={()=>{const target=otherListings.current;if(target){target.scrollIntoView({block:"start",behavior:"auto"});target.focus({preventScroll:true});}}}>Show other listings</button>;
+  const shopifySection=(shopGroups.length>0||holding)&&<section ref={shopBlock} className={s.section+" "+s.channelBlock+(holding&&shopHeight.current>0?" "+s.held:"")} aria-label="Shopify stores listings" aria-busy={shopifyPending||undefined} style={holding&&shopHeight.current?{minHeight:shopHeight.current}:undefined}>
     <h3 className={s.sectionTitle}>Shopify stores {shopRows>0&&<span>{shopRows}</span>}<small>Live display only · not saved</small></h3>
     {shopGroups.map(renderGroup)}
-    {!released&&shopifyPending&&!shopRows&&<div className={s.released} role="status"><p>Reading Shopify stores again…</p></div>}
-    {released&&<div className={s.released} role="status"><p>{released.reason==="recheck"&&shopRows?`${released.count} other Shopify ${released.count===1?"listing":"listings"} ${releaseText("recheck",released.count)}.`:`${released.count} Shopify ${released.count===1?"listing":"listings"} ${releaseText(released.reason,released.count)}.`} Prices, titles and images are not kept.</p>{readAgain}{!shopRows&&!shopHeight.current&&Array.from({length:Math.min(released.count,20)},(_,i)=><div key={i} className={s.placeholderRow} aria-hidden="true"/>)}</div>}
+    {!released&&shopifyPending&&!shopRows&&<div className={s.released} role="status"><p>Reading Shopify stores again…</p>{showOtherListings}</div>}
+    {released&&<div className={s.released} role="status"><p>{released.reason==="recheck"&&shopRows?`${released.count} other Shopify ${released.count===1?"listing":"listings"} ${releaseText("recheck",released.count)}.`:`${released.count} Shopify ${released.count===1?"listing":"listings"} ${releaseText(released.reason,released.count)}.`} Prices, titles and images are not kept.</p>{readAgain}{showOtherListings}{!shopRows&&!shopHeight.current&&Array.from({length:Math.min(released.count,20)},(_,i)=><div key={i} className={s.placeholderRow} aria-hidden="true"/>)}</div>}
   </section>;
   return <section className={s.board} aria-label="Seller offer comparison">
     <div className={s.toolbar}><span className={s.step}>1 · ITEM PRICES</span><strong>{all.length} {all.length===1?"listing":"listings"}</strong><span>Seller asks · original currencies</span></div>
@@ -104,7 +106,7 @@ export default function OfferEvidenceBoard({offers,cardId,selectedId="",busy=fal
       ["Checked",(o:Offer)=>when(o.observed_at)],
     ].map(([label,value])=><tr key={String(label)}><th scope="row">{String(label)}</th>{pinned.map(o=><td key={o.offer_id}>{(value as (o:Offer)=>string)(o)}</td>)}</tr>)}<tr><th scope="row">Quote choice</th>{pinned.map(o=><td key={o.offer_id}>{action(o)}</td>)}</tr></tbody></table></div></>}</section>}
     {shopifyFirst&&shopifySection}
-    {sectionOrder.map(status=>{const inSection=restGroups.filter(g=>offerSection(g.offers[0],clock,certificateResults[g.offers[0].offer_id],cardId)===status);return inSection.length>0&&<section className={s.section} key={status} aria-label={sectionName[status]}><h3 className={s.sectionTitle}>{sectionName[status]} <span>{inSection.reduce((n,g)=>n+g.offers.length,0)}</span></h3>{inSection.map(renderGroup)}</section>;})}
+    {sectionOrder.map(status=>{const inSection=restGroups.filter(g=>offerSection(g.offers[0],clock,certificateResults[g.offers[0].offer_id],cardId)===status);return inSection.length>0&&<section ref={status===firstOtherSection?otherListings:undefined} tabIndex={status===firstOtherSection?-1:undefined} className={s.section} key={status} aria-label={sectionName[status]}><h3 className={s.sectionTitle}>{sectionName[status]} <span>{inSection.reduce((n,g)=>n+g.offers.length,0)}</span></h3>{inSection.map(renderGroup)}</section>;})}
     {!shopifyFirst&&shopifySection}
     {!groups.length&&!released&&<p className={s.empty}>No returned observations match these filters. Change the filters to inspect other candidates; this does not establish that no listings exist.</p>}
     <details className={s.about}><summary>About these prices</summary><div className={s.detailsBody}>
