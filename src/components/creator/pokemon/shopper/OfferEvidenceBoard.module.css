@@ -21,6 +21,6 @@
 .channelBlock{position:relative}.sectionTitle small{font-size:12px;font-weight:400;color:var(--muted)}
 /* Keep the measured space, but never stretch the remaining grid rows into it.
    The notice stays in view even when the reader was halfway through the rows. */
-.heldEmpty{display:block}.heldEmpty>.sectionTitle{margin-bottom:14px}.heldEmpty>.released{position:sticky;top:8px;z-index:1}
+.held{display:block}.held>*+*{margin-top:14px}.held>.released{position:sticky;top:8px;z-index:1}
 .released{display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:12px 14px;border:1px dashed #cdbf97;border-radius:12px;background:#fdf9ef;font-size:14px}.released>p{flex:1 1 260px}.placeholderRow{flex-basis:100%;min-height:96px;border-radius:8px;background:repeating-linear-gradient(135deg,#f6f2e6 0 10px,#fbf8f0 10px 20px)}
 @media(max-width:760px){.board{gap:12px}.toolbar>span:last-child{display:none}.filters>summary{min-height:40px;padding:6px 12px}}

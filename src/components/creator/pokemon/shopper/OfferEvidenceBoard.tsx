@@ -85,7 +85,7 @@ export default function OfferEvidenceBoard({offers,cardId,selectedId="",busy=fal
   const holding=!!released||shopifyPending&&shopHeight.current>0;
   const firstOtherSection=restGroups.length?offerSection(restGroups[0].offers[0],clock,certificateResults[restGroups[0].offers[0].offer_id],cardId):null;
   const showOtherListings=restGroups.length>0&&<button type="button" onClick={()=>{const target=otherListings.current;if(target){target.scrollIntoView({block:"start",behavior:"auto"});target.focus({preventScroll:true});}}}>Show other listings</button>;
-  const shopifySection=(shopGroups.length>0||holding)&&<section ref={shopBlock} className={s.section+" "+s.channelBlock+(holding&&!shopRows&&shopHeight.current>0?" "+s.heldEmpty:"")} aria-label="Shopify stores listings" aria-busy={shopifyPending||undefined} style={holding&&shopHeight.current?{minHeight:shopHeight.current}:undefined}>
+  const shopifySection=(shopGroups.length>0||holding)&&<section ref={shopBlock} className={s.section+" "+s.channelBlock+(holding&&shopHeight.current>0?" "+s.held:"")} aria-label="Shopify stores listings" aria-busy={shopifyPending||undefined} style={holding&&shopHeight.current?{minHeight:shopHeight.current}:undefined}>
     <h3 className={s.sectionTitle}>Shopify stores {shopRows>0&&<span>{shopRows}</span>}<small>Live display only · not saved</small></h3>
     {shopGroups.map(renderGroup)}
     {!released&&shopifyPending&&!shopRows&&<div className={s.released} role="status"><p>Reading Shopify stores again…</p>{showOtherListings}</div>}

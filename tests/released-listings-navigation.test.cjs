@@ -13,7 +13,7 @@ function props(extra={}){const r=normalizeCatalog({products:[product()]},card);c
 test('expired and pending channel blocks retain measured space and a data-free recovery route',()=>{
  for(const shopifyFirst of [true,false])for(const state of [{shopifyReleased:{count:10,reason:'expired'}},{shopifyReleased:null,shopifyPending:true}]){
   const p=props({...state,shopifyFirst}),tree=board(p),html=renderToStaticMarkup(tree),held=walk(tree,n=>n.type==='section'&&n.props['aria-label']==='Shopify stores listings')[0];
-  assert.equal(held.props.style.minHeight,6000);assert.match(held.props.className,/heldEmpty/);assert.match(html,/Show other listings/);
+  assert.equal(held.props.style.minHeight,6000);assert.match(held.props.className,/\bheld\b/);assert.match(html,/Show other listings/);
   const text=renderToStaticMarkup(held);assert.doesNotMatch(text,/Synthetic seller|cdn\.shopify|synthetic-cards|\$|<img/);
   assert.match(text,state.shopifyPending?/Reading Shopify stores again/:/Prices, titles and images are not kept/);
   const jump=walk(held,n=>n.type==='button'&&n.props.children==='Show other listings')[0],target=walk(tree,n=>n.type==='section'&&n.props.tabIndex===-1)[0],calls=[];
@@ -26,5 +26,15 @@ test('expired and pending channel blocks retain measured space and a data-free r
 test('recovery navigation is absent without another visible channel and live groups keep normal layout',()=>{
  const empty=board(props({offers:[]}));assert.equal(walk(empty,n=>n.type==='button'&&n.props.children==='Show other listings').length,0);
  const r=normalizeCatalog({products:[product()]},card),live=board(props({offers:r.offers,shopifyReleased:null})),section=walk(live,n=>n.type==='section'&&n.props['aria-label']==='Shopify stores listings')[0];
- assert.doesNotMatch(section.props.className,/heldEmpty/);assert.equal(section.props.style,undefined);
+ assert.doesNotMatch(section.props.className,/\bheld\b/);assert.equal(section.props.style,undefined);
+});
+
+// A single-variant recheck may retain one fresh row and release the other nine.
+test('a partial recheck also avoids stretching the remaining row across the old height',()=>{
+ const r=normalizeCatalog({products:[product()]},card),tree=board(props({offers:r.offers,shopifyReleased:{count:9,reason:'recheck'}}));
+ const held=walk(tree,n=>n.type==='section'&&n.props['aria-label']==='Shopify stores listings')[0];
+ assert.equal(held.props.style.minHeight,6000);assert.match(held.props.className,/\bheld\b/);
+ assert.equal(walk(held,n=>n.type==='article').length,1);
+ const notice=walk(held,n=>n.props.role==='status')[0],html=renderToStaticMarkup(notice);
+ assert.match(html,/9 other Shopify listings/);assert.doesNotMatch(html,/Synthetic seller|cdn\.shopify|synthetic-cards|<img/);
 });
