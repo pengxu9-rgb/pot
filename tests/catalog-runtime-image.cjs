@@ -108,7 +108,10 @@ main()
       assert.equal(offerEvidence(offer, Date.parse(response.body.checked_at)).priceComparable, false);
       if (expected) {
         assert.equal(offer.catalog_coordinate_match.printing_verified, false);
-        assert.equal(offer.identity_evidence.target.card_id, card);
+        assert.equal(offer.identity_evidence.target_card_id, card);
+        assert.equal(offer.card_id, card);
+        assert.equal(offer.identity_evidence.target.set_code, "SV4A");
+        assert.equal(offer.identity_evidence.target.collector_number, "349/190");
       } else { assert.equal(offer.card_id, null); assert.equal(offer.identity_evidence.target, null); }
     }
     for (const operation of ["select", "handoff", "psa", "order", "payment"]) {
