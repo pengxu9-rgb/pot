@@ -11,6 +11,9 @@ const shared=require("@/lib/pokemon/mobileAgent.cjs");
 const {changeBookmark}=require("@/lib/pokemon/bookmarkChange.cjs");
 const {preferencePatch}=require("@/lib/pokemon/bnsChatState.cjs");
 const ROOT="/creator/pokemon-collector/shopper";
+// Transient admission or state-store failures on page load. The same reads are
+// retried; nothing is substituted and no write is replayed.
+const BOOT_RETRY=new Set(["beta_limit_unavailable","state_unavailable","state_timeout"]);
 type Sheet="offers"|"compare"|"preferences"|"saved"|"history"|"handoff"|"psa"|"certificate-evidence"|null;
 export type CatalogDraft={text:string;cards:Card[];product_urls:string[];grade:string;catalogOnly?:boolean;total?:number};
 export default function useMobileAgent({browsingBeta=false,readOnlyOffers=false,readOnlySources=["snkrdunk"],shopifyEnabled=false}:{browsingBeta?:boolean;readOnlyOffers?:boolean;readOnlySources?:string[];shopifyEnabled?:boolean}={}){
@@ -18,13 +21,13 @@ export default function useMobileAgent({browsingBeta=false,readOnlyOffers=false,
   const [transportPending,setTransportPending]=useState(false),[psaPending,setPsaPending]=useState(false),[ready,setReady]=useState(false),[error,setError]=useState(""),[pending,setPending]=useState(""),[thread,setThread]=useState<Conversation|null>(null),
     [history,setHistory]=useState<ConversationSummary[]>([]),[bookmarks,setBookmarks]=useState<Bookmark[]>([]),[bookmarkUnverified,setBookmarkUnverified]=useState(false),
     [draft,setDraft]=useState<CatalogDraft|null>(null),[card,setCard]=useState<Card|null>(null),[sheet,setSheet]=useState<Sheet>(null),[certificate,setCertificate]=useState(""),[certificateOfferId,setCertificateOfferId]=useState(""),
-    [certificateEvidenceOffer,setCertificateEvidenceOffer]=useState<Offer|null>(null),[budget,setBudget]=useState<number|null>(null),[budgetCurrency,setBudgetCurrency]=useState<string|null>(null),[gradePreference,setGradePreference]=useState(""),[compareIds,setCompareIds]=useState<string[]>([]);
+    [certificateEvidenceOffer,setCertificateEvidenceOffer]=useState<Offer|null>(null),[budget,setBudget]=useState<number|null>(null),[boot,setBoot]=useState(0),[budgetCurrency,setBudgetCurrency]=useState<string|null>(null),[gradePreference,setGradePreference]=useState(""),[compareIds,setCompareIds]=useState<string[]>([]);
   const generation=useRef(0),refreshRead=useRef(0),flight=useRef<AbortController|null>(null),running=useRef(false),loaded=useRef<string|null>(null),nativeGrade=useRef(""),researchUrlContext=useRef<{cardId:string;urls:string[]}|null>(null),threadRef=useRef(thread);threadRef.current=thread;
   const transportRunning=useRef(false);
   const transport=useConversationCommerce(thread,adopt,()=>setReady(false),busy=>{transportRunning.current=busy;setTransportPending(busy);});
   const flow=useCommerceFlow({transport,canStart:()=>canAct()});
   const shopify=useShopifyCatalog({enabled:shopifyEnabled});
-  useEffect(()=>{if(sheet!=="compare")shopify.reset();},[sheet,shopify.reset]);
+  useEffect(()=>{if(sheet!=="compare")shopify.release("closed");},[sheet,shopify.release]);
   function hydrate(value:Conversation,syncGrade=false){
     const grade=shared.nativePsaGrade(value.workspace?.result?.preferences);
     // Empty conversation adoption during the first research must preserve its explicit grade.
@@ -48,12 +51,15 @@ export default function useMobileAgent({browsingBeta=false,readOnlyOffers=false,
     const c=new AbortController(),mine=++generation.current;flight.current?.abort();flight.current=c;running.current=true;
     setReady(false);setPending("");setError("");setThread(null);threadRef.current=null;clearCurrent();nativeGrade.current="";flow.setGrade("");
     void(async()=>{
-      try{
-        const boot=await api<{synthetic_demo?:boolean}>("bootstrap",{},c.signal);if(boot.synthetic_demo)throw Error("This route requires a connected catalog session.");
+      try{for(let attempt=0;;attempt++){try{
+        const session=await api<{synthetic_demo?:boolean}>("bootstrap",{},c.signal);if(session.synthetic_demo)throw Error("This route requires a connected catalog session.");
         const [saved,chats,current]=await Promise.all([api<Bookmark[]>("bookmark-list",{},c.signal),api<ConversationSummary[]>("chat-list",{},c.signal),desired?api<Conversation>("chat-get",{id:desired},c.signal):Promise.resolve(null)]);
         if(mine!==generation.current||c.signal.aborted)return;
-        setBookmarks(saved);setBookmarkUnverified(false);setHistory(chats);setThread(current);threadRef.current=current;loaded.current=current?.id||null;if(current)hydrate(current,true);else{setBudget(null);setBudgetCurrency(null);setGradePreference("");flow.setCountry("HK");flow.setRegion("");}setReady(true);
-      }catch(e){if(mine===generation.current&&!c.signal.aborted)setError(e instanceof Error?e.message:"This session is unavailable.");}
+        setBookmarks(saved);setBookmarkUnverified(false);setHistory(chats);setThread(current);threadRef.current=current;loaded.current=current?.id||null;if(current)hydrate(current,true);else{setBudget(null);setBudgetCurrency(null);setGradePreference("");flow.setCountry("HK");flow.setRegion("");}setReady(true);return;
+      }catch(e){
+        if(attempt>=2||!BOOT_RETRY.has((e as {code?:string})?.code||"")||mine!==generation.current||c.signal.aborted)throw e;
+        await new Promise(resolve=>setTimeout(resolve,1000*(attempt+1)));if(mine!==generation.current||c.signal.aborted)return;
+      }}}catch(e){if(mine===generation.current&&!c.signal.aborted)setError(e instanceof Error?e.message:"This session is unavailable.");}
       finally{if(mine===generation.current)running.current=false;}
     // A self-authored URL update may arrive after the next turn has started.
     // Cancel this bootstrap only; actual navigation aborts the current turn at
@@ -61,7 +67,7 @@ export default function useMobileAgent({browsingBeta=false,readOnlyOffers=false,
     })();return()=>{c.abort();};
   // Adopting an already-loaded conversation keeps the current check mounted.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  },[desired]);
+  },[desired,boot]);
   useEffect(()=>()=>{generation.current++;flight.current?.abort();},[]);
   useEffect(()=>{setCertificate("");setCertificateOfferId("");if(sheet==="psa"||sheet==="certificate-evidence")setSheet(null);setCertificateEvidenceOffer(null);},[flow.bindingKey]); // eslint-disable-line react-hooks/exhaustive-deps
   function canAct(){return shared.mutationReady({ready,pending:running.current||flow.running.current||shopify.running.current||psaPending||transportRunning.current,conversationBusy:threadRef.current?.busy,bookmarkUnverified});}
@@ -74,7 +80,9 @@ export default function useMobileAgent({browsingBeta=false,readOnlyOffers=false,
   }
   async function refreshConversation(){
     if(running.current)return;
-    const active=threadRef.current,mine=generation.current;if(!active){setError("Open a conversation or start a new chat.");return;}
+    const active=threadRef.current,mine=generation.current;
+    // Without a conversation there is nothing to re-read: load the session again.
+    if(!active){if(ready)setError("");else setBoot(n=>n+1);return;}
     // Recovery reads can finish out of order; only the latest may update readiness.
     const read=++refreshRead.current,current=()=>mine===generation.current&&threadRef.current?.id===active.id&&read===refreshRead.current;
     setPending("history");setError("");

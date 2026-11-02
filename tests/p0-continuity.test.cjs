@@ -1,0 +1,118 @@
+"use strict";
+// Pre-pitch P0 regressions: the first example works, prices come first, released
+// Shopify rows keep their place without keeping data, one clock, one scope line,
+// and a transient page-load failure recovers with the same reads.
+const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),ts=require('typescript'),React=require('react'),{renderToStaticMarkup}=require('react-dom/server');
+const harness=require('./helpers/shopifyHookHarness.cjs');
+const {normalizeCatalog}=require('../src/lib/pokemon/shopifyCatalog.cjs');
+const {card,product}=require('./shopifyCatalogSamples.cjs');
+const shared=require('../src/lib/pokemon/mobileAgent.cjs');
+const three=()=>normalizeCatalog({products:[product({id:'1'}),product({id:'2'}),product({id:'3'})]},card);
+const empty=()=>null;
+function compile(relative,resolve){const m={exports:{}},code=ts.transpileModule(fs.readFileSync(path.resolve(__dirname,'../src/components/creator/pokemon/shopper',relative),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020,jsx:ts.JsxEmit.ReactJSX,esModuleInterop:true}}).outputText;
+ vm.runInNewContext(code,{module:m,exports:m.exports,Date,Set,Map,Intl,require(id){
+  if(id==='react'||id==='react/jsx-runtime')return require(id);
+  if(id.endsWith('.css'))return new Proxy({},{get:(_t,k)=>String(k)});
+  if(id.startsWith('@/lib/'))return require(path.resolve(__dirname,'../src/lib',id.slice(6)));
+  const value=resolve?.(id);if(value!==undefined)return value;
+  throw Error('Unexpected '+id);
+ }});return m.exports.default;}
+const Board=()=>compile('OfferEvidenceBoard.tsx');
+function mobile(a,props){const Component=compile('MobileAgent.tsx',id=>id==='lucide-react'?new Proxy({},{get:()=>empty}):id==='next/link'?{__esModule:true,default:empty}:id==='./useMobileAgent'?{__esModule:true,default:()=>a}:id==='./OfferEvidenceBoard'?{__esModule:true,default:Board()}:id.endsWith('/LiveCollector')?{CurrentCards:({children})=>children,CatalogArtwork:empty}:id.startsWith('.')?{__esModule:true,default:empty}:undefined);
+ return renderToStaticMarkup(React.createElement(Component,props));}
+function agent(overrides={}){const flow={research:null,clock:Date.now(),grade:'10',pending:'',error:'',currency:'all',country:'HK',rows:[],certificateResults:{}};return {flow,shopify:{research:null,released:null,pending:false,error:'',notice:'',detail(){},check(){}},card,sheet:'compare',cards:[],messages:[],bookmarks:[],history:[],compareIds:[],feedback:{},ready:true,pending:'',error:'',thread:null,...overrides};}
+const preview={browsingBeta:true,readOnlyOffers:true,readOnlySources:['snkrdunk'],shopifyEnabled:true};
+
+test('the first-screen research example is the verified exact printing with an explicit PSA 10 grade',()=>{
+ const {text,label}=shared.WELCOME_RESEARCH;
+ assert.equal(shared.commerceIntent(text)?.kind,'research');
+ assert.equal(shared.catalogQuery(text),'Charizard ex SV4a 349/190');
+ assert.equal(shared.requestedResearchGrade(text,{}),'10');
+ assert.match(label,/349\/190 PSA 10/);
+ const html=mobile(agent({sheet:null,card:null}),{readOnlyOffers:true,readOnlySources:['snkrdunk'],shopifyEnabled:true});
+ assert.ok(html.includes(label));assert.doesNotMatch(html,/Pikachu 173\/165|Find Pikachu PSA 10 seller claims/);
+});
+
+test('the read-only preview states its scope once and never as browsing-beta or cross-channel read-only copy',()=>{
+ for(const sheet of [null,'compare']){const html=mobile(agent({sheet,shopify:{...agent().shopify,research:three()}}),preview);
+  assert.equal(html.split('No quotes or orders yet').length-1,1,sheet||'chat');
+  assert.match(html,/Private preview · Item prices from SNKRDUNK and Shopify stores · No quotes or orders yet/);
+  assert.doesNotMatch(html,/Cross-channel read-only|INVITE-ONLY BROWSING BETA|browsing beta|Live source access has not been confirmed/);}
+});
+
+test('the comparison renders listing prices before channel explanations and drops the empty read-only footer',()=>{
+ const html=mobile(agent({shopify:{...agent().shopify,research:three()}}),preview);
+ const price=html.indexOf('item ask'),about=html.indexOf('About these prices');
+ assert.ok(price>0&&about>price,'first price precedes the explanations');
+ for(const text of ['How grades and certificate checks affect comparison','This catalog record anchors the comparison','2 · Quotes after selection','Shopify stores are read through a live API'])assert.ok(html.indexOf(text)>about,text);
+ assert.ok(html.indexOf('Channel status')<price,'channel strip sits above the rows');
+ assert.match(html,/Shopify stores<\/strong><span[^>]*>3 listings[^<]*live, not saved/);
+ assert.doesNotMatch(html,/Read-only seller observations|Compare item asks/);
+});
+
+test('pending channels say Checking… instead of an unconfirmed-access warning',()=>{
+ const html=mobile(agent({pending:'research',flow:{...agent().flow,pending:'research'},shopify:{...agent().shopify,pending:true}}),preview);
+ assert.equal(html.split('Checking…').length-1,2);assert.doesNotMatch(html,/has not been confirmed|unavailable/);
+});
+
+test('one viewer clock: no fixed KST or CST zone anywhere and relative listing ages',()=>{
+ const r=three(),html=mobile(agent({shopify:{...agent().shopify,research:r},messages:[{id:'e',role:'assistant',status:'accepted',text:'Research recorded',commerce:{schema:'pokemon.chat-commerce-summary.v1',actor:'user_action',operation:'research',started_at:r.checked_at,recorded_at:r.checked_at,status:'researched',requires_refresh:true,card_id:card.card_id,offer_count:3,platforms:[{source:'snkrdunk',status:'researched'}]}}]}),preview);
+ assert.doesNotMatch(html,/ KST| CST/);assert.match(html,/Checked (just now|\d+ min ago)/);
+ assert.match(html,/3 listings from SNKRDUNK saved to history\. 3 Shopify stores listings shown live, not saved\./);
+});
+
+test('released Shopify rows leave a data-free placeholder and a Read again action in place',()=>{
+ const r=three(),html=renderToStaticMarkup(React.createElement(Board(),{offers:[],cardId:card.card_id,research:r,clock:Date.now(),shopifyReleased:{count:3,reason:'expired'},onShopifyReadAgain(){}}));
+ assert.match(html,/3 Shopify listings expired after 60 seconds\. Prices, titles and images are not kept\./);
+ const block=html.slice(html.indexOf('aria-label="Shopify stores listings"'),html.indexOf('About these prices'));
+ assert.match(block,/>Read again</);assert.doesNotMatch(block,/unavailable/);
+ for(const o of r.offers){assert.ok(!html.includes(o.title),'no title');assert.ok(!html.includes(o.url),'no URL');}
+ assert.doesNotMatch(html,/\$|USD|cdn\.shopify|<img/);
+ assert.equal((block.match(/<div aria-hidden="true"><\/div>/g)||[]).length,3,'one empty placeholder per released row');
+ assert.doesNotMatch(html,/No returned observations match these filters/);
+});
+
+test('a later channel is appended below rows already on screen',()=>{
+ const r=three(),snkr={...r.offers[0],offer_id:'snkrdunk:1',source:'snkrdunk',native_id:'snk-1',title:'SNKRDUNK row',currency:'JPY',price_minor:99880,url:'https://snkrdunk.com/en/trading-cards/1',shopify_catalog:undefined};
+ const order=first=>{const html=renderToStaticMarkup(React.createElement(Board(),{offers:[snkr,...r.offers],cardId:card.card_id,research:r,clock:Date.now(),shopifyFirst:first}));return html.indexOf('aria-label="Shopify stores listings"')<html.indexOf('snk-1');};
+ assert.equal(order(true),true);assert.equal(order(false),false);
+});
+
+test('expiry, hiding and closing release rows to a count; a fresh search clears it',async t=>{
+ for(const [act,reason] of [['expire','expired'],['hide','hidden']]){const h=harness('shopper/useShopifyCatalog.ts',{props:{enabled:true,transport:async()=>three()}});t.after(()=>h.dispose());await h.settle();await h.value.check(card.card_id,'PSA 10');await h.settle();assert.equal(h.value.research.offers.length,3);
+  h[act]();await h.settle();assert.equal(h.value.research,null);assert.deepEqual({...h.value.released},{count:3,reason});assert.equal(h.value.error,'');
+  h.value.reset();await h.settle();assert.equal(h.value.released,null);}
+ const h=harness('shopper/useShopifyCatalog.ts',{props:{enabled:true,transport:async()=>three()}});t.after(()=>h.dispose());await h.settle();await h.value.check(card.card_id,'PSA 10');await h.settle();
+ h.value.release('closed');await h.settle();assert.deepEqual({...h.value.released},{count:3,reason:'closed'});
+ await h.value.check(card.card_id,'PSA 10');await h.settle();assert.equal(h.value.released,null,'a successful full read replaces the placeholder');
+});
+
+test('a single-variant recheck replaces one row and counts the released others',async t=>{
+ let n=0;const h=harness('shopper/useShopifyCatalog.ts',{props:{enabled:true,transport:async()=>++n===1?three():normalizeCatalog({products:[product({id:'2'})]},card)}});t.after(()=>h.dispose());await h.settle();
+ await h.value.check(card.card_id,'PSA 10');await h.settle();const target=h.value.research.offers[1];
+ h.value.detail(target);await h.settle();
+ assert.equal(h.value.research.offers.length,1);assert.equal(h.value.research.offers[0].offer_id,target.offer_id);assert.deepEqual({...h.value.released},{count:2,reason:'recheck'});
+ h.expire();await h.settle();assert.deepEqual({...h.value.released},{count:3,reason:'expired'},'expiry counts the rechecked row and the released others');
+});
+
+function bootHarness(api){const flow={running:{current:false},grade:'',country:'HK',region:'',research:null,bindingKey:'',error:'',pending:'',rows:[],reset(){},setError(){},setGrade(v){this.grade=v;},setCountry(){},setRegion(){},clearStoppedError(){}};
+ return harness('shopper/useMobileAgent.ts',{props:{},api,dependencies:{'../live/useCommerceFlow':{__esModule:true,default:()=>flow},'../live/useConversationCommerce':{__esModule:true,default:()=>()=>{throw Error('commerce must not run');}},'./useShopifyCatalog':require('./helpers/disabledShopifyHook.cjs')}});}
+const limited=()=>Object.assign(Error('The beta could not check its usage limit. Please try again shortly.'),{code:'beta_limit_unavailable'});
+
+test('page load retries a transient usage-limit failure with the same reads and never shows the error',async t=>{
+ const calls=[];let boots=0;const h=bootHarness(async op=>{calls.push(op);if(op==='bootstrap'){if(++boots<3)throw limited();return {synthetic_demo:false};}if(op==='bookmark-list'||op==='chat-list')return [];throw Error('unexpected '+op);});t.after(()=>h.dispose());
+ await h.settle();assert.equal(h.value.ready,false);assert.equal(h.value.error,'');
+ h.expire();await h.settle();assert.equal(h.value.error,'');h.expire();await h.settle();
+ assert.equal(boots,3);assert.equal(h.value.ready,true);assert.equal(h.value.error,'');
+ assert.deepEqual(calls,['bootstrap','bootstrap','bootstrap','bookmark-list','chat-list']);
+});
+
+test('after retries are spent, Try again reloads the session instead of dead-ending',async t=>{
+ let boots=0,fail=true;const h=bootHarness(async op=>{if(op==='bootstrap'){boots++;if(fail)throw limited();return {synthetic_demo:false};}if(op==='bookmark-list'||op==='chat-list')return [];throw Error('unexpected '+op);});t.after(()=>h.dispose());
+ await h.settle();h.expire();await h.settle();h.expire();await h.settle();
+ assert.equal(boots,3);assert.equal(h.value.ready,false);assert.match(h.value.error,/usage limit/);
+ fail=false;await h.value.refreshConversation();await h.settle();
+ assert.equal(boots,4);assert.equal(h.value.ready,true);assert.equal(h.value.error,'');
+ const other=bootHarness(async op=>{if(op==='bootstrap')throw Object.assign(Error('denied'),{code:'beta_sign_in_required'});return [];});t.after(()=>other.dispose());
+ await other.settle();assert.match(other.value.error,/denied/,'non-transient failures are not retried');
+});

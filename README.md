@@ -17,6 +17,10 @@ Existing `/creator/pokemon-collector/` URL segments are retained for conversatio
 
 Use Node 22 and Python 3.11 or newer. Install with `npm ci --ignore-scripts`. Run `npm run check:offline` and `npm run check:types`; the backend acceptance runner is `python3 scripts/check-commerce.py`. `npm run build` builds only Pot routes. Follow `cloud/pokemon/README.md` to compose and smoke-test an image from one clean commit.
 
+### Release smoke
+
+Before each release, on staging, click every first-screen example in the shopper chat. The research example (`WELCOME_RESEARCH` in `src/lib/pokemon/mobileAgent.cjs`) must show at least one catalog printing within 8 seconds, and its comparison must return listings from at least one channel. A fallback, a reload or a substitute channel does not count as a pass. Change the example if it fails; do not ship a dead first click.
+
 All credentials, catalog databases, card images, seller-photo copies, OAuth configuration, account allowlists and deployment snapshots stay outside this repository. The committed coverage snapshot is deliberately neutral. Test BNS responses are synthetic and do not establish a real quote or order.
 
 ## Runtime boundaries
