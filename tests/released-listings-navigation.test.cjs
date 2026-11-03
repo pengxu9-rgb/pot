@@ -6,7 +6,7 @@ function board(props){
  const hooks={...React,useState:v=>[v,()=>{}],useRef:v=>({current:v}),useEffect(){}},m={exports:{}},file=path.resolve(__dirname,'../src/components/creator/pokemon/shopper/OfferEvidenceBoard.tsx');
  const code=ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020,jsx:ts.JsxEmit.ReactJSX,esModuleInterop:true}}).outputText;
  vm.runInNewContext(code,{module:m,exports:m.exports,Date,Set,Map,require(id){if(id==='react')return hooks;if(id==='react/jsx-runtime')return require(id);if(id.endsWith('.css'))return {__esModule:true,default:new Proxy({},{get:(_,k)=>String(k)})};if(id.startsWith('@/lib/'))return require(path.resolve(__dirname,'../src/lib',id.slice(6)));throw Error('Unexpected '+id);}});
- return m.exports.default(props);
+ return m.exports.default({initialSection:"all",...props});
 }
 function props(extra={}){const r=normalizeCatalog({products:[product()]},card);const retained={...r.offers[0],offer_id:'snkrdunk:1',source:'snkrdunk',native_id:'12345',title:'Synthetic retained listing',url:'https://snkrdunk.com/apparels/123/used/12345',shopify_catalog:undefined};return{offers:[retained],cardId:card.card_id,clock:Date.now(),research:r,shopifyBlockHeight:{current:6000},shopifyReleased:{count:10,reason:'expired'},onShopifyReadAgain(){},...extra};}
 

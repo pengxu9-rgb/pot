@@ -31,7 +31,7 @@ test('actual comparison component labels product reference separately from catal
  const file=path.resolve(__dirname,'../src/components/creator/pokemon/shopper/OfferEvidenceBoard.tsx'),requireHere=createRequire(file),exports={};
  const compiled=ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.React,esModuleInterop:true}}).outputText;
  vm.runInNewContext(compiled,{exports,require:n=>n.endsWith('.module.css')?new Proxy({},{get:(_,k)=>String(k)}):n.startsWith('@/')?requireHere(path.resolve(__dirname,'../src',n.slice(2))):requireHere(n),Date,console});
- const html=renderToStaticMarkup(React.createElement(exports.default,{offers:[offer()],cardId:target,clock}));
+ const html=renderToStaticMarkup(React.createElement(exports.default,{initialSection:"all",offers:[offer()],cardId:target,clock}));
  for(const text of ['Platform product reference:','SNKRDUNK #103074','S12A','13/172','Printing unverified','Product-page fields are discovery evidence','language','physical copy'])assert.ok(html.toLowerCase().includes(text.toLowerCase()),text);
  assert.ok(!html.includes('Lowest in this sample'));assert.ok(!html.includes('Catalog fields matched'));
 });
