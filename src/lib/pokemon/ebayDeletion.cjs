@@ -151,7 +151,11 @@ function redactDocument(doc,identities,key){
     // A legacy generic seller.id has no identity kind. Never infer a stable ID
     // from a username/EIAS hash collision; unresolved lineage requires review.
     if(ambiguousEbay&&wanted.size>0)unresolved++;
-    if(ebay&&wanted.size>0&&(hasMatch||untyped||typed.length===0||typed.some(([,a])=>!text(a)))){
+    // Every accepted notification includes immutable userId, but its aliases
+    // are optional. An unmatched username/EIAS alone cannot prove another
+    // account; retain and quarantine it rather than return uncertain data.
+    // Existing exact typed matches keep their scoped erasure semantics.
+    if(ebay&&wanted.size>0&&(hasMatch||!text(v.seller?.userId)||untyped||typed.length===0||typed.some(([,a])=>!text(a)))){
       // Only known listing containers/fields can be removed. Never delete a
       // managed document root or a wrapper containing independently sourced data.
       if(!root&&coherent&&containers.has(container)&&Object.keys(v).every(k=>fields.has(k))&&
@@ -203,9 +207,10 @@ function checkedScan(value){
     !value.loaded&&(value.names.length!==0||value.index!==0||value.nextCursor!==null))fail('deletion_scan_checkpoint');
   return value;
 }
-function createWorker({backend,erase,hashKey,now=Date.now,alert=()=>{},leaseMs=300000,runMs=200000,maxTasksPerRun=100}){
+function createWorker({backend,erase,verifyReceipt,hashKey,now=Date.now,alert=()=>{},leaseMs=300000,runMs=200000,maxTasksPerRun=100}){
   if(!Number.isSafeInteger(runMs)||runMs<1||runMs>200000||!Number.isSafeInteger(maxTasksPerRun)||
-    maxTasksPerRun<1||maxTasksPerRun>1000||!Number.isSafeInteger(leaseMs)||leaseMs<10000)fail('deletion_worker_configuration');
+    maxTasksPerRun<1||maxTasksPerRun>1000||!Number.isSafeInteger(leaseMs)||leaseMs<10000||
+    verifyReceipt!==undefined&&typeof verifyReceipt!=='function')fail('deletion_worker_configuration');
   const log=value=>alert({severity:'ERROR',...value});
   async function process(name,{record,deadline=now()+runMs}={}){
     if(reserved(name))return;
@@ -213,9 +218,34 @@ function createWorker({backend,erase,hashKey,now=Date.now,alert=()=>{},leaseMs=3
     if(!r)return;
     const value=r.value&&typeof r.value==='object'&&!Array.isArray(r.value)?r.value:{};
     let valid=true;try{identityKeyId(hashKey);checkedIdentityRecord(value,hashKey);}catch{valid=false;}
-    if(valid&&['awaiting_review','processed_current_scope'].includes(value.status))return;
-    if(['pending','working'].includes(value.status)&&Number.isFinite(value.nextAt)&&value.nextAt>now())return;
     const attempts=Number.isSafeInteger(value.attempts)&&value.attempts>=0?value.attempts:0;
+    const terminal=valid&&['awaiting_review','processed_current_scope'].includes(value.status);
+    let recovered=false;
+    if(valid&&verifyReceipt){
+      try{
+        const receipt=await verifyReceipt(value,{name,deadline:Math.min(deadline-1000,now()+230000)});
+        recovered=receipt?.recovered===true;
+      }catch{
+        // Another processor may still own a valid task lease. Receipt reads
+        // happen before claiming the task, so failure must not revoke that
+        // owner's generation or turn its future working lease into a retry.
+        if(value.status==='working'&&Number.isFinite(value.nextAt)&&value.nextAt>now()){
+          log({event:'ebay_deletion_receipt_failed'});fail('deletion_receipt_unavailable');
+        }
+        // Terminal and deferred tasks still carry deletion authority. Never let
+        // their status hide a missing/corrupt suppression record or emit a
+        // healthy completion after its repair failed. Preserve original receipt
+        // metadata, make retry durable, and surface failure to the scan caller.
+        const retry={...value,status:'pending',attempts:attempts+1,
+          nextAt:now()+Math.min(3600000,1000*2**Math.min(attempts+1,12))};
+        delete retry.owner;delete retry.processedAt;
+        try{await backend.write(name,retry,r.generation,deadline);}
+        finally{log({event:'ebay_deletion_retry',attempts:retry.attempts});}
+        fail('deletion_receipt_unavailable');
+      }
+    }
+    if(terminal&&!recovered)return;
+    if(!terminal&&['pending','working'].includes(value.status)&&Number.isFinite(value.nextAt)&&value.nextAt>now())return;
     const job={...value,status:'working',owner:randomUUID(),nextAt:now()+leaseMs,attempts,
       // Missing/corrupt receipt metadata must not silently acquire authority
       // from the worker clock; the real service's receipt guard rejects it.
@@ -224,7 +254,7 @@ function createWorker({backend,erase,hashKey,now=Date.now,alert=()=>{},leaseMs=3
     catch(e){if(e.code==='state_version_conflict')return;throw e;}
     try{
       identityKeyId(hashKey);checkedIdentityRecord(job,hashKey);
-      if(!['pending','working'].includes(value.status))fail('deletion_task_record');
+      if(!['pending','working'].includes(value.status)&&!(terminal&&recovered))fail('deletion_task_record');
       const eraseDeadline=Math.min(deadline-1000,now()+230000,now()+leaseMs-10000);
       if(eraseDeadline<=now())fail('deletion_scan_budget');
       const result=await erase(job,{deadline:eraseDeadline});

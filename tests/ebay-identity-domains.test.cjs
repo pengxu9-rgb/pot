@@ -30,7 +30,9 @@ test('each explicit typed field matches only its own HMAC domain',()=>{
   for(const recordKind of ['userId','username','eiasToken']){
    const original={offers:[offer({[recordKind]:'same-literal'})]},r=redactDocument(original,ids,KEY);
    assert.equal(r.removed,recordKind===kind?1:0,kind+' versus '+recordKind);
-   assert.deepEqual(r.value,recordKind===kind?{offers:[]}:original);
+   if(recordKind===kind)assert.deepEqual(r.value,{offers:[]});
+   else if(recordKind==='userId')assert.deepEqual(r.value,original,'a different immutable ID is a known non-target');
+   else{assert.deepEqual(r.value,{...original,ebayDeletionReviewRequired:true});assert.equal(r.unresolved,1,'cross-domain alias nonmatches remain uncertain, never erased or returned');}
   }
  }
 });

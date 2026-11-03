@@ -98,17 +98,41 @@ def _blocking_transport(url, *, headers, timeout, cancelled, connection_slot):
     if not (metadata or storage) or parsed.fragment or parsed.username or parsed.password:
         _fail()
     connection = (http.client.HTTPConnection if metadata else http.client.HTTPSConnection)(parsed.hostname, timeout=timeout)
+    # We connect explicitly below. A caller timeout may close this connection
+    # between a cancellation check and http.client's native send path. Never
+    # let request()/send() silently reconnect after that close.
+    connection.auto_open = False
     connection_slot.append(connection)
+    response = None
     try:
         end = time.monotonic() + timeout
-        if cancelled.is_set():
-            _fail('ebay_deletion_guard_timeout')
+
+        def require_active():
+            if cancelled.is_set() or time.monotonic() >= end:
+                _fail('ebay_deletion_guard_timeout')
+
+        # Check at the last native dispatch boundary as well as before request
+        # assembly. Closing a socket cannot recall I/O that already started,
+        # but it must not authorize a new connection or a later header send.
+        native_send = getattr(connection, 'send', None)
+        if callable(native_send):
+            def send_if_active(data):
+                require_active()
+                return native_send(data)
+            connection.send = send_if_active
+
+        require_active()
         connection.connect()
-        if cancelled.is_set() or time.monotonic() >= end:
-            _fail('ebay_deletion_guard_timeout')
-        connection.sock.settimeout(max(0.001, end - time.monotonic()))
+        require_active()
+        # getresponse() detaches connection.sock for Connection: close or
+        # HTTP/1.0 responses. The response's open makefile still owns this
+        # socket until its body is closed, so retain it for bounded body reads.
+        response_socket = connection.sock
+        response_socket.settimeout(max(0.001, end - time.monotonic()))
+        require_active()
         connection.request('GET', parsed.path + ('?' + parsed.query if parsed.query else ''), headers=headers)
         response = connection.getresponse()
+        require_active()
         if metadata and response.getheader('Metadata-Flavor') != 'Google':
             _fail()
         if response.status == 404:
@@ -116,25 +140,31 @@ def _blocking_transport(url, *, headers, timeout, cancelled, connection_slot):
         if response.status != 200:
             _fail()
         chunks, size = [], 0
-        while True:
+        while not response.isclosed():
             remaining = end - time.monotonic()
             if remaining <= 0 or cancelled.is_set():
                 _fail('ebay_deletion_guard_timeout')
-            connection.sock.settimeout(remaining)
+            response_socket.settimeout(remaining)
             part = response.read1(min(65536, 262145 - size))
+            require_active()
             if not part:
                 break
             size += len(part)
             if size > 262144:
                 _fail()
             chunks.append(part)
+        require_active()
         return 200, _strict_json(b''.join(chunks))
     except DeletionGuardError:
         raise
     except Exception:
         _fail()
     finally:
-        connection.close()
+        try:
+            if response is not None:
+                response.close()
+        finally:
+            connection.close()
 
 
 # DNS resolution in the standard HTTP client is not socket-timeout bounded.

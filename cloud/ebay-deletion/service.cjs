@@ -16,11 +16,15 @@ async function main(env=process.env){
     const erase=createStateEraser({queue,state,hashKey:config.hashKey});
     if(replay){const result=await replayTombstones({queue,erase,hashKey:config.hashKey,maintenanceConfirmed:env.POKEMON_CREATOR_STATE_MAINTENANCE==='true',deadline:Date.now()+230000});alert({event:'ebay_deletion_restore_replayed',severity:result.reviewRequired?'ERROR':'INFO',status:result.reviewRequired?'awaiting_review':'replayed',...result});}
     else{await recoverExpiredFence({queue,hashKey:config.hashKey,deadline:Date.now()+20000});
-      // Old/restored valid tasks may lack their suppression record. Publish it
-      // through the same epoch protocol before the original branded eraser.
-      // Replay keeps that original eraser identity and its R3 scope binding.
-      const workerErase=async(job,options)=>{await ensureFencedReceipt({queue,hashKey:config.hashKey,job,deadline:options.deadline});return erase(job,options);};
-      const result=await createWorker({backend:queue,erase:workerErase,hashKey:config.hashKey,alert}).run();
+      // Check every valid task before terminal/deferred early returns. A missing
+      // suppression record is fenced and repaired; recovered terminal tasks are
+      // rescanned without treating an intact terminal task as fresh erasure.
+      // Keep the original branded eraser for R3 scope/replay binding.
+      const verifyReceipt=(job,options)=>{
+        if(options.name!=='ebay-deletion/v1/tasks/'+job.id+'.json')throw Error('deletion_task_record');
+        return ensureFencedReceipt({queue,hashKey:config.hashKey,job,deadline:options.deadline});
+      };
+      const result=await createWorker({backend:queue,erase,verifyReceipt,hashKey:config.hashKey,alert}).run();
       if(!result.acquired){alert({event:'ebay_deletion_worker_busy',severity:'INFO'});return;}
       if(result.failures)throw Error('deletion_scan_failed');
       await recordWorkerHeartbeat(queue);alert({event:'ebay_deletion_worker_completed',severity:'INFO'});}

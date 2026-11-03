@@ -12,6 +12,8 @@ import re
 import shutil
 import subprocess
 import tempfile
+import time
+import uuid
 from urllib.parse import urlsplit
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -22,6 +24,57 @@ FILES = ['src/lib/pokemon/googleObjectBackend.cjs', 'src/lib/pokemon/ebayDeletio
          'src/lib/pokemon/ebayNotificationFence.cjs',
          'cloud/ebay-deletion/service.cjs', 'cloud/ebay-deletion/Dockerfile']
 BASE_METADATA = '{"id":{{json .Id}},"os":{{json .Os}},"arch":{{json .Architecture}}}'
+
+
+def default_cmd_smoke(command, image, child_env):
+    """Start the unchanged image CMD, without fixtures, mounts or provider access."""
+    configured = json.loads(subprocess.check_output(
+        command + ['image', 'inspect', image, '--format', '{{json .Config.Cmd}}'],
+        env=child_env, text=True, stderr=subprocess.DEVNULL, timeout=10))
+    if configured != ['node', 'cloud/ebay-deletion/service.cjs']:
+        raise ValueError('unexpected receiver command')
+    name = 'pot-ebay-cmd-' + uuid.uuid4().hex[:12]
+    environment = {
+        'EBAY_DELETION_ENDPOINT': 'https://synthetic.example.test/api/ebay/marketplace-account-deletion',
+        'EBAY_DELETION_VERIFICATION_TOKEN': 'synthetic-verification-token-00000000',
+        'EBAY_DELETION_HASH_KEY': 'synthetic-hmac-key-000000000000000000',
+        'EBAY_DELETION_QUEUE_BUCKET': 'synthetic-queue',
+    }
+    probe = """(async()=>{
+      const assert=require('node:assert/strict'),{createHash}=require('node:crypto');
+      const url='http://127.0.0.1:8080/api/ebay/marketplace-account-deletion';
+      const good=await fetch(url+'?challenge_code=default-smoke',{signal:AbortSignal.timeout(1200)});
+      assert.equal(good.status,200);
+      assert.equal((await good.json()).challengeResponse,createHash('sha256').update(
+        'default-smoke'+process.env.EBAY_DELETION_VERIFICATION_TOKEN+process.env.EBAY_DELETION_ENDPOINT).digest('hex'));
+      const bad=await fetch(url+'?challenge_code=',{signal:AbortSignal.timeout(1200)});
+      assert.equal(bad.status,400);
+      console.log(JSON.stringify({passed:true,default_cmd:true,challenge:true,bad_parameters:true}));
+    })().catch(()=>{process.exitCode=1;});"""
+    run = command + ['run', '--detach', '--rm', '--pull=never', '--platform', 'linux/amd64',
+                     '--network', 'none', '--read-only', '--cap-drop', 'ALL', '--security-opt',
+                     'no-new-privileges', '--memory', '256m', '--cpus', '1', '--pids-limit', '32',
+                     '--name', name]
+    for key, value in environment.items():
+        run += ['--env', key + '=' + value]
+    run.append(image)  # No command/entrypoint override or NODE_OPTIONS.
+    try:
+        subprocess.run(run, env=child_env, check=True, stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL, timeout=15)
+        until = time.monotonic() + 15
+        while time.monotonic() < until:
+            result = subprocess.run(command + ['exec', name, 'node', '-e', probe],
+                                    env=child_env, capture_output=True, text=True, timeout=5)
+            if result.returncode == 0:
+                if json.loads(result.stdout) != {'passed': True, 'default_cmd': True,
+                                                'challenge': True, 'bad_parameters': True}:
+                    raise ValueError('invalid command smoke result')
+                return
+            time.sleep(0.1)
+        raise ValueError('receiver command did not become healthy')
+    finally:
+        subprocess.run(command + ['rm', '--force', name], env=child_env,
+                       check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
 
 
 def local_socket(value):
@@ -53,7 +106,8 @@ def main():
     digest = digest.hexdigest()
     image = 'pot-ebay-deletion-local:' + digest[:16]
     result = {'source_sha256': digest, 'image_tag': image, 'container_build': 'not_run',
-              'container_smoke': 'not_run', 'deployment_performed': False}
+              'container_smoke': 'not_run', 'container_default_cmd': 'not_run',
+              'deployment_performed': False}
     stage = 'preflight'
 
     def blocked(reason):
@@ -124,6 +178,9 @@ def main():
                 stderr=subprocess.DEVNULL, text=True, timeout=10).strip()
             if not re.fullmatch(r'sha256:[a-f0-9]{64}', result['image_id']):
                 raise ValueError('invalid built image identity')
+            stage = 'default_cmd'
+            default_cmd_smoke(command, result['image_id'], child_env)
+            result['container_default_cmd'] = 'passed'
             stage = 'smoke'
             subprocess.run(command + ['run', '--rm', '--pull=never', '--platform', 'linux/amd64', '--network', 'none',
                            '--read-only', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges',
@@ -144,6 +201,8 @@ def main():
             result['container_build'] = 'failed'
         if stage == 'smoke':
             result['container_smoke'] = 'failed'
+        if stage == 'default_cmd':
+            result['container_default_cmd'] = 'failed'
         result['blocker'] = 'CONTAINER_BUILD_OR_SMOKE_FAILED'
         return 1
     finally:

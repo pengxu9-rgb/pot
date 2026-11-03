@@ -284,5 +284,121 @@ class QueueReaderTests(unittest.TestCase):
             finally: release.set();self.assertTrue(returned.wait(1))
         self.assertEqual(sent, [])
 
+    def _native_http_cancellation_case(self, pause_at=None, response_bytes=None):
+        """Keep native request/send; replace only the actual socket/connect."""
+        import http.client
+        import io
+        from pokemon_index import ebay_deletion_guard as guard
+        entered, release, caller_returned, worker_finished = (threading.Event() for _ in range(4))
+        state = {'connections': 0, 'sent': [], 'results': [], 'errors': []}
+
+        class Body(io.BytesIO):
+            def read1(self, length=-1):
+                if pause_at == 'response_read':
+                    entered.set()
+                    release.wait(2)
+                return super().read1(length)
+
+        class Socket:
+            def settimeout(self, _timeout):
+                if pause_at == 'before_request':
+                    entered.set()
+                    release.wait(2)
+
+            def sendall(self, data):
+                state['sent'].append({'after_return': caller_returned.is_set(),
+                    'authorization': b'Bearer synthetic-deadline-test' in data})
+
+            def makefile(self, *_args):
+                return Body(response_bytes or b'HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}')
+
+            def close(self):
+                pass
+
+        class Connection(http.client.HTTPConnection):
+            def connect(self):
+                state['connections'] += 1
+                self.sock = Socket()
+
+            def send(self, data):
+                if pause_at == 'inside_send':
+                    # The worker already passed its last send cancellation
+                    # check. Its native sender must not auto-open a socket
+                    # after the caller times out and closes the old one.
+                    entered.set()
+                    release.wait(2)
+                return super().send(data)
+
+        blocking = guard._blocking_transport
+
+        def observed(*args, **kwargs):
+            try:
+                return blocking(*args, **kwargs)
+            finally:
+                worker_finished.set()
+
+        def invoke():
+            try:
+                state['results'].append(guard._transport('https://storage.googleapis.com/synthetic',
+                    headers={'Authorization': 'Bearer synthetic-deadline-test'}, timeout=0.05))
+            except DeletionGuardError as exc:
+                state['errors'].append(str(exc))
+            finally:
+                caller_returned.set()
+
+        with patch.object(guard.http.client, 'HTTPSConnection', Connection), \
+                patch.object(guard, '_blocking_transport', observed):
+            caller = threading.Thread(target=invoke)
+            caller.start()
+            try:
+                if pause_at is not None:
+                    self.assertTrue(entered.wait(1))
+                    self.assertTrue(caller_returned.wait(1))
+                    self.assertEqual(state['errors'], ['ebay_deletion_guard_timeout'])
+                release.set()
+                self.assertTrue(worker_finished.wait(1))
+            finally:
+                release.set()
+                caller.join(1)
+                self.assertFalse(caller.is_alive())
+        return state
+
+    def test_timeout_before_request_does_not_reconnect_or_send_authorization(self):
+        result = self._native_http_cancellation_case('before_request')
+        self.assertEqual(result['connections'], 1)
+        self.assertEqual(result['sent'], [])
+        self.assertEqual(result['results'], [])
+
+    def test_timeout_inside_native_send_cannot_reopen_the_closed_connection(self):
+        result = self._native_http_cancellation_case('inside_send')
+        self.assertEqual(result['connections'], 1)
+        self.assertEqual(result['sent'], [])
+        self.assertEqual(result['results'], [])
+
+    def test_native_request_and_send_still_work_before_the_deadline(self):
+        result = self._native_http_cancellation_case()
+        self.assertEqual(result['connections'], 1)
+        self.assertEqual(result['sent'], [{'after_return': False, 'authorization': True}])
+        self.assertEqual(result['results'], [(200, {})])
+        self.assertEqual(result['errors'], [])
+
+    def test_connection_close_and_http_10_bodies_use_the_response_socket(self):
+        for wire in [b'HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 2\r\n\r\n{}',
+                     b'HTTP/1.0 200 OK\r\nContent-Length: 2\r\n\r\n{}',
+                     b'HTTP/1.0 200 OK\r\n\r\n{}']:
+            with self.subTest(wire=wire):
+                result = self._native_http_cancellation_case(response_bytes=wire)
+                self.assertEqual(result['connections'], 1)
+                self.assertEqual(result['results'], [(200, {})])
+                self.assertEqual(result['errors'], [])
+
+    def test_slow_close_delimited_response_remains_caller_bounded(self):
+        result = self._native_http_cancellation_case('response_read',
+            response_bytes=b'HTTP/1.0 200 OK\r\n\r\n{}')
+        self.assertEqual(result['connections'], 1)
+        self.assertEqual(result['results'], [])
+        self.assertEqual(result['errors'], ['ebay_deletion_guard_timeout'])
+        self.assertEqual(result['sent'], [{'after_return': False, 'authorization': True}])
+
 
 if __name__ == '__main__': unittest.main()

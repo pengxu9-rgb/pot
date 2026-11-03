@@ -25,13 +25,20 @@ if actual[:2]==['context','inspect']:
  print(json.dumps(os.environ.get('FAKE_CONTEXT_HOST','unix:///var/run/docker.sock')));sys.exit(0)
 if actual==['info']:sys.exit(1 if scenario=='daemon_missing' else 0)
 if actual[:2]==['image','inspect']:
+ if actual[-1]=='{{json .Config.Cmd}}':
+  print(json.dumps(['node','wrong.cjs'] if scenario=='wrong_command' else ['node','cloud/ebay-deletion/service.cjs']));sys.exit(0)
  if actual[2].startswith('node@sha256:'):
   if scenario=='missing_base':sys.exit(1)
   if scenario=='bad_base_metadata':print(json.dumps({'id':None,'os':'linux','arch':'amd64'}));sys.exit(0)
   print(json.dumps({'id':'sha256:'+'a'*64,'os':'windows' if scenario=='windows_base' else 'linux','arch':'arm64' if scenario=='arm_base' else 'amd64'}));sys.exit(0)
  print('sha256:'+'b'*64);sys.exit(0)
 if actual[:1]==['build']:sys.exit(1 if scenario=='build_failure' else 0)
-if actual[:1]==['run']:sys.exit(1 if scenario=='smoke_failure' else 0)
+if actual[:1]==['run']:
+ if '--detach' in actual:print('synthetic-container');sys.exit(0)
+ sys.exit(1 if scenario=='smoke_failure' else 0)
+if actual[:1]==['exec']:
+ print(json.dumps({'passed':scenario!='default_command_failure','default_cmd':True,'challenge':True,'bad_parameters':True}));sys.exit(0)
+if actual[:1]==['rm']:sys.exit(1 if scenario=='cleanup_failure' else 0)
 sys.exit(99)
 `;
 function run(t,{scenario='',env={},noDocker=false,invalidPin=false}={}){
@@ -86,6 +93,7 @@ test('cached base must actually be Linux amd64 with a valid immutable image ID',
 test('cached local path pins the daemon/base and retains all offline smoke restrictions',t=>{
  const endpoint='unix:///var/run/docker.sock',r=run(t,{env:{DOCKER_HOST:endpoint,BUILDX_BUILDER:'unapproved-remote',BUILDKIT_HOST:'tcp://remote.invalid:1234',NODE_IMAGE:'unapproved.invalid/node:latest',DOCKER_BUILDKIT:'1'}});
  assert.equal(r.status,0,r.stderr);assert.equal(r.value.container_build,'passed');assert.equal(r.value.container_smoke,'passed');
+ assert.equal(r.value.container_default_cmd,'passed');
  assert.equal(r.value.base_image_id,BASE_ID);assert.equal(r.value.image_id,IMAGE_ID);assert.equal(r.value.deployment_performed,false);
  for(const call of r.calls.slice(1)){
   assert.deepEqual(call.args.slice(0,2),['--host',endpoint]);assert.deepEqual(call.env,{DOCKER_BUILDKIT:'0'});
@@ -94,7 +102,11 @@ test('cached local path pins the daemon/base and retains all offline smoke restr
  assert.ok(args.includes('--pull=false'));assert.equal(args[args.indexOf('--network')+1],'none');assert.equal(args[args.indexOf('--platform')+1],'linux/amd64');
  assert.equal(args[args.indexOf('--build-arg')+1],'NODE_IMAGE='+BASE_ID);assert.deepEqual(build.context_files,FILES);
  assert.ok(!JSON.stringify(r.calls).includes('unapproved.invalid/node'));
- const smoke=actual(r.calls.find(c=>actual(c)[0]==='run'));assert.equal(smoke[smoke.indexOf('--network')+1],'none');assert.equal(smoke[smoke.indexOf('--platform')+1],'linux/amd64');
+ const defaultCmd=actual(r.calls.find(c=>actual(c)[0]==='run'&&actual(c).includes('--detach')));
+ assert.equal(defaultCmd.at(-1),IMAGE_ID);assert.ok(!defaultCmd.includes('--entrypoint'));assert.ok(!defaultCmd.includes('--mount'));
+ assert.ok(!defaultCmd.some(v=>v.startsWith('NODE_OPTIONS=')));assert.equal(defaultCmd[defaultCmd.indexOf('--network')+1],'none');
+ assert.ok(r.calls.some(c=>actual(c)[0]==='exec'));assert.ok(r.calls.some(c=>actual(c)[0]==='rm'));
+ const smoke=actual(r.calls.find(c=>actual(c)[0]==='run'&&actual(c).includes('--entrypoint')));assert.equal(smoke[smoke.indexOf('--network')+1],'none');assert.equal(smoke[smoke.indexOf('--platform')+1],'linux/amd64');
  assert.ok(smoke.includes('--pull=never'));assert.equal(smoke.at(-2),IMAGE_ID);
  for(const flag of ['--read-only','--cap-drop','--security-opt','--pids-limit','--tmpfs'])assert.ok(smoke.includes(flag));
  assert.equal(smoke[smoke.indexOf('--cap-drop')+1],'ALL');assert.equal(smoke[smoke.indexOf('--security-opt')+1],'no-new-privileges');
@@ -119,4 +131,16 @@ test('build and smoke failures retain distinct truthful acceptance states',t=>{
  const build=run(t,{scenario:'build_failure'});assert.equal(build.status,1);assert.equal(build.value.container_build,'failed');assert.equal(build.value.container_smoke,'not_run');
  assert.equal(build.value.blocker,'CONTAINER_BUILD_OR_SMOKE_FAILED');assert.ok(!build.calls.some(c=>actual(c)[0]==='run'));
  const smoke=run(t,{scenario:'smoke_failure'});assert.equal(smoke.status,1);assert.equal(smoke.value.container_build,'passed');assert.equal(smoke.value.container_smoke,'failed');assert.equal(smoke.value.blocker,'CONTAINER_BUILD_OR_SMOKE_FAILED');
+});
+test('default CMD must be retained and pass both challenge probes before fixture smoke',t=>{
+ const wrong=run(t,{scenario:'wrong_command'});
+ assert.equal(wrong.status,1);assert.equal(wrong.value.container_default_cmd,'failed');
+ assert.equal(wrong.value.container_smoke,'not_run');assert.ok(!wrong.calls.some(c=>actual(c)[0]==='run'));
+ const failed=run(t,{scenario:'default_command_failure'});
+ assert.equal(failed.status,1);assert.equal(failed.value.container_default_cmd,'failed');
+ assert.equal(failed.value.container_build,'passed');assert.equal(failed.value.container_smoke,'not_run');
+ assert.ok(failed.calls.some(c=>actual(c)[0]==='rm'));assert.ok(!failed.calls.some(c=>actual(c).includes('--entrypoint')));
+ const cleanup=run(t,{scenario:'cleanup_failure'});
+ assert.equal(cleanup.status,1);assert.equal(cleanup.value.container_default_cmd,'failed');
+ assert.equal(cleanup.value.container_smoke,'not_run');
 });

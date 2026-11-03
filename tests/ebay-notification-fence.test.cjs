@@ -4,7 +4,7 @@ const {Readable}=require('node:stream');
 const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
 const {generateKeyPairSync,sign}=require('node:crypto');
 const {FENCE,SCHEMA,LEASE_MS,MAX_TIME,validateFence,readStableFence,stableFenceValue,recoverExpiredFence,ensureFencedReceipt}=require('../src/lib/pokemon/ebayNotificationFence.cjs');
-const {PATH,notification,createReceiver,identityKeyId,WORKER_HEALTH_KEY,WORKER_SCAN_KEY}=require('../src/lib/pokemon/ebayDeletion.cjs');
+const {PATH,notification,createReceiver,createWorker,identityKeyId,WORKER_HEALTH_KEY,WORKER_SCAN_KEY}=require('../src/lib/pokemon/ebayDeletion.cjs');
 const {GATE,withDeletionGuard,tombstone}=require('../src/lib/pokemon/ebayDeletionStore.cjs');
 const {sealNonEbayState}=require('../src/lib/pokemon/ebayStateProvenance.cjs');
 const {memory,gate,KEY,stateKey,uuid,offer,identityRecord}=require('./helpers/ebay-memory.cjs');
@@ -224,6 +224,110 @@ test('actual service fences a restored valid task with a missing tombstone befor
  assert.deepEqual((await h.state.read(stateKey())).value.offers,[offer('mercari','synthetic-target')]);
  assert.equal((await h.queue.read('ebay-deletion/v1/tasks/'+job.id+'.json')).value.status,'awaiting_review');
 });
+for(const status of ['awaiting_review','processed_current_scope'])test('actual service repairs missing suppression and rescans a '+status+' task instead of skipping it',async()=>{
+ const h=await workerService(),job={...notification(body(),KEY),createdAt:Date.now()-1000};
+ const task='ebay-deletion/v1/tasks/'+job.id+'.json',stone='ebay-deletion/v1/tombstones/'+job.id+'.json';
+ const values={offers:[offer('ebay_us','synthetic-target'),offer('mercari','synthetic-target')]};
+ await h.queue.write(task,{...job,status:'pending',attempts:0,nextAt:0},'0');await h.state.write(stateKey(),values,'0');
+ await h.run();const first=await h.queue.read(task);assert.equal(first.value.status,'awaiting_review');
+ if(status!==first.value.status)await h.queue.write(task,{...first.value,status},first.generation);
+ const tomb=await h.queue.read(stone);await h.queue.remove(stone,tomb.generation);
+ const old=await h.state.read(stateKey());await h.state.write(stateKey(),values,old.generation);
+ const before=await readStableFence(h.queue.backend,KEY);h.events.length=0;await h.run();
+ assert.ok(await h.queue.read(stone));assert.notEqual((await readStableFence(h.queue.backend,KEY)).generation,before.generation);
+ assert.deepEqual((await h.state.read(stateKey())).value.offers,[values.offers[1]]);
+ assert.equal((await h.queue.read(task)).value.status,'awaiting_review');
+ assert.equal((await h.queue.read(task)).value.createdAt,job.createdAt);
+ assert.ok(h.events.some(x=>x.event==='ebay_deletion_worker_completed'));
+});
+for(const status of ['awaiting_review','processed_current_scope'])test('actual service verifies intact '+status+' receipts without re-erasing or rewriting the task',async()=>{
+ const h=await workerService(),job={...notification(body(),KEY),createdAt:Date.now()-1000};
+ const task='ebay-deletion/v1/tasks/'+job.id+'.json';await h.queue.write(task,{...job,status,attempts:2,nextAt:0},'0');await tombstone(h.queue.backend,job);
+ await h.state.write(stateKey(),{offers:[offer('ebay_us','synthetic-target')]},'0');
+ const originalTask=await h.queue.read(task),originalState=await h.state.read(stateKey()),fence=await readStableFence(h.queue.backend,KEY);
+ h.queue.operations.length=0;await h.run();
+ assert.deepEqual(await h.queue.read(task),originalTask);assert.deepEqual(await h.state.read(stateKey()),originalState);
+ assert.deepEqual(await readStableFence(h.queue.backend,KEY),fence);
+ assert.equal(h.queue.operations.some(([op,name])=>op==='write'&&name.includes('/state-progress/scoped/')),false);
+});
+for(const status of ['pending','working'])test('actual service repairs a deferred '+status+' receipt before respecting its retry or lease deadline',async()=>{
+ const h=await workerService(),job={...notification(body(),KEY),createdAt:Date.now()-1000};
+ const task='ebay-deletion/v1/tasks/'+job.id+'.json',stone='ebay-deletion/v1/tombstones/'+job.id+'.json';
+ await h.queue.write(task,{...job,status,attempts:2,nextAt:Date.now()+60000},'0');await h.state.write(stateKey(),{offers:[offer('ebay_us','synthetic-target')]},'0');
+ const originalTask=await h.queue.read(task),originalState=await h.state.read(stateKey());h.queue.operations.length=0;await h.run();
+ assert.ok(await h.queue.read(stone));assert.deepEqual(await h.queue.read(task),originalTask);assert.deepEqual(await h.state.read(stateKey()),originalState);
+ assert.equal(h.queue.operations.some(([op,name])=>op==='write'&&name.includes('/state-progress/scoped/')),false);
+ const guard=withDeletionGuard(h.state.backend,{queue:h.queue.backend,hashKey:KEY});assert.deepEqual((await guard.read(stateKey())).value.offers,[]);
+});
+for(const status of ['awaiting_review','processed_current_scope','pending','working'])test('actual service failed '+status+' suppression repair stays retryable and cannot emit a healthy completion',async()=>{
+ const h=await workerService(),job={...notification(body(),KEY),createdAt:Date.now()-1000};
+ const task='ebay-deletion/v1/tasks/'+job.id+'.json',stone='ebay-deletion/v1/tombstones/'+job.id+'.json';
+ await h.queue.write(task,{...job,status,attempts:2,nextAt:status==='pending'?Date.now()+60000:0},'0');
+ await h.state.write(stateKey(),{offers:[offer('ebay_us','synthetic-target')]},'0');const originalState=await h.state.read(stateKey());
+ const write=h.queue.write;h.queue.write=async(name,...args)=>{if(name===stone)throw Error('synthetic suppression outage');return write(name,...args);};
+ await assert.rejects(h.run(),/deletion_scan_failed/);const row=await h.queue.read(task);
+ assert.equal(row.value.status,'pending');assert.equal(row.value.attempts,3);assert.ok(row.value.nextAt>Date.now());assert.equal(row.value.createdAt,job.createdAt);
+ assert.deepEqual(await h.state.read(stateKey()),originalState);assert.equal(await h.queue.read(WORKER_HEALTH_KEY),null);
+ assert.ok(h.events.some(x=>x.event==='ebay_deletion_retry'));assert.ok(!h.events.some(x=>x.event==='ebay_deletion_worker_completed'));
+ assert.equal((await h.queue.read(FENCE)).value.state,'writing');
+});
+test('actual service receipt read failure preserves an active working lease and cannot heartbeat',async()=>{
+ const h=await workerService(),job={...notification(body(),KEY),createdAt:Date.now()-1000};
+ const task='ebay-deletion/v1/tasks/'+job.id+'.json',stone='ebay-deletion/v1/tombstones/'+job.id+'.json';
+ await h.queue.write(task,{...job,status:'working',owner:'00000000-0000-4000-8000-000000000002',attempts:2,nextAt:Date.now()+60000},'0');
+ await tombstone(h.queue.backend,job);
+ const original=await h.queue.read(task),read=h.queue.read;h.queue.read=async(name,...args)=>{if(name===stone)throw Error('synthetic receipt read outage');return read(name,...args);};
+ h.queue.operations.length=0;await assert.rejects(h.run(),/deletion_scan_failed/);
+ assert.deepEqual(await h.queue.read(task),original);assert.equal(h.queue.operations.some(([op,name])=>op==='write'&&name===task),false);
+ assert.equal(await h.queue.read(WORKER_HEALTH_KEY),null);assert.ok(h.events.some(x=>x.event==='ebay_deletion_receipt_failed'));
+ assert.ok(!h.events.some(x=>x.event==='ebay_deletion_worker_completed'));
+});
+test('a concurrent direct processor cannot revoke the active owner after a receipt verification failure',async()=>{
+ const queue=memory(),job={...notification(body(),KEY),createdAt:NOW-1000};const task='ebay-deletion/v1/tasks/'+job.id+'.json';
+ await queue.write(task,{...job,status:'pending',attempts:2,nextAt:0},'0');
+ let entered,release;const started=new Promise(resolve=>{entered=resolve;}),blocked=new Promise(resolve=>{release=resolve;});
+ const first=createWorker({backend:queue,hashKey:KEY,now:()=>NOW,erase:async()=>{entered();await blocked;return {reviewRequired:true};}});
+ const active=first.process(task);await started;const owned=await queue.read(task);assert.equal(owned.value.status,'working');assert.ok(owned.value.owner);
+ const alerts=[],second=createWorker({backend:queue,hashKey:KEY,now:()=>NOW,erase:async()=>assert.fail('second processor must not erase'),verifyReceipt:async()=>{throw Error('synthetic read failure');},alert:x=>alerts.push(x)});
+ try{await assert.rejects(second.process(task),{code:'deletion_receipt_unavailable'});assert.deepEqual(await queue.read(task),owned);}
+ finally{release();await active;}
+ assert.equal((await queue.read(task)).value.status,'awaiting_review');assert.ok(alerts.some(x=>x.event==='ebay_deletion_receipt_failed'&&x.severity==='ERROR'));
+});
+test('an expired working lease still becomes a durable retry when receipt verification fails',async()=>{
+ const queue=memory(),job={...notification(body(),KEY),createdAt:NOW-1000};const task='ebay-deletion/v1/tasks/'+job.id+'.json';
+ await queue.write(task,{...job,status:'working',owner:'00000000-0000-4000-8000-000000000002',attempts:2,nextAt:NOW-1},'0');const owned=await queue.read(task);
+ const worker=createWorker({backend:queue,hashKey:KEY,now:()=>NOW,erase:async()=>assert.fail('receipt failure must precede erasure'),verifyReceipt:async()=>{throw Error('synthetic read failure');}});
+ await assert.rejects(worker.process(task),{code:'deletion_receipt_unavailable'});const retried=await queue.read(task);
+ assert.notEqual(retried.generation,owned.generation);assert.equal(retried.value.status,'pending');assert.equal(retried.value.owner,undefined);assert.equal(retried.value.attempts,3);assert.ok(retried.value.nextAt>NOW);assert.equal(retried.value.createdAt,job.createdAt);
+});
+for(const status of ['awaiting_review','processed_current_scope'])test('actual service never upgrades malformed original metadata on a '+status+' task',async()=>{
+ for(const change of [{createdAt:undefined},{eventDate:undefined},{id:'legacy-non-hashed-id'}]){
+  const h=await workerService(),job={...notification(body(),KEY),createdAt:Date.now()-1000,...change};
+  const task='ebay-deletion/v1/tasks/'+job.id+'.json';await h.queue.write(task,{...job,status,attempts:0,nextAt:0},'0');
+  const before=await readStableFence(h.queue.backend,KEY);await assert.rejects(h.run(),/deletion_scan_failed/);
+  assert.deepEqual(await readStableFence(h.queue.backend,KEY),before);assert.equal(durableNames(h.queue).some(n=>n.includes('/tombstones/')),false);
+  const retry=await h.queue.read(task);assert.equal(retry.value.status,'pending');assert.equal(retry.value.attempts,1);
+  assert.equal(retry.value.id,job.id);assert.equal(retry.value.eventDate,job.eventDate);assert.equal(retry.value.createdAt,job.createdAt);
+  assert.equal(await h.queue.read(WORKER_HEALTH_KEY),null);assert.ok(!h.events.some(x=>x.event==='ebay_deletion_worker_completed'));
+ }
+});
+test('actual service refuses a task path/notification mismatch before creating any new receipt',async()=>{
+ const h=await workerService(),job={...notification(body(),KEY),createdAt:Date.now()-1000};
+ const wrong='ebay-deletion/v1/tasks/'+'0'.repeat(64)+'.json';assert.ok(!wrong.includes(job.id));
+ await h.queue.write(wrong,{...job,status:'awaiting_review',attempts:0,nextAt:0},'0');
+ const before=await readStableFence(h.queue.backend,KEY);await assert.rejects(h.run(),/deletion_scan_failed/);
+ assert.deepEqual(await readStableFence(h.queue.backend,KEY),before);assert.equal(durableNames(h.queue).some(n=>n.includes('/tombstones/')),false);
+ assert.equal(await h.queue.read('ebay-deletion/v1/tasks/'+job.id+'.json'),null);assert.equal((await h.queue.read(wrong)).value.status,'pending');
+ assert.equal(await h.queue.read(WORKER_HEALTH_KEY),null);
+});
+test('actual service refuses a conflicting terminal tombstone instead of overwriting other identity data',async()=>{
+ const h=await workerService(),job={...notification(body(),KEY),createdAt:Date.now()-1000};
+ const task='ebay-deletion/v1/tasks/'+job.id+'.json',stone='ebay-deletion/v1/tombstones/'+job.id+'.json';
+ await h.queue.write(task,{...job,status:'awaiting_review',attempts:0,nextAt:0},'0');
+ await tombstone(h.queue.backend,{...job,identities:['a'.repeat(64)]});const originalStone=await h.queue.read(stone),before=await readStableFence(h.queue.backend,KEY);
+ await assert.rejects(h.run(),/deletion_scan_failed/);assert.deepEqual(await h.queue.read(stone),originalStone);
+ assert.deepEqual(await readStableFence(h.queue.backend,KEY),before);assert.equal((await h.queue.read(task)).value.status,'pending');assert.equal(await h.queue.read(WORKER_HEALTH_KEY),null);
+});
 test('missing-tombstone worker repair during pagination invalidates sensitive reads',async()=>{
  const h=await harness(),job={...notification(body(),KEY),createdAt:NOW};await h.state.write(stateKey(),{offers:[offer('ebay_us','synthetic-target')]},'0');
  await h.queue.write('ebay-deletion/v1/tasks/'+job.id+'.json',{...job,status:'pending',attempts:0,nextAt:0},'0');
@@ -240,8 +344,9 @@ test('invalid legacy receipt metadata cannot create an unfenced tombstone and re
  for(const change of [{id:'legacy-task'}, {eventDate:undefined}, {createdAt:undefined}, {createdAt:false}, {createdAt:NaN}]){
   const h=await workerService(),job={...notification(body(),KEY),createdAt:Date.now()-1000,...change};
   await h.queue.write('ebay-deletion/v1/tasks/'+job.id+'.json',{...job,status:'pending',attempts:0,nextAt:0},'0');
-  const before=await readStableFence(h.queue.backend,KEY);await h.run();assert.deepEqual(await readStableFence(h.queue.backend,KEY),before);
+  const before=await readStableFence(h.queue.backend,KEY);await assert.rejects(h.run(),/deletion_scan_failed/);assert.deepEqual(await readStableFence(h.queue.backend,KEY),before);
   const task=await h.queue.read('ebay-deletion/v1/tasks/'+job.id+'.json');assert.equal(task.value.status,'pending');assert.equal(task.value.attempts,1);
   assert.equal(durableNames(h.queue).some(n=>n.includes('/tombstones/')),false);assert.ok(h.events.some(x=>x.event==='ebay_deletion_retry'));
+  assert.equal(await h.queue.read(WORKER_HEALTH_KEY),null);assert.ok(!h.events.some(x=>x.event==='ebay_deletion_worker_completed'));
  }
 });
