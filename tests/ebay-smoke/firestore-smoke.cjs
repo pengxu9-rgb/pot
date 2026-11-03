@@ -11,7 +11,7 @@ const HASH='synthetic-hash-key-for-privacy-tests-only',queue='pivota-prod-pot-eb
 const target='synthetic-fs-smoke-target',other='synthetic-fs-other',retryTarget='synthetic-fs-retry-target';
 const gate='ebay-deletion/v1/control/restore-gate.json',doc='beta-v1/owners/'+'a'.repeat(64)+'/chats/00000000-0000-4000-8000-000000000001.json';
 const retryDoc='beta-v1/owners/'+'b'.repeat(64)+'/chats/00000000-0000-4000-8000-000000000002.json';
-const records=new Map(),calls={ebay:0,storage:0,firestore:0};let serial=0,failCommit=false,failState=false;
+const records=new Map(),calls={ebay:0,storage:0,firestore:0};let serial=0,failCommit=false,failState=false,adminPhase=false;
 const put=(bucket,name,value)=>records.set(bucket+'\0'+name,{generation:String(++serial),value:structuredClone(value)});
 const get=(bucket,name)=>records.get(bucket+'\0'+name);
 const mixed=user=>({version:1,commerceAnchor:{selection:'opaque'},offers:[
@@ -36,6 +36,7 @@ const fixture=http.createServer(async(req,res)=>{
   }
   assert.equal(destination.hostname,'storage.googleapis.com');calls.storage++;
   const upload=destination.pathname.startsWith('/upload/'),parts=destination.pathname.split('/'),at=parts.indexOf('b'),bucket=parts[at+1];
+  if(adminPhase)assert.equal(bucket,queue,'admin must never access business objects');
   const name=upload?destination.searchParams.get('name'):decodeURIComponent(parts.slice(at+3).join('/'));
   if(upload){
    let body='';for await(const chunk of req)body+=chunk;
@@ -119,6 +120,31 @@ async function main(){
  assert.equal(get(queue,gate).value.mode,'replay');assert.equal(fs.map.get(CONTROL).value.mode,'replay');
  put(state,doc,mixed(target));assert.equal(await run(['--replay-tombstones'],{POKEMON_CREATOR_STATE_MAINTENANCE:'true'}),0);
  assert.deepEqual(get(state,doc).value.offers,mixed(target).offers.slice(1));
+ // Exercise the packaged explicit admin CLI, not a host-only imported module.
+ // Reset only synthetic fixtures after the receiver has stopped. Administration
+ // has no business-object permissions in this phase of the fake provider.
+ receiver.kill('SIGTERM');await exit(receiver);receiver=null;adminPhase=true;
+ const untouched=[...records].filter(([name])=>name.startsWith(state+'\0')).map(([name,row])=>[name,structuredClone(row)]);
+ fs.map.clear();for(const name of [...records.keys()])if(name.startsWith(queue+'\0'))records.delete(name);
+ const adminEntry=path.join(path.dirname(entry),'admin.cjs'),admin=require(adminEntry);
+ const adminBase={schema:admin.REQUEST_SCHEMA,projectId:'pivota-prod',database:worker.EBAY_DELETION_FIRESTORE_DATABASE,queueBucket:queue};
+ const invokeAdmin=(request,{approve=true}={})=>new Promise((resolve,reject)=>{
+  const argv=[adminEntry,'--request-json',admin.canonicalRequest(request)];
+  if(approve&&request.action!=='inspect')argv.push('--approved-request-sha256',admin.requestSha256(request));
+  const child=spawn(process.execPath,argv,{env:{...worker,POKEMON_CREATOR_STATE_MAINTENANCE:'true'},stdio:['ignore','pipe','pipe']});let stdout='',stderr='';
+  child.stdout.on('data',chunk=>stdout+=chunk);child.stderr.on('data',chunk=>stderr+=chunk);child.on('error',reject);
+  child.on('close',code=>{try{allLogs+=stdout+stderr;resolve({code,result:JSON.parse(stdout)});}catch(error){reject(error);}});
+ });
+ const inspected=await invokeAdmin({...adminBase,action:'inspect'});assert.equal(inspected.code,0);assert.equal(inspected.result.state.firestore,null);assert.equal(inspected.result.state.gate,null);assert.equal(inspected.result.state.namespaceEmpty,true);
+ const bootstrap={...adminBase,action:'bootstrap_closed',identityKeyId:identityKeyId(HASH),maintenanceConfirmed:true,noConcurrentWritersConfirmed:true};
+ assert.equal((await invokeAdmin(bootstrap,{approve:false})).code,1);assert.equal(fs.map.size,0);assert.equal(get(queue,gate),undefined);
+ const initialized=await invokeAdmin(bootstrap);assert.equal(initialized.code,0);assert.equal(initialized.result.state.firestore.mode,'closed');assert.equal(initialized.result.state.gate.mode,'closed');assert.equal(initialized.result.deletionComplete,false);
+ const repeated=await invokeAdmin(bootstrap);assert.equal(repeated.code,0);assert.equal(repeated.result.changed,false);assert.deepEqual(repeated.result.state,initialized.result.state);
+ const modeRequest=(state,mode)=>({...adminBase,action:'set_mode',identityKeyId:identityKeyId(HASH),maintenanceConfirmed:true,expectedProof:state.firestore,expectedGateGeneration:state.gate.generation,mode,externalQuiescenceConfirmed:mode==='open'});
+ const opened=await invokeAdmin(modeRequest(initialized.result.state,'open'));assert.equal(opened.code,0);assert.equal(opened.result.state.firestore.mode,'open');assert.equal(opened.result.state.gate.mode,'open');assert.equal(opened.result.externalQuiescenceVerified,false);
+ const stale=await invokeAdmin(modeRequest(initialized.result.state,'closed'));assert.equal(stale.code,1);assert.equal(stale.result.code,'admin_precondition_changed');assert.equal(fs.map.get(CONTROL).value.mode,'open');
+ const closed=await invokeAdmin(modeRequest(opened.result.state,'closed'));assert.equal(closed.code,0);assert.equal(closed.result.state.firestore.mode,'closed');assert.equal(closed.result.state.gate.mode,'closed');
+ assert.deepEqual([...records].filter(([name])=>name.startsWith(state+'\0')),untouched);assert.equal(calls.ebay,providerCalls);
  const failed=start([],{PATH:base.PATH});assert.equal(await exit(failed),1);
  const logs=allLogs.trim().split('\n').map(line=>JSON.parse(line));
  for(const secret of [HASH,base.EBAY_DELETION_VERIFICATION_TOKEN,base.EBAY_NOTIFICATION_CLIENT_SECRET,'synthetic-google-token','synthetic-ebay-app-token',target,retryTarget])assert.ok(!allLogs.includes(secret));
@@ -138,7 +164,9 @@ async function main(){
    'authoritative-job-survives-full-aux-gcs-new-generation-rollback','worker-without-provider-credentials','immutable-userid-scoped-delete','reused-alias-other-user-preserved',
    'worker-never-started-health-503','notification-does-not-falsify-liveness','worker-failure-health-503','durable-retry-and-recovery','stale-worker-health-503',
    'explicit-maintenance-required','replay-remains-current-scope-review','same-epoch-replay-rescans-restored-data','restore-keeps-both-gates-closed','actual-stderr-alert-filter',
-   'critical-startup-failure','read-transactions-closed','no-secret-or-raw-userid-logs'],provider_calls:'local-stubs-only',counts:calls}));
+   'critical-startup-failure','read-transactions-closed','no-secret-or-raw-userid-logs',
+   'packaged-admin-read-only-inspection','packaged-admin-requires-exact-approval','packaged-admin-closed-bootstrap','packaged-admin-idempotent-bootstrap',
+   'packaged-admin-explicit-open','packaged-admin-stale-precondition-blocked','packaged-admin-explicit-close','packaged-admin-no-business-or-provider-access'],provider_calls:'local-stubs-only',counts:calls}));
 }
 main().catch(error=>{console.error('ebay_firestore_offline_smoke_failed',error.stack);console.error(allLogs);process.exitCode=1;}).finally(async()=>{
  if(receiver&&receiver.exitCode===null){receiver.kill('SIGTERM');await new Promise(resolve=>receiver.once('exit',resolve));}

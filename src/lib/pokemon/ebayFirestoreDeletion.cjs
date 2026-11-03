@@ -67,6 +67,14 @@ function createFirestoreRestBackend({projectId='pivota-prod',databaseId='pot-eba
  }
  const backend={
   resource,binding,
+  async namespaceEmpty({deadline}={}){
+   const v=await call('listCollectionIds',{pageSize:1},deadline);
+   if(!v||typeof v!=='object'||Array.isArray(v)||Object.keys(v).some(k=>!['collectionIds','nextPageToken'].includes(k)))fail('firestore_namespace_invalid');
+   const ids=Object.hasOwn(v,'collectionIds')?v.collectionIds:[],next=Object.hasOwn(v,'nextPageToken')?v.nextPageToken:'';
+   if(!Array.isArray(ids)||ids.length>1||ids.some(id=>typeof id!=='string'||!id||Buffer.byteLength(id)>1500||/[\x00-\x1f\x7f/]/.test(id))||typeof next!=='string'||next.length>8192||/[\x00-\x1f\x7f]/.test(next))fail('firestore_namespace_invalid');
+   if(next&&ids.length===0)fail('firestore_namespace_incomplete');
+   return {empty:ids.length===0&&!next,emptinessCheckAtomic:false};
+  },
   async begin({readOnly=false,deadline}={}){const v=await call('beginTransaction',{options:readOnly?{readOnly:{}}:{readWrite:{}}},deadline);if(!exact(v,['transaction'])||!tokenValid(v.transaction))fail('firestore_transaction_invalid');return v.transaction;},
   async getMany(paths,{transaction,deadline}={}){
    if(!Array.isArray(paths)||paths.length>100||new Set(paths).size!==paths.length||!tokenValid(transaction))fail('firestore_request_invalid');if(paths.length===0)return new Map();
@@ -134,6 +142,23 @@ function createFirestoreDeletion({backend,hashKey,now=Date.now,maxAttempts=3}={}
   for(const index of indices){const receipt=receipts.get(index.receiptId);if(receipt.identityHashes[index.kind]!==index.hash||receipt.identityHashes.userId!==index.userIdHash)fail('firestore_index_membership_invalid');}
  }
  const bootstrapControlValue=({mode='open'}={})=>{if(!['open','closed','replay'].includes(mode))fail('firestore_configuration');return {schema:SCHEMAS.control,...common,epoch:0,restoreEpoch:0,mode};};
+ async function inspectAdmin({deadline}={}){
+  return transaction(async tx=>{const row=(await tx.get([CONTROL])).get(CONTROL);return {result:row?checkControl(row):null};},{readOnly:true,deadline});
+ }
+ async function bootstrapClosed({maintenanceConfirmed=false,noConcurrentWritersConfirmed=false,deadline}={}){
+  if(maintenanceConfirmed!==true||noConcurrentWritersConfirmed!==true)fail('firestore_maintenance_required');
+  const value=bootstrapControlValue({mode:'closed'});
+  const existing=await inspectAdmin({deadline});
+  if(existing){if(!isDeepStrictEqual(existing.value,value))fail('firestore_bootstrap_conflict');return {created:false,control:existing,proof:proof(existing),emptinessCheckAtomic:false};}
+  const empty=await backend.namespaceEmpty({deadline});if(empty.empty!==true)fail('firestore_namespace_not_empty');
+  // Collection metadata is not an ACID emptiness predicate. The separate
+  // operator assertion above requires initialization before writers start.
+  return transaction(async tx=>{
+   const row=(await tx.get([CONTROL])).get(CONTROL);
+   if(row){checkControl(row);if(!isDeepStrictEqual(row.value,value))fail('firestore_bootstrap_conflict');return {result:{created:false,control:row,proof:proof(row),emptinessCheckAtomic:false}};}
+   return {writes:[{path:CONTROL,value}],after:c=>{const control={value,updateTime:c.updateTimes[0]};return {created:true,control,proof:proof(control),emptinessCheckAtomic:false};}};
+  },{deadline});
+ }
  async function control({deadline}={}){return transaction(async tx=>({result:checkControl((await tx.get([CONTROL])).get(CONTROL))}),{readOnly:true,deadline});}
  async function healthProof(options){return proof(await control(options));}
  async function assertControl(before,options){const after=await healthProof(options);if(!sameProof(before,after))fail('firestore_control_changed');return after;}
@@ -268,7 +293,7 @@ function createFirestoreDeletion({backend,hashKey,now=Date.now,maxAttempts=3}={}
   const identity={schema:'pot.ebay-firestore-progress-backend.v1',provider:'firestore-progress',resource:scope.resource,storeBinding:scope.binding,queueBinding,bucket:queueIdentity.bucket};
   progressIdentities.set(adapter,Object.freeze({...identity,identitySha256:createHash('sha256').update(JSON.stringify(['pot.ebay-firestore-progress-backend.v1',scope.binding,queueBinding,keyId])).digest('hex')}));return adapter;
  }
- const ledger=Object.freeze({accept,lookup,pending,reviewBacklog,claim,finish,control,healthProof,assertControl,setMode,health,recordHealth,receiptsPage,progressBackend,bootstrapControlValue,binding:scope.binding,resource:scope.resource});
+ const ledger=Object.freeze({accept,lookup,pending,reviewBacklog,claim,finish,control,healthProof,assertControl,setMode,health,recordHealth,receiptsPage,progressBackend,bootstrapControlValue,inspectAdmin,bootstrapClosed,namespaceEmpty:options=>backend.namespaceEmpty(options),binding:scope.binding,resource:scope.resource});
  ledgers.set(ledger,Object.freeze({schema:'pot.ebay-firestore-ledger-identity.v1',resource:scope.resource,storeBinding:scope.binding,identityKeyId:keyId}));return ledger;
 }
 module.exports={createFirestoreRestBackend,createFirestoreDeletion,getFirestoreDeletionIdentity,getFirestoreProgressIdentity,encodeFields,decodeFields,storeBinding,CONTROL,WORKER,RECEIPTS,IDENTITIES,JOBS,PROGRESS,SCHEMAS,MAX_TIME,NEVER};

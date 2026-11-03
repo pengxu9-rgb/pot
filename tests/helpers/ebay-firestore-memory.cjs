@@ -22,6 +22,11 @@ function firestoreMemory({now=()=>1900000000000,serializeWrites=true,hook=async(
   if(!address.startsWith('https://firestore.googleapis.com/v1/'+prefix.slice(0,-1)+':')||options.method!=='POST'||options.redirect!=='error')throw Error('synthetic_firestore_scope');
   const action=address.slice(address.lastIndexOf(':')+1),body=JSON.parse(options.body);calls.push({action,body:structuredClone(body),address});
   await hook({phase:'before',action,body,map,put,transactions,calls});
+  if(action==='listCollectionIds'){
+   if(Object.keys(body).length!==1||body.pageSize!==1)throw Error('synthetic_metadata_scope');
+   const collectionIds=[...new Set([...map.keys()].map(name=>name.split('/')[0]))].sort().slice(0,1);
+   return reply(collectionIds.length?{collectionIds}:{});
+  }
   if(action==='beginTransaction'){
    const readOnly=!!body.options.readOnly;let release=()=>{};
    if(!readOnly&&serializeWrites){const prior=tail;tail=new Promise(resolve=>{release=resolve;});await prior;}

@@ -74,3 +74,37 @@ test('maintenance change during final GCS gate read invalidates health without d
  h.q.read=async(...args)=>{const r=await read(...args);if(++calls===2)await h.ledger.setMode({expectedProof:await h.ledger.healthProof(),mode:'closed',maintenanceConfirmed:true});return r;};
  assert.equal(await h.c.health(),false);
 });
+
+test('authority or gate outage preserves proven non-eBay reads, writes and removals while sensitive records fail closed',async()=>{
+ for(const outage of ['missing','unreadable']){
+  const h=await harness(),id='00000000-0000-4000-8000-000000000003',name=stateKey('chats','a'.repeat(64),id);
+  const hint={origin:'catalog',sources:['catalog']};
+  const raw={id,version:0,title:'New chat',createdAt:NOW,updatedAt:NOW,expiresAt:NOW+86400000,messages:[],workspaceId:null,pending:null,requiresReconfirmation:true};
+  const value=sealNonEbayState(name,raw,KEY,hint,null);assert.ok(value);await h.s.write(name,value,'0');await h.s.write(stateKey(),mixed(),'0');
+  if(outage==='missing'){h.map.delete(CONTROL);h.q.map.clear();}
+  else{h.put(CONTROL,{unreadable:true});h.q.read=async()=>{throw Error('synthetic transport unavailable');};}
+  const row=await h.guarded.read(name);assert.deepEqual(row.value,value);
+  const generation=await h.guarded.write(name,{...raw,title:'Updated catalog chat',version:1},row.generation,undefined,hint);
+  assert.equal((await h.guarded.read(name)).value.title,'Updated catalog chat');
+  const sensitive=await h.s.read(stateKey());
+  await assert.rejects(h.guarded.read(stateKey()),{code:'state_unavailable'});
+  await assert.rejects(h.guarded.write(stateKey(),mixed(),sensitive.generation),{code:'state_unavailable'});
+  await assert.rejects(h.guarded.remove(stateKey(),sensitive.generation),{code:'state_unavailable'});
+  assert.deepEqual(await h.s.read(stateKey()),sensitive);
+  await h.guarded.remove(name,generation);assert.equal(await h.s.read(name),null);
+ }
+});
+test('explicit independent maintenance or either closed gate blocks proven non-eBay reads and writes without changing stored data',async()=>{
+ for(const closed of ['firestore','gcs','service']){
+  const h=await harness(),id='00000000-0000-4000-8000-000000000004',name=stateKey('chats','a'.repeat(64),id),hint={origin:'catalog',sources:['catalog']};
+  const raw={id,version:0,title:'New chat',createdAt:NOW,updatedAt:NOW,expiresAt:NOW+86400000,messages:[],workspaceId:null,pending:null,requiresReconfirmation:true};
+  const value=sealNonEbayState(name,raw,KEY,hint,null);assert.ok(value);await h.s.write(name,value,'0');
+  if(closed==='firestore')await h.ledger.setMode({expectedProof:await h.ledger.healthProof(),mode:'closed',maintenanceConfirmed:true});
+  if(closed==='gcs')await gate(h.q,'closed');
+  const guarded=withDeletionGuard(h.s.backend,{queue:h.q.backend,indexed:h.ledger,hashKey:KEY,now:()=>NOW,maintenance:()=>closed==='service'}),before=await h.s.read(name);
+  await assert.rejects(guarded.read(name),{code:'state_unavailable'});
+  await assert.rejects(guarded.write(name,{...raw,version:1},before.generation,undefined,hint),{code:'state_unavailable'});
+  await assert.rejects(guarded.remove(name,before.generation),{code:'state_unavailable'});
+  assert.deepEqual(await h.s.read(name),before);
+ }
+});

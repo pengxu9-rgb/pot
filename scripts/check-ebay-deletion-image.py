@@ -22,7 +22,8 @@ FILES = ['src/lib/pokemon/googleObjectBackend.cjs', 'src/lib/pokemon/ebayDeletio
          'src/lib/pokemon/ebayStateProvenance.cjs',
          'src/lib/pokemon/conversationNavigation.cjs',
          'src/lib/pokemon/ebayDeletionAuthority.cjs', 'src/lib/pokemon/ebayNotificationFence.cjs', 'src/lib/pokemon/ebayFirestoreDeletion.cjs', 'src/lib/pokemon/ebayDeletionRuntime.cjs',
-         'cloud/ebay-deletion/service.cjs', 'cloud/ebay-deletion/firestore-service.cjs', 'cloud/ebay-deletion/Dockerfile']
+         'cloud/ebay-deletion/service.cjs', 'cloud/ebay-deletion/firestore-service.cjs',
+         'cloud/ebay-deletion/admin.cjs', 'cloud/ebay-deletion/Dockerfile']
 BASE_METADATA = '{"id":{{json .Id}},"os":{{json .Os}},"arch":{{json .Architecture}}}'
 
 
