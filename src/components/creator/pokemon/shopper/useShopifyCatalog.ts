@@ -5,11 +5,15 @@ import type {Offer,Research,CommerceTransport} from "@/lib/pokemon/commerceTypes
 import type {ShopifyRelease} from "./OfferEvidenceBoard";
 const {validateCommerceResponse}=require("@/lib/pokemon/commerceContract.cjs");
 const {TTL}=require("@/lib/pokemon/shopifyCatalog.cjs");
+type ReadState="never"|"paused"|"reading"|"interrupted"|"complete"|"failed";
+const isHidden=()=>typeof document!=="undefined"&&document.visibilityState==="hidden";
 export default function useShopifyCatalog({enabled,transport=pokemonApi}:{enabled:boolean;transport?:CommerceTransport}){
  const [research,setResearch]=useState<Research|null>(null),[released,setReleased]=useState<ShopifyRelease|null>(null),[pending,setPending]=useState(false),[error,setError]=useState(""),[notice,setNotice]=useState("");
+ // Attempt feedback survives a content release, including a first read with no rows.
+ const [readState,setReadState]=useState<ReadState>("never"),[hidden,setHidden]=useState(isHidden);
  const displayed=useRef<Research|null>(null),flight=useRef<AbortController|null>(null),generation=useRef(0),running=useRef(false),anchor=useRef<{card_id:string;query:string}|null>(null);
  const active=useRef(enabled);active.current=enabled;
- // Only a row count and measured pixel height survive a release, never content.
+ // Only scalar feedback, a row count and measured height survive a release.
  const blockHeight=useRef(0);
  const shown=useRef(0),inflight=useRef(0),releasedRef=useRef<ShopifyRelease|null>(null);
  function show(value:Research|null){displayed.current=value;shown.current=value?.offers.length||0;setResearch(value);}
@@ -18,26 +22,41 @@ export default function useShopifyCatalog({enabled,transport=pokemonApi}:{enable
  function rowsOnScreen(){return shown.current+inflight.current+(["recheck","product"].includes(releasedRef.current?.reason||"")?releasedRef.current!.count:0);}
  // A plain reset starts over. A reason keeps a data-free placeholder so the
  // comparison does not collapse under the reader; "Read again" fetches anew.
- const reset=useCallback((reason?:ShopifyRelease["reason"])=>{generation.current++;flight.current?.abort();running.current=false;setPending(false);const rows=rowsOnScreen();inflight.current=0;show(null);setError("");setNotice("");if(!reason){anchor.current=null;blockHeight.current=0;markReleased(null);}else if(rows)markReleased({count:rows,reason});},[]); // eslint-disable-line react-hooks/exhaustive-deps
+ const reset=useCallback((reason?:ShopifyRelease["reason"])=>{
+  const interrupted=running.current,rows=rowsOnScreen();
+  generation.current++;flight.current?.abort();flight.current=null;running.current=false;
+  setPending(false);inflight.current=0;show(null);setError("");setNotice("");
+  if(!reason){anchor.current=null;blockHeight.current=0;markReleased(null);setReadState("never");}
+  else{if(interrupted)setReadState("interrupted");if(rows)markReleased({count:rows,reason});}
+ },[]); // eslint-disable-line react-hooks/exhaustive-deps
  const release=useCallback((reason:ShopifyRelease["reason"])=>reset(reason),[reset]);
  async function check(card_id:string,query:string,offer?:Offer,productRead=false){
-  if(!active.current||running.current||document.visibilityState==="hidden")return;
+  if(!active.current||running.current)return;
+  if(isHidden()){setHidden(true);setReadState(state=>state==="never"?"paused":state);return;}
   const oldOfferId=offer?.offer_id,selected=offer?.shopify_catalog?{product_id:offer.shopify_catalog.product_id,variant_id:offer.shopify_catalog.variant_id,merchant_id:offer.shopify_catalog.merchant_id}:undefined;
   if(offer&&(!selected||offer.source!=="shopify"||offer.card_id!==card_id||!Number.isFinite(Date.parse(offer.fresh_until||""))||Date.parse(offer.fresh_until||"")<=Date.now()||!displayed.current?.offers.some(o=>o.offer_id===oldOfferId&&o.shopify_catalog?.product_id===selected.product_id&&o.shopify_catalog?.merchant_id===selected.merchant_id&&o.shopify_catalog?.variant_id===selected.variant_id)))return;
-  const mine=++generation.current,c=new AbortController();flight.current=c;running.current=true;setPending(true);setError("");setNotice("");
+  const mine=++generation.current,c=new AbortController();flight.current=c;running.current=true;setPending(true);setReadState("reading");setError("");setNotice("");
   // Release every earlier response before IO, including the prior detail.
   const rows=rowsOnScreen();show(null);if(anchor.current?.card_id!==card_id)blockHeight.current=0;anchor.current={card_id,query};
   if(productRead&&rows)markReleased({count:rows,reason:"product"});else if(offer&&rows>1)markReleased({count:rows-1,reason:"recheck"});inflight.current=!productRead&&offer&&rows?1:0;
   if(productRead)offer=undefined;
   try{
    const result=await transport<Research>("commerce/research",{card_id,query,platforms:["shopify"],...(selected?productRead?{shopify_product_request:{product_id:selected.product_id}}:{shopify_request:{product_id:selected.product_id,variant_id:selected.variant_id,merchant_id:selected.merchant_id}}:{})},c.signal);
+   if(mine!==generation.current||c.signal.aborted||!active.current)return;
+   if(isHidden()){setHidden(true);reset("hidden");return;}
    validateCommerceResponse("research",result);
    if(result.mode!=="on_demand_research"||result.card_id!==card_id||result.offers.some(o=>o.source!=="shopify"))throw Error("The Shopify check did not match the current printing.");
    if(productRead&&selected&&result.offers.some(o=>o.shopify_catalog?.product_id!==selected.product_id))throw Error("The product check returned a different catalog product.");
    if(selected&&!productRead&&(result.offers.length!==1||['product_id','variant_id','merchant_id'].some(k=>(result.offers[0].shopify_catalog as any)?.[k]!==selected[k as keyof typeof selected])))throw Error("The response did not match the selected merchant and variant. Search again.");
-   if(mine===generation.current&&!c.signal.aborted&&active.current){inflight.current=0;show(result);if(!offer||productRead)markReleased(null);if(productRead){const stores=new Set(result.offers.map(o=>o.shopify_catalog!.merchant_id)),other=[...stores].filter(id=>id!==selected?.merchant_id).length;setNotice(`${stores.size} reported ${stores.size===1?"store":"stores"} returned; ${other} other ${other===1?"store":"stores"} in this response. Review each printing, grade, quantity and image source separately.`);}if(offer&&!productRead){const next=result.offers[0],changed=next.price_minor!==offer.price_minor||next.currency!==offer.currency||next.availability!==offer.availability||JSON.stringify(next.grade)!==JSON.stringify(offer.grade)||next.certificate_number_claim!==offer.certificate_number_claim||JSON.stringify(next.identity_evidence?.claims)!==JSON.stringify(offer.identity_evidence?.claims)||JSON.stringify(next.listing_photos?.map(p=>p.url))!==JSON.stringify(offer.listing_photos?.map(p=>p.url))||JSON.stringify(next.shopify_catalog)!==JSON.stringify(offer.shopify_catalog);setNotice(changed?"This variant’s price, availability or evidence changed. Review the fresh evidence.":"Exact merchant and variant rechecked. This is not a stock reservation or certificate verification.");}}
-  }catch(e){if(mine===generation.current&&!c.signal.aborted){if(inflight.current){const n=rowsOnScreen();inflight.current=0;markReleased({count:n,reason:"recheck"});}setError(e instanceof Error?e.message:"Shopify did not complete this check.");}}
-  finally{if(mine===generation.current){inflight.current=0;running.current=false;setPending(false);}}
+   if(mine===generation.current&&!c.signal.aborted&&active.current){inflight.current=0;show(result);setReadState("complete");if(!offer||productRead)markReleased(null);if(productRead){const stores=new Set(result.offers.map(o=>o.shopify_catalog!.merchant_id)),other=[...stores].filter(id=>id!==selected?.merchant_id).length;setNotice(`${stores.size} reported ${stores.size===1?"store":"stores"} returned; ${other} other ${other===1?"store":"stores"} in this response. Review each printing, grade, quantity and image source separately.`);}if(offer&&!productRead){const next=result.offers[0],changed=next.price_minor!==offer.price_minor||next.currency!==offer.currency||next.availability!==offer.availability||JSON.stringify(next.grade)!==JSON.stringify(offer.grade)||next.certificate_number_claim!==offer.certificate_number_claim||JSON.stringify(next.identity_evidence?.claims)!==JSON.stringify(offer.identity_evidence?.claims)||JSON.stringify(next.listing_photos?.map(p=>p.url))!==JSON.stringify(offer.listing_photos?.map(p=>p.url))||JSON.stringify(next.shopify_catalog)!==JSON.stringify(offer.shopify_catalog);setNotice(changed?"This variant’s price, availability or evidence changed. Review the fresh evidence.":"Exact merchant and variant rechecked. This is not a stock reservation or certificate verification.");}}
+  }catch(e){
+   if(mine===generation.current&&!c.signal.aborted){
+    if(isHidden()){setHidden(true);reset("hidden");return;}
+    if(inflight.current){const n=rowsOnScreen();inflight.current=0;markReleased({count:n,reason:"recheck"});}
+    if((e as {name?:string})?.name==="AbortError")setReadState("interrupted");
+    else{setReadState("failed");setError(e instanceof Error?e.message:"Shopify did not complete this check.");}
+   }
+  }finally{if(mine===generation.current){flight.current=null;inflight.current=0;running.current=false;setPending(false);}}
  }
  function product(offer:Offer){const a=anchor.current;if(a&&!running.current&&offer.card_id===a.card_id)void check(a.card_id,a.query,offer,true);}
  function detail(offer:Offer){const a=anchor.current;if(a&&!running.current&&offer.card_id===a.card_id)void check(a.card_id,a.query,offer);}
@@ -48,6 +67,10 @@ export default function useShopifyCatalog({enabled,transport=pokemonApi}:{enable
   const timer=setTimeout(()=>{const rows=rowsOnScreen();show(null);setNotice("");markReleased({count:rows,reason:"expired"});},Math.max(0,Math.min(TTL,Date.parse(research.checked_at)+TTL-Date.now())));
   return()=>clearTimeout(timer);
  },[research]);
- useEffect(()=>{const hidden=()=>{if(document.visibilityState==="hidden")reset("hidden");};document.addEventListener("visibilitychange",hidden);return()=>document.removeEventListener("visibilitychange",hidden);},[reset]);
- return {research,released,pending,error,notice,running,blockHeight,reset,release,check,detail,product};
+ useEffect(()=>{
+  const visibility=()=>{const value=isHidden();setHidden(value);if(value)reset("hidden");};
+  visibility();document.addEventListener("visibilitychange",visibility);
+  return()=>document.removeEventListener("visibilitychange",visibility);
+ },[reset]);
+ return {research,released,pending,error,notice,readState,hidden,running,blockHeight,reset,release,check,detail,product};
 }

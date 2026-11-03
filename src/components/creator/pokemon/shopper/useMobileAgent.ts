@@ -110,7 +110,7 @@ export default function useMobileAgent({browsingBeta=false,readOnlyOffers=false,
     finally{if(current())setPending("");}
   }
   async function stop(){
-    shopify.reset();
+    shopify.release("stopped");
     transport.invalidate?.();
     if(sheet==='certificate-evidence'){setSheet(null);setCertificateEvidenceOffer(null);setPsaPending(false);}
     const active=threadRef.current,mine=++generation.current;flight.current?.abort();running.current=true;setPending("stopping");flow.stop();setReady(false);
