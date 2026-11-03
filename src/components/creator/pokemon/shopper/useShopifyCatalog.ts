@@ -31,8 +31,9 @@ export default function useShopifyCatalog({enabled,transport=pokemonApi}:{enable
  },[]); // eslint-disable-line react-hooks/exhaustive-deps
  const release=useCallback((reason:ShopifyRelease["reason"])=>reset(reason),[reset]);
  async function check(card_id:string,query:string,offer?:Offer,productRead=false){
-  if(!active.current||running.current)return;
-  if(isHidden()){setHidden(true);setReadState(state=>state==="never"?"paused":state);return;}
+  if(!active.current)return;
+  if(isHidden()){reset("hidden");setHidden(true);setReadState(state=>state==="never"?"paused":state);return;}
+  if(running.current)return;
   const oldOfferId=offer?.offer_id,selected=offer?.shopify_catalog?{product_id:offer.shopify_catalog.product_id,variant_id:offer.shopify_catalog.variant_id,merchant_id:offer.shopify_catalog.merchant_id}:undefined;
   if(offer&&(!selected||offer.source!=="shopify"||offer.card_id!==card_id||!Number.isFinite(Date.parse(offer.fresh_until||""))||Date.parse(offer.fresh_until||"")<=Date.now()||!displayed.current?.offers.some(o=>o.offer_id===oldOfferId&&o.shopify_catalog?.product_id===selected.product_id&&o.shopify_catalog?.merchant_id===selected.merchant_id&&o.shopify_catalog?.variant_id===selected.variant_id)))return;
   const mine=++generation.current,c=new AbortController();flight.current=c;running.current=true;setPending(true);setReadState("reading");setError("");setNotice("");

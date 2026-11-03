@@ -109,6 +109,35 @@ test('a response settling before the hidden event cannot display results or reta
  }
 });
 
+test('hidden entry gates release completed merchant content before the visibility event, including stale UI callbacks',async t=>{
+ for(const entry of ['consumer','detail','product']){
+  let calls=0;const h=harness('shopper/useShopifyCatalog.ts',{props:{enabled:true,transport:async()=>{calls++;return fresh();}}});
+  t.after(()=>h.dispose());await h.settle();const render=consumer(),staleClick=render(snapshot(h.value)).readAgain.props.onClick;
+  await h.value.check(card.card_id,'PSA 10');await h.settle();const offer=h.value.research.offers[0];
+  h.hide({dispatch:false});
+  if(entry==='consumer')staleClick();else h.value[entry](offer);
+  await h.settle();assert.equal(calls,1);assertDataFree(h.value);assert.equal(h.value.hidden,true);
+  assert.equal(h.value.readState,'complete');assert.equal(h.value.released.reason,'hidden');assert.equal(h.value.released.count,1);
+  const ui=render(snapshot(h.value));assert.match(ui.html,/Cleared · not saved/);assert.equal(ui.readAgain.props.disabled,true);
+  h.show();await h.settle();assert.equal(calls,1,'returning visible does not retry');
+ }
+});
+
+test('a hidden stale recovery callback interrupts pending first IO before the visibility event',async t=>{
+ for(const outcome of ['resolve','reject']){
+  const response=deferred();let calls=0,signal;
+  const h=harness('shopper/useShopifyCatalog.ts',{props:{enabled:true,transport:async(_op,_p,s)=>{signal=s;return ++calls===1?response.promise:normalizeCatalog({products:[product({amount:12000})]},card);}}});
+  t.after(()=>h.dispose());await h.settle();const render=consumer(),staleClick=render(snapshot(h.value)).readAgain.props.onClick;
+  const pending=h.value.check(card.card_id,'PSA 10');await h.settle();h.hide({dispatch:false});staleClick();await h.settle();
+  assert.equal(signal.aborted,true);assert.equal(calls,1);assert.equal(h.value.readState,'interrupted');assert.equal(h.value.pending,false);assertDataFree(h.value);
+  assert.match(render(snapshot(h.value)).html,/Read interrupted/);
+  h.show();await h.settle();assert.equal(calls,1);const retry=render(snapshot(h.value)).readAgain;assert.equal(retry.props.disabled,false);
+  retry.props.onClick();await h.settle();assert.equal(calls,2);assert.equal(h.value.readState,'complete');assert.equal(h.value.research.offers[0].price_minor,12000);
+  if(outcome==='resolve')response.resolve(fresh());else response.reject(Error('late merchant failure'));
+  await pending;await h.settle();assert.equal(h.value.readState,'complete');assert.equal(h.value.research.offers[0].price_minor,12000);assert.equal(h.value.error,'');
+ }
+});
+
 test('context reset clears the old printing attempt and a late old response cannot replace a new hidden attempt',async t=>{
  const response=deferred(),props={enabled:true,transport:async()=>response.promise};
  const h=harness('shopper/useShopifyCatalog.ts',{props});t.after(()=>h.dispose());await h.settle();
