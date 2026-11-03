@@ -119,6 +119,7 @@ function createDurableState({
       !['true','false'].includes(env.POKEMON_CREATOR_STATE_MAINTENANCE))fail('invalid_state_configuration');
     backend=require('./ebayDeletionStore.cjs').withDeletionGuard(backend,{
       queue:createGoogleObjectBackend({bucket:env.EBAY_DELETION_QUEUE_BUCKET,ioMs:8000}),
+      indexed:require('./ebayDeletionRuntime.cjs').createRuntimeDeletionLedger(env),
       hashKey:env.EBAY_DELETION_HASH_KEY,now,maintenance:()=>env.POKEMON_CREATOR_STATE_MAINTENANCE==='true',
     });
   }

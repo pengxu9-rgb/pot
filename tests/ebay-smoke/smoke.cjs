@@ -10,7 +10,7 @@ const HASH='synthetic-hmac-key-000000000000000000';
 const entry=process.env.POT_EBAY_SERVICE_ENTRY||path.resolve(__dirname,'../../cloud/ebay-deletion/service.cjs');
 const {identityKeyId,notification}=require(path.resolve(path.dirname(entry),'../../src/lib/pokemon/ebayDeletion.cjs'));
 const {FENCE,SCHEMA: FENCE_SCHEMA,LEASE_MS,stableFenceValue}=require(path.resolve(path.dirname(entry),'../../src/lib/pokemon/ebayNotificationFence.cjs'));
-const queue='synthetic-queue',state='pivota-prod-pot-beta-state-388293626878';
+const authorityBucket='synthetic-authority',queue='synthetic-queue',state='pivota-prod-pot-beta-state-388293626878';
 const user='synthetic-smoke-seller',other='synthetic-other-seller';
 const gate='ebay-deletion/v1/control/restore-gate.json';
 const doc='beta-v1/owners/'+'a'.repeat(64)+'/chats/00000000-0000-4000-8000-000000000001.json';
@@ -18,6 +18,13 @@ const put=(bucket,key,value)=>records.set(bucket+'\0'+key,{generation:String(++s
 const get=(bucket,key)=>records.get(bucket+'\0'+key);
 put(queue,gate,{schema:'pot.ebay-restore-gate.v2',identityKeyId:identityKeyId(HASH),mode:'open'});
 put(queue,FENCE,stableFenceValue(HASH));
+const authorityModule=require(path.resolve(path.dirname(entry),'../../src/lib/pokemon/ebayDeletionAuthority.cjs'));
+const {createGoogleObjectBackend:authorityBackend}=require(path.resolve(path.dirname(entry),'../../src/lib/pokemon/googleObjectBackend.cjs'));
+const offlineBackend=bucket=>authorityBackend({bucket,getToken:async()=>null,fetchImpl:async()=>{throw Error('synthetic_initializer_never_fetches');}});
+const initialAuthority=authorityModule.createDeletionAuthority({queue:offlineBackend(queue),authority:offlineBackend(authorityBucket),hashKey:HASH});
+put(authorityBucket,authorityModule.HEAD,initialAuthority.stableValue());
+const initialQueue=[...records].filter(([k])=>k.startsWith(queue+'\0')).map(([k,r])=>[k.split('\0')[1],structuredClone(r.value)]);
+
 const mixed={version:1,commerceAnchor:{selection:'opaque'},offers:[{source:'ebay_us',seller:{userId:user}},{source:'ebay_us',seller:{userId:other}},{source:'mercari',seller:{userId:user}}]};
 put(state,doc,mixed);
 const fixture=http.createServer(async(req,res)=>{
@@ -50,7 +57,7 @@ async function main(){
  const reserve=http.createServer();await listen(reserve);const port=reserve.address().port;await new Promise(r=>reserve.close(r));
  const service=process.env.POT_EBAY_SERVICE_ENTRY||path.resolve(__dirname,'../../cloud/ebay-deletion/service.cjs');
  const baseEnv={PATH:process.env.PATH,PORT:String(port),NODE_OPTIONS:'--require '+path.join(__dirname,'preload.cjs'),POT_EBAY_SMOKE_FIXTURE:fixtureUrl,
- EBAY_DELETION_ENDPOINT:'https://synthetic.example.test/api/ebay/marketplace-account-deletion',EBAY_DELETION_VERIFICATION_TOKEN:'synthetic-verification-token-00000000',EBAY_DELETION_HASH_KEY:HASH,EBAY_DELETION_QUEUE_BUCKET:queue,
+ EBAY_DELETION_ENDPOINT:'https://synthetic.example.test/api/ebay/marketplace-account-deletion',EBAY_DELETION_VERIFICATION_TOKEN:'synthetic-verification-token-00000000',EBAY_DELETION_HASH_KEY:HASH,EBAY_DELETION_QUEUE_BUCKET:queue,EBAY_DELETION_AUTHORITY_BUCKET:authorityBucket,
  EBAY_NOTIFICATION_CLIENT_ID:'synthetic-notification-id',EBAY_NOTIFICATION_CLIENT_SECRET:'synthetic-notification-secret',EBAY_DELETION_PUBLIC_KEY_NETWORK_ENABLED:'true'};
  const start=(args,env)=>{const child=spawn(process.execPath,[service,...args],{env,stdio:['ignore','pipe','pipe']});child.stdout.on('data',c=>allLogs+=c);child.stderr.on('data',c=>allLogs+=c);return child;};
  receiver=start([],baseEnv);const callback='http://127.0.0.1:'+port+'/api/ebay/marketplace-account-deletion';
@@ -59,9 +66,14 @@ async function main(){
  const signature=Buffer.from(JSON.stringify({kid:'synthetic-key',alg:'ecdsa',signature:sign('sha1',raw,privateKey).toString('base64')})).toString('base64');
  const post=(body=raw,sig=signature)=>fetch(callback,{method:'POST',headers:{'Content-Type':'application/json','X-EBAY-SIGNATURE':sig},body});
  assert.equal((await post(raw,'invalid')).status,412);assert.equal([...records.keys()].filter(k=>k.includes('/tasks/')).length,0);
- failTask=true;assert.equal((await post()).status,503);failTask=false;assert.equal((await post()).status,204);assert.equal((await post()).status,204);
+ assert.equal(get(authorityBucket,authorityModule.HEAD).value.count,0);assert.equal([...records.keys()].filter(k=>k.startsWith(authorityBucket+'\0'+authorityModule.RECEIPTS)).length,0);
+ failTask=true;assert.equal((await post()).status,503);failTask=false;
+ assert.equal((await post()).status,503,'active independent lease cannot be stolen');
+ // Expire only synthetic lease clocks to exercise crash recovery offline.
+ for(const [bucket,name] of [[authorityBucket,authorityModule.HEAD],[queue,FENCE]]){const row=get(bucket,name);if(row?.value.state==='writing')put(bucket,name,{...row.value,leaseUntil:Date.now()-1});}
+ assert.equal((await post()).status,204);assert.equal((await post()).status,204);
  assert.equal([...records.keys()].filter(k=>k.includes('/tasks/')).length,1);
- const workerEnv={PATH:baseEnv.PATH,NODE_OPTIONS:baseEnv.NODE_OPTIONS,POT_EBAY_SMOKE_FIXTURE:fixtureUrl,EBAY_DELETION_HASH_KEY:baseEnv.EBAY_DELETION_HASH_KEY,EBAY_DELETION_QUEUE_BUCKET:queue,EBAY_DELETION_STATE_BUCKET:state};
+ const workerEnv={PATH:baseEnv.PATH,NODE_OPTIONS:baseEnv.NODE_OPTIONS,POT_EBAY_SMOKE_FIXTURE:fixtureUrl,EBAY_DELETION_HASH_KEY:baseEnv.EBAY_DELETION_HASH_KEY,EBAY_DELETION_QUEUE_BUCKET:queue,EBAY_DELETION_AUTHORITY_BUCKET:authorityBucket,EBAY_DELETION_STATE_BUCKET:state};
  const run=async args=>{const c=start(args,{...workerEnv,...(args.includes('--replay-tombstones')?{POKEMON_CREATOR_STATE_MAINTENANCE:'true'}:{})});const status=await new Promise(r=>c.on('exit',r));assert.equal(status,0);};
  assert.equal((await fetch('http://127.0.0.1:'+port+'/health/worker')).status,503);
  const before=calls.ebay;await run(['--worker']);assert.equal((await fetch('http://127.0.0.1:'+port+'/health/worker')).status,200);
@@ -70,21 +82,40 @@ async function main(){
  const task=[...records.entries()].find(([k])=>k.includes('/tasks/'))[1];assert.equal(task.value.status,'awaiting_review');
  // Simulate a receiver crash after durable receipt writes but before stable
  // publication. Worker recovery must not depend on another signed delivery.
- const recovered=notification(raw,HASH),pending={...recovered,receivedAt:Date.now()-2*LEASE_MS};
+ const recovered=notification(raw,HASH),pending=structuredClone(get(authorityBucket,authorityModule.RECEIPTS+recovered.id+'.json').value.receipt);
  const held={schema:FENCE_SCHEMA,identityKeyId:identityKeyId(HASH),state:'writing',pending,owner:'00000000-0000-4000-8000-000000000001',leaseUntil:Date.now()+LEASE_MS};
  put(queue,FENCE,held);const activeHealth=structuredClone(get(queue,health));
  const active=start(['--worker'],workerEnv);assert.equal(await new Promise(r=>active.on('exit',r)),1);
- assert.deepEqual(get(queue,health),activeHealth);assert.deepEqual(get(queue,FENCE).value,held);
+ assert.notEqual(get(queue,health)?.value.status,'scan_completed');assert.deepEqual(get(queue,FENCE).value,held);
  put(queue,FENCE,{...held,leaseUntil:Date.now()-1});await run(['--worker']);
  assert.deepEqual(get(queue,FENCE).value,stableFenceValue(HASH));
  assert.ok(get(queue,'ebay-deletion/v1/tasks/'+recovered.id+'.json'));assert.ok(get(queue,'ebay-deletion/v1/tombstones/'+recovered.id+'.json'));
  assert.notEqual(get(queue,health).generation,activeHealth.generation);
  const missingHealth=structuredClone(get(queue,health));records.delete(queue+'\0'+FENCE);
  const missing=start(['--worker'],workerEnv);assert.equal(await new Promise(r=>missing.on('exit',r)),1);
- assert.deepEqual(get(queue,health),missingHealth);assert.equal(get(queue,FENCE),undefined);
+ assert.notEqual(get(queue,health)?.value.status,'scan_completed');assert.equal(get(queue,FENCE),undefined);
  put(queue,FENCE,stableFenceValue(HASH)); // Explicit synthetic setup, never a production initializer.
  assert.equal(calls.ebay,before,'worker recovery called eBay');
- // Restore the synthetic old data, replay while app traffic is blocked.
+ // Loss of just a task is also unsafe: an intact stone/count must not hide
+ // missing physical erasure work or retain a known-good heartbeat.
+ await run(['--worker']);assert.equal((await fetch('http://127.0.0.1:'+port+'/health/worker')).status,200);
+ const lostTaskName='ebay-deletion/v1/tasks/'+recovered.id+'.json',lostTask=structuredClone(get(queue,lostTaskName));
+ records.delete(queue+'\0'+lostTaskName);put(state,doc,mixed);
+ const lost=start(['--worker'],workerEnv);assert.equal(await new Promise(r=>lost.on('exit',r)),1);
+ assert.deepEqual(get(state,doc).value,mixed);assert.equal(get(queue,lostTaskName),undefined);
+ assert.equal((await fetch('http://127.0.0.1:'+port+'/health/worker')).status,503);
+ put(queue,lostTaskName,lostTask.value); // Explicit synthetic fixture restoration only.
+ // Restore every queue VALUE to its old snapshot, using fresh generations.
+ // The independent authority survives and must detect the missing receipt even
+ // when the restored gate/fence look valid. No healthy beat may be published.
+ for(const k of [...records.keys()])if(k.startsWith(queue+'\0'))records.delete(k);
+ for(const [name,value] of initialQueue)put(queue,name,value);
+ put(state,doc,mixed);
+ assert.equal((await fetch('http://127.0.0.1:'+port+'/health/worker')).status,503);
+ const rolled=start(['--worker'],workerEnv);assert.equal(await new Promise(r=>rolled.on('exit',r)),1);
+ assert.equal(get(queue,health),undefined);assert.deepEqual(get(state,doc).value,mixed);
+ // Restore the synthetic old data only under explicit app maintenance. The
+ // authority ledger first reconstructs missing tasks/stones, then replay erases.
  put(queue,gate,{schema:'pot.ebay-restore-gate.v2',identityKeyId:identityKeyId(HASH),mode:'replay'});put(state,doc,mixed);await run(['--replay-tombstones']);assert.deepEqual(get(state,doc).value.offers,mixed.offers.slice(1));assert.equal(get(queue,gate).value.mode,'replay');
  // A completed prior sweep must not suppress a newly restored object, even
  // without a gate epoch change. A different backend must have separate scans.
@@ -106,6 +137,6 @@ async function main(){
  const {evaluate,promoted}=require('../helpers/log-filter.cjs'),alertConfig=require(process.env.POT_EBAY_ALERT_CONFIG||path.resolve(__dirname,'../../cloud/ebay-deletion/approval/alerts.json')),filter=alertConfig.log_alert.conditions[0].conditionMatchedLog.filter;
  for(const event of ['ebay_deletion_receive_failed','ebay_deletion_review_required','ebay_deletion_restore_replayed','ebay_deletion_process_failed']){const raw=actualLogs.find(v=>v.event===event);assert.ok(raw);const resource=event==='ebay_deletion_receive_failed'?{type:'cloud_run_revision',labels:{service_name:'pot-ebay-deletion-receiver'}}:{type:'cloud_run_job',labels:{job_name:'pot-ebay-deletion-worker'}};assert.equal(evaluate(filter,promoted(JSON.stringify(raw),resource)),true);}
  if(process.env.POT_EBAY_SMOKE_LOG_OUTPUT)require('node:fs').writeFileSync(process.env.POT_EBAY_SMOKE_LOG_OUTPUT,actualLogs.map(v=>JSON.stringify(v)).join('\n')+'\n');
- console.log(JSON.stringify({result:'passed',mode:process.env.POT_EBAY_SERVICE_ENTRY?'container-network-none':'host-process-offline',checks:['real-entrypoint-start','challenge','invalid-signature-no-task','durable-write-failure-503','verified-persist-before-204','duplicate','worker-without-provider-secrets','scoped-delete','review-alert','worker-heartbeat','worker-never-started-503','worker-stale-503','actual-stderr-alert-filter','critical-startup-failure','restore-replay-not-complete','same-epoch-restoration-rescanned','cross-backend-replay-binding','worker-fence-active-no-heartbeat','worker-fence-recovery-without-new-notification','worker-fence-missing-no-heartbeat','no-secret-logs'],provider_calls:'local-stubs-only',counts:calls}));
+ console.log(JSON.stringify({result:'passed',mode:process.env.POT_EBAY_SERVICE_ENTRY?'container-network-none':'host-process-offline',checks:['real-entrypoint-start','challenge','invalid-signature-no-task','durable-write-failure-503','verified-persist-before-204','duplicate','worker-without-provider-secrets','scoped-delete','review-alert','worker-heartbeat','worker-never-started-503','worker-stale-503','actual-stderr-alert-filter','critical-startup-failure','restore-replay-not-complete','same-epoch-restoration-rescanned','cross-backend-replay-binding','worker-fence-active-no-heartbeat','worker-fence-recovery-without-new-notification','worker-fence-missing-no-heartbeat','authority-active-lease-not-stolen','whole-queue-new-generation-rollback-blocked','authority-ledger-reconstructs-under-maintenance','missing-task-prevents-healthy-scan','known-failure-invalidates-old-heartbeat','no-secret-logs'],provider_calls:'local-stubs-only',counts:calls}));
 }
 main().catch(error=>{console.error('ebay_offline_smoke_failed',error.stack);console.error(allLogs);process.exitCode=1;}).finally(async()=>{if(receiver&&receiver.exitCode===null){receiver.kill('SIGTERM');await new Promise(r=>receiver.once('exit',r));}fixture.closeAllConnections();fixture.close();});

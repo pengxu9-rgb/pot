@@ -191,13 +191,20 @@ const {memory}=require('./tests/helpers/ebay-memory.cjs');
 
     def test_configuration_is_default_off_and_reads_no_credentials_or_storage(self):
         calls = []
-        def factory(bucket): calls.append(bucket);return self.backend
+        def factory(bucket, *, authority_bucket):
+            calls.append((bucket, authority_bucket))
+            self.backend.bucket, self.backend.authority_bucket = bucket, authority_bucket
+            self.backend.read_authority_head = lambda _deadline: None
+            self.backend.read_authority_receipt = lambda _notification_id, _deadline: None
+            return self.backend
         self.assertIsNone(configure({'EBAY_DELETION_HASH_KEY': object()}, reader_factory=factory))
         self.assertEqual(calls, [])
         for env in [{}, {'EBAY_DELETION_STATE_GUARD_ENABLED': 'false'}, {'EBAY_DELETION_STATE_GUARD_ENABLED': 'true', 'EBAY_DELETION_HASH_KEY': 'short'}]:
             with self.assertRaises(DeletionGuardError): configure(env, enabled=True, reader_factory=factory)
         self.assertEqual(calls, [])
-        guard = configure({'EBAY_DELETION_STATE_GUARD_ENABLED': 'true', 'EBAY_DELETION_HASH_KEY': KEY, 'EBAY_DELETION_QUEUE_BUCKET': 'synthetic-queue'}, enabled=True, reader_factory=factory)
+        guard = configure({'EBAY_DELETION_STATE_GUARD_ENABLED': 'true', 'EBAY_DELETION_HASH_KEY': KEY,
+            'EBAY_DELETION_QUEUE_BUCKET': 'synthetic-queue', 'EBAY_DELETION_AUTHORITY_BUCKET': 'synthetic-authority'},
+            enabled=True, reader_factory=factory)
         self.assertIsInstance(guard, SharedDeletionGuard)
         self.assertEqual(self.backend.calls, [])
 
@@ -224,8 +231,9 @@ class QueueReaderTests(unittest.TestCase):
         self.reader = QueueReader('synthetic-queue', io=io, clock=self.clock)
 
     def test_real_reader_pins_generation_fixed_hosts_token_cache_and_only_reads_allowed_namespace(self):
-        guard = SharedDeletionGuard(self.reader, KEY, clock=self.clock)
-        self.assertEqual(guard.check(guard.snapshot(), guard.bind_browse('synthetic-seller', capture())), 'allowed')
+        self.assertEqual(self.reader.read(GATE, 105), self.authority.rows[GATE])
+        self.assertEqual(self.reader.read(FENCE, 105), self.authority.rows[FENCE])
+        self.assertEqual(self.reader.list_page(ROOT, None, 105), {'names': [], 'cursor': None})
         self.assertEqual(sum('metadata.google.internal' in c[0] for c in self.calls), 1)
         self.assertTrue(all(0 < c[2] <= 1.5 for c in self.calls))
         for name in ['beta-v1/owners/other.json', ROOT + '../a.json', 'secret']:

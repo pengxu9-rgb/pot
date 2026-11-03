@@ -9,6 +9,7 @@ const {GATE,withDeletionGuard,tombstone}=require('../src/lib/pokemon/ebayDeletio
 const {sealNonEbayState}=require('../src/lib/pokemon/ebayStateProvenance.cjs');
 const {memory,gate,KEY,stateKey,uuid,offer,identityRecord}=require('./helpers/ebay-memory.cjs');
 const {brandedMemory}=require('./helpers/ebay-branded-memory.cjs');
+const {HEAD,RECEIPTS,RECEIPT_SCHEMA,proof,createDeletionAuthority}=require('../src/lib/pokemon/ebayDeletionAuthority.cjs');
 const {publicKey,privateKey}=generateKeyPairSync('ec',{namedCurve:'prime256v1'});
 const NOW=1900000000000;
 const body=(id='synthetic-fence-A',user='synthetic-target')=>Buffer.from(JSON.stringify({
@@ -188,18 +189,28 @@ test('worker repair lost ownership cannot erase or overwrite the renewed pending
  assert.equal((await read(FENCE)).value.owner,'00000000-0000-4000-8000-000000000002');assert.deepEqual(durableNames(h.queue),[]);
 });
 async function workerService(){
- const queue=brandedMemory('synthetic-worker-fence-queue'),state=brandedMemory('pivota-prod-pot-beta-state-388293626878');await gate(queue,'open');
+ const queue=brandedMemory('synthetic-worker-fence-queue'),state=brandedMemory('pivota-prod-pot-beta-state-388293626878'),authority=brandedMemory('synthetic-worker-fence-authority');await gate(queue,'open');
+ const witness=createDeletionAuthority({queue:queue.backend,authority:authority.backend,hashKey:KEY});await authority.write(HEAD,witness.stableValue(),'0');
+ // Enroll only explicitly supplied signed-receipt fixtures. Actual service has
+ // no genesis/enrollment fallback for tasks found solely in a restorable queue.
+ async function enroll(job){
+  const receipt={id:job.id,identitySchema:job.identitySchema,identityKeyId:job.identityKeyId,identities:[...job.identities].sort(),eventDate:job.eventDate,receivedAt:job.createdAt};
+  await authority.write(RECEIPTS+job.id+'.json',{schema:RECEIPT_SCHEMA,receipt},'0');
+  const rows=[...authority.map].filter(([n])=>n.startsWith(RECEIPTS)).map(([,r])=>{const {id,identitySchema,identityKeyId,identities}=r.value.receipt;return {id,identitySchema,identityKeyId,identities};});
+  const next=proof(rows,KEY),head=await authority.read(HEAD);await authority.write(HEAD,witness.stableValue(next.count,next.digest),head.generation);
+ }
  const events=[],file=path.resolve(__dirname,'../cloud/ebay-deletion/service.cjs'),module={exports:{}};
  const injected=name=>name==='../../src/lib/pokemon/googleObjectBackend.cjs'?{
-  createGoogleObjectBackend:({bucket})=>bucket==='synthetic-worker-fence-queue'?queue.backend:bucket==='pivota-prod-pot-beta-state-388293626878'?state.backend:assert.fail('unexpected fixture bucket'),
+  createGoogleObjectBackend:({bucket})=>bucket==='synthetic-worker-fence-queue'?queue.backend:bucket==='pivota-prod-pot-beta-state-388293626878'?state.backend:bucket==='synthetic-worker-fence-authority'?authority.backend:assert.fail('unexpected fixture bucket'),
  }:name.startsWith('.')?require(path.resolve(path.dirname(file),name)):require(name);
  // Execute the actual service source, substituting only already branded memory
  // storage handles. No port, provider, ADC or external HTTP operation is used.
  vm.runInNewContext(fs.readFileSync(file,'utf8'),{require:injected,module,Date,process:{argv:['node',file,'--worker'],stderr:{write:s=>events.push(JSON.parse(s))}}},{filename:file});
- return {queue,state,events,run:()=>module.exports.main({EBAY_DELETION_HASH_KEY:KEY,EBAY_DELETION_QUEUE_BUCKET:'synthetic-worker-fence-queue',EBAY_DELETION_STATE_BUCKET:'pivota-prod-pot-beta-state-388293626878'})};
+ return {queue,state,authority,enroll,events,run:()=>module.exports.main({EBAY_DELETION_HASH_KEY:KEY,EBAY_DELETION_QUEUE_BUCKET:'synthetic-worker-fence-queue',EBAY_DELETION_AUTHORITY_BUCKET:'synthetic-worker-fence-authority',EBAY_DELETION_STATE_BUCKET:'pivota-prod-pot-beta-state-388293626878'})};
 }
 test('actual worker service repairs an expired receiver crash using only HMAC, then deletes scoped data and heartbeats',async()=>{
  const h=await workerService(),instant=Date.now(),expired=writing();expired.pending.receivedAt=instant-2*LEASE_MS;expired.leaseUntil=instant-1;
+ await h.enroll({...expired.pending,createdAt:expired.pending.receivedAt});
  await putFence(h.queue,expired);await h.state.write(stateKey(),{offers:[offer('ebay_us','synthetic-target'),offer('mercari','synthetic-target')]},'0');
  await h.run();await readStableFence(h.queue.backend,KEY);
  assert.equal((await h.queue.read(WORKER_HEALTH_KEY)).value.status,'scan_completed');assert.equal((await h.state.read(stateKey())).value.offers[0].source,'mercari');
@@ -208,6 +219,7 @@ test('actual worker service repairs an expired receiver crash using only HMAC, t
 });
 for(const failure of ['missing','live-lease','task-failure'])test('actual service '+failure+' fence blocks scanning and heartbeat without falsely completing',async()=>{
  const h=await workerService(),instant=Date.now();const value=writing();value.pending.receivedAt=instant-2*LEASE_MS;value.leaseUntil=failure==='live-lease'?instant+LEASE_MS:instant-1;
+ await h.enroll({...value.pending,createdAt:value.pending.receivedAt});
  if(failure==='missing'){const row=await h.queue.read(FENCE);await h.queue.remove(FENCE,row.generation);}
  else await putFence(h.queue,value);
  if(failure==='task-failure'){const write=h.queue.write;h.queue.write=async(name,...args)=>{if(name.includes('/tasks/'))throw Error('synthetic task outage');return write(name,...args);};}
@@ -216,7 +228,7 @@ for(const failure of ['missing','live-lease','task-failure'])test('actual servic
  if(failure!=='missing')assert.equal((await h.queue.read(FENCE)).value.state,'writing');
 });
 test('actual service fences a restored valid task with a missing tombstone before erasure',async()=>{
- const h=await workerService(),job={...notification(body(),KEY),createdAt:Date.now()-1000};
+ const h=await workerService(),job={...notification(body(),KEY),createdAt:Date.now()-1000};await h.enroll(job);
  await h.queue.write('ebay-deletion/v1/tasks/'+job.id+'.json',{...job,status:'pending',attempts:0,nextAt:0},'0');
  await h.state.write(stateKey(),{offers:[offer('ebay_us','synthetic-target'),offer('mercari','synthetic-target')]},'0');
  const before=await readStableFence(h.queue.backend,KEY);await h.run();const after=await readStableFence(h.queue.backend,KEY);
@@ -225,7 +237,7 @@ test('actual service fences a restored valid task with a missing tombstone befor
  assert.equal((await h.queue.read('ebay-deletion/v1/tasks/'+job.id+'.json')).value.status,'awaiting_review');
 });
 for(const status of ['awaiting_review','processed_current_scope'])test('actual service repairs missing suppression and rescans a '+status+' task instead of skipping it',async()=>{
- const h=await workerService(),job={...notification(body(),KEY),createdAt:Date.now()-1000};
+ const h=await workerService(),job={...notification(body(),KEY),createdAt:Date.now()-1000};await h.enroll(job);
  const task='ebay-deletion/v1/tasks/'+job.id+'.json',stone='ebay-deletion/v1/tombstones/'+job.id+'.json';
  const values={offers:[offer('ebay_us','synthetic-target'),offer('mercari','synthetic-target')]};
  await h.queue.write(task,{...job,status:'pending',attempts:0,nextAt:0},'0');await h.state.write(stateKey(),values,'0');
@@ -241,7 +253,7 @@ for(const status of ['awaiting_review','processed_current_scope'])test('actual s
  assert.ok(h.events.some(x=>x.event==='ebay_deletion_worker_completed'));
 });
 for(const status of ['awaiting_review','processed_current_scope'])test('actual service verifies intact '+status+' receipts without re-erasing or rewriting the task',async()=>{
- const h=await workerService(),job={...notification(body(),KEY),createdAt:Date.now()-1000};
+ const h=await workerService(),job={...notification(body(),KEY),createdAt:Date.now()-1000};await h.enroll(job);
  const task='ebay-deletion/v1/tasks/'+job.id+'.json';await h.queue.write(task,{...job,status,attempts:2,nextAt:0},'0');await tombstone(h.queue.backend,job);
  await h.state.write(stateKey(),{offers:[offer('ebay_us','synthetic-target')]},'0');
  const originalTask=await h.queue.read(task),originalState=await h.state.read(stateKey()),fence=await readStableFence(h.queue.backend,KEY);
@@ -251,16 +263,16 @@ for(const status of ['awaiting_review','processed_current_scope'])test('actual s
  assert.equal(h.queue.operations.some(([op,name])=>op==='write'&&name.includes('/state-progress/scoped/')),false);
 });
 for(const status of ['pending','working'])test('actual service repairs a deferred '+status+' receipt before respecting its retry or lease deadline',async()=>{
- const h=await workerService(),job={...notification(body(),KEY),createdAt:Date.now()-1000};
+ const h=await workerService(),job={...notification(body(),KEY),createdAt:Date.now()-1000};await h.enroll(job);
  const task='ebay-deletion/v1/tasks/'+job.id+'.json',stone='ebay-deletion/v1/tombstones/'+job.id+'.json';
  await h.queue.write(task,{...job,status,attempts:2,nextAt:Date.now()+60000},'0');await h.state.write(stateKey(),{offers:[offer('ebay_us','synthetic-target')]},'0');
  const originalTask=await h.queue.read(task),originalState=await h.state.read(stateKey());h.queue.operations.length=0;await h.run();
  assert.ok(await h.queue.read(stone));assert.deepEqual(await h.queue.read(task),originalTask);assert.deepEqual(await h.state.read(stateKey()),originalState);
  assert.equal(h.queue.operations.some(([op,name])=>op==='write'&&name.includes('/state-progress/scoped/')),false);
- const guard=withDeletionGuard(h.state.backend,{queue:h.queue.backend,hashKey:KEY});assert.deepEqual((await guard.read(stateKey())).value.offers,[]);
+ const guard=withDeletionGuard(h.state.backend,{queue:h.queue.backend,authority:h.authority.backend,hashKey:KEY});assert.deepEqual((await guard.read(stateKey())).value.offers,[]);
 });
 for(const status of ['awaiting_review','processed_current_scope','pending','working'])test('actual service failed '+status+' suppression repair stays retryable and cannot emit a healthy completion',async()=>{
- const h=await workerService(),job={...notification(body(),KEY),createdAt:Date.now()-1000};
+ const h=await workerService(),job={...notification(body(),KEY),createdAt:Date.now()-1000};await h.enroll(job);
  const task='ebay-deletion/v1/tasks/'+job.id+'.json',stone='ebay-deletion/v1/tombstones/'+job.id+'.json';
  await h.queue.write(task,{...job,status,attempts:2,nextAt:status==='pending'?Date.now()+60000:0},'0');
  await h.state.write(stateKey(),{offers:[offer('ebay_us','synthetic-target')]},'0');const originalState=await h.state.read(stateKey());
@@ -272,7 +284,7 @@ for(const status of ['awaiting_review','processed_current_scope','pending','work
  assert.equal((await h.queue.read(FENCE)).value.state,'writing');
 });
 test('actual service receipt read failure preserves an active working lease and cannot heartbeat',async()=>{
- const h=await workerService(),job={...notification(body(),KEY),createdAt:Date.now()-1000};
+ const h=await workerService(),job={...notification(body(),KEY),createdAt:Date.now()-1000};await h.enroll(job);
  const task='ebay-deletion/v1/tasks/'+job.id+'.json',stone='ebay-deletion/v1/tombstones/'+job.id+'.json';
  await h.queue.write(task,{...job,status:'working',owner:'00000000-0000-4000-8000-000000000002',attempts:2,nextAt:Date.now()+60000},'0');
  await tombstone(h.queue.backend,job);
@@ -312,7 +324,7 @@ for(const status of ['awaiting_review','processed_current_scope'])test('actual s
  }
 });
 test('actual service refuses a task path/notification mismatch before creating any new receipt',async()=>{
- const h=await workerService(),job={...notification(body(),KEY),createdAt:Date.now()-1000};
+ const h=await workerService(),job={...notification(body(),KEY),createdAt:Date.now()-1000};await h.enroll(job);
  const wrong='ebay-deletion/v1/tasks/'+'0'.repeat(64)+'.json';assert.ok(!wrong.includes(job.id));
  await h.queue.write(wrong,{...job,status:'awaiting_review',attempts:0,nextAt:0},'0');
  const before=await readStableFence(h.queue.backend,KEY);await assert.rejects(h.run(),/deletion_scan_failed/);
@@ -321,7 +333,7 @@ test('actual service refuses a task path/notification mismatch before creating a
  assert.equal(await h.queue.read(WORKER_HEALTH_KEY),null);
 });
 test('actual service refuses a conflicting terminal tombstone instead of overwriting other identity data',async()=>{
- const h=await workerService(),job={...notification(body(),KEY),createdAt:Date.now()-1000};
+ const h=await workerService(),job={...notification(body(),KEY),createdAt:Date.now()-1000};await h.enroll(job);
  const task='ebay-deletion/v1/tasks/'+job.id+'.json',stone='ebay-deletion/v1/tombstones/'+job.id+'.json';
  await h.queue.write(task,{...job,status:'awaiting_review',attempts:0,nextAt:0},'0');
  await tombstone(h.queue.backend,{...job,identities:['a'.repeat(64)]});const originalStone=await h.queue.read(stone),before=await readStableFence(h.queue.backend,KEY);

@@ -15,9 +15,9 @@ import importlib.util,pathlib,json
 spec=importlib.util.spec_from_file_location('composer',pathlib.Path('cloud/pokemon/compose.py'));m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)
 fe={p:b'fixture' for p in m.BUILD_FILES}
 fe.update({'cloud/pokemon/runtime/'+p:b'fixture' for p in m.RUNTIME})
-fe.update({'cloud/pokemon/Dockerfile':b'fixture','src/lib/pokemon/purchaseLink.cjs':b'fixture','src/lib/pokemon/commerceContract.cjs':b'fixture','src/lib/pokemon/cloudTestScope.cjs':b'fixture','src/lib/pokemon/ebayNotificationFence.cjs':b'fixture','public/icon.png':b'fixture','.env.local':b'private','operator/oauth.json':b'private','tests/private.json':b'private'})
+fe.update({'cloud/pokemon/Dockerfile':b'fixture','src/lib/pokemon/purchaseLink.cjs':b'fixture','src/lib/pokemon/commerceContract.cjs':b'fixture','src/lib/pokemon/cloudTestScope.cjs':b'fixture','src/lib/pokemon/ebayFirestoreDeletion.cjs':b'fixture','src/lib/pokemon/ebayDeletionRuntime.cjs':b'fixture','src/lib/pokemon/ebayDeletionAuthority.cjs':b'fixture','src/lib/pokemon/ebayNotificationFence.cjs':b'fixture','public/icon.png':b'fixture','.env.local':b'private','operator/oauth.json':b'private','tests/private.json':b'private'})
 fe.update({'private-coverage/snapshot.json':b'neutral','private-coverage/snapshot.sha256':b'hash','private-coverage/operator.json':b'private'})
-be={p:b'fixture' for p in ['pokemon_index/commerce_service.py','pokemon_index/commerce_loop.py','pokemon_index/ebay_official.py','pokemon_index/ebay_deletion_guard.py']};be.update({'tests/token.json':b'private','.env':b'private'})
+be={p:b'fixture' for p in ['pokemon_index/commerce_service.py','pokemon_index/commerce_loop.py','pokemon_index/ebay_official.py','pokemon_index/ebay_firestore_guard.py','pokemon_index/ebay_deletion_guard.py']};be.update({'tests/token.json':b'private','.env':b'private'})
 result=m.context_files(fe,be)
 assert result['creator/public/icon.png']==b'fixture'
 assert result['private-coverage/snapshot.json']==b'neutral'

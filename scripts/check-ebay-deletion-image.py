@@ -21,8 +21,8 @@ FILES = ['src/lib/pokemon/googleObjectBackend.cjs', 'src/lib/pokemon/ebayDeletio
          'src/lib/pokemon/ebayDeletionStore.cjs', 'src/lib/pokemon/ebayDeletionScope.cjs',
          'src/lib/pokemon/ebayStateProvenance.cjs',
          'src/lib/pokemon/conversationNavigation.cjs',
-         'src/lib/pokemon/ebayNotificationFence.cjs',
-         'cloud/ebay-deletion/service.cjs', 'cloud/ebay-deletion/Dockerfile']
+         'src/lib/pokemon/ebayDeletionAuthority.cjs', 'src/lib/pokemon/ebayNotificationFence.cjs', 'src/lib/pokemon/ebayFirestoreDeletion.cjs', 'src/lib/pokemon/ebayDeletionRuntime.cjs',
+         'cloud/ebay-deletion/service.cjs', 'cloud/ebay-deletion/firestore-service.cjs', 'cloud/ebay-deletion/Dockerfile']
 BASE_METADATA = '{"id":{{json .Id}},"os":{{json .Os}},"arch":{{json .Architecture}}}'
 
 
@@ -38,7 +38,10 @@ def default_cmd_smoke(command, image, child_env):
         'EBAY_DELETION_ENDPOINT': 'https://synthetic.example.test/api/ebay/marketplace-account-deletion',
         'EBAY_DELETION_VERIFICATION_TOKEN': 'synthetic-verification-token-00000000',
         'EBAY_DELETION_HASH_KEY': 'synthetic-hmac-key-000000000000000000',
-        'EBAY_DELETION_QUEUE_BUCKET': 'synthetic-queue',
+        'EBAY_DELETION_QUEUE_BUCKET': 'pivota-prod-pot-ebay-deletion-388293626878',
+        'EBAY_DELETION_AUTHORITY_DRIVER': 'firestore',
+        'EBAY_DELETION_FIRESTORE_DATABASE': 'projects/pivota-prod/databases/pot-ebay-deletion',
+        'K_SERVICE': 'synthetic-receiver',
     }
     probe = """(async()=>{
       const assert=require('node:assert/strict'),{createHash}=require('node:crypto');
@@ -182,7 +185,8 @@ def main():
             default_cmd_smoke(command, result['image_id'], child_env)
             result['container_default_cmd'] = 'passed'
             stage = 'smoke'
-            subprocess.run(command + ['run', '--rm', '--pull=never', '--platform', 'linux/amd64', '--network', 'none',
+            for smoke_program in ['smoke.cjs', 'firestore-smoke.cjs']:
+                subprocess.run(command + ['run', '--rm', '--pull=never', '--platform', 'linux/amd64', '--network', 'none',
                            '--read-only', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges',
                            '--memory', '512m', '--cpus', '1', '--pids-limit', '64',
                            '--tmpfs', '/tmp:rw,noexec,nosuid,size=16m', '--mount',
@@ -190,8 +194,8 @@ def main():
                            'type=bind,src=' + str(ROOT / 'cloud/ebay-deletion/approval/alerts.json') + ',dst=/alert-config.json,readonly',
                            '--env', 'POT_EBAY_ALERT_CONFIG=/alert-config.json', '--env',
                            'POT_EBAY_SERVICE_ENTRY=/app/cloud/ebay-deletion/service.cjs',
-                           '--entrypoint', 'node', result['image_id'], '/fixtures/ebay-smoke/smoke.cjs'],
-                           env=child_env, check=True, timeout=120)
+                           '--entrypoint', 'node', result['image_id'], '/fixtures/ebay-smoke/' + smoke_program],
+                               env=child_env, check=True, timeout=120)
             result['container_smoke'] = 'passed'
             return 0
     except (subprocess.CalledProcessError, subprocess.TimeoutExpired, ValueError, OSError):

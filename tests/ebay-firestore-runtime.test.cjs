@@ -1,0 +1,76 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict'),{createHash}=require('node:crypto');
+const {firestoreMemory}=require('./helpers/ebay-firestore-memory.cjs');
+const {brandedMemory}=require('./helpers/ebay-branded-memory.cjs');
+const {KEY,gate,stateKey}=require('./helpers/ebay-memory.cjs');
+const {notification}=require('../src/lib/pokemon/ebayDeletion.cjs');
+const {withDeletionGuard}=require('../src/lib/pokemon/ebayDeletionStore.cjs');
+const {createController}=require('../cloud/ebay-deletion/firestore-service.cjs');
+const {JOBS,CONTROL}=require('../src/lib/pokemon/ebayFirestoreDeletion.cjs');
+const {sealNonEbayState}=require('../src/lib/pokemon/ebayStateProvenance.cjs');
+const NOW=1900000000000;
+const normalized=(id='synthetic-runtime',userId='synthetic-target')=>notification(Buffer.from(JSON.stringify({metadata:{topic:'MARKETPLACE_ACCOUNT_DELETION',schemaVersion:'1.0'},notification:{notificationId:id,eventDate:'2026-11-04T00:00:00Z',publishDate:'2026-11-04T00:00:01Z',publishAttemptCount:1,data:{userId,username:'old-name'}}})),KEY,{includeIdentityHashes:true});
+const offer=(source,userId,id)=>({source,seller:{userId,id},title:'Synthetic listing'});
+const mixed=()=>({version:1,offers:[offer('ebay_us','synthetic-target','renamed'),offer('ebay_us','different-user','old-name'),offer('mercari','synthetic-target','old-name')]});
+async function harness(){
+ let clock=NOW;const h=firestoreMemory({now:()=>clock}),q=brandedMemory('synthetic-aux-queue'),s=brandedMemory('synthetic-state');await gate(q,'open');const events=[];
+ const c=createController({ledger:h.ledger,queue:q.backend,state:s.backend,hashKey:KEY,now:()=>clock,emit:e=>events.push(e)});
+ const guarded=withDeletionGuard(s.backend,{queue:q.backend,indexed:h.ledger,hashKey:KEY,now:()=>clock});
+ return {...h,q,s,c,guarded,events,tick:n=>clock+=n};
+}
+test('Firestore-backed worker discovers durable task after full auxiliary queue rollback and removes only matching immutable account',async()=>{
+ const h=await harness(),n=normalized();await h.ledger.accept(n);await h.s.write(stateKey(),mixed(),'0');
+ h.q.map.clear();await gate(h.q,'open');assert.equal(h.q.map.has('ebay-deletion/v1/tasks/'+n.id+'.json'),false);
+ const r=await h.c.worker();assert.equal(r.processed,1);assert.equal(r.complete,false);assert.deepEqual((await h.s.read(stateKey())).value.offers,mixed().offers.slice(1));
+ assert.equal(h.map.get(JOBS+n.id).value.status,'awaiting_review');assert.equal(await h.c.health(),true);
+ assert.ok(h.events.some(e=>e.event==='ebay_deletion_review_required'&&e.severity==='ERROR'));
+});
+test('indexed guard uses candidate lookups without GCS history lists and fences a new notification before a stale mutation',async()=>{
+ const h=await harness();await h.s.write(stateKey(),mixed(),'0');await h.ledger.accept(normalized());h.q.operations.length=0;
+ const read=await h.guarded.read(stateKey());assert.deepEqual(read.value.offers,mixed().offers.slice(1));assert.equal(h.q.operations.some(([op])=>op==='listPage'),false);
+ const old=await h.s.read(stateKey()),get=h.q.read;let reads=0;
+ h.q.read=async(...args)=>{const r=await get(...args);if(++reads===3)await h.ledger.accept(normalized('new-notification','different-user'));return r;};
+ await assert.rejects(h.guarded.write(stateKey(),mixed(),old.generation),{code:'state_unavailable'});assert.deepEqual(await h.s.read(stateKey()),old);
+});
+test('restored shared GCS state-progress cannot skip the protected resumable deletion scan',async()=>{
+ const h=await harness(),n=normalized();await h.ledger.accept(n);
+ for(let i=1;i<=51;i++)await h.s.write(stateKey('chats','a'.repeat(64),'00000000-0000-4000-8000-'+String(i).padStart(12,'0')),mixed(),'0');
+ await h.c.worker();assert.equal(h.map.get(JOBS+n.id).value.status,'pending');
+ const progress=[...h.map.values()].find(r=>r.value.logicalName?.includes('/scoped/'));assert.ok(progress);
+ await h.q.write(progress.value.logicalName,{...progress.value.value,completed:true,index:0,loaded:false,cursor:null,names:[],nextCursor:null},'0');
+ h.tick(10000);await h.c.worker();assert.equal(h.map.get(JOBS+n.id).value.status,'awaiting_review');
+ for(const [key,row] of h.s.map)if(key.includes('/chats/'))assert.equal(row.value.offers.some(o=>o.source==='ebay_us'&&o.seller.userId==='synthetic-target'),false);
+});
+test('independent maintenance blocks sensitive and proven non-eBay records and replay never reopens or claims complete',async()=>{
+ const h=await harness(),n=normalized();await h.ledger.accept(n);await h.s.write(stateKey(),mixed(),'0');await h.c.worker();
+ let p=await h.ledger.healthProof();await h.ledger.setMode({expectedProof:p,mode:'replay',maintenanceConfirmed:true});await gate(h.q,'replay');
+ const old=await h.s.read(stateKey());await h.s.write(stateKey(),mixed(),old.generation);
+ await assert.rejects(h.c.replay(),{reason:'firestore_maintenance_required'});await assert.rejects(h.guarded.read(stateKey()),{code:'state_unavailable'});
+ const r=await h.c.replay({maintenanceConfirmed:true});assert.equal(r.complete,false);assert.equal(r.quiescenceVerified,false);assert.equal((await h.ledger.healthProof()).mode,'replay');
+ assert.deepEqual((await h.s.read(stateKey())).value.offers,mixed().offers.slice(1));assert.equal(await h.c.health(),false);
+});
+test('missing authority leaves proven non-eBay access available but unknown/legacy eBay records fail closed',async()=>{
+ const h=await harness(),id='00000000-0000-4000-8000-000000000002',name=stateKey('chats','a'.repeat(64),id),value=sealNonEbayState(name,{id,version:0,title:'New chat',createdAt:NOW,updatedAt:NOW,expiresAt:NOW+86400000,messages:[],workspaceId:null,pending:null,requiresReconfirmation:true},KEY,{origin:'catalog',sources:['catalog']},null);
+ assert.ok(value);await h.s.write(name,value,'0');await h.s.write(stateKey(),mixed(),'0');h.map.delete(CONTROL);
+ assert.deepEqual((await h.guarded.read(name)).value,value);await assert.rejects(h.guarded.read(stateKey()),{code:'state_unavailable'});
+});
+
+test('old pending work and unresolved review keep producing explicit backlog alerts',async()=>{
+ const h=await harness();await h.ledger.accept(normalized());h.tick(3600001);await h.c.worker();
+ assert.ok(h.events.some(e=>e.event==='ebay_deletion_backlog'&&e.severity==='ERROR'));
+ h.events.length=0;await h.c.worker();assert.ok(h.events.some(e=>e.event==='ebay_deletion_backlog'&&e.status==='awaiting_review'&&e.severity==='ERROR'));
+});
+test('historical replay cursor advances while new notifications arrive and then catches the delta',async()=>{
+ const h=await harness();for(let i=1;i<=30;i++)await h.ledger.accept(normalized('replay-'+i,'synthetic-user-'+i));
+ await h.ledger.setMode({expectedProof:await h.ledger.healthProof(),mode:'replay',maintenanceConfirmed:true});await gate(h.q,'replay');
+ const first=await h.c.replay({maintenanceConfirmed:true});assert.equal(first.replayed,20);assert.equal(first.sweepCompleted,false);
+ await h.ledger.accept(normalized('arrived-during-replay','synthetic-extra-user'));
+ const second=await h.c.replay({maintenanceConfirmed:true});assert.equal(second.replayed,10);assert.equal(second.sweepCompleted,false);
+ const third=await h.c.replay({maintenanceConfirmed:true});assert.equal(third.replayed,1);assert.equal(third.sweepCompleted,true);assert.equal(third.complete,false);
+});
+test('maintenance change during final GCS gate read invalidates health without depending on ordinary notification epoch',async()=>{
+ const h=await harness();await h.c.worker();assert.equal(await h.c.health(),true);
+ const read=h.q.read;let calls=0;
+ h.q.read=async(...args)=>{const r=await read(...args);if(++calls===2)await h.ledger.setMode({expectedProof:await h.ledger.healthProof(),mode:'closed',maintenanceConfirmed:true});return r;};
+ assert.equal(await h.c.health(),false);
+});
