@@ -19,7 +19,7 @@ function loadBoard(){const filename=path.resolve(__dirname,"../src/components/cr
   return mod.exports.default;
 }
 const Board=loadBoard();
-function render(offers,props={}){return renderToStaticMarkup(React.createElement(Board,{offers,cardId,clock:now,onSelect(){},research:{...sample.research(),offers,source_readiness:readiness()},...props}));}
+function render(offers,props={}){return renderToStaticMarkup(React.createElement(Board,{initialSection:"all",offers,cardId,clock:now,onSelect(){},research:{...sample.research(),offers,source_readiness:readiness()},...props}));}
 const choiceButtons=html=>html.match(/<button\b[^>]*class="choose"[^>]*>[\s\S]*?<\/button>/g)||[];
 
 test("validated printing facts partition a reused catalog handle before prices can be ranked",()=>{

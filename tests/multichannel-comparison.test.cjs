@@ -29,7 +29,7 @@ test('real comparison component displays channel coverage and explicit missing c
  const file=path.resolve(__dirname,'../src/components/creator/pokemon/shopper/OfferEvidenceBoard.tsx'),load=createRequire(file),exports={};
  const code=ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.React,esModuleInterop:true}}).outputText;
  vm.runInNewContext(code,{exports,require:n=>n.endsWith('.module.css')?new Proxy({},{get:(_,k)=>String(k)}):n.startsWith('@/')?load(path.resolve(__dirname,'../src',n.slice(2))):load(n),console,Date});
- const r=research(),html=renderToStaticMarkup(React.createElement(exports.default,{research:r,offers:r.offers,cardId:r.card_id,clock:Date.parse(r.checked_at)}));
+ const r=research(),html=renderToStaticMarkup(React.createElement(exports.default,{initialSection:"all",research:r,offers:r.offers,cardId:r.card_id,clock:Date.parse(r.checked_at)}));
  for(const text of ['Cross-channel search coverage','3 channels requested','1 completed','1 channels returned listings','No request sent','Check unavailable','Missing results do not mean no listings exist','How grades and certificate checks affect comparison','PSA 10, PSA 9, BGS 10 and raw cards belong to separate groups','Matching only the grade does not match the card identity'])assert.ok(html.includes(text),text);
 });
 

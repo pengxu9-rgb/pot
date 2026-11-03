@@ -53,7 +53,7 @@ test('actual comparison UI distinguishes anonymous platform metrics, partial coo
  const file=path.resolve(__dirname,'../src/components/creator/pokemon/shopper/OfferEvidenceBoard.tsx');
  const compiled=ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{jsx:ts.JsxEmit.ReactJSX,module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020,esModuleInterop:true}}).outputText;
  vm.runInNewContext(compiled,{module:m,exports:m.exports,Date,Intl,require(id){if(id.endsWith('.css'))return {__esModule:true,default:new Proxy({},{get:(_o,k)=>String(k)})};if(id.startsWith('@/lib/'))return require(path.resolve(__dirname,'../src/lib',id.slice(6)));return require(id);}});
- const html=renderToStaticMarkup(React.createElement(m.exports.default,{offers:[offer],research:report,cardId:card,clock}));
+ const html=renderToStaticMarkup(React.createElement(m.exports.default,{initialSection:"all",offers:[offer],research:report,cardId:card,clock}));
  for(const text of ['Seller identity not disclosed','12 completed transactions reported by SNKRDUNK','Seller ID not disclosed','Set and card number match the catalog','language, finish, edition','Printing not confirmed','Number not reported','physical copy unverified'])assert.ok(html.includes(text),text);
  const rowStart=html.indexOf("<article"),collapsed=html.slice(rowStart,html.indexOf("<details",rowStart));
  assert.match(collapsed,/12 completed transactions · platform-reported/);assert.doesNotMatch(collapsed,/Average dispatch|account ID check|cannot be deduplicated/);

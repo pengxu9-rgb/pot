@@ -10,7 +10,7 @@ function board(offers,mode='on_demand_research'){
  const file=path.resolve(__dirname,'../src/components/creator/pokemon/shopper/OfferEvidenceBoard.tsx'),m={exports:{}};
  const code=ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{jsx:ts.JsxEmit.ReactJSX,module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020}}).outputText;
  vm.runInNewContext(code,{module:m,exports:m.exports,require(id){if(id.endsWith('.module.css'))return {__esModule:true,default:new Proxy({},{get:(_,key)=>String(key)})};if(id.startsWith('@/lib/'))return localRequire(path.resolve(__dirname,'../src/lib',id.slice(6)));return localRequire(id);},Date,Intl});
- return renderToStaticMarkup(React.createElement(m.exports.default,{offers,cardId,clock,mode,research:{...samples.research(),card_id:cardId,checked_at:before,offers,source_readiness:readiness()}}));
+ return renderToStaticMarkup(React.createElement(m.exports.default,{initialSection:"all",offers,cardId,clock,mode,research:{...samples.research(),card_id:cardId,checked_at:before,offers,source_readiness:readiness()}}));
 }
 test('only exact-listing, same-origin and observed photo bindings can render',()=>{
  const first=listing('seller1'),good=photo(first),wrapped={...first,seller_photos:{state:'available',items:[good]}};

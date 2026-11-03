@@ -10,6 +10,7 @@
 @container(max-width:600px){.intro{display:block}.intro p{margin-top:7px;max-width:none}.evidenceCell>span:last-child{flex-basis:auto}.evidenceCell>strong{display:none}}
 
 .marketNote{font-size:13px;color:#555e54;line-height:1.5}
+.qualitySummary{display:grid;gap:8px;padding:14px;border:1px solid var(--line);border-radius:10px;background:#fafbf7}.qualitySummary>strong{font-size:16px}.qualitySummary>p{font-size:13px;line-height:1.5;color:var(--muted)}.qualitySummary>button{justify-self:start;min-height:44px;text-align:left;padding:8px 12px;border:1px solid var(--line);border-radius:8px;background:white;color:inherit;font-weight:600}.qualification{grid-column:1/-1;font-size:13px;line-height:1.5;color:#77531b;padding:8px 0;border-top:1px solid var(--line);overflow-wrap:anywhere}
 
 @container(max-width:600px){.controls select{font-size:16px}}
 
