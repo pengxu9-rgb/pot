@@ -10,12 +10,13 @@ function board(props){
 }
 function props(extra={}){const r=normalizeCatalog({products:[product()]},card);const retained={...r.offers[0],offer_id:'snkrdunk:1',source:'snkrdunk',native_id:'12345',title:'Synthetic retained listing',url:'https://snkrdunk.com/apparels/123/used/12345',shopify_catalog:undefined};return{offers:[retained],cardId:card.card_id,clock:Date.now(),research:r,shopifyBlockHeight:{current:6000},shopifyReleased:{count:10,reason:'expired'},onShopifyReadAgain(){},...extra};}
 
-test('expired and pending channel blocks retain measured space and a data-free recovery route',()=>{
- for(const shopifyFirst of [true,false])for(const state of [{shopifyReleased:{count:10,reason:'expired'}},{shopifyReleased:null,shopifyPending:true}]){
+test('expired, stopped and pending channel blocks retain measured space and a data-free recovery route',()=>{
+ for(const shopifyFirst of [true,false])for(const state of [{shopifyReleased:{count:10,reason:'expired'}},{shopifyReleased:{count:10,reason:'stopped'}},{shopifyReleased:null,shopifyPending:true}]){
   const p=props({...state,shopifyFirst}),tree=board(p),html=renderToStaticMarkup(tree),held=walk(tree,n=>n.type==='section'&&n.props['aria-label']==='Shopify stores listings')[0];
   assert.equal(held.props.style.minHeight,6000);assert.match(held.props.className,/\bheld\b/);assert.match(html,/Show other listings/);
   const text=renderToStaticMarkup(held);assert.doesNotMatch(text,/Synthetic seller|cdn\.shopify|synthetic-cards|\$|<img/);
   assert.match(text,state.shopifyPending?/Reading Shopify stores again/:/Prices, titles and images are not kept/);
+  if(state.shopifyReleased?.reason==='stopped')assert.match(text,/cleared when the check stopped/);
   const jump=walk(held,n=>n.type==='button'&&n.props.children==='Show other listings')[0],target=walk(tree,n=>n.type==='section'&&n.props.tabIndex===-1)[0],calls=[];
   target.ref.current={scrollIntoView:o=>calls.push(['scroll',JSON.parse(JSON.stringify(o))]),focus:o=>calls.push(['focus',JSON.parse(JSON.stringify(o))])};
   jump.props.onClick();assert.deepEqual(calls,[['scroll',{block:'start',behavior:'auto'}],['focus',{preventScroll:true}]]);

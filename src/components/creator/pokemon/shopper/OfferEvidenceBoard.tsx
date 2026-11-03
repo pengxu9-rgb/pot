@@ -21,8 +21,8 @@ const channelClass=(o:Offer)=>isEbay(o.source)?"ebay":o.source==="shopify"?"shop
 function isolatedGroups(rows:Offer[],cardId:string,clock:number,options?:{sort:string}){return ["other","ebay","shopify"].flatMap(kind=>groupComparableOffers(rows.filter(o=>channelClass(o)===kind),cardId,clock,options).map((g:Group)=>({...g,key:kind+":"+g.key})));}
 const useBrowserLayoutEffect=typeof window==="undefined"?useEffect:useLayoutEffect;
 const {absoluteTime:when,relativeTime}=require("@/lib/pokemon/displayTime.cjs");
-export type ShopifyRelease={count:number;reason:"expired"|"recheck"|"product"|"closed"|"hidden"};
-function releaseText(reason:ShopifyRelease["reason"],count:number){const verb=count===1?"was":"were";return reason==="product"?`${verb} released before checking other stores for this product`:reason==="expired"?"expired after 60 seconds":reason==="recheck"?`${verb} released before the single-variant recheck`:reason==="closed"?`${verb} cleared when the comparison closed`:`${verb} cleared when this tab was hidden`;}
+export type ShopifyRelease={count:number;reason:"expired"|"recheck"|"product"|"closed"|"hidden"|"stopped"};
+function releaseText(reason:ShopifyRelease["reason"],count:number){const verb=count===1?"was":"were";return reason==="product"?`${verb} released before checking other stores for this product`:reason==="expired"?"expired after 60 seconds":reason==="recheck"?`${verb} released before the single-variant recheck`:reason==="closed"?`${verb} cleared when the comparison closed`:reason==="stopped"?`${verb} cleared when the check stopped`:`${verb} cleared when this tab was hidden`;}
 const evidenceName:Record<string,string>={snkr_used_condition:"Exact listing condition field",structured_seller_claim:"Structured seller claim",seller_title_claim:"Listing title",no_grade_claim:"No grade evidence reported",ambiguous_seller_title_claim:"Conflicting or ambiguous title"};
 type Group={key:string;label:string;offers:Offer[];comparisonNote:string;priceComparable:boolean;section?:string};
 type Section="all"|"available"|"review"|"excluded"|"sold";
