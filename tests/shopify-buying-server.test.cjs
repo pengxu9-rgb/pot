@@ -36,6 +36,48 @@ test('choice fingerprint is stable across capture clocks, binds all buying evide
  assert.equal(require('../src/lib/pokemon/offerEvidence.cjs').canSelectForTarget(a,card.card_id,f.now),false,'legacy commerce selection stays blocked');
 });
 
+function listingUrl(offer,url){offer.url=url;offer.identity_evidence.listing_url=url;for(const photo of offer.listing_photos)photo.listing_url=url;return offer;}
+test('fingerprints ignore only unambiguous literal listing tracking keys and retain material URL evidence',async()=>{
+ const a=fixture().research().offers[0],base='https://synthetic-cards.example.org/products/card-1?variant=1',before=JSON.stringify(a),hash=await buying.fingerprint(a);
+ for(const suffix of ['', '&_gsid=next', '&utm_source=shopify&utm_medium=catalog', '&_gsid=third&utm_source=new&utm_medium=other']){
+  assert.equal(await buying.fingerprint(listingUrl(structuredClone(a),base+suffix)),hash,suffix);
+ }
+ for(const url of [base+'&_gsid=a&_gsid=b',base+'&_gsid=a&_GSID=b',base+'&_GSID=a',base+'&%5Fgsid=a',base+'&utm%5Fsource=shopify',base+'&UTM_SOURCE=shopify',base+'&variant=1&_gsid=a',base+'&Variant=2&_gsid=a',base+'&unrecognized=1',base.replace('variant=1','variant=2'),base.replace('card-1','card-2'),base.replace('synthetic-cards','other-cards'),base+'&selling_plan=1']){
+  assert.notEqual(await buying.fingerprint(listingUrl(structuredClone(a),url)),hash,url);
+ }
+ const unknownA=listingUrl(structuredClone(a),base+'&tracking=one&_gsid=a'),unknownB=listingUrl(structuredClone(a),base+'&tracking=two&_gsid=b');
+ assert.notEqual(await buying.fingerprint(unknownA),await buying.fingerprint(unknownB));
+ const encodedA=listingUrl(structuredClone(a),base+'&x=%2F&_gsid=a'),encodedB=listingUrl(structuredClone(a),base+'&x=/&_gsid=b');
+ assert.notEqual(await buying.fingerprint(encodedA),await buying.fingerprint(encodedB),'other query bytes are not reserialized');
+ const photo=structuredClone(a);photo.listing_photos[0].url+='&utm_source=changed';assert.notEqual(await buying.fingerprint(photo),hash,'image evidence URL is material');
+ assert.equal(JSON.stringify(a),before,'fingerprinting never rewrites source evidence');
+});
+
+test('new tracking IDs on every source read cannot deadlock selection, real price confirmation, direct or manual BNS',async()=>{
+ let serial=0,f;f=fixture({quoteBns:args=>require('../src/lib/pokemon/shopifyBnsBridge.cjs').prepareBnsHandoff({...args,now:f.now})});
+ f.transform(r=>{for(const o of r.offers)listingUrl(o,`https://synthetic-cards.example.org/products/card-1?variant=1&_gsid=read-${++serial}&utm_source=shopify&utm_medium=catalog`);return r;});
+ let value=await f.select();assert.equal(value.status,'selected');const until=value.choice.expires_at;
+ f.price(12000);value=await f.invoke('recheck',f.coordinates(value));assert.equal(value.status,'needs_confirmation');
+ const confirmedUrl=value.offer.url;value=await f.invoke('confirm',{...f.coordinates(value),expected_fingerprint:await buying.fingerprint(value.offer)});
+ assert.equal(value.status,'selected');assert.notEqual(value.offer.url,confirmedUrl,'fresh source URL is kept verbatim');assert.equal(value.choice.expires_at,until);
+ value=await f.invoke('direct',f.coordinates(value));assert.equal(value.status,'direct_ready');assert.equal(value.direct.checkout_url,'https://synthetic-cards.example.org/cart/1:1');
+ for(const destination of [{country:'HK'},{country:'US',state:'CA'}]){
+  value=await f.invoke('bns',{...f.coordinates(value),destination});assert.equal(value.status,'bns_manual');assert.match(value.bns.handoff.product_url,/_gsid=read-/);assert.equal(value.bns.handoff.product_url,value.offer.url);assert.equal(value.bns.handoff.quote,null);assert.equal(value.bns.handoff.order_created,false);
+ }
+ const forged=structuredClone(value.bns);listingUrl(forged.handoff.offer,value.offer.url.replace(/_gsid=read-\d+/,'_gsid=other'));
+ assert.throws(()=>buying.validateBns(forged,value.offer,{country:'US',state:'CA'}),'manual handoff still binds exact raw source URLs');
+ assert.equal(value.choice.expires_at,until);assert.doesNotMatch(JSON.stringify(f.record()),/read-|utm_|"url"/);
+});
+
+test('an existing raw-URL fingerprint requires one explicit confirmation without extending choice authority',async()=>{
+ const f=fixture(),chosen=await f.select(),stored=f.rows.get(f.key(owner,'shopify_choices',conversation));
+ stored.fingerprint=createHash('sha256').update(JSON.stringify(buying.semanticOffer(chosen.offer))).digest('hex');
+ assert.notEqual(stored.fingerprint,chosen.choice.fingerprint);
+ let value=await f.invoke('recheck',f.coordinates(chosen));assert.equal(value.status,'needs_confirmation');assert.equal(value.choice.fingerprint,stored.fingerprint);
+ value=await f.invoke('confirm',{...f.coordinates(value),expected_fingerprint:await buying.fingerprint(value.offer)});assert.equal(value.status,'selected');assert.equal(value.choice.expires_at,chosen.choice.expires_at);
+ value=await f.invoke('direct',f.coordinates(value));assert.equal(value.status,'direct_ready');assert.equal(value.choice.expires_at,chosen.choice.expires_at);
+});
+
 test('current is owner/conversation scoped, restores only references, and persists no merchant display fields',async()=>{
  const f=fixture();assert.equal((await f.invoke('current')).status,'empty');assert.equal(f.calls,0);
  const chosen=await f.select();assert.equal(chosen.status,'selected');assert.equal(f.calls,1);
