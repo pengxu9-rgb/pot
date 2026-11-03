@@ -257,6 +257,10 @@ function proxy(req, res) {
           return;
         }
         if(beta&&req.method==="POST"){
+          if(req.url==="/api/creator-agent/pokemon-collector/shopify-choice"&&!beta.shopifyBuying){
+            res.writeHead(403,{"Content-Type":"application/json","Cache-Control":"no-store"});
+            res.end(JSON.stringify({error:"shopify_buying_disabled"}));return;
+          }
           if(req.url.startsWith("/api/creator-agent/pokemon-collector/commerce/")&&
             !(beta.readOnlyCrawl&&["/api/creator-agent/pokemon-collector/commerce/research","/api/creator-agent/pokemon-collector/commerce/read-certificate"].includes(req.url))){
             res.writeHead(503,{"Content-Type":"application/json","Cache-Control":"no-store"});

@@ -20,5 +20,5 @@ module.exports=function harness(relative,{props={},api=async()=>{},dependencies=
  }
  const hook=load(path.resolve(__dirname,'../../src/components/creator/pokemon',relative)).default;
  function render(){cursor=0;dirty=false;value=hook(props);while(effects.length)effects.shift()();return value;}
- return {get value(){return value;},render,async settle(){for(let i=0;i<24;i++){if(dirty)render();await Promise.resolve();}if(dirty)render();return value;},hide({dispatch=true}={}){document.visibilityState='hidden';if(dispatch)listeners.get('visibilitychange')?.();},show(){document.visibilityState='visible';listeners.get('visibilitychange')?.();},expire(){for(const [id,{fn}]of [...timers]){timers.delete(id);fn();}},dispose(){for(const cell of cells)cell?.cleanup?.();}};
+ return {get value(){return value;},timerDelays(){return [...timers.values()].map(timer=>timer.ms);},render,async settle(){for(let i=0;i<24;i++){if(dirty)render();await Promise.resolve();}if(dirty)render();return value;},hide({dispatch=true}={}){document.visibilityState='hidden';if(dispatch)listeners.get('visibilitychange')?.();},show(){document.visibilityState='visible';listeners.get('visibilitychange')?.();},expire(){for(const [id,{fn}]of [...timers]){timers.delete(id);fn();}},dispose(){for(const cell of cells)cell?.cleanup?.();}};
 };

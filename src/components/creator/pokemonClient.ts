@@ -1,6 +1,15 @@
 export const POKEMON_CHAT_PATH = "/creator/pokemon-collector";
 const { withReadRetry } = require("@/lib/pokemon/readRetry.cjs");
 const ERRORS: Record<string, string> = {
+  shopify_buying_disabled:"Buying paths are not enabled for this private preview.",
+  shopify_choice_version_conflict:"Your selected listing changed in another request. Restore the current choice before continuing.",
+  shopify_choice_busy:"A selected-listing check is still running. Wait, or clear the choice before starting another check.",
+  shopify_choice_expired:"This choice needs a new check before continuing.",
+  shopify_choice_identity_changed:"The product, seller or variant changed. Choose the listing again.",
+  shopify_choice_identity_conflict:"This listing conflicts with the selected catalog card. Choose another listing.",
+  shopify_choice_offer_unavailable:"Current stock and price could not be confirmed. Choose another listing or explicitly check again.",
+  shopify_choice_evidence_expired:"The displayed evidence expired. Read the listing again before choosing it.",
+  shopify_choice_unavailable:"The selected listing could not be safely checked. No checkout or BNS handoff was accepted.",
   shopify_disabled:"Shopify listing reads are not enabled in this private preview.",
   shopify_unavailable:"Shopify did not complete this live check. No saved or substitute results were used.",
   shopify_rate_limited:"Shopify temporarily limited this check. Wait before starting a fresh read.",

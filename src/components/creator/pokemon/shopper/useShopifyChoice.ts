@@ -1,0 +1,148 @@
+"use client";
+import {useCallback, useEffect, useRef, useState} from "react";
+import {pokemonApi} from "../../pokemonClient";
+import type {CommerceTransport, Offer} from "@/lib/pokemon/commerceTypes";
+import type {ShopifyChoiceDestination, ShopifyChoiceResponse} from "./shopifyChoiceTypes";
+
+const {fingerprint, validateResponse, validateBns} = require("@/lib/pokemon/shopifyBuying.cjs");
+const {comparisonAssessment} = require("@/lib/pokemon/comparisonQuality.cjs");
+const EMPTY: ShopifyChoiceResponse = {schema: "pokemon.shopify-choice.v1", status: "empty", version: 0, busy: false, choice: null};
+
+export default function useShopifyChoice({enabled, conversationId, cardId, offers = [], requestedGrade = "", transport = pokemonApi}: {
+  enabled: boolean;
+  conversationId?: string;
+  cardId?: string;
+  offers?: Offer[];
+  requestedGrade?: string;
+  transport?: CommerceTransport;
+}) {
+  const [result, setResult] = useState<ShopifyChoiceResponse>(EMPTY);
+  const [pending, setPending] = useState("");
+  const [error, setError] = useState("");
+  const [hidden, setHidden] = useState(false);
+  const current = useRef(result), generation = useRef(0), flight = useRef<AbortController | null>(null);
+  const running = useRef(""), selecting = useRef("");
+  const seenCard = useRef(cardId);
+  const context = useRef({enabled, conversationId, cardId, offers, requestedGrade});
+  context.current = {enabled, conversationId, cardId, offers, requestedGrade};
+
+  function show(value: ShopifyChoiceResponse) {current.current = value; setResult(value);}
+  function referenceOnly(value = current.current): ShopifyChoiceResponse {
+    return {schema: EMPTY.schema, status: value.choice ? "needs_recheck" : "empty", version: value.version, busy: value.busy, choice: value.choice};
+  }
+  const release = useCallback(() => {
+    // Restoring an owner reference contains no source view or provider action.
+    // Let it settle when the panel starts closed, so reload can offer Resume.
+    if (running.current === "current") {show(referenceOnly()); return;}
+    generation.current++;
+    flight.current?.abort();
+    running.current = ""; selecting.current = ""; setPending(""); setError("");
+    // Only the server reference survives. Source prices, photos and path responses do not.
+    show(referenceOnly());
+  }, []);
+
+  async function request(action: string, payload: Record<string, unknown> = {}, replace = false) {
+    const ctx = context.current;
+    if (!ctx.enabled || !ctx.conversationId || running.current && !replace || !["current", "clear"].includes(action) && current.current.busy) return;
+    if (action !== "current" && action !== "clear" && document.visibilityState === "hidden") {
+      setHidden(true); release(); return;
+    }
+    const mine = ++generation.current, controller = new AbortController();
+    flight.current?.abort(); flight.current = controller; running.current = action;
+    setPending(action); setError("");
+    // Never keep a previous checkout or quote actionable during another check.
+    show(referenceOnly());
+    try {
+      const value = await transport<ShopifyChoiceResponse>("shopify-choice", {action, conversation_id: ctx.conversationId, ...payload}, controller.signal);
+      validateResponse(value);
+      if (action === "bns" && value.bns) validateBns(value.bns, value.offer, payload.destination);
+      if (action === "current" && (value.offer || value.direct || value.bns)) throw Error("restore must contain only a reference");
+      if (mine !== generation.current || controller.signal.aborted || !context.current.enabled || context.current.conversationId !== ctx.conversationId) return;
+      if (value.choice && value.choice.conversation_id !== ctx.conversationId) throw Error("choice context mismatch");
+      if (document.visibilityState === "hidden" && (value.offer || value.direct || value.bns)) {
+        show(referenceOnly(value));
+        setHidden(true); release(); return;
+      }
+      show(value);
+    } catch {
+      if (mine === generation.current && !controller.signal.aborted) setError("This choice could not be checked. Reopen the saved choice or try again explicitly.");
+    } finally {
+      if (mine === generation.current) {running.current = ""; selecting.current = ""; setPending("");}
+    }
+  }
+
+  function bound(action: string, extra: Record<string, unknown> = {}) {
+    const choice = current.current.choice;
+    if (choice) return request(action, {choice_id: choice.choice_id, version: current.current.version, ...extra});
+  }
+  function guard(expected: ShopifyChoiceResponse, action: "review" | "direct" | "bns" | "copy" = "review", destination?: ShopifyChoiceDestination) {
+    const ctx = context.current, value = current.current, now = Date.now();
+    const valid = value === expected && ctx.enabled && !!ctx.conversationId && value.choice?.conversation_id === ctx.conversationId &&
+      !running.current && !value.busy && document.visibilityState !== "hidden" && !!value.offer &&
+      Date.parse(value.choice!.expires_at) > now && Date.parse(value.offer.fresh_until || "") > now;
+    const pathValid = action === "review" || !value.choice?.candidate_fingerprint && (
+      action === "direct" ? value.status === "direct_ready" && value.direct?.status === "ready" :
+        value.status === "bns_manual" && value.bns?.status === "manual" && !!destination &&
+        value.bns.handoff?.destination?.country === destination.country && value.bns.handoff?.destination?.state === destination.state);
+    if (!valid || !pathValid) {
+      if (document.visibilityState === "hidden") setHidden(true);
+      release(); return false;
+    }
+    return true;
+  }
+  async function choose(offer: Offer) {
+    const ctx = context.current, now = Date.now(), evidence = offer.shopify_catalog;
+    if (document.visibilityState === "hidden") {setHidden(true); release(); return;}
+    if (!ctx.enabled || !ctx.conversationId || current.current.busy || !ctx.cardId || offer.source !== "shopify" || offer.card_id !== ctx.cardId || !evidence) return;
+    const live = ctx.offers.find(row => row.offer_id === offer.offer_id && row.shopify_catalog?.merchant_id === evidence.merchant_id && row.shopify_catalog?.product_id === evidence.product_id && row.shopify_catalog?.variant_id === evidence.variant_id);
+    if (!live || live !== offer || !Number.isFinite(Date.parse(offer.fresh_until || "")) || Date.parse(offer.fresh_until!) <= now) return;
+    const section = comparisonAssessment(offer, ctx.cardId, now, undefined, ctx.requestedGrade).section;
+    if (section === "excluded" || section === "sold" || offer.availability !== "available") return;
+    if (running.current === "select" && selecting.current === offer.offer_id) return;
+    const mine = ++generation.current;
+    flight.current?.abort(); running.current = "select"; selecting.current = offer.offer_id; setPending("select"); show(referenceOnly());
+    try {
+      const expected = await fingerprint(offer);
+      if (mine !== generation.current) return;
+      if (!context.current.enabled || context.current.conversationId !== ctx.conversationId || !context.current.offers.includes(offer)) {release(); return;}
+      const previous = current.current.choice;
+      await request("select", {choice_id: previous?.choice_id || null, version: current.current.version, card_id: ctx.cardId,
+        product_id: evidence.product_id, variant_id: evidence.variant_id, merchant_id: evidence.merchant_id, expected_fingerprint: expected}, true);
+    } catch {
+      if (mine === generation.current) {running.current = ""; selecting.current = ""; setPending(""); setError("This offer could not be bound to a choice. Read it again before choosing.");}
+    }
+  }
+
+  useEffect(() => {
+    release(); show(EMPTY); setHidden(document.visibilityState === "hidden");
+    if (enabled && conversationId) void request("current");
+    return () => {generation.current++; flight.current?.abort(); running.current = ""; current.current = EMPTY;};
+  }, [enabled, conversationId]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {if (seenCard.current !== cardId) {seenCard.current = cardId; release();}}, [cardId, release]);
+  useEffect(() => {
+    const visibility = () => {const isHidden = document.visibilityState === "hidden"; setHidden(isHidden); if (isHidden) release();};
+    document.addEventListener("visibilitychange", visibility);
+    return () => document.removeEventListener("visibilitychange", visibility);
+  }, [release]);
+  useEffect(() => {
+    if (!result.offer && !result.direct && !result.bns) return;
+    const now = Date.now(), until = Date.parse(result.offer?.fresh_until || ""), authority = Date.parse(result.choice?.expires_at || "");
+    const timer = setTimeout(release, Math.max(0, Math.min(60000, Number.isFinite(until) ? until - now : 0, Number.isFinite(authority) ? authority - now : 0)));
+    return () => clearTimeout(timer);
+  }, [result, release]);
+
+  return {result, pending, error, hidden, choose, release, guard,
+    restore: () => request("current"), recheck: () => bound("recheck"),
+    confirm: async () => {
+      const value = current.current;
+      if (!value.choice || !value.offer || value.status !== "needs_confirmation" || running.current) return;
+      try {
+        const mine = generation.current, expected = await fingerprint(value.offer);
+        if (mine === generation.current && current.current === value) return bound("confirm", {expected_fingerprint: expected});
+      } catch {setError("Read the selected offer again before confirming its changes.");}
+    },
+    direct: () => bound("direct"), bns: (destination: ShopifyChoiceDestination, variantKey?: string) => bound("bns", {destination, ...(variantKey ? {variant_key: variantKey} : {})}),
+    clear: () => request("clear", {choice_id: current.current.choice?.choice_id || null, version: current.current.version}, true)};
+}
+
+export type ShopifyChoiceController = ReturnType<typeof useShopifyChoice>;

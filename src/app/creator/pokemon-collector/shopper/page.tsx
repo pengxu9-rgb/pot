@@ -9,5 +9,6 @@ export default async function Page() {
   if (!origin || (await headers()).get("host") !== new URL(origin).host) notFound();
   const beta=require("@/lib/pokemon/betaScope.cjs").betaScope();
   const shopifyEnabled=require("@/lib/pokemon/shopifyCatalogServer.cjs").enabled();
-  return <MobileAgent browsingBeta={!!beta} readOnlyOffers={!!beta?.readOnlyCrawl} readOnlySources={beta?.researchSources} shopifyEnabled={shopifyEnabled} />;
+  const shopifyBuyingEnabled=require("@/lib/pokemon/shopifyBuyingServer.cjs").enabled();
+  return <MobileAgent browsingBeta={!!beta} readOnlyOffers={!!beta?.readOnlyCrawl} readOnlySources={beta?.researchSources} shopifyEnabled={shopifyEnabled} shopifyBuyingEnabled={shopifyBuyingEnabled} />;
 }

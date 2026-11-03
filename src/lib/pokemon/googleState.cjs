@@ -126,6 +126,7 @@ function createDurableState({
         "bookmarks",
         "collection_items",
         "price_alerts",
+        "shopify_choices",
       ].includes(kind) ||
       !uuid(id)
     )
@@ -161,16 +162,19 @@ function createDurableState({
         record = await backend.read(key, held.deadline);
       if (
         record &&
-        ["collection_items", "price_alerts"].includes(selected) &&
+        ["collection_items", "price_alerts", "shopify_choices"].includes(selected) &&
         record.value?.id !== id
       )
         fail("state_unavailable");
+      if(record&&selected==="shopify_choices")require("./shopifyBuyingServer.cjs").validateStored(record.value,id);
       held.seen.set(key, record?.generation || "0");
       return record?.value || null;
     }
     async function write(owner, selected, id, value) {
       const held = await fence();
       if (held.owner !== owner) fail("state_lease_lost");
+      const choiceWithdrawal=held.cancelled&&selected==="shopify_choices"&&
+        require("./shopifyBuyingServer.cjs").isWithdrawal(await read(owner,selected,id),value,id);
       // Cancelled work can write only its withdrawal/failure compensation.
       if (
         held.cancelled &&
@@ -180,17 +184,19 @@ function createDurableState({
             value.savedDecision ||
             !value.needsReconfirmation)) ||
           (selected === "chats" && !value.requiresReconfirmation) ||
-          ["bookmarks", "collection_items", "price_alerts"].includes(selected))
+          ["bookmarks", "collection_items", "price_alerts"].includes(selected) ||
+          (selected === "shopify_choices" && !choiceWithdrawal))
       )
         fail("catalog_cancelled");
       if (
         Buffer.byteLength(JSON.stringify(value)) >
-        (selected === "workspaces" ? 1048576 : 2097152)
+        (selected === "shopify_choices" ? 16384 : selected === "workspaces" ? 1048576 : 2097152)
       )
         fail("state_storage_limit");
       const key = keyFor(owner, selected, id);
       if (!held.seen.has(key)) await read(owner, selected, id);
       const copy = structuredClone(value);
+      if(selected==="shopify_choices")require("./shopifyBuyingServer.cjs").validateStored(copy,id);
       if (Number.isFinite(copy.expiresAt))
         copy.expiresAt = Math.min(copy.expiresAt, config.expiresAt);
       held.dirty = true;
@@ -266,6 +272,9 @@ function createDurableState({
         requiresReconfirmation: true,
         commerceAnchor: null,
       });
+    for (const value of await conversationStore.list(owner, "shopify_choices"))
+      await conversationStore.put(owner,"shopify_choices",value.id,
+        require("./shopifyBuyingServer.cjs").withdrawReference(value));
   }
   async function run(
     owner,

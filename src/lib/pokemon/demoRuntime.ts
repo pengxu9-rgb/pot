@@ -73,6 +73,9 @@ type Runtime = {
       options?: { signal: AbortSignal; deadline?: number },
     ) => Promise<unknown>
   >;
+  shopifyBuying?: {
+    invoke: (context: Context, payload: unknown, options?: {signal?: AbortSignal;deadline?: number}) => Promise<unknown>;
+  };
   directory: string;
   telemetry: AsyncLocalStorage<{
     requestId: string;
@@ -229,10 +232,24 @@ export function demoRuntime(): Runtime {
         ]),
       )
     : rawPersonal;
+  // Choices retain only the explicitly selected IDs and evidence hashes. Each
+  // storage transaction ends before the next catalog/provider network request.
+  const buying = require("./shopifyBuyingServer.cjs");
+  const choiceStore = durable?.conversationStore || buying.createFileStore({directory:path.join(directory,"conversation-data")});
+  const shopifyBuying = buying.createService({
+    authenticate: async (ctx: Context) => (await validDemoSession(directory,ctx?.demoSession)) ? {id:"owner-local-demo:"+ctx.demoSession} : null,
+    store:choiceStore,
+    ...(durable?{transaction:(owner:string,conversation:string,work:()=>Promise<unknown>,options:{signal?:AbortSignal;deadline?:number}={})=>
+      durable.run(owner,conversation,work,options.signal,Math.min(Date.now()+8000,options.deadline||Infinity),false)}:{}),
+    getCard:(id:string,signal:AbortSignal)=>liveCatalog().card(id,signal),
+    readOffer:require("./shopifyCatalogServer.cjs").query,
+    quoteBns:(args:unknown)=>require("./shopifyBnsBridge.cjs").prepareBnsHandoff(args),
+  });
   return (globalThis.pokemonCreatorDemoRuntime = {
     workspace,
     chats,
     personal,
+    shopifyBuying,
     directory,
     telemetry,
   });
