@@ -12,6 +12,7 @@ function render({synthetic=false,forwarders=[],selected=true,expired=false,sheet
   function load(relative){const file=path.resolve(__dirname,'../src/components/creator',relative),moduleValue={exports:{}};
     const compiled=ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{jsx:ts.JsxEmit.ReactJSX,module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020}}).outputText;
     vm.runInNewContext(compiled,{exports:moduleValue.exports,module:moduleValue,Date,Intl,require(id){
+      if(id==='./useShopifyChoice')return {__esModule:true,default:()=>null};
       if(id==='./useMobileAgent')return {__esModule:true,default:()=>state};
       if(id==='next/link')return {__esModule:true,default:({children,...props})=>React.createElement('a',props,children)};
       if(id==='../live/LiveCollector')return {CurrentCards:({children})=>children,CatalogArtwork:()=>React.createElement('div',{},'Catalog artwork component')};

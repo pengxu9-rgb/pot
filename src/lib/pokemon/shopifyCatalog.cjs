@@ -18,6 +18,21 @@ function publicUrl(value,{image=false,root=false}={}){
   return value;
  }catch{return null;}
 }
+// A merchant product URL is not a checkout. Only a source-returned, single-unit
+// Shopify cart permalink for this exact variant is supported in this first lane.
+// GIDs are decimal strings, never JS Numbers (Shopify IDs can exceed 2^53).
+function merchantCheckoutUrl(value,sellerUrl,id){
+ if(!publicUrl(value)||!publicUrl(sellerUrl,{root:true})||!variantId(id))return null;
+ const checkout=new URL(value),seller=new URL(sellerUrl),numeric=id.split('/').at(-1);
+ if(checkout.hostname.replace(/^www\./,'')!==seller.hostname.replace(/^www\./,''))return null;
+ if(checkout.pathname!==`/cart/${numeric}:1`)return null;
+ const params=[...checkout.searchParams],seen=new Set();
+ for(const [key,value]of params){
+  if(seen.has(key)||!(key==='checkout'&&['','true'].includes(value)||key==='payment'&&value==='shop_pay'))return null;
+  seen.add(key);
+ }
+ return value;
+}
 function shopifyRequest(p){
  if(!p||typeof p!=="object"||Array.isArray(p)||Object.keys(p).some(k=>!["card_id","query","platforms","shopify_request","shopify_product_request"].includes(k))||
  !text(p.card_id,240)||!text(p.query,240)||!Array.isArray(p.platforms)||p.platforms.length!==1||p.platforms[0]!==SOURCE)fail("invalid_commerce_request");
@@ -72,7 +87,8 @@ function normalizeCatalog(sc,card,{now=Date.now(),detail=null,product=null}={}){
    // Product/UPID media can be shared across merchants. It is never attached to
    // a variant as seller evidence; preserve it separately as a catalog reference.
    const productImages=[...new Set((Array.isArray(p.media)?p.media:[]).filter(m=>m?.type==='image'&&publicUrl(m.url,{image:true})&&!photos.some(a=>a.url===m.url)).map(m=>m.url))].slice(0,8);
-   const evidence={schema:SCHEMA,product_id:p.id,variant_id:v.id,merchant_id:v.seller.id,stock_photo_disclosed:stock,certificate_varies:varies,physical_copy_verified:false,certificate_record_verified:false,product_images:productImages};
+   const evidence={schema:SCHEMA,product_id:p.id,variant_id:v.id,merchant_id:v.seller.id,stock_photo_disclosed:stock,certificate_varies:varies,physical_copy_verified:false,certificate_record_verified:false,product_images:productImages,
+    checkout_url:v.eligible?.native_checkout===true&&v.requires?.selling_plan===false&&v.requires?.components===false?merchantCheckoutUrl(v.checkout_url,sellerUrl,v.id):null};
    offers.push({offer_id:"shopify:"+v.id.split("/").at(-1),source:SOURCE,native_id:v.id.split("/").at(-1),title,url:v.url,price_minor:price?.amount??null,currency:price?.currency??null,availability:v.availability?.available===true?"available":v.availability?.available===false?"unavailable":"unknown",observed_at:stamp,fresh_until:until,scope:"listing",identity_status:proof.status==="conflict"?"identity_conflict":"unverified_candidate",card_id:card.card_id,identity_evidence:proof,listing_photos:photos,listing_quantity:null,seller:{id:v.seller.id,display_name:clean(v.seller.name,160),url:sellerUrl,evidence_ref:ref,observed_at:stamp,reputation:null},grade,certificate_number_claim:cert,certificate:{number_claim:cert,status:cert?"not_checked":"number_missing",physical_authenticity:"not_verified"},evidence_ref:ref,shopify_catalog:evidence});
   }
  }
@@ -83,7 +99,9 @@ function normalizeCatalog(sc,card,{now=Date.now(),detail=null,product=null}={}){
 }
 function validateShopifyEvidence(o){
  const e=o?.shopify_catalog;if(e===undefined){if(o?.source===SOURCE)fail();return;}
- if(o.source!==SOURCE||!e||Object.keys(e).sort().join()!=="certificate_record_verified,certificate_varies,merchant_id,physical_copy_verified,product_id,product_images,schema,stock_photo_disclosed,variant_id"||e.schema!==SCHEMA||!productId(e.product_id)||!variantId(e.variant_id)||!merchantId(e.merchant_id)||o.native_id!==e.variant_id.split('/').at(-1)||o.offer_id!=="shopify:"+o.native_id||o.seller?.id!==e.merchant_id||o.listing_quantity!==null||Object.hasOwn(o,"lot_quantity")||e.physical_copy_verified!==false||e.certificate_record_verified!==false||typeof e.stock_photo_disclosed!=="boolean"||typeof e.certificate_varies!=="boolean"||!Array.isArray(e.product_images)||e.product_images.length>8||e.product_images.some(u=>!publicUrl(u,{image:true}))||new Set(e.product_images).size!==e.product_images.length||o.identity_status==="exact_match"||o.synthetic===true)fail();
+ const legacy="certificate_record_verified,certificate_varies,merchant_id,physical_copy_verified,product_id,product_images,schema,stock_photo_disclosed,variant_id";
+ const current="certificate_record_verified,certificate_varies,checkout_url,merchant_id,physical_copy_verified,product_id,product_images,schema,stock_photo_disclosed,variant_id";
+ if(o.source!==SOURCE||!e||![legacy,current].includes(Object.keys(e).sort().join())||e.schema!==SCHEMA||!productId(e.product_id)||!variantId(e.variant_id)||!merchantId(e.merchant_id)||o.native_id!==e.variant_id.split('/').at(-1)||o.offer_id!=="shopify:"+o.native_id||o.seller?.id!==e.merchant_id||o.listing_quantity!==null||Object.hasOwn(o,"lot_quantity")||e.physical_copy_verified!==false||e.certificate_record_verified!==false||typeof e.stock_photo_disclosed!=="boolean"||typeof e.certificate_varies!=="boolean"||!Array.isArray(e.product_images)||e.product_images.length>8||e.product_images.some(u=>!publicUrl(u,{image:true}))||new Set(e.product_images).size!==e.product_images.length||o.identity_status==="exact_match"||o.synthetic===true||Object.hasOwn(e,'checkout_url')&&e.checkout_url!==null&&merchantCheckoutUrl(e.checkout_url,o.seller?.url,e.variant_id)!==e.checkout_url)fail();
 }
 function mergeResearch(base,shopify,cardId,{requestedSources=[],primaryPending=false,primaryError="",shopifyPending=false,shopifyError=""}={}){
  const a=base?.card_id===cardId?base:null,b=shopify?.card_id===cardId?shopify:null;
@@ -94,4 +112,4 @@ function mergeResearch(base,shopify,cardId,{requestedSources=[],primaryPending=f
  return result;
 }
 const currencyForView=(value,currencies)=>value==='all'||currencies.includes(value)?value:'all';
-module.exports={SOURCE,TTL,MAX_OFFERS,publicUrl,variantId,productId,merchantId,shopifyRequest,normalizeCatalog,validateShopifyEvidence,mergeResearch,claimsFromTitle,gradeClaim,currencyForView};
+module.exports={SOURCE,TTL,MAX_OFFERS,publicUrl,merchantCheckoutUrl,variantId,productId,merchantId,shopifyRequest,normalizeCatalog,validateShopifyEvidence,mergeResearch,claimsFromTitle,gradeClaim,currencyForView};

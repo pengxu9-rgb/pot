@@ -25,6 +25,7 @@ function harness(overrides={},browsingBeta=true){
       if(id==='react')return hookReact;
       if(id==='lucide-react')return new Proxy({},{get:()=>()=>null});
       if(id==='next/link')return{__esModule:true,default:({children,...props})=>React.createElement('a',props,children)};
+      if(id==='./useShopifyChoice')return {__esModule:true,default:()=>null};
       if(id==='./useMobileAgent')return{__esModule:true,default:()=>state};
       if(id==='../live/LiveCollector')return{CurrentCards:({children})=>children,CatalogArtwork:()=>null};
       if(id==='../live/PsaCertificate'||id==='../live/BnsReview')return{__esModule:true,default:()=>null};

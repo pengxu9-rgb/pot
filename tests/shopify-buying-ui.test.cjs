@@ -1,0 +1,161 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
+const harness=require('./helpers/shopifyHookHarness.cjs'),component=require('./helpers/shopifyBuyingUiHarness.cjs'),board=require('./helpers/comparisonBoardHarness.cjs');
+const {normalizeCatalog}=require('../src/lib/pokemon/shopifyCatalog.cjs'),{fingerprint,warnings}=require('../src/lib/pokemon/shopifyBuying.cjs');
+const {card,product}=require('./shopifyCatalogSamples.cjs');
+const conversation='11111111-1111-4111-8111-111111111111',choiceId='22222222-2222-4222-8222-222222222222';
+const empty=(version=0)=>({schema:'pokemon.shopify-choice.v1',status:'empty',version,busy:false,choice:null});
+const fresh=(changes={})=>normalizeCatalog({products:[product(changes)]},card);
+function deferred(){let resolve,reject;const promise=new Promise((yes,no)=>{resolve=yes;reject=no;});return{promise,resolve,reject};}
+async function selected(offer,version=2,status='selected'){
+ const now=Date.now();return {schema:'pokemon.shopify-choice.v1',status,version,busy:false,choice:{choice_id:choiceId,version,conversation_id:conversation,card_id:card.card_id,
+  product_id:offer.shopify_catalog.product_id,variant_id:offer.shopify_catalog.variant_id,merchant_id:offer.shopify_catalog.merchant_id,fingerprint:await fingerprint(offer),candidate_fingerprint:null,observed_at:offer.observed_at,selected_at:new Date(now).toISOString(),expires_at:new Date(now+1800000).toISOString(),retention_expires_at:new Date(now+86400000).toISOString()},offer,warnings:warnings(offer)};
+}
+function options(offers,transport,extra={}){return {enabled:true,conversationId:conversation,cardId:card.card_id,offers,requestedGrade:'10',transport,...extra};}
+function assertReferenceOnly(result){assert.equal(result.offer,undefined);assert.equal(result.direct,undefined);assert.equal(result.bns,undefined);assert.ok(result.choice);assert.doesNotMatch(JSON.stringify(result),/Synthetic seller|cdn\.shopify|synthetic-cards|price_minor|listing_photos/);}
+
+test('actual choice hook restores only owner reference, selects exact visible IDs, and releases raw output without losing intent',async t=>{
+ const offers=fresh().offers,response=await selected(offers[0]),calls=[];
+ const h=harness('shopper/useShopifyChoice.ts',{props:options(offers,async(op,p)=>{calls.push({op,p});return p.action==='current'?empty():response;})});t.after(()=>h.dispose());await h.settle();
+ assert.deepEqual(calls.map(x=>x.p.action),['current']);await h.value.choose(offers[0]);await h.settle();
+ assert.equal(calls.length,2);assert.equal(calls[1].op,'shopify-choice');assert.equal(calls[1].p.expected_fingerprint,await fingerprint(offers[0]));assert.equal(calls[1].p.merchant_id,offers[0].shopify_catalog.merchant_id);
+ assert.equal(calls[1].p.offer,undefined);assert.equal(calls[1].p.title,undefined);assert.ok(h.value.result.offer);
+ h.hide();await h.settle();assertReferenceOnly(h.value.result);h.show();await h.settle();assert.equal(calls.length,2,'visibility never rechecks');
+ const restored={...h.value.result};const reloadCalls=[];
+ const reload=harness('shopper/useShopifyChoice.ts',{props:options([],async(op,p)=>{reloadCalls.push({op,p});return restored;})});t.after(()=>reload.dispose());await reload.settle();
+ assertReferenceOnly(reload.value.result);assert.equal(reloadCalls.length,1);assert.equal(reloadCalls[0].p.action,'current');assert.equal(reloadCalls[0].p.product_id,undefined);
+});
+
+test('closed or hidden panel still restores only the owner reference and rejects raw data in a restore',async t=>{
+ const response=await selected(fresh().offers[0]),referenceOnly={...response,status:'needs_recheck'};delete referenceOnly.offer;delete referenceOnly.warnings;
+ const storage=deferred();let signal,calls=0;
+ const h=harness('shopper/useShopifyChoice.ts',{props:options([],async(_op,_p,s)=>{signal=s;calls++;return storage.promise;})});t.after(()=>h.dispose());await h.settle();h.value.release();h.hide();await h.settle();assert.equal(signal.aborted,false);
+ storage.resolve(referenceOnly);await h.settle();assertReferenceOnly(h.value.result);assert.equal(calls,1);
+ const bad=harness('shopper/useShopifyChoice.ts',{props:options([],async()=>response)});t.after(()=>bad.dispose());await bad.settle();assert.equal(bad.value.result.choice,null);assert.equal(bad.value.result.offer,undefined);assert.match(bad.value.error,/could not be checked/);
+});
+
+test('actual hook handles a source-supplied checkout and manual HK/US BNS as separate explicit actions',async t=>{
+ const p=product();p.variants[0].checkout_url='https://synthetic-cards.example.org/cart/1:1';p.variants[0].eligible={native_checkout:true};p.variants[0].requires={selling_plan:false,components:false};
+ const offers=normalizeCatalog({products:[p]},card).offers,response=await selected(offers[0]),calls=[];
+ const h=harness('shopper/useShopifyChoice.ts',{props:options(offers,async(_op,request)=>{calls.push(request);if(request.action==='current')return empty();if(request.action==='direct')return {...response,status:'direct_ready',direct:{status:'ready',checkout_url:offers[0].shopify_catalog.checkout_url}};if(request.action==='bns')return {...response,status:'bns_manual',bns:await require('../src/lib/pokemon/shopifyBnsBridge.cjs').prepareBnsHandoff({offer:offers[0],card_id:card.card_id,destination:request.destination,now:Date.now()})};return response;})});t.after(()=>h.dispose());await h.settle();await h.value.choose(offers[0]);await h.settle();await h.value.direct();await h.settle();assert.equal(h.value.result.status,'direct_ready');assert.notEqual(h.value.result.direct.checkout_url,h.value.result.offer.url);
+ for(const destination of [{country:'HK'},{country:'US',state:'CA'}]){await h.value.bns(destination);await h.settle();assert.equal(h.value.result.status,'bns_manual');assert.equal(h.value.result.bns.handoff.quote,null);assert.equal(h.value.result.bns.handoff.order_created,false);assert.deepEqual(h.value.result.bns.handoff.destination,destination);}
+ assert.deepEqual(calls.map(x=>x.action),['current','select','direct','bns','bns']);
+});
+
+test('feature off, hidden actions, stale rows, excluded and sold offers cannot start a selection',async t=>{
+ const offers=fresh().offers;let calls=0;
+ const props=options(offers,async()=>{calls++;return empty();},{enabled:false}),h=harness('shopper/useShopifyChoice.ts',{props});t.after(()=>h.dispose());await h.settle();await h.value.choose(offers[0]);assert.equal(calls,0);
+ props.enabled=true;h.render();await h.settle();assert.equal(calls,1);h.hide({dispatch:false});await h.value.choose(offers[0]);await h.settle();assert.equal(calls,1);h.show();await h.settle();
+ props.offers=[];h.render();await h.settle();await h.value.choose(offers[0]);assert.equal(calls,1);
+ for(const bad of [fresh({available:false}).offers[0],{...offers[0],identity_status:'identity_conflict'},{...offers[0],grade:{kind:'slab',company:'PSA',value:'9',certificate_verified:false}}]){
+  props.offers=[bad];h.render();await h.settle();await h.value.choose(bad);assert.equal(calls,1);
+ }
+});
+
+test('60-second release, card change, Stop release and disable cancel late path results',async t=>{
+ for(const trigger of ['expire','card','stop','disable','hide']){
+  const offers=fresh().offers,response=await selected(offers[0]),late=deferred();let signal;
+  const props=options(offers,async(_op,p,s)=>{if(p.action==='current')return empty();if(p.action==='select')return response;signal=s;return late.promise;});
+  const h=harness('shopper/useShopifyChoice.ts',{props});t.after(()=>h.dispose());await h.settle();await h.value.choose(offers[0]);await h.settle();const pending=h.value.direct();await h.settle();
+  if(trigger==='expire'){late.resolve({...response,status:'direct_unavailable',direct:{status:'unavailable',checkout_url:null}});await pending;await h.settle();h.expire();}
+  else if(trigger==='card'){props.cardId='ja:SV4A:348/190:holo';h.render();}
+  else if(trigger==='disable'){props.enabled=false;h.render();}
+  else if(trigger==='hide')h.hide();else h.value.release();
+  await h.settle();if(trigger!=='expire'){assert.equal(signal.aborted,true);late.resolve({...response,status:'direct_unavailable',direct:{status:'unavailable',checkout_url:null}});await pending;await h.settle();}
+  assert.equal(h.value.result.direct,undefined);assert.equal(h.value.result.offer,undefined);
+  if(trigger!=='disable')assert.ok(h.value.result.choice);else assert.equal(h.value.result.choice,null);
+ }
+});
+
+test('changed evidence needs explicit fingerprint confirmation and a newer choice or clear defeats late handoffs',async t=>{
+ const offers=[...fresh().offers,...fresh({id:'2',shop:'2'}).offers],original=await selected(offers[0]),changedOffer=fresh({amount:12000}).offers[0],changed=await selected(changedOffer,4,'needs_confirmation');
+ changed.choice.fingerprint=original.choice.fingerprint;changed.choice.candidate_fingerprint=await fingerprint(changedOffer);
+ const late=deferred(),calls=[];
+ const props=options(offers,async(_op,p)=>{calls.push(p);if(p.action==='current')return empty();if(p.action==='select')return p.variant_id===offers[1].shopify_catalog.variant_id?selected(offers[1],8):original;if(p.action==='recheck')return changed;if(p.action==='confirm')return selected(changedOffer,6);if(p.action==='clear')return empty(9);return late.promise;});
+ const h=harness('shopper/useShopifyChoice.ts',{props});t.after(()=>h.dispose());await h.settle();await h.value.choose(offers[0]);await h.settle();await h.value.recheck();await h.settle();assert.equal(h.value.result.status,'needs_confirmation');
+ await h.value.confirm();await h.settle();assert.equal(calls.find(x=>x.action==='confirm').expected_fingerprint,await fingerprint(changedOffer));assert.equal(h.value.result.status,'selected');
+ const pending=h.value.direct();await h.settle();await h.value.choose(offers[1]);await h.settle();const selectedMerchant=h.value.result.choice.merchant_id;
+ late.resolve({...original,status:'direct_unavailable',direct:{status:'unavailable',checkout_url:null}});await pending;await h.settle();assert.equal(h.value.result.choice.merchant_id,selectedMerchant);assert.equal(h.value.result.direct,undefined);
+ await h.value.clear();await h.settle();assert.equal(h.value.result.choice,null);assert.equal(h.value.result.version,9);
+});
+
+test('actual buying panel has two explicit entries and never calls a path just by selecting its tab',async t=>{
+ const offers=fresh().offers,response=await selected(offers[0]),calls=[];
+ const h=harness('shopper/useShopifyChoice.ts',{props:options(offers,async(_op,p)=>{calls.push(p);return p.action==='current'?empty():response;})});t.after(()=>h.dispose());await h.settle();await h.value.choose(offers[0]);await h.settle();
+ const ui=component('ShopifyBuyingPaths.tsx',{controller:h.value});t.after(()=>ui.dispose());
+ assert.match(ui.html,/Direct merchant checkout/);assert.match(ui.html,/BNS proxy buying/);assert.match(ui.html,/Printing, grade, certificate and the physical copy remain unverified/);assert.match(ui.html,/International shipping/);assert.match(ui.html,/Not quoted/);
+ ui.click('Direct merchant checkout');assert.equal(calls.length,2);assert.match(ui.html,/Recheck and prepare merchant checkout/);assert.doesNotMatch(ui.html,/>Open merchant checkout/);
+ ui.click('BNS proxy buying');assert.equal(calls.length,2);assert.match(ui.html,/Prepare BNS manual handoff/);assert.doesNotMatch(ui.html,/Place order|Pay now|Lowest in this sample/);
+ h.hide();await h.settle();ui.update({controller:h.value});assert.doesNotMatch(ui.html,/Synthetic Japanese|\$100/);assertReferenceOnly(h.value.result);
+});
+
+test('manual BNS and unavailable direct paths render honestly with distinct product, quote and shipping amounts',async t=>{
+ const offer=fresh().offers[0],response=await selected(offer,4,'bns_manual');response.bns={status:'manual',code:'manual_handoff',message:'Manual URL review only.',entry_url:'https://www.buyandship.today/account/v2020/buyforyou/new/',handoff:{schema:'pokemon.commerce-handoff.v1',status:'manual_handoff_required',mode:'on_demand_research',product_url:offer.url,forwarder:{id:'buyship',label:'Buy&Ship'},message:'Manual URL review only.',quote:null,order_created:false,purchasable:false,purchase_action:null}};
+ const controller={result:response,pending:'',error:'',hidden:false,clear(){},release(){},restore(){},recheck(){},confirm(){},direct(){},bns(){}};
+ const ui=component('ShopifyBuyingPaths.tsx',{controller});t.after(()=>ui.dispose());ui.click('BNS proxy buying');
+ assert.match(ui.html,/Manual handoff · no quote or submission/);assert.match(ui.html,/Copy full buying details/);assert.match(ui.html,/Open Buy&amp;Ship request entry/);assert.match(ui.html,/one card/);assert.doesNotMatch(ui.html,/provider accepted|Quote ready|Pay now/);
+ const changed={...response,status:'needs_confirmation',bns:undefined};ui.update({controller:{...controller,result:changed}});assert.match(ui.html,/The offer changed/);assert.ok(ui.find(n=>n.type==='button'&&n.props.children==='Prepare BNS manual handoff')[0].props.disabled);
+ ui.update({controller:{...controller,result:{...response,status:'direct_unavailable',bns:undefined,direct:{status:'unavailable',checkout_url:null}}}});ui.click('Direct merchant checkout');assert.match(ui.html,/exact merchant checkout link is unavailable/);assert.doesNotMatch(ui.html,/>Open merchant checkout/);assert.match(ui.html,/View merchant product page/);
+});
+
+test('actual changed-evidence review visibly exposes certificate-only and grade-only changes before confirmation',async t=>{
+ for(const change of ['certificate','grade']){
+  const original=fresh().offers[0],offer=structuredClone(original);
+  if(change==='certificate'){offer.certificate_number_claim='87654321';offer.certificate={number_claim:'87654321',status:'not_checked',physical_authenticity:'not_verified'};}
+  else{offer.grade={...offer.grade,company:'BGS',value:'9.5',special_label:'black_label'};}
+  const value=await selected(offer,4,'needs_confirmation');value.choice.fingerprint=await fingerprint(original);value.choice.candidate_fingerprint=await fingerprint(offer);let confirmed=0;
+  const controller={result:value,pending:'',error:'',hidden:false,clear(){},release(){},restore(){},recheck(){},confirm(){confirmed++;},direct(){},bns(){},guard(){return true;}};
+  const ui=component('ShopifyBuyingPaths.tsx',{controller});t.after(()=>ui.dispose());const beforeConfirm=ui.html.split('Confirm reviewed changes')[0];
+  assert.match(beforeConfirm,change==='certificate'?/87654321/:/BGS 9.5 · black label/);assert.match(beforeConfirm,/not verified with the grader/);assert.match(beforeConfirm,/Availability/);assert.match(beforeConfirm,/Card quantity/);assert.match(beforeConfirm,/Printing remains unverified/);assert.match(beforeConfirm,/actual-copy photos are not confirmed/);assert.match(beforeConfirm,/physical-copy connection unverified/);assert.match(beforeConfirm,/src="https:\/\/cdn\.shopify/);
+  ui.click('Confirm reviewed changes');assert.equal(confirmed,1);assert.doesNotMatch(ui.html,/Lowest in this sample|Authenticated copy|Certificate verified/);
+ }
+});
+
+test('choice authority bounds the timer and stale direct/product/photo clicks fail closed after expiry or hidden state',async t=>{
+ let now=Date.now();t.mock.method(Date,'now',()=>now);
+ for(const reason of ['deadline','hidden','context']){
+  const p=product();p.variants[0].checkout_url='https://synthetic-cards.example.org/cart/1:1';p.variants[0].eligible={native_checkout:true};p.variants[0].requires={selling_plan:false,components:false};
+  const offers=normalizeCatalog({products:[p]},card,{now}).offers,value=await selected(offers[0]);value.choice.expires_at=new Date(now+1000).toISOString();const ready={...value,status:'direct_ready',direct:{status:'ready',checkout_url:offers[0].shopify_catalog.checkout_url}};
+  let calls=0;const props=options(offers,async(_op,payload)=>{calls++;return payload.action==='current'?empty():payload.action==='direct'?ready:value;});
+  const h=harness('shopper/useShopifyChoice.ts',{props});t.after(()=>h.dispose());await h.settle();await h.value.choose(offers[0]);await h.settle();await h.value.direct();await h.settle();assert.deepEqual(h.timerDelays(),[1000]);
+  const ui=component('ShopifyBuyingPaths.tsx',{controller:h.value});t.after(()=>ui.dispose());ui.click('Direct merchant checkout');const links=ui.find(n=>n.type==='a');assert.ok(links.some(n=>n.props.children==='Open merchant checkout ↗'));
+  if(reason==='deadline')now+=1500;else if(reason==='hidden')h.hide({dispatch:false});else{props.conversationId='33333333-3333-4333-8333-333333333333';h.render();}
+  for(const link of links){let prevented=false;link.props.onClick({preventDefault(){prevented=true;}});assert.equal(prevented,true);}
+  await h.settle();assert.equal(h.value.result.direct,undefined);assert.equal(h.value.result.offer,undefined);assert.equal(calls,reason==='context'?4:3);
+ }
+});
+
+test('manual BNS copy and entry clicks reject expired authority and a different requested destination',async t=>{
+ let now=Date.now();t.mock.method(Date,'now',()=>now);
+ for(const reason of ['expired','destination']){
+  const offers=fresh().offers,value=await selected(offers[0]);value.choice.expires_at=new Date(now+1000).toISOString();const destination=reason==='destination'?{country:'US',state:'CA'}:{country:'HK'};
+  const manual={...value,status:'bns_manual',bns:await require('../src/lib/pokemon/shopifyBnsBridge.cjs').prepareBnsHandoff({offer:offers[0],card_id:card.card_id,destination,now})};
+  const h=harness('shopper/useShopifyChoice.ts',{props:options(offers,async(_op,p)=>p.action==='current'?empty():p.action==='bns'?manual:value)});t.after(()=>h.dispose());await h.settle();await h.value.choose(offers[0]);await h.settle();await h.value.bns(destination);await h.settle();assert.deepEqual(h.timerDelays(),[1000]);
+  const copied=[],ui=component('ShopifyBuyingPaths.tsx',{controller:h.value},{},{navigator:{clipboard:{async writeText(text){copied.push(text);}}}});t.after(()=>ui.dispose());ui.click('BNS proxy buying');const entry=ui.find(n=>n.type==='a'&&n.props.href===manual.bns.entry_url)[0],copy=ui.find(n=>n.type==='button'&&n.props.children==='Copy full buying details')[0];assert.ok(entry);assert.ok(copy);
+  if(reason==='expired')now+=1500;
+  copy.props.onClick();let prevented=false;entry.props.onClick({preventDefault(){prevented=true;}});await h.settle();assert.equal(prevented,true);assert.equal(copied.length,0);assert.equal(h.value.result.bns,undefined);
+ }
+});
+
+test('board review-choice callback is separate from legacy selection and rejects sold or excluded rows',()=>{
+ const good=fresh(),sold=fresh({id:'2',available:false}),bad={...fresh({id:'3'}).offers[0],grade:{kind:'slab',company:'PSA',value:'9',certificate_verified:false}},chosen=[];
+ const ui=board({offers:[...good.offers,...sold.offers,bad],cardId:card.card_id,research:good,clock:Date.now(),requestedPsaGrade:'10',initialSection:'all',onShopifyChoose:o=>chosen.push(o)});
+ try{const buttons=ui.find(n=>n.type==='button'&&n.props.children==='Review buying paths');assert.equal(buttons.length,3);assert.equal(buttons.filter(n=>!n.props.disabled).length,1);for(const n of buttons)n.props.onClick();assert.deepEqual(chosen,[good.offers[0]]);assert.doesNotMatch(ui.html,/Select listing|Lowest in this sample/);}finally{ui.dispose();}
+});
+
+test('actual MobileAgent exposes the distinct review action in read-only mode only behind the flag',async t=>{
+ const offers=fresh().offers,calls=[],h=harness('shopper/useShopifyChoice.ts',{props:options(offers,async(_op,p)=>{calls.push(p);return p.action==='current'?empty():selected(offers[0]);})});t.after(()=>h.dispose());await h.settle();
+ const emptyComponent=()=>null,Board=()=>null,Paths=()=>null;
+ const agent={ready:true,pending:'',error:'',thread:{id:conversation},card,sheet:'compare',cards:[],messages:[],bookmarks:[],history:[],compareIds:[],feedback:{},flow:{research:null,clock:Date.now(),grade:'10',pending:'',error:'',currency:'JPY',country:'HK',rows:[],certificateResults:{}},shopify:{research:fresh(),pending:false,error:'',notice:'',hidden:false,detail(){},product(){}}};
+ // Use exactly the live objects the board is displaying, so the hook can reject stale rows.
+ agent.shopify.research.offers=offers;
+ const dependencies={'next/link':{__esModule:true,default:emptyComponent},'lucide-react':new Proxy({},{get:()=>emptyComponent}),'./useMobileAgent':{__esModule:true,default:()=>agent},'./useShopifyChoice':{__esModule:true,default:()=>h.value},'./ShopifyBuyingPaths':{__esModule:true,default:Paths},'./OfferEvidenceBoard':{__esModule:true,default:Board},'./OfferJourney':{__esModule:true,default:emptyComponent},'../live/LiveCollector':{CurrentCards:({children})=>children,CatalogArtwork:emptyComponent},'../live/PsaCertificate':{__esModule:true,default:emptyComponent},'../live/CertificateEvidence':{__esModule:true,default:emptyComponent},'../live/BnsReview':{__esModule:true,default:emptyComponent}};
+ const props={browsingBeta:true,readOnlyOffers:true,readOnlySources:['snkrdunk'],shopifyEnabled:true,shopifyBuyingEnabled:false};
+ const ui=component('MobileAgent.tsx',props,dependencies);t.after(()=>ui.dispose());assert.equal(ui.find(n=>n.type===Board)[0].props.onShopifyChoose,undefined);assert.equal(ui.find(n=>n.type===Paths).length,0);
+ ui.update({shopifyBuyingEnabled:true});const boardProps=ui.find(n=>n.type===Board)[0].props;assert.equal(boardProps.onSelect,undefined);assert.equal(typeof boardProps.onShopifyChoose,'function');await boardProps.onShopifyChoose(offers[0]);await h.settle();ui.update({});assert.ok(h.value.result.choice);assert.equal(calls.filter(p=>p.action==='select').length,1);assert.equal(ui.find(n=>n.type===Paths)[0].props.controller.result.choice.merchant_id,offers[0].shopify_catalog.merchant_id);
+});
+
+test('responsive panel declares one-column390px layout and keeps long references breakable',()=>{
+ const css=fs.readFileSync(path.resolve(__dirname,'../src/components/creator/pokemon/shopper/ShopifyBuyingPaths.module.css'),'utf8');
+ assert.match(css,/@media\(max-width:600px\)/);assert.match(css,/\.costs,\.paths\{grid-template-columns:minmax\(0,1fr\)\}/);assert.match(css,/overflow-wrap:anywhere/);assert.match(css,/grid-template-columns:repeat\(2,minmax\(0,1fr\)\)/);
+});
