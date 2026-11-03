@@ -14,7 +14,7 @@ function env(){return {K_SERVICE:'pokemon-creator-ui-test',GOOGLE_CLOUD_PROJECT:
   POKEMON_COMMERCE_BNS_ENABLED:'false',POKEMON_COMMERCE_PSA_ENABLED:'false',POKEMON_COMMERCE_EBAY_BROWSE_ENABLED:'true',
   EBAY_PRODUCTION_APPROVED:'true',EBAY_DISPLAY_APPROVED:'true',EBAY_PERSISTENT_DATA_APPROVED:'true',
   EBAY_DELETION_COMPLIANCE_REVIEWED:'true',EBAY_DELETION_STATE_GUARD_ENABLED:'true',
-  EBAY_DELETION_HASH_KEY:'synthetic-sidecar-hmac-key-only-0001',EBAY_DELETION_QUEUE_BUCKET:'synthetic-offline-queue',
+  EBAY_DELETION_HASH_KEY:'synthetic-sidecar-hmac-key-only-0001',EBAY_DELETION_QUEUE_BUCKET:'synthetic-offline-queue',EBAY_DELETION_AUTHORITY_DRIVER:'firestore',EBAY_DELETION_FIRESTORE_DATABASE:'projects/pivota-prod/databases/pot-ebay-deletion',
   EBAY_CLIENT_ID:'synthetic-client-id',EBAY_CLIENT_SECRET:'synthetic-client-secret',
   EBAY_SOURCE_ACCESS_APPROVAL:'synthetic-review-reference',
   POKEMON_COMMERCE_EBAY_READ_UNTIL:new Date(NOW+300000).toISOString(),POKEMON_COMMERCE_EBAY_REQUEST_BUDGET:'4'};}
@@ -30,11 +30,11 @@ test('official sidecar provides complete separately approved API-only research r
   assert.ok(!args.some(value=>value.includes('synthetic-client-secret')||value.includes('synthetic-sidecar-hmac')));
 });
 test('actual deletion guard and source-review reference are mandatory independent startup gates',()=>{
-  for(const key of ['EBAY_DELETION_HASH_KEY','EBAY_DELETION_QUEUE_BUCKET','EBAY_SOURCE_ACCESS_APPROVAL']){
+  for(const key of ['EBAY_DELETION_HASH_KEY','EBAY_DELETION_QUEUE_BUCKET','EBAY_DELETION_AUTHORITY_DRIVER','EBAY_DELETION_FIRESTORE_DATABASE','EBAY_SOURCE_ACCESS_APPROVAL']){
     const value=env();delete value[key];assert.throws(()=>configure(value));
   }
   for(const changes of [{EBAY_DELETION_STATE_GUARD_ENABLED:'false'},{EBAY_DELETION_COMPLIANCE_REVIEWED:'false'},
-    {EBAY_DELETION_HASH_KEY:'short'},{EBAY_DELETION_QUEUE_BUCKET:'https://unexpected.invalid'},
+    {EBAY_DELETION_AUTHORITY_DRIVER:'gcs'},{EBAY_DELETION_FIRESTORE_DATABASE:'projects/pivota-prod/databases/price-cache'},{EBAY_DELETION_HASH_KEY:'short'},{EBAY_DELETION_QUEUE_BUCKET:'https://unexpected.invalid'},
     {EBAY_SOURCE_ACCESS_APPROVAL:'contains spaces'},{EBAY_PHOTO_DISPLAY_APPROVAL:''}])assert.throws(()=>configure({...env(),...changes}));
 });
 test('photo approval is a separate explicit reference and absent never implies authorization',()=>{
@@ -49,7 +49,7 @@ test('official access remains incompatible with fixture, crawling, BNS and PSA e
 test('disabled fixture path does not read eBay secrets or deletion guard configuration',()=>{
   const value=env();value.POKEMON_COMMERCE_EBAY_BROWSE_ENABLED='false';value.POKEMON_COMMERCE_FIXTURE='true';
   delete value.POKEMON_COMMERCE_EBAY_READ_UNTIL;delete value.POKEMON_COMMERCE_EBAY_REQUEST_BUDGET;
-  for(const name of ['EBAY_CLIENT_SECRET','EBAY_DELETION_HASH_KEY','EBAY_DELETION_QUEUE_BUCKET','EBAY_SOURCE_ACCESS_APPROVAL'])
+  for(const name of ['EBAY_CLIENT_SECRET','EBAY_DELETION_HASH_KEY','EBAY_DELETION_QUEUE_BUCKET','EBAY_DELETION_AUTHORITY_DRIVER','EBAY_DELETION_FIRESTORE_DATABASE','EBAY_SOURCE_ACCESS_APPROVAL'])
     Object.defineProperty(value,name,{get(){throw Error('disabled path read eBay configuration');}});
   const result=configure(value);assert.equal(result.mode,'synthetic_fixture');assert.ok(result.args.includes('--fixture'));
   assert.equal(result.args.includes('--allow-live-ebay-browse'),false);

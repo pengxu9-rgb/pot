@@ -67,7 +67,10 @@ class EbayServiceConfigurationTests(unittest.TestCase):
                "EBAY_PRODUCTION_APPROVED": "true", "EBAY_DISPLAY_APPROVED": "true",
                "EBAY_DELETION_STATE_GUARD_ENABLED": "true",
                "EBAY_DELETION_HASH_KEY": "synthetic-deletion-test-key-at-least-32",
-               "EBAY_DELETION_QUEUE_BUCKET": "synthetic-offline-queue"}
+               "EBAY_DELETION_QUEUE_BUCKET": "synthetic-offline-queue",
+               "EBAY_DELETION_AUTHORITY_BUCKET": "synthetic-offline-authority",
+               "EBAY_DELETION_AUTHORITY_DRIVER": "firestore",
+               "EBAY_DELETION_FIRESTORE_DATABASE": "projects/pivota-prod/databases/pot-ebay-deletion"}
         deadline = (datetime.now(timezone.utc) + timedelta(minutes=5)).isoformat()
         with patch("pokemon_index.ebay_official.configure_official_ebay", wraps=configure_official_ebay) as factory:
             output = self.run_main(["--approved-source-routing", "--source", "ebay_us", "--source-route", "ebay_us=api_only",

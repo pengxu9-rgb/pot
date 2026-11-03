@@ -1,6 +1,6 @@
 'use strict';
 const {AsyncLocalStorage}=require('node:async_hooks');
-const {redactDocument,checkedIdentityRecord,identityKeyId}=require('./ebayDeletion.cjs');
+const {redactDocument,checkedIdentityRecord,identityKeyId,identityHash}=require('./ebayDeletion.cjs');
 const {independentPersonal,unknownEbayDerivatives}=require('./ebayDeletionScope.cjs');
 const {stripSeal,verifyNonEbaySeal,sealNonEbayState,getVerifiedOrigin}=require('./ebayStateProvenance.cjs');
 const {chatSummary,unavailableChatSummary}=require('./conversationNavigation.cjs');
@@ -12,7 +12,7 @@ const {createHash,randomUUID}=require('node:crypto');
 // after a process restart and cannot serve as durable coverage certificates.
 const injectedBackends=new WeakMap(),eraserIdentities=new WeakMap();
 function backendIdentity(backend){
-  const identity=getObjectBackendIdentity(backend);
+  const identity=getObjectBackendIdentity(backend)||require('./ebayFirestoreDeletion.cjs').getFirestoreProgressIdentity?.(backend);
   if(identity)return identity;
   if(!backend||!['object','function'].includes(typeof backend))unavailable('deletion_backend_identity');
   let local=injectedBackends.get(backend);
@@ -22,7 +22,7 @@ function backendIdentity(backend){
 function backendScope(queue,state){
   const q=backendIdentity(queue),s=backendIdentity(state);
   return Object.freeze({schema:'pot.ebay-eraser-backend-scope.v1',backendBinding:createHash('sha256').update('pot.ebay-eraser-backend-scope.v1\0'+q.identitySha256+'\0'+s.identitySha256).digest('hex'),
-    stable:q.provider==='gcs'&&s.provider==='gcs',queue:q,state:s});
+    stable:['gcs','firestore-progress'].includes(q.provider)&&s.provider==='gcs',queue:q,state:s});
 }
 function getStateEraserIdentity(erase){return eraserIdentities.get(erase)||null;}
 function stateProgressName(erase,id){
@@ -42,7 +42,34 @@ async function requireGate(queue,modes,deadline,hashKey){
   if(!hashKey||row?.value?.identityKeyId!==identityKeyId(hashKey)||row?.value?.schema!=='pot.ebay-restore-gate.v2'||!modes.includes(row.value.mode))unavailable('deletion_restore_blocked');
   return row;
 }
-async function each(backend,prefix,visit,deadline){let cursor;do{const p=await backend.listPage(prefix,cursor,deadline);for(const name of p.names)await visit(name);cursor=p.cursor;}while(cursor);}
+// A partial or cyclic list is never a deletion snapshot. All actual callers
+// also compare every returned row with the independently preserved authority.
+async function readDeletionSnapshot(queue,hashKey,{deadline,now=Date.now,maxPages=5,maxRecords=1000,readConcurrency=16}={}){
+  if(typeof now!=='function'||!Number.isSafeInteger(maxPages)||maxPages<1||maxPages>10||
+    !Number.isSafeInteger(maxRecords)||maxRecords<1||maxRecords>2000||
+    !Number.isSafeInteger(readConcurrency)||readConcurrency<1||readConcurrency>16)unavailable('deletion_guard_configuration');
+  const end=Math.min(deadline??Infinity,now()+5000),budget=()=>{if(!Number.isFinite(end)||now()>=end)unavailable('deletion_guard_deadline');};
+  const rows=[],identities=[],names=new Set(),cursors=new Set();let cursor;
+  for(let page=0;page<maxPages;page++){
+    budget();const p=await queue.listPage(ROOT,cursor,end);budget();
+    if(!p||!Array.isArray(p.names)||p.names.length>200||new Set(p.names).size!==p.names.length)unavailable('deletion_guard_scan_invalid');
+    const pageNames=p.names.map(name=>{
+      const match=typeof name==='string'&&/^ebay-deletion\/v1\/tombstones\/([-A-Za-z0-9_]{1,200})\.json$/.exec(name);
+      if(!match||names.has(name)||names.size>=maxRecords)unavailable('deletion_guard_scan_bound');names.add(name);return {name,id:match[1]};
+    });
+    const pageRows=await require('./ebayDeletionAuthority.cjs').boundedReads(pageNames,async({name,id})=>{
+      budget();const row=await queue.read(name,end);budget();if(!row)unavailable('deletion_guard_unavailable');
+      if(!row.value||typeof row.value!=='object'||Array.isArray(row.value)||Object.keys(row.value).sort().join(',')!=='identities,identityKeyId,identitySchema')unavailable('deletion_tombstone_invalid');
+      const ids=checkedIdentities(row.value,hashKey);
+      return {id,identitySchema:row.value.identitySchema,identityKeyId:row.value.identityKeyId,identities:[...ids]};
+    },{concurrency:readConcurrency,budget});
+    for(const row of pageRows){rows.push(row);identities.push(...row.identities);}
+    const next=p.cursor??null;if(next===null)return {rows,identities};
+    if(typeof next!=='string'||!next||next.length>8192||/[\x00-\x1f\x7f]/.test(next)||cursors.has(next)||page===maxPages-1)unavailable('deletion_guard_scan_bound');
+    cursors.add(next);cursor=next;
+  }
+  unavailable('deletion_guard_scan_bound');
+}
 function checkedIdentities(value,hashKey){
  try{return checkedIdentityRecord(value,hashKey);}catch{unavailable('deletion_tombstone_invalid');}
 }
@@ -78,8 +105,8 @@ function checkedStateProgress(value,job,prefix){
   return value;
 }
 // Applies only to managed Pot user state, not shared card catalog/media or OAuth accounts.
-function createStateEraser({queue,state,hashKey,prefix='beta-v1/owners/',now=Date.now,maxObjectsPerRun=50}){
-  if(prefix!=='beta-v1/owners/')throw Error('deletion_scope');
+function createStateEraser({queue,state,hashKey,trustImmutableUserId=false,validateControl,prefix='beta-v1/owners/',now=Date.now,maxObjectsPerRun=50}){
+  if(prefix!=='beta-v1/owners/'||validateControl!==undefined&&typeof validateControl!=='function')throw Error('deletion_scope');
   if(typeof now!=='function'||!Number.isSafeInteger(maxObjectsPerRun)||maxObjectsPerRun<1||maxObjectsPerRun>200)throw Error('deletion_state_progress_configuration');
   const scope=backendScope(queue,state);
   const erase=async (job,{deadline,replay=false,replaySweepId}={})=>{
@@ -95,6 +122,7 @@ function createStateEraser({queue,state,hashKey,prefix='beta-v1/owners/',now=Dat
     // even a partially scanned ordinary job, so restored prefixes are rescanned.
     async function control(){
       budget();
+      if(validateControl)await validateControl({deadline:end,replay});
       await requireGate(queue,modes,end,hashKey);
       const row=await queue.read(GATE,end);
       if(row?.value?.schema!=='pot.ebay-restore-gate.v2'||row.value.identityKeyId!==identityKeyId(hashKey)||
@@ -148,7 +176,7 @@ function createStateEraser({queue,state,hashKey,prefix='beta-v1/owners/',now=Dat
         const object=scan.names[scan.index],row=await state.read(object,end);
         let update={changed:false,removed:0,unresolved:0};
         if(row&&!verifyNonEbaySeal(object,row.value,hashKey)&&!independentPersonal(row.value,managedPattern.exec(object)?.[1])){
-          update=protectedResult(row.value,job.identities,hashKey);
+          update=protectedResult(row.value,job.identities,hashKey,{trustImmutableUserId});
           if(update.changed){
             if(update.value===undefined)unavailable('deletion_root_removal_forbidden');
             await held();if(await control()!==epoch)unavailable('deletion_state_progress_gate_changed');
@@ -168,15 +196,19 @@ function createStateEraser({queue,state,hashKey,prefix='beta-v1/owners/',now=Dat
   };
   eraserIdentities.set(erase,scope);return erase;
 }
-function protectedResult(value,identities,hashKey){
-  const r=redactDocument(value,identities,hashKey);
-  if(identities.length&&unknownEbayDerivatives(r.value)&&r.value?.ebayDeletionReviewRequired!==true){
+function protectedResult(value,identities,hashKey,options={}){
+  const r=redactDocument(value,identities,hashKey,options);
+  if((identities.length||options.hasHistory)&&unknownEbayDerivatives(r.value)&&r.value?.ebayDeletionReviewRequired!==true){
     r.value.ebayDeletionReviewRequired=true;r.unresolved++;if(!r.changed&&Number.isInteger(r.value.version))r.value.version++;r.changed=true;
   }
   return r;
 }
-function withDeletionGuard(backend,{queue,hashKey,maintenance=()=>false,now=Date.now,independentProbeMs=250}){
+function withDeletionGuard(backend,{queue,authority,indexed,hashKey,maintenance=()=>false,now=Date.now,independentProbeMs=250}){
   if(typeof now!=='function'||!Number.isInteger(independentProbeMs)||independentProbeMs<10||independentProbeMs>1000)throw Error('deletion_probe_configuration');
+  if(!authority&&!indexed&&getObjectBackendIdentity(queue))unavailable('deletion_authority_configuration');
+  if(authority&&getObjectBackendIdentity(backend)?.bucket===getObjectBackendIdentity(authority)?.bucket)unavailable('deletion_authority_backend_invalid');
+  if(indexed&&(!require('./ebayFirestoreDeletion.cjs').getFirestoreDeletionIdentity(indexed)||!['lookup','healthProof'].every(k=>typeof indexed[k]==='function')||authority))unavailable('deletion_authority_configuration');
+  const witness=authority?require('./ebayDeletionAuthority.cjs').createDeletionAuthority({queue,authority,hashKey,now}):null;
   const accessScope=new AsyncLocalStorage();
   const assertActive=()=>{if(maintenance())unavailable('state_maintenance');};
   const persist=(name,value,generation,deadline)=>{assertActive();assertManagedSize(name,value);return backend.write(name,value,generation,deadline);};
@@ -189,8 +221,11 @@ function withDeletionGuard(backend,{queue,hashKey,maintenance=()=>false,now=Date
       const budget=Math.min(independentProbeMs,deadline===undefined?Infinity:deadline-now());
       let timer;
       const read=(async()=>{
-        try{const row=await queue.read(GATE,now()+budget);return ['closed','replay'].includes(row?.value?.mode)?'blocked':'allowed';}
-        catch{return 'unavailable';}
+        const results=await Promise.allSettled([
+          queue.read(GATE,now()+budget),
+          ...(indexed?[indexed.healthProof({deadline:now()+budget})]:[]),
+        ]);
+        return results.some(r=>r.status==='fulfilled'&&['closed','replay'].includes(r.value?.value?.mode??r.value?.mode))?'blocked':'allowed';
       })();
       // This is a best-effort restore signal for proven-only data. Whole-store
       // restore MUST first enable independent service maintenance and drain all
@@ -201,20 +236,60 @@ function withDeletionGuard(backend,{queue,hashKey,maintenance=()=>false,now=Date
     const result=await probe;assertActive();
     if(result==='blocked')unavailable('deletion_restore_blocked');
   }
+  function candidateIdentities(value){
+    const found=new Map();let count=0;
+    const add=(kind,v)=>{if(typeof v!=='string'||!v||v.length>2048)return;const hash=identityHash(v,hashKey,kind);found.set(kind+':'+hash,{kind,hash});if(found.size>300)unavailable('deletion_authority_candidate_bound');};
+    function visit(v,depth=0){
+      if(++count>50000||depth>40)unavailable('deletion_authority_candidate_bound');
+      if(!v||typeof v!=='object')return;
+      if(!Array.isArray(v)&&[v.source,v.platform].some(source=>['ebay','ebay_us'].includes(source))){
+        // Stable IDs dominate renameable aliases. Generic seller.id is never
+        // guessed to be an immutable ID or converted into a username.
+        if(typeof v.seller?.userId==='string')add('userId',v.seller.userId);
+        else for(const kind of ['username','eiasToken'])add(kind,v.seller?.[kind]);
+      }
+      for(const child of Object.values(v))visit(child,depth+1);
+    }
+    visit(value);return [...found.values()];
+  }
+  const proofEqual=(a,b)=>a&&b&&Object.keys(a).length===Object.keys(b).length&&Object.keys(a).every(k=>a[k]===b[k]);
+  async function indexedBefore(deadline){
+    const proof=await indexed.healthProof({deadline});
+    if(proof.identityKeyId!==identityKeyId(hashKey)||proof.mode!=='open')unavailable('deletion_restore_blocked');
+    const gate=await requireGate(queue,['open'],deadline,hashKey);
+    return {proof,gate};
+  }
+  async function indexedAssert(before,deadline){
+    if((await requireGate(queue,['open'],deadline,hashKey)).generation!==before.gate.generation)unavailable('deletion_restore_gate_changed');
+    if(!proofEqual(await indexed.healthProof({deadline}),before.proof))unavailable('deletion_authority_changed');assertActive();
+  }
   async function clean(value,deadline){
-    assertActive();const gate=await requireGate(queue,['open'],deadline,hashKey),fence=await readStableFence(queue,hashKey,deadline);
+    assertActive();deadline=Math.min(deadline??Infinity,now()+5000);
+    if(indexed){
+      const before=await indexedBefore(deadline),view=await indexed.lookup(candidateIdentities(value),{deadline});
+      if(!proofEqual(view.proof,before.proof))unavailable('deletion_authority_changed');
+      const ids=view.deleted.map(v=>v.hash);
+      const result=protectedResult(value,ids,hashKey,{hasHistory:view.hasHistory,trustImmutableUserId:true});
+      if(result.value?.ebayDeletionReviewRequired===true)unavailable('deletion_scope_review_required');
+      await indexedAssert(before,deadline);return result.value;
+    }
+    const head=witness?await witness.readStable({deadline}):null;
+    const gate=await requireGate(queue,['open'],deadline,hashKey),fence=await readStableFence(queue,hashKey,deadline);
     if(typeof gate.generation!=='string'||!(/^[1-9]\d{0,31}$/).test(gate.generation))unavailable('deletion_restore_blocked');
-    const identities=[];
-    await each(queue,ROOT,async name=>{const row=await queue.read(name,deadline);if(!row)unavailable('deletion_guard_unavailable');identities.push(...checkedIdentities(row.value,hashKey));},deadline);
-    const result=protectedResult(value,identities,hashKey);
+    const snapshot=await readDeletionSnapshot(queue,hashKey,{deadline,now});
+    if(witness)await witness.assertProof(snapshot.rows,head,{deadline});
+    const result=protectedResult(value,snapshot.identities,hashKey);
     if(result.value?.ebayDeletionReviewRequired===true)unavailable('deletion_scope_review_required');
     if((await requireGate(queue,['open'],deadline,hashKey)).generation!==gate.generation)unavailable('deletion_restore_gate_changed');
     await assertStableFence(queue,hashKey,fence,deadline);
+    if(witness)await witness.assertStable(head,{deadline});
     assertActive();return result.value;
   }
   async function sensitiveMutation(operation,deadline){
+    if(indexed){const before=await indexedBefore(deadline),check=()=>indexedAssert(before,deadline);const result=await operation(check);await check();return result;}
+    const head=witness?await witness.readStable({deadline}):null;
     const before=await readStableFence(queue,hashKey,deadline);
-    const check=async()=>{await assertStableFence(queue,hashKey,before,deadline);assertActive();};
+    const check=async()=>{await assertStableFence(queue,hashKey,before,deadline);if(witness)await witness.assertStable(head,{deadline});assertActive();};
     const result=await operation(check);await check();return result;
   }
   function pure(name,value){return value==null||verifyNonEbaySeal(name,value,hashKey)||independentPersonal(value,managedPattern.exec(name)?.[1]);}
@@ -257,7 +332,7 @@ function withDeletionGuard(backend,{queue,hashKey,maintenance=()=>false,now=Date
         if(error.code!=='state_unavailable'||!['deletion_restore_gate_unavailable','deletion_restore_blocked',
           'deletion_guard_unavailable','deletion_tombstone_invalid','deletion_scope_review_required','deletion_restore_gate_changed',
           'deletion_notification_fence_unavailable','deletion_notification_fence_invalid','deletion_notification_fence_busy',
-          'deletion_notification_fence_changed'].includes(error.reason))throw error;
+          'deletion_notification_fence_changed','deletion_guard_deadline','deletion_guard_scan_invalid','deletion_guard_scan_bound'].includes(error.reason)&&!error.reason?.startsWith('deletion_authority_')&&!error.reason?.startsWith('firestore_'))throw error;
         return unavailableChatSummary(id);
       }
     },
@@ -292,7 +367,9 @@ function withDeletionGuard(backend,{queue,hashKey,maintenance=()=>false,now=Date
       assertActive();const row=await backend.read(name,deadline);
       if(!row){await pureControl(deadline);return {repaired:false,quarantined:false};}
       const origin=getVerifiedOrigin(name,row.value,hashKey);
-      const fence=origin?null:await readStableFence(queue,hashKey,deadline);
+      const indexedSnapshot=!origin&&indexed?await indexedBefore(deadline):null;
+      const head=!origin&&witness?await witness.readStable({deadline}):null;
+      const fence=origin||indexed?null:await readStableFence(queue,hashKey,deadline);
       let value,quarantined=false;
       if(origin){await pureControl(deadline);value=stripSeal(row.value);}
       else{
@@ -318,9 +395,11 @@ function withDeletionGuard(backend,{queue,hashKey,maintenance=()=>false,now=Date
         catch(error){if(error?.code==='deletion_provenance_size')throw Object.assign(new Error('state_storage_limit'),{code:'state_storage_limit'});throw error;}
         if(!value)unavailable('deletion_provenance_repair');await pureControl(deadline);
       }
-      else{await requireGate(queue,['open'],deadline,hashKey);await assertStableFence(queue,hashKey,fence,deadline);}
+      else{await requireGate(queue,['open'],deadline,hashKey);if(indexedSnapshot)await indexedAssert(indexedSnapshot,deadline);else await assertStableFence(queue,hashKey,fence,deadline);if(witness)await witness.assertStable(head,{deadline});}
       await persist(name,value,row.generation,deadline);
       if(fence)await assertStableFence(queue,hashKey,fence,deadline);
+      if(head)await witness.assertStable(head,{deadline});
+      if(indexedSnapshot)await indexedAssert(indexedSnapshot,deadline);
       return {repaired:true,quarantined};
     },
   };
@@ -455,4 +534,4 @@ async function replayTombstones({queue,erase,deadline,maxPasses=3,hashKey,mainte
   finally{try{await save({...scan,owner:null,leaseUntil:0});}catch(error){if(!originalError)throw error;}}
 }
 
-module.exports={createStateEraser,getStateEraserIdentity,stateProgressName,withDeletionGuard,tombstone,requireGate,replayTombstones,GATE,STATE_PROGRESS_ROOT,REPLAY_SCAN_KEY};
+module.exports={readDeletionSnapshot,createStateEraser,getStateEraserIdentity,stateProgressName,withDeletionGuard,tombstone,requireGate,replayTombstones,GATE,STATE_PROGRESS_ROOT,REPLAY_SCAN_KEY};

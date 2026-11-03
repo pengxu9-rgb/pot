@@ -77,22 +77,26 @@ function checkedIdentityRecord(value,key){
     ids.some(id=>typeof id!=='string'||!/^[a-f0-9]{64}$/.test(id)))fail('deletion_identities');
   return ids;
 }
-function notification(raw,key){
+function notification(raw,key,{includeIdentityHashes=false}={}){
   let v;try{v=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(raw));}catch{fail('deletion_payload');}
   const n=v?.notification,d=n?.data;
   if(v?.metadata?.topic!=='MARKETPLACE_ACCOUNT_DELETION'||v.metadata.schemaVersion!=='1.0'||v.metadata.deprecated===true||
     !text(n?.notificationId)||!timestamp(n.eventDate)||!timestamp(n.publishDate)||!Number.isInteger(n.publishAttemptCount)||n.publishAttemptCount<1||!d||!text(d.userId)||['username','eiasToken'].some(k=>d[k]!==undefined&&!text(d[k])))fail('deletion_payload');
   const identities=[...new Set(['userId','username','eiasToken'].filter(k=>text(d[k])).map(k=>identityHash(d[k],key,k)))].sort();
-  return {id:digest(n.notificationId),identitySchema:IDENTITY_SCHEMA,identityKeyId:identityKeyId(key),identities,eventDate:n.eventDate};
+  const result={id:digest(n.notificationId),identitySchema:IDENTITY_SCHEMA,identityKeyId:identityKeyId(key),identities,eventDate:n.eventDate};
+  if(includeIdentityHashes)result.identityHashes=Object.fromEntries(['userId','username','eiasToken'].filter(k=>text(d[k])).map(k=>[k,identityHash(d[k],key,k)]));
+  return result;
 }
-function createReceiver({config,backend,getKey,now=Date.now,alert=()=>{}}){
+function createReceiver({config,backend,getKey,commitNotification,includeIdentityHashes=false,now=Date.now,alert=()=>{}}){
+  if(commitNotification!==undefined&&typeof commitNotification!=='function')fail('deletion_configuration');
   async function accept(raw,header){
     const h=signatureHeader(header),key=await getKey(h.kid);let valid=false;
     try{valid=key.asymmetricKeyType==='ec'&&verify('sha1',raw,key,h.signature);}catch{}
     if(!valid)fail('deletion_signature');
-    const n=notification(raw,config.hashKey);
-    await require('./ebayDeletionStore.cjs').requireGate(backend,['open','closed','replay'],undefined,config.hashKey);
-    await require('./ebayNotificationFence.cjs').withNotificationFence({queue:backend,hashKey:config.hashKey,notification:n,now});
+    const n=notification(raw,config.hashKey,{includeIdentityHashes});
+    if(!commitNotification)await require('./ebayDeletionStore.cjs').requireGate(backend,['open','closed','replay'],undefined,config.hashKey);
+    if(commitNotification)await commitNotification(n);
+    else await require('./ebayNotificationFence.cjs').withNotificationFence({queue:backend,hashKey:config.hashKey,notification:n,now});
   }
   return async(req,res)=>{
     const send=(status,body)=>{res.writeHead(status,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(body===undefined?undefined:JSON.stringify(body));};
@@ -114,7 +118,7 @@ function createReceiver({config,backend,getKey,now=Date.now,alert=()=>{}}){
       if(status===503)alert({event:'ebay_deletion_receive_failed',severity:'ERROR'});send(status,{error:status===503?'temporarily_unavailable':'invalid_notification'});}
   };
 }
-function redactDocument(doc,identities,key){
+function redactDocument(doc,identities,key,{hasHistory=false,trustImmutableUserId=false}={}){
   const wanted=new Set(identities);let removed=0,unresolved=0;
   const matches=(kind,v)=>text(v)&&wanted.has(identityHash(v,key,kind));
   const containers=new Set(['offers','listings','offer','listing','selected_offer']);
@@ -145,17 +149,19 @@ function redactDocument(doc,identities,key){
     const ebay=sources.some(a=>['ebay','ebay_us'].includes(a));
     const ambiguousEbay=sources.some(a=>typeof a==='string'&&/ebay/i.test(a.normalize('NFKC'))&&!['ebay','ebay_us'].includes(a));
     const typed=[['userId',v.seller?.userId],['eiasToken',v.seller?.eiasToken],['username',v.seller?.username]].filter(([,a])=>a!=null);
-    const untyped=[v.seller_native_id,v.seller?.id].some(a=>a!=null);
-    const hasMatch=typed.some(([kind,a])=>matches(kind,a));
-    const coherent=sources.every(a=>['ebay','ebay_us'].includes(a))&&typed.length>0&&!untyped&&typed.every(([kind,a])=>matches(kind,a));
+    const strong=trustImmutableUserId&&text(v.seller?.userId);
+    const untyped=!strong&&[v.seller_native_id,v.seller?.id].some(a=>a!=null);
+    const hasMatch=strong?matches('userId',v.seller.userId):typed.some(([kind,a])=>matches(kind,a));
+    const coherent=sources.every(a=>['ebay','ebay_us'].includes(a))&&(strong?hasMatch:typed.length>0&&!untyped&&typed.every(([kind,a])=>matches(kind,a)));
     // A legacy generic seller.id has no identity kind. Never infer a stable ID
     // from a username/EIAS hash collision; unresolved lineage requires review.
-    if(ambiguousEbay&&wanted.size>0)unresolved++;
+    if(ambiguousEbay&&(wanted.size>0||hasHistory))unresolved++;
+    if(trustImmutableUserId&&ebay&&sources.some(a=>!['ebay','ebay_us'].includes(a)))unresolved++;
     // Every accepted notification includes immutable userId, but its aliases
     // are optional. An unmatched username/EIAS alone cannot prove another
     // account; retain and quarantine it rather than return uncertain data.
     // Existing exact typed matches keep their scoped erasure semantics.
-    if(ebay&&wanted.size>0&&(hasMatch||!text(v.seller?.userId)||untyped||typed.length===0||typed.some(([,a])=>!text(a)))){
+    if(ebay&&(wanted.size>0||hasHistory)&&(hasMatch||!text(v.seller?.userId)||untyped||typed.length===0||typed.some(([,a])=>!text(a)))){
       // Only known listing containers/fields can be removed. Never delete a
       // managed document root or a wrapper containing independently sourced data.
       if(!root&&coherent&&containers.has(container)&&Object.keys(v).every(k=>fields.has(k))&&
@@ -177,17 +183,32 @@ function redactDocument(doc,identities,key){
   return {value,changed,removed,unresolved};
 }
 const WORKER_HEALTH_KEY='ebay-deletion/v1/tasks/worker-health.json';
-async function recordWorkerHeartbeat(backend,now=Date.now){
+const HEALTH_PROOF_FIELDS=['identityKeyId','queueBinding','authorityBinding','authorityGeneration','fenceGeneration','gateGeneration','workerScanGeneration'];
+function validHealthProof(proof){
+  return proof&&typeof proof==='object'&&!Array.isArray(proof)&&Object.keys(proof).sort().join(',')===[...HEALTH_PROOF_FIELDS].sort().join(',')&&
+    ['identityKeyId','queueBinding','authorityBinding'].every(k=>typeof proof[k]==='string'&&/^[a-f0-9]{64}$/.test(proof[k]))&&
+    ['authorityGeneration','fenceGeneration','gateGeneration','workerScanGeneration'].every(k=>typeof proof[k]==='string'&&/^[1-9][0-9]{0,31}$/.test(proof[k]));
+}
+async function recordWorkerHeartbeat(backend,now=Date.now,{proof,deadline,assertCurrent}={}){
+  if(proof!==undefined&&!validHealthProof(proof))fail('deletion_heartbeat_proof');
+  if(assertCurrent!==undefined&&typeof assertCurrent!=='function')fail('deletion_heartbeat_current_check');
   for(let attempt=0;attempt<3;attempt++){
-    const old=await backend.read(WORKER_HEALTH_KEY);
-    try{await backend.write(WORKER_HEALTH_KEY,{schema:'pot.ebay-worker-health.v1',status:'scan_completed',completedAt:now()},old?.generation||'0');return;}
+    const old=await backend.read(WORKER_HEALTH_KEY,deadline);
+    // Read the CAS candidate first: checking only before this read could admit
+    // a newer beat, then overwrite it with an older observation. Retry checks
+    // must also validate the captured proof against the current scan controls.
+    if(assertCurrent)await assertCurrent();
+    const value={schema:proof===undefined?'pot.ebay-worker-health.v1':'pot.ebay-worker-health.v2',status:'scan_completed',completedAt:now(),...(proof===undefined?{}:{proof:{...proof}})};
+    try{await backend.write(WORKER_HEALTH_KEY,value,old?.generation||'0',deadline);return;}
     catch(e){if(e.code!=='state_version_conflict')throw e;}
   }
   fail('deletion_heartbeat_conflict');
 }
-async function workerHealth(backend,now=Date.now,maxAgeMs=900000){
-  try{const row=await backend.read(WORKER_HEALTH_KEY),v=row?.value,age=now()-v?.completedAt;
-    return v?.schema==='pot.ebay-worker-health.v1'&&Number.isSafeInteger(v.completedAt)&&v.completedAt>=0&&v.status==='scan_completed'&&Number.isFinite(age)&&age>=0&&age<maxAgeMs;
+async function workerHealth(backend,now=Date.now,maxAgeMs=900000,{proof,deadline}={}){
+  try{const row=await backend.read(WORKER_HEALTH_KEY,deadline),v=row?.value,age=now()-v?.completedAt;
+    const valid=proof===undefined?v?.schema==='pot.ebay-worker-health.v1':
+      v?.schema==='pot.ebay-worker-health.v2'&&validHealthProof(proof)&&validHealthProof(v.proof)&&HEALTH_PROOF_FIELDS.every(k=>proof[k]===v.proof[k]);
+    return !!valid&&Number.isSafeInteger(v.completedAt)&&v.completedAt>=0&&v.status==='scan_completed'&&Number.isFinite(age)&&age>=0&&age<maxAgeMs;
   }catch{return false;}
 }
 const WORKER_SCAN_KEY='ebay-deletion/v1/tasks/worker-scan.json';

@@ -33,7 +33,9 @@ function sellerProfileUrl(value, source) {
 
 function validateSeller(seller, source, observedAt) {
   if (seller == null) return seller;
-  if (!exact(seller, ["id", "display_name", "url", "evidence_ref", "observed_at", "reputation"]) ||
+  const hasUserId=Object.hasOwn(seller,"userId");
+  if (!exact(seller, ["id", "display_name", "url", "evidence_ref", "observed_at", "reputation",...(hasUserId?["userId"]:[])]) ||
+      hasUserId&&(!["ebay","ebay_us"].includes(source)||!boundedText(seller.userId,2048)) ||
       !(seller.id === null || boundedText(seller.id, 128)) ||
       !(seller.display_name === null || boundedText(seller.display_name, 160)) ||
       !(seller.url === null || sellerProfileUrl(seller.url, source)) ||
@@ -57,7 +59,9 @@ function validateSeller(seller, source, observedAt) {
 // distinct seller, and neither a rating nor a platform's name supplies an ID.
 function sellerIdentityTuple(offer) {
   const seller = offer?.seller;
-  return [seller?.id ?? null, seller?.display_name ?? null, seller?.url ?? null];
+  const tuple=[seller?.id ?? null, seller?.display_name ?? null, seller?.url ?? null];
+  if(seller&&Object.hasOwn(seller,"userId"))tuple.push(seller.userId);
+  return tuple;
 }
 
 function validateSellerSummary(offer) {

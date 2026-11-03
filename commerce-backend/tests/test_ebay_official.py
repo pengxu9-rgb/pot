@@ -157,7 +157,8 @@ class OfficialEbayTests(unittest.TestCase):
         self.assertEqual(c.detail(URL)["url"], URL)
         c.detail(URL)
         self.assertEqual(len(fake.calls), 3)
-        self.assertEqual(fake.calls[1][1], "/buy/browse/v1/item/get_item_by_legacy_id?legacy_item_id=123456789012")
+        self.assertEqual(parse_qs(urlsplit(fake.calls[1][1]).query),
+                         {"legacy_item_id": ["123456789012"], "fieldgroups": ["ADDITIONAL_SELLER_DETAILS"]})
         other = item() | {"itemId": "v1|123456789013|0", "itemWebUrl": URL.replace("012", "013")}
         with self.assertRaisesRegex(OfficialEbayError, "item_mismatch"):
             client(Fake(other)).detail(URL)

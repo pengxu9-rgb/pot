@@ -92,9 +92,10 @@ async function commitPending({queue,hashKey,row,pending,instant,persist,beforeCl
  }
 }
 async function withNotificationFence({queue,hashKey,notification,persist=job=>persistReceipt(queue,hashKey,job,deadline),
- beforeClaim=job=>checkReceipt(queue,hashKey,job,deadline),now=Date.now,deadline}){
- const receivedAt=now();
- if(!time(receivedAt)||receivedAt>MAX_TIME-LEASE_MS||typeof persist!=='function'||typeof beforeClaim!=='function')unavailable('deletion_notification_fence_invalid');
+ beforeClaim=job=>checkReceipt(queue,hashKey,job,deadline),now=Date.now,deadline,receiptReceivedAt}){
+ const instant=now(),receivedAt=receiptReceivedAt===undefined?instant:receiptReceivedAt;
+ if(!time(instant)||instant>MAX_TIME-LEASE_MS||!time(receivedAt)||receivedAt>instant||
+   typeof persist!=='function'||typeof beforeClaim!=='function')unavailable('deletion_notification_fence_invalid');
  const desired={id:notification.id,identitySchema:notification.identitySchema,identityKeyId:notification.identityKeyId,
    identities:notification.identities,eventDate:notification.eventDate,receivedAt};
  if(!pendingValid(desired,hashKey))unavailable('deletion_notification_fence_invalid');

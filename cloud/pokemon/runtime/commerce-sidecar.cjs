@@ -46,7 +46,9 @@ function officialEbayConfiguration(env, now) {
     throw Error("official_ebay_deletion_not_reviewed");
   if(typeof env.EBAY_DELETION_HASH_KEY!=="string"||Buffer.byteLength(env.EBAY_DELETION_HASH_KEY)<32||
     Buffer.byteLength(env.EBAY_DELETION_HASH_KEY)>4096||typeof env.EBAY_DELETION_QUEUE_BUCKET!=="string"||
-    !/^[a-z0-9-]{3,63}$/.test(env.EBAY_DELETION_QUEUE_BUCKET))throw Error("official_ebay_deletion_guard_not_configured");
+    !/^[a-z0-9-]{3,63}$/.test(env.EBAY_DELETION_QUEUE_BUCKET)||
+    env.EBAY_DELETION_AUTHORITY_DRIVER!=='firestore'||
+    env.EBAY_DELETION_FIRESTORE_DATABASE!=='projects/pivota-prod/databases/pot-ebay-deletion')throw Error("official_ebay_deletion_guard_not_configured");
   const approval=env.EBAY_SOURCE_ACCESS_APPROVAL,photoApproval=env.EBAY_PHOTO_DISPLAY_APPROVAL;
   if(typeof approval!=="string"||!/^[A-Za-z0-9._:-]{3,128}$/.test(approval)||
     photoApproval!==undefined&&(typeof photoApproval!=="string"||!/^[A-Za-z0-9._:-]{3,128}$/.test(photoApproval)))
