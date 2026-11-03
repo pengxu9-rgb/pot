@@ -1,0 +1,358 @@
+{
+  "schema": "pot.ebay-deletion.approval.v1",
+  "date": "2026-11-02",
+  "timezone": "Asia/Shanghai",
+  "status": "DRAFT_NOT_APPROVED_NOT_DEPLOYED",
+  "project": "pivota-prod",
+  "project_number": "388293626878",
+  "region": "us-west1",
+  "route": {
+    "recommended": "dedicated Cloud Run run.app HTTPS URL",
+    "service": "pot-ebay-deletion-receiver",
+    "callback_path": "/api/ebay/marketplace-account-deletion",
+    "canonical_origin": null,
+    "origin_status": "must read status.url after authorized service creation; do not guess or subscribe yet",
+    "existing_pot_host_login_proxy_lb_iam_changed": false
+  },
+  "accounts_to_create": [
+    "sa-pot-ebay-receiver@pivota-prod.iam.gserviceaccount.com",
+    "sa-pot-ebay-worker@pivota-prod.iam.gserviceaccount.com",
+    "sa-pot-ebay-scheduler@pivota-prod.iam.gserviceaccount.com"
+  ],
+  "cloud_run_service": {
+    "name": "projects/pivota-prod/locations/us-west1/services/pot-ebay-deletion-receiver",
+    "serviceAccount": "sa-pot-ebay-receiver@pivota-prod.iam.gserviceaccount.com",
+    "cpu": "1",
+    "memory": "512Mi",
+    "minInstances": 0,
+    "maxInstances": 2,
+    "concurrency": 8,
+    "timeoutSeconds": 30,
+    "billing": "request-based",
+    "ingress": "all",
+    "public_invoker": {
+      "principal": "allUsers",
+      "role": "roles/run.invoker",
+      "resource": "this service only"
+    },
+    "image_digest": null,
+    "network_to_ebay_initially_enabled": false
+  },
+  "cloud_run_job": {
+    "name": "projects/pivota-prod/locations/us-west1/jobs/pot-ebay-deletion-worker",
+    "serviceAccount": "sa-pot-ebay-worker@pivota-prod.iam.gserviceaccount.com",
+    "cpu": "1",
+    "memory": "512Mi",
+    "taskCount": 1,
+    "parallelism": 1,
+    "taskTimeoutSeconds": 240,
+    "maxRetries": 1,
+    "command": [
+      "node",
+      "cloud/ebay-deletion/service.cjs"
+    ],
+    "args": [
+      "--worker"
+    ],
+    "image_digest": null
+  },
+  "scheduler": {
+    "name": "projects/pivota-prod/locations/us-west1/jobs/pot-ebay-deletion-worker-every-5m",
+    "schedule": "*/5 * * * *",
+    "timeZone": "Asia/Shanghai",
+    "initial_state": "PAUSED",
+    "httpMethod": "POST",
+    "uri": "https://run.googleapis.com/v2/projects/pivota-prod/locations/us-west1/jobs/pot-ebay-deletion-worker:run",
+    "body": "{}",
+    "auth": {
+      "type": "OAuth",
+      "serviceAccountEmail": "sa-pot-ebay-scheduler@pivota-prod.iam.gserviceaccount.com",
+      "scope": "https://www.googleapis.com/auth/cloud-platform"
+    },
+    "attemptDeadline": "30s",
+    "retryCount": 0,
+    "invoker_binding": {
+      "principal": "serviceAccount:sa-pot-ebay-scheduler@pivota-prod.iam.gserviceaccount.com",
+      "role": "roles/run.invoker",
+      "resource": "Cloud Run worker job only"
+    }
+  },
+  "queue_bucket": {
+    "name": "pivota-prod-pot-ebay-deletion-388293626878",
+    "exists": false,
+    "location": "US-WEST1",
+    "storageClass": "STANDARD",
+    "uniform_bucket_level_access": true,
+    "public_access_prevention": "enforced",
+    "versioning": false,
+    "softDeleteSeconds": 604800,
+    "lifecycle_rules": [],
+    "retention_lock": false,
+    "prefix": "ebay-deletion/v1/",
+    "initial_restore_gate": {
+      "object": "ebay-deletion/v1/control/restore-gate.json",
+      "value": {
+        "schema": "pot.ebay-restore-gate.v2",
+        "identityKeyId": "<derive-in-trusted-runtime-from-the-pinned-hmac-key-never-print-key-value>",
+        "mode": "open"
+      }
+    },
+    "tombstone_retention": "no automatic expiry until longest backup/restore horizon approved"
+  },
+  "existing_state_bucket": {
+    "name": "pivota-prod-pot-beta-state-388293626878",
+    "change_lifecycle": false,
+    "observed_lifecycle": "Delete objects at age 30 days",
+    "observed_soft_delete_seconds": 604800,
+    "data_scope": "beta-v1/owners/ known managed JSON paths only"
+  },
+  "custom_role_definitions": [
+    {
+      "name": "projects/pivota-prod/roles/potEbayObjectAppend",
+      "includedPermissions": [
+        "storage.objects.get",
+        "storage.objects.create"
+      ],
+      "stage": "GA"
+    },
+    {
+      "name": "projects/pivota-prod/roles/potEbayObjectRead",
+      "includedPermissions": [
+        "storage.objects.get"
+      ],
+      "stage": "GA"
+    },
+    {
+      "name": "projects/pivota-prod/roles/potEbayObjectMutate",
+      "includedPermissions": [
+        "storage.objects.get",
+        "storage.objects.create",
+        "storage.objects.delete"
+      ],
+      "stage": "GA"
+    },
+    {
+      "name": "projects/pivota-prod/roles/potEbayObjectList",
+      "includedPermissions": [
+        "storage.objects.list"
+      ],
+      "stage": "GA"
+    }
+  ],
+  "bucket_iam_bindings_to_add": [
+    {
+      "principal": "serviceAccount:sa-pot-ebay-receiver@pivota-prod.iam.gserviceaccount.com",
+      "resource": "projects/_/buckets/pivota-prod-pot-ebay-deletion-388293626878",
+      "role": "projects/pivota-prod/roles/potEbayObjectAppend",
+      "condition": {
+        "title": "pot_ebay_scoped_objects",
+        "expression": "resource.name.startsWith('projects/_/buckets/pivota-prod-pot-ebay-deletion-388293626878/objects/ebay-deletion/v1/tasks/') || resource.name.startsWith('projects/_/buckets/pivota-prod-pot-ebay-deletion-388293626878/objects/ebay-deletion/v1/tombstones/')"
+      }
+    },
+    {
+      "principal": "serviceAccount:sa-pot-ebay-worker@pivota-prod.iam.gserviceaccount.com",
+      "resource": "projects/_/buckets/pivota-prod-pot-ebay-deletion-388293626878",
+      "role": "projects/pivota-prod/roles/potEbayObjectList"
+    },
+    {
+      "principal": "serviceAccount:sa-pot-ebay-worker@pivota-prod.iam.gserviceaccount.com",
+      "resource": "projects/_/buckets/pivota-prod-pot-ebay-deletion-388293626878",
+      "role": "projects/pivota-prod/roles/potEbayObjectMutate",
+      "condition": {
+        "title": "pot_ebay_scoped_objects",
+        "expression": "resource.name.startsWith('projects/_/buckets/pivota-prod-pot-ebay-deletion-388293626878/objects/ebay-deletion/v1/tasks/')"
+      }
+    },
+    {
+      "principal": "serviceAccount:sa-pot-ebay-worker@pivota-prod.iam.gserviceaccount.com",
+      "resource": "projects/_/buckets/pivota-prod-pot-ebay-deletion-388293626878",
+      "role": "projects/pivota-prod/roles/potEbayObjectAppend",
+      "condition": {
+        "title": "pot_ebay_scoped_objects",
+        "expression": "resource.name.startsWith('projects/_/buckets/pivota-prod-pot-ebay-deletion-388293626878/objects/ebay-deletion/v1/tombstones/')"
+      }
+    },
+    {
+      "principal": "serviceAccount:sa-pot-ebay-worker@pivota-prod.iam.gserviceaccount.com",
+      "resource": "projects/_/buckets/pivota-prod-pot-ebay-deletion-388293626878",
+      "role": "projects/pivota-prod/roles/potEbayObjectRead",
+      "condition": {
+        "title": "pot_ebay_restore_gate_read",
+        "expression": "resource.name == 'projects/_/buckets/pivota-prod-pot-ebay-deletion-388293626878/objects/ebay-deletion/v1/control/restore-gate.json'"
+      }
+    },
+    {
+      "principal": "serviceAccount:sa-pot-ebay-worker@pivota-prod.iam.gserviceaccount.com",
+      "resource": "projects/_/buckets/pivota-prod-pot-beta-state-388293626878",
+      "role": "projects/pivota-prod/roles/potEbayObjectList"
+    },
+    {
+      "principal": "serviceAccount:sa-pot-ebay-worker@pivota-prod.iam.gserviceaccount.com",
+      "resource": "projects/_/buckets/pivota-prod-pot-beta-state-388293626878",
+      "role": "projects/pivota-prod/roles/potEbayObjectMutate",
+      "condition": {
+        "title": "pot_ebay_scoped_objects",
+        "expression": "resource.name.startsWith('projects/_/buckets/pivota-prod-pot-beta-state-388293626878/objects/beta-v1/owners/')"
+      }
+    },
+    {
+      "principal": "serviceAccount:sa-pot-beta-app@pivota-prod.iam.gserviceaccount.com",
+      "resource": "projects/_/buckets/pivota-prod-pot-ebay-deletion-388293626878",
+      "role": "projects/pivota-prod/roles/potEbayObjectList"
+    },
+    {
+      "principal": "serviceAccount:sa-pot-beta-app@pivota-prod.iam.gserviceaccount.com",
+      "resource": "projects/_/buckets/pivota-prod-pot-ebay-deletion-388293626878",
+      "role": "projects/pivota-prod/roles/potEbayObjectRead",
+      "condition": {
+        "title": "pot_ebay_scoped_objects",
+        "expression": "resource.name.startsWith('projects/_/buckets/pivota-prod-pot-ebay-deletion-388293626878/objects/ebay-deletion/v1/tombstones/')"
+      }
+    },
+    {
+      "principal": "serviceAccount:sa-pot-beta-app@pivota-prod.iam.gserviceaccount.com",
+      "resource": "projects/_/buckets/pivota-prod-pot-ebay-deletion-388293626878",
+      "role": "projects/pivota-prod/roles/potEbayObjectRead",
+      "condition": {
+        "title": "pot_ebay_restore_gate_read",
+        "expression": "resource.name == 'projects/_/buckets/pivota-prod-pot-ebay-deletion-388293626878/objects/ebay-deletion/v1/control/restore-gate.json'"
+      }
+    },
+    {
+      "principal": "serviceAccount:sa-pot-ebay-receiver@pivota-prod.iam.gserviceaccount.com",
+      "resource": "projects/_/buckets/pivota-prod-pot-ebay-deletion-388293626878",
+      "role": "projects/pivota-prod/roles/potEbayObjectRead",
+      "condition": {
+        "title": "pot_ebay_receiver_key_binding_read",
+        "expression": "resource.name == 'projects/_/buckets/pivota-prod-pot-ebay-deletion-388293626878/objects/ebay-deletion/v1/control/restore-gate.json'"
+      }
+    }
+  ],
+  "secret_resources": [
+    {
+      "name": "projects/pivota-prod/secrets/pot-ebay-client-id",
+      "exists": false,
+      "enabled_numeric_versions": [],
+      "version_to_pin": null,
+      "blocker": "SECRET_RESOURCE_AND_VERSION_NOT_FOUND"
+    },
+    {
+      "name": "projects/pivota-prod/secrets/pot-ebay-client-secret",
+      "exists": false,
+      "enabled_numeric_versions": [],
+      "version_to_pin": null,
+      "blocker": "SECRET_RESOURCE_AND_VERSION_NOT_FOUND"
+    },
+    {
+      "name": "projects/pivota-prod/secrets/pot-ebay-deletion-verification-token",
+      "exists": false,
+      "enabled_numeric_versions": [],
+      "version_to_pin": null,
+      "blocker": "SECRET_RESOURCE_AND_VERSION_NOT_FOUND"
+    },
+    {
+      "name": "projects/pivota-prod/secrets/pot-ebay-deletion-hash-key",
+      "exists": false,
+      "enabled_numeric_versions": [],
+      "version_to_pin": null,
+      "blocker": "SECRET_RESOURCE_AND_VERSION_NOT_FOUND"
+    }
+  ],
+  "secret_iam_bindings_to_add": [
+    {
+      "principal": "serviceAccount:sa-pot-ebay-receiver@pivota-prod.iam.gserviceaccount.com",
+      "role": "roles/secretmanager.secretAccessor",
+      "resource": "projects/pivota-prod/secrets/pot-ebay-client-id",
+      "version_scope_note": "Secret-level IAM; runtime reference must pin a verified numeric version, not latest."
+    },
+    {
+      "principal": "serviceAccount:sa-pot-ebay-receiver@pivota-prod.iam.gserviceaccount.com",
+      "role": "roles/secretmanager.secretAccessor",
+      "resource": "projects/pivota-prod/secrets/pot-ebay-client-secret",
+      "version_scope_note": "Secret-level IAM; runtime reference must pin a verified numeric version, not latest."
+    },
+    {
+      "principal": "serviceAccount:sa-pot-ebay-receiver@pivota-prod.iam.gserviceaccount.com",
+      "role": "roles/secretmanager.secretAccessor",
+      "resource": "projects/pivota-prod/secrets/pot-ebay-deletion-verification-token",
+      "version_scope_note": "Secret-level IAM; runtime reference must pin a verified numeric version, not latest."
+    },
+    {
+      "principal": "serviceAccount:sa-pot-ebay-receiver@pivota-prod.iam.gserviceaccount.com",
+      "role": "roles/secretmanager.secretAccessor",
+      "resource": "projects/pivota-prod/secrets/pot-ebay-deletion-hash-key",
+      "version_scope_note": "Secret-level IAM; runtime reference must pin a verified numeric version, not latest."
+    },
+    {
+      "principal": "serviceAccount:sa-pot-ebay-worker@pivota-prod.iam.gserviceaccount.com",
+      "role": "roles/secretmanager.secretAccessor",
+      "resource": "projects/pivota-prod/secrets/pot-ebay-deletion-hash-key",
+      "version_scope_note": "Secret-level IAM; runtime reference must pin a verified numeric version, not latest."
+    },
+    {
+      "principal": "serviceAccount:sa-pot-beta-app@pivota-prod.iam.gserviceaccount.com",
+      "role": "roles/secretmanager.secretAccessor",
+      "resource": "projects/pivota-prod/secrets/pot-ebay-deletion-hash-key",
+      "version_scope_note": "Secret-level IAM; runtime reference must pin a verified numeric version, not latest."
+    }
+  ],
+  "env": {
+    "receiver": {
+      "EBAY_NOTIFICATION_CLIENT_ID": "secret:pot-ebay-client-id:<verified-numeric-version>",
+      "EBAY_NOTIFICATION_CLIENT_SECRET": "secret:pot-ebay-client-secret:<verified-numeric-version>",
+      "EBAY_DELETION_VERIFICATION_TOKEN": "secret:pot-ebay-deletion-verification-token:<verified-numeric-version>",
+      "EBAY_DELETION_HASH_KEY": "secret:pot-ebay-deletion-hash-key:<verified-numeric-version>",
+      "EBAY_DELETION_QUEUE_BUCKET": "pivota-prod-pot-ebay-deletion-388293626878",
+      "EBAY_DELETION_ENDPOINT": "<read-status.url-after-create>/api/ebay/marketplace-account-deletion",
+      "EBAY_DELETION_PUBLIC_KEY_NETWORK_ENABLED": "false"
+    },
+    "worker": {
+      "EBAY_DELETION_HASH_KEY": "secret:pot-ebay-deletion-hash-key:<verified-numeric-version>",
+      "EBAY_DELETION_QUEUE_BUCKET": "pivota-prod-pot-ebay-deletion-388293626878",
+      "EBAY_DELETION_STATE_BUCKET": "pivota-prod-pot-beta-state-388293626878",
+      "POKEMON_CREATOR_STATE_MAINTENANCE": "false"
+    },
+    "existing_app_guard": {
+      "EBAY_DELETION_STATE_GUARD_ENABLED": "true",
+      "EBAY_DELETION_HASH_KEY": "secret:pot-ebay-deletion-hash-key:<verified-numeric-version>",
+      "EBAY_DELETION_QUEUE_BUCKET": "pivota-prod-pot-ebay-deletion-388293626878",
+      "POKEMON_CREATOR_STATE_MAINTENANCE": "false"
+    }
+  },
+  "artifact_registry": {
+    "existing_repository": "projects/pivota-prod/locations/us-west1/repositories/cloud-run-source-deploy",
+    "image_path": "us-west1-docker.pkg.dev/pivota-prod/cloud-run-source-deploy/pot-ebay-deletion",
+    "push_performed": false
+  },
+  "monitoring": {
+    "candidate_email": "developer@pivota-ai.com",
+    "email_confirmed": false,
+    "existing_candidate_channel_found": false,
+    "notification_channel_resource": null,
+    "proposed_channel_displayName": "pot-ebay-deletion-alerts",
+    "log_alert_displayName": "pot-ebay-deletion-failures",
+    "heartbeat_metric": "logging.googleapis.com/user/pot_ebay_deletion_worker_completed",
+    "heartbeat_absence_alert_displayName": "pot-ebay-deletion-worker-missing",
+    "heartbeat_absence_seconds": 900,
+    "notification_test_sent": false
+  },
+  "no_new_runtime_project_roles": [
+    "roles/editor",
+    "roles/owner",
+    "roles/storage.admin",
+    "roles/secretmanager.admin",
+    "roles/iam.serviceAccountTokenCreator"
+  ],
+  "no_extra_runtime_log_role": "stdout/stderr captured by Cloud Run; no direct Logging/Monitoring API writes by app",
+  "rollback": "keep queue, tombstones, HMAC secret and guard; revert compute image only; see approval report",
+  "blockers": [
+    "container engine unavailable; no build/image digest or container smoke evidence",
+    "four secrets absent; numeric versions unavailable",
+    "candidate alert email not confirmed; channel and delivery untested",
+    "public allUsers policy eligibility unverified; orgpolicy API disabled",
+    "free text/opaque derivatives/other-process memory deletion scope incomplete",
+    "longest backup horizon and recovery drill not approved",
+    "real eBay interoperability untested and not authorized in this round",
+    "GCP deployment/IAM/scheduler/alert acceptance unrun"
+  ]
+}

@@ -42,6 +42,15 @@ function officialEbayConfiguration(env, now) {
   // a memory-only/no-store waiver cannot authorize this persistent path.
   if (env.EBAY_PERSISTENT_DATA_APPROVED !== "true")
     throw Error("official_ebay_persistence_not_approved");
+  if(env.EBAY_DELETION_COMPLIANCE_REVIEWED!=="true"||env.EBAY_DELETION_STATE_GUARD_ENABLED!=="true")
+    throw Error("official_ebay_deletion_not_reviewed");
+  if(typeof env.EBAY_DELETION_HASH_KEY!=="string"||Buffer.byteLength(env.EBAY_DELETION_HASH_KEY)<32||
+    Buffer.byteLength(env.EBAY_DELETION_HASH_KEY)>4096||typeof env.EBAY_DELETION_QUEUE_BUCKET!=="string"||
+    !/^[a-z0-9-]{3,63}$/.test(env.EBAY_DELETION_QUEUE_BUCKET))throw Error("official_ebay_deletion_guard_not_configured");
+  const approval=env.EBAY_SOURCE_ACCESS_APPROVAL,photoApproval=env.EBAY_PHOTO_DISPLAY_APPROVAL;
+  if(typeof approval!=="string"||!/^[A-Za-z0-9._:-]{3,128}$/.test(approval)||
+    photoApproval!==undefined&&(typeof photoApproval!=="string"||!/^[A-Za-z0-9._:-]{3,128}$/.test(photoApproval)))
+    throw Error("official_ebay_source_approval_required");
   const until = env.POKEMON_COMMERCE_EBAY_READ_UNTIL, deadline = Date.parse(until);
   const canonical = Number.isFinite(deadline) ? new Date(deadline).toISOString() : "";
   if (typeof until !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/.test(until) ||
@@ -51,7 +60,7 @@ function officialEbayConfiguration(env, now) {
   const budget = env.POKEMON_COMMERCE_EBAY_REQUEST_BUDGET;
   if (typeof budget !== "string" || !/^(?:[1-9]|1[0-9]|20)$/.test(budget))
     throw Error("invalid_official_ebay_request_budget");
-  return { until, budget };
+  return { until, budget,approval,photoApproval,window:String(Math.min(3600,Math.ceil((deadline-now)/1000))) };
 }
 
 function configuration(env = process.env, { catalogPreflight = readReviewedCatalog, now = Date.now() } = {}) {
@@ -151,8 +160,14 @@ function configuration(env = process.env, { catalogPreflight = readReviewedCatal
   else if (crawl) args.push("--allow-live-crawl", "--browser-renderer", "--source", "mercari",
     "--source", "snkrdunk", "--source", "ebay_us");
   for (const url of browse) args.push("--ebay-browse-url", url);
-  if (officialEbay) args.push("--allow-live-ebay-browse", "--ebay-read-until", officialEbay.until,
-    "--ebay-request-budget", officialEbay.budget);
+  if (officialEbay){
+    args.push("--allow-live-ebay-browse", "--ebay-read-until", officialEbay.until,
+      "--ebay-request-budget", officialEbay.budget,"--research-only","--approved-source-routing",
+      "--source","ebay_us","--source-route","ebay_us=api_only",
+      "--source-access-approval","ebay_us="+officialEbay.approval,
+      "--source-request-budget",officialEbay.budget,"--source-window-seconds",officialEbay.window);
+    if(officialEbay.photoApproval!==undefined)args.push("--source-photo-display","ebay_us="+officialEbay.photoApproval);
+  }
   if (env.POKEMON_COMMERCE_PSA_ENABLED === "true") {
     if (!env.PSA_API_TOKEN) throw Error("psa_access_not_configured");
     args.push("--allow-live-psa");

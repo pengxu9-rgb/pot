@@ -18,6 +18,8 @@ from pokemon_index.commerce_loop import CommerceLoop
 from pokemon_index.commerce_service import create_server
 from pokemon_index.dispatch_budget import DispatchBudget
 from pokemon_index.ebay_official import BrowseClient
+from pokemon_index.ebay_deletion_guard import SharedDeletionGuard
+from tests.ebay_guard_fixtures import Authority, KEY
 
 CARD = "en:BASE:4/102:holo_1st_edition"
 TITLE = "English BASE Charizard 4/102 holo 1st edition PSA 10"
@@ -62,11 +64,15 @@ class Pilot:
         quoted["expires_at"] = (self.instant + timedelta(minutes=15)).isoformat()
         quoted["items"][0].update(name=TITLE, variant_key="fixture-card", variant_options=first["options"])
         self.budget = DispatchBudget(max_requests=50, seconds=600)
+        # Real guard protocol over a fresh synthetic authority. Construction is
+        # offline; marketplace HTTPS is intercepted below before any action.
+        self.deletion_authority = Authority()
+        self.deletion_guard = SharedDeletionGuard(self.deletion_authority, KEY)
         self.api = BrowseClient("synthetic-client-id", "synthetic-client-secret", allow_network=True,
             production_approved=True, display_approved=True, read_until=self.instant + timedelta(minutes=10),
-            request_budget=20, now=lambda: self.instant, dispatch_budget=self.budget)
+            request_budget=20, now=lambda: self.instant, dispatch_budget=self.budget, deletion_guard=self.deletion_guard)
         self.sources = ApprovedSources(policies={"ebay_us": policy(**policy_changes)}, budget=self.budget,
-                                       ebay_client=self.api, enabled=True, public_listing_urls=(URL,))
+                                       ebay_client=self.api, enabled=True, public_listing_urls=(URL,), deletion_guard=self.deletion_guard)
         self.forwarder = bns_url_preview.URLBuyShipForwarder(BASE, "synthetic-bns-client", "synthetic-bns-secret",
                                                           live_authorized=True, runner=self.runner)
         target = {"card_id": CARD, "language": "en", "set_code": "BASE", "collector_number": "4/102",

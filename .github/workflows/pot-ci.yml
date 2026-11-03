@@ -42,7 +42,13 @@ jobs:
         run: docker build -t pot-private-ci "$RUNNER_TEMP/pot-context"
       - name: Runtime smoke test without external networking
         run: python3 tests/smoke-private-image.py pot-private-ci
+      - name: Independent eBay receiver image and offline smoke
+        run: |
+          docker pull --platform linux/amd64 node@sha256:c3de60bf2f9dd0ac6370e6117950ff62d6e339527e7472301c9c78a017978392
+          python3 scripts/check-ebay-deletion-image.py --output "$RUNNER_TEMP/ebay-receiver-status.json"
       - uses: actions/upload-artifact@v4
         with:
           name: pot-source-context-manifest
-          path: ${{ runner.temp }}/pot-context/context-manifest.json
+          path: |
+            ${{ runner.temp }}/pot-context/context-manifest.json
+            ${{ runner.temp }}/ebay-receiver-status.json

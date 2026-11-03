@@ -332,7 +332,9 @@ function createPersonalService({
               }
             : {}),
         };
-      await store.put(o, kind, p.id, record);
+      if (typeof store.putUserReported === "function")
+        await store.putUserReported(o, kind, p.id, record);
+      else await store.put(o, kind, p.id, record);
       // Read back to expose the actual stored expiry after a bounded cloud clamp.
       return stored(await store.get(o, kind, p.id), kind);
     });
