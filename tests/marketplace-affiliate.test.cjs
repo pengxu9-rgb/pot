@@ -133,5 +133,5 @@ test("actual mobile comparison renders not-connected provider state even with ze
   });
   const html=renderToStaticMarkup(React.createElement(Mobile,{}));
   assert.match(html,/Marketplace connections/);assert.match(html,/eBay official API/);assert.match(html,/Fanatics Collect/);
-  assert.match(html,/Not connected/);assert.match(html,/No matching candidates returned/);assert.doesNotMatch(html,/View on eBay|Application pending/);
+  assert.match(html,/Not connected/);assert.match(html,/No current observations returned/);assert.match(html,/No current observations in this view/);assert.doesNotMatch(html,/View on eBay|Application pending|<article/);
 });
