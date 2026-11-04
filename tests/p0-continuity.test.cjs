@@ -22,6 +22,17 @@ function mobile(a,props){const Component=compile('MobileAgent.tsx',id=>id==='luc
  return renderToStaticMarkup(React.createElement(Component,props));}
 function agent(overrides={}){const flow={research:null,clock:Date.now(),grade:'10',pending:'',error:'',currency:'all',country:'HK',rows:[],certificateResults:{}};return {flow,shopify:{research:null,released:null,pending:false,error:'',notice:'',detail(){},check(){}},card,sheet:'compare',cards:[],messages:[],bookmarks:[],history:[],compareIds:[],feedback:{},ready:true,pending:'',error:'',thread:null,...overrides};}
 const preview={browsingBeta:true,readOnlyOffers:true,readOnlySources:['snkrdunk'],shopifyEnabled:true};
+// Compose the actual parent and board with their existing state/effect harnesses.
+// Unlike SSR, this runs the real visible-count callback before inspecting the
+// channel strip and history copy. Only IO and browser layout are absent.
+function clientMobile(a,props=preview){
+ const component=require('./helpers/shopifyBuyingUiHarness.cjs'),board=require('./helpers/comparisonBoardHarness.cjs'),jsx=require('react/jsx-runtime'),choices=[];
+ const Comparison=()=>null;let currentBoard;
+ const render=(method,type,values,key)=>{if(type!==Comparison)return jsx[method](type,values,key);if(currentBoard)currentBoard.update(values);else currentBoard=board(values);return currentBoard.tree;};
+ const dependencies={'react/jsx-runtime':{...jsx,jsx:(...args)=>render('jsx',...args),jsxs:(...args)=>render('jsxs',...args)},'next/link':{__esModule:true,default:empty},'lucide-react':new Proxy({},{get:()=>empty}),'./useMobileAgent':{__esModule:true,default:()=>a},'./useShopifyChoice':{__esModule:true,default:()=>({pending:false,result:{choice:null},choose(offer){choices.push(offer.offer_id);},release(){}})},'./OfferEvidenceBoard':{__esModule:true,default:Comparison},'./ShopifyBuyingPaths':{__esModule:true,default:empty},'./OfferJourney':{__esModule:true,default:empty},'../live/LiveCollector':{CurrentCards:({children})=>children,CatalogArtwork:empty},'../live/PsaCertificate':{__esModule:true,default:empty},'../live/CertificateEvidence':{__esModule:true,default:empty},'../live/BnsReview':{__esModule:true,default:empty}};
+ const ui=component('MobileAgent.tsx',props,dependencies);
+ return {get html(){return ui.html;},get board(){return currentBoard;},choices,filter(name,value){currentBoard.filter(name,value);ui.update({});},dispose(){currentBoard?.dispose();ui.dispose();}};
+}
 
 test('the first-screen research example is the verified exact printing with an explicit PSA 10 grade',()=>{
  const {text,label}=shared.WELCOME_RESEARCH;
@@ -53,15 +64,17 @@ test('the read-only preview states its scope once and never as browsing-beta or 
   assert.doesNotMatch(html,/Cross-channel read-only|INVITE-ONLY BROWSING BETA|browsing beta|Live source access has not been confirmed/);}
 });
 
-test('the default comparison explains zero qualifying offers before exposing unverified item prices',()=>{
- const html=mobile(agent({shopify:{...agent().shopify,research:three()}}),preview);
+test('the default comparison displays returned observations with zero-comparable warnings and guarded actions',t=>{
+ const screen=clientMobile(agent({shopify:{...agent().shopify,research:three()}}));t.after(()=>screen.dispose());const html=screen.html;
  const quality=html.indexOf('No valid comparable offers yet'),about=html.indexOf('About these prices');
  assert.ok(quality>0&&about>quality,'quality verdict precedes the explanations');
- assert.doesNotMatch(html,/<article|cdn\.shopify|Recheck variant/);
- assert.match(html,/Inspect 3 unverified candidates/);
+ assert.ok(html.indexOf('aria-label="Shopify stores listing ')>quality,'zero-comparable warning precedes the first visible unverified listing and item price');
+ assert.equal(screen.board.find(n=>n.type==='article').length,3);assert.match(html,/cdn\.shopify|Recheck variant/);
+ assert.match(html,/Shopify stores · Needs verification/);assert.match(html,/Printing not confirmed/);assert.match(html,/Number not reported/);assert.match(html,/0 comparable · 3 returned/);
+ assert.doesNotMatch(html,/Pin to compare|Lowest in this sample|Comparable asks:|aria-label="Select listing|>Review buying paths</);
  for(const text of ['How grades and certificate checks affect comparison','This catalog record anchors the comparison','2 · Quotes after selection','Shopify stores are read through a live API'])assert.ok(html.indexOf(text)>about,text);
  assert.ok(html.indexOf('Channel status')<quality,'channel strip precedes quality verdict');
- assert.match(html,/Shopify stores<\/strong><span[^>]*><span[^>]*>0 shown \/ 3 returned[^<]*live, not saved/);
+ assert.match(html,/Shopify stores<\/strong><span[^>]*><span[^>]*>3 listings[^<]*live, not saved/);assert.match(html,/3 current listings · 3 shown/);
  assert.doesNotMatch(html,/Read-only seller observations|Compare item asks/);
 });
 
@@ -70,10 +83,10 @@ test('pending channels say Checking… instead of an unconfirmed-access warning'
  assert.equal(html.split('Checking…').length-1,2);assert.doesNotMatch(html,/has not been confirmed|unavailable/);
 });
 
-test('one viewer clock: no fixed KST or CST zone anywhere and relative listing ages',()=>{
- const r=three(),html=mobile(agent({shopify:{...agent().shopify,research:r},messages:[{id:'e',role:'assistant',status:'accepted',text:'Research recorded',commerce:{schema:'pokemon.chat-commerce-summary.v1',actor:'user_action',operation:'research',started_at:r.checked_at,recorded_at:r.checked_at,status:'researched',requires_refresh:true,card_id:card.card_id,offer_count:3,platforms:[{source:'snkrdunk',status:'researched'}]}}]}),preview);
+test('one viewer clock: no fixed KST or CST zone anywhere and relative listing ages',t=>{
+ const r=three(),screen=clientMobile(agent({shopify:{...agent().shopify,research:r},messages:[{id:'e',role:'assistant',status:'accepted',text:'Research recorded',commerce:{schema:'pokemon.chat-commerce-summary.v1',actor:'user_action',operation:'research',started_at:r.checked_at,recorded_at:r.checked_at,status:'researched',requires_refresh:true,card_id:card.card_id,offer_count:3,platforms:[{source:'snkrdunk',status:'researched'}]}}]}));t.after(()=>screen.dispose());const html=screen.html;
  assert.doesNotMatch(html,/ KST| CST/);assert.match(html,/No valid comparable offers yet/);
- assert.match(html,/3 listings from SNKRDUNK saved to history\. 0 Shopify stores listings shown live, not saved \(3 returned before filters\)\./);
+ assert.match(html,/3 listings from SNKRDUNK saved to history\. 3 Shopify stores listings shown live, not saved\./);
 });
 
 test('released Shopify rows leave a data-free placeholder and a Read again action in place',()=>{
@@ -158,7 +171,7 @@ test('a failed or interrupted single-variant recheck counts every released row',
 
 test('an expired zero-listing Shopify read keeps the empty-result messages visible',()=>{
  const r=normalizeCatalog({products:[]},card),html=mobile(agent({flow:{...agent().flow,research:{...r,offers:[],platforms:[{source:'snkrdunk',status:'no_results',method:'crawl',message:'No listings.'}]}},shopify:{...agent().shopify,released:{count:0,reason:'expired'}}}),preview);
- assert.match(html,/No matching candidates returned/);assert.match(html,/No qualified listings in this view/);assert.doesNotMatch(html,/0 Shopify listings/);
+ assert.match(html,/No current observations returned/);assert.match(html,/No current observations in this view/);assert.match(html,/>Read again</);assert.doesNotMatch(html,/0 Shopify listings|<article|cdn\.shopify/);
 });
 
 test('release copy agrees in number and the header shows no zero count',()=>{
@@ -186,18 +199,23 @@ test('a different printing clears measured height before IO and a late response 
  h.value.release('closed');await h.settle();assert.equal(signals[1].aborted,true);finish(three());await h.settle();assert.equal(h.value.research,null,'generation and abort checks still reject late data');
 });
 
-test('grade-filtered Shopify counts distinguish visible listings from the returned response and saved history',()=>{
+test('requested grades retain review/excluded groups while real visible counts follow explicit view filters',t=>{
  const products=Array.from({length:10},(_,i)=>product({id:String(i+1)}));for(const p of products.slice(7)){p.title=p.title.replace('PSA 10','PSA 9');p.variants[0].title=p.variants[0].title.replace('PSA 10','PSA 9');}
  const r=normalizeCatalog({products},card),commerce={schema:'pokemon.chat-commerce-summary.v1',actor:'user_action',operation:'research',started_at:r.checked_at,recorded_at:r.checked_at,status:'researched',requires_refresh:true,card_id:card.card_id,offer_count:3,platforms:[{source:'snkrdunk',status:'researched'}]};
  for(const [grade,count]of [['10',7],['9',3],['',10]]){
-  const html=mobile(agent({flow:{...agent().flow,grade},shopify:{...agent().shopify,research:r},messages:[{id:'e',role:'assistant',status:'accepted',text:'Research recorded',commerce}]}),preview);
-  assert.equal((html.match(/aria-label="Shopify stores listing /g)||[]).length,0,'unverified rows stay behind inspection');
+  const screen=clientMobile(agent({thread:{id:'11111111-1111-4111-8111-111111111111'},flow:{...agent().flow,grade},shopify:{...agent().shopify,research:r},messages:[{id:'e',role:'assistant',status:'accepted',text:'Research recorded',commerce}]}),{...preview,shopifyBuyingEnabled:true});t.after(()=>screen.dispose());const html=screen.html;
+  assert.equal(screen.board.find(n=>n.type==='article').length,10,'all observations are visible in separate status groups');
   assert.ok(html.includes(`${count} need verification`));
   assert.ok(html.includes(`${10-count} excluded`));
-  assert.ok(html.includes('0 Shopify stores listings shown live, not saved (10 returned before filters).'));
+  assert.ok(html.includes('10 Shopify stores listings shown live, not saved.'));
   assert.match(html,/3 listings from SNKRDUNK saved to history/);
-  assert.ok(html.includes('0 shown / 10 returned'));
-  assert.match(html,/No valid comparable offers yet/);
+  assert.ok(html.includes('10 current listings · 10 shown'));assert.match(html,/No valid comparable offers yet/);assert.doesNotMatch(html,/Lowest in this sample|Pin to compare/);
+  const choices=screen.board.find(n=>n.type==='button'&&n.props.children==='Review buying paths');assert.equal(choices.length,10);assert.equal(choices.filter(n=>n.props.disabled).length,10-count);
+  for(const choice of choices.filter(n=>n.props.disabled))choice.props.onClick();assert.equal(screen.choices.length,0,'forced grade-mismatch clicks cannot create a buying-path intent');
+  screen.filter('Offer status filter','available');assert.equal(screen.board.find(n=>n.type==='article').length,0);assert.match(screen.html,/0 shown \/ 10 returned/);assert.match(screen.html,/0 Shopify stores listings shown live, not saved \(10 returned before filters\)/);
+  screen.filter('Offer status filter','review');assert.equal(screen.board.find(n=>n.type==='article').length,count);assert.ok(screen.html.includes(`${count} Shopify stores ${count===1?'listing':'listings'} shown live, not saved`));
+  assert.ok(screen.html.includes(`${count} need verification`));assert.ok(screen.html.includes(`${10-count} excluded`));assert.match(screen.html,/3 listings from SNKRDUNK saved to history/);
+  assert.doesNotMatch(screen.html,/Lowest in this sample|Pin to compare/);
  }
 });
 

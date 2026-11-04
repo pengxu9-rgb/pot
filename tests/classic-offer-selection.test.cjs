@@ -79,7 +79,10 @@ test('classic numeric choices reveal the actual sorted or filtered board without
   for(const [filter,value] of [['Offer sort order','price'],['Marketplace filter','snkrdunk']]){
     const h=classicHarness();t.after(()=>h.dispose());await h.researchOffers();
     assert.equal(h.flow.rows.length,3,'PSA 9 remains outside the selected grade group');
-    const b=boardHarness(h.boardProps);t.after(()=>b.dispose());assert.match(b.articles()[0].props['aria-label'],/m11111111111/);b.setFilter(filter,value);
+    const b=boardHarness(h.boardProps);t.after(()=>b.dispose());assert.match(b.articles()[0].props['aria-label'],/m11111111111/);
+    const mismatch=walk(b.tree,n=>n.type==='button'&&n.props.className==='choose'&&/m33333333333/.test(n.props['aria-label']))[0],beforeMismatch=h.requests.length;
+    assert.equal(mismatch.props.disabled,true,'the now-visible PSA 9 row remains excluded from the requested PSA 10 action');mismatch.props.onClick();await h.settle();
+    assert.equal(h.requests.length,beforeMismatch);assert.equal(h.flow.selection,null);b.setFilter(filter,value);
     const visible=b.articles(),first=visible[0];assert.match(first.props['aria-label'],/67890/);assert.equal(h.flow.rows[0].native_id,'m11111111111');
     const before=h.requests.length,version=h.document.version;
     for(const text of ['choose offer 1','select listing 2','pick 1','choose option 99']){
@@ -99,7 +102,10 @@ test('classic numeric choices reveal the actual sorted or filtered board without
 test('classic numeric choices retain source-off action guards and create no selection or BNS request',async t=>{
   const h=classicHarness({inactive:true});t.after(()=>h.dispose());await h.researchOffers();const count=h.requests.length;
   await h.send('choose offer 1');assert.equal(h.requests.length,count);
-  const b=boardHarness(h.boardProps);t.after(()=>b.dispose());const actions=walk(b.tree,n=>n.type==='button'&&n.props.className==='choose');assert.equal(actions.length,3);assert.ok(actions.every(n=>n.props.disabled));
+  const b=boardHarness(h.boardProps);t.after(()=>b.dispose());const actions=walk(b.tree,n=>n.type==='button'&&n.props.className==='choose');assert.equal(actions.length,4);assert.ok(actions.every(n=>n.props.disabled));
+  assert.equal(actions.find(n=>/m33333333333/.test(n.props['aria-label'])).props.disabled,true,'the excluded grade mismatch stays visibly disabled');
+  for(const action of actions)action.props.onClick();await h.settle();assert.equal(h.requests.length,count);assert.equal(h.flow.selection,null);assert.equal(h.flow.receipt,null);
+  assert.equal(h.requests.some(r=>/select|handoff|order|payment/.test(r.operation)),false,'forced disabled callbacks cannot dispatch selection or BNS');
   await h.flow.selectOffer(h.offers[0].offer_id);await h.settle();assert.equal(h.requests.length,count);assert.equal(h.flow.selection,null);assert.match(h.flow.error,/source is not active/);
 });
 
