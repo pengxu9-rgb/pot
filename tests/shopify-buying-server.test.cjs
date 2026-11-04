@@ -8,13 +8,13 @@ const conversation='11111111-1111-4111-8111-111111111111',otherConversation='222
 const user={id:'owner-a'},owner=createHash('sha256').update(user.id).digest('hex');
 const deferred=()=>{let resolve,reject;const promise=new Promise((yes,no)=>{resolve=yes;reject=no;});return {promise,resolve,reject};};
 async function waitFor(predicate){for(let n=0;n<50&&!predicate();n++)await new Promise(resolve=>setImmediate(resolve));assert.ok(predicate());}
-function fixture({quoteBns}={}){
+function fixture({quoteBns,clockStep=0}={}){
  let now=Date.parse('2026-11-03T12:00:00Z'),amount=10000,transform=v=>v,pause=null,calls=0,leases=0;
  const rows=new Map(),key=(o,k,id)=>[o,k,id].join('/');
  const store={async get(o,k,id){return structuredClone(rows.get(key(o,k,id))||null);},async put(o,k,id,v){if(k==='shopify_choices')validateStored(v,id);rows.set(key(o,k,id),structuredClone(v));},async delete(o,k,id){rows.delete(key(o,k,id));}};
  for(const id of [conversation,otherConversation])rows.set(key(owner,'chats',id),{id,version:1,expiresAt:now+RECORD_RETENTION_MS,pending:null,commercePending:null});
  function research(){const p=product({amount});p.variants[0].checkout_url='https://synthetic-cards.example.org/cart/1:1';p.variants[0].eligible={native_checkout:true};p.variants[0].requires={selling_plan:false,components:false};return transform(normalizeCatalog({products:[p]},card,{now}));}
- const service=createService({authenticate:async ctx=>ctx?.id?{id:ctx.id}:null,store,now:()=>now,isEnabled:()=>true,
+ const service=createService({authenticate:async ctx=>ctx?.id?{id:ctx.id}:null,store,now:()=>{const stamp=now;now+=clockStep;return stamp;},isEnabled:()=>true,
   transaction:async(_o,_c,work)=>{assert.equal(leases,0);leases++;try{return await work();}finally{leases--; }},
   getCard:async id=>{assert.equal(leases,0,'catalog lookup must not hold an owner-state lease');return {card:{...card,card_id:id}};},
   readOffer:async()=>{assert.equal(leases,0,'Shopify IO must not hold an owner-state lease');calls++;const r=research();if(pause)await pause.promise;return r;},
@@ -76,6 +76,15 @@ test('an existing raw-URL fingerprint requires one explicit confirmation without
  let value=await f.invoke('recheck',f.coordinates(chosen));assert.equal(value.status,'needs_confirmation');assert.equal(value.choice.fingerprint,stored.fingerprint);
  value=await f.invoke('confirm',{...f.coordinates(value),expected_fingerprint:await buying.fingerprint(value.offer)});assert.equal(value.status,'selected');assert.equal(value.choice.expires_at,chosen.choice.expires_at);
  value=await f.invoke('direct',f.coordinates(value));assert.equal(value.status,'direct_ready');assert.equal(value.choice.expires_at,chosen.choice.expires_at);
+});
+
+test('selection derives its strict authority deadline from one clock snapshot even when every clock read advances',async()=>{
+ const f=fixture({clockStep:1}),chosen=await f.select(),until=chosen.choice.expires_at;
+ assert.equal(chosen.status,'selected');assert.equal(Date.parse(until)-Date.parse(chosen.choice.selected_at),buying.AUTHORITY_MS);
+ const restored=await f.invoke('current');assert.equal(restored.offer,undefined);assert.equal(restored.choice.expires_at,until);
+ const direct=await f.invoke('direct',f.coordinates(restored));assert.equal(direct.status,'direct_ready');assert.equal(direct.choice.expires_at,until);
+ f.advance(Date.parse(until)-f.now+1);const calls=f.calls;
+ await assert.rejects(f.invoke('recheck',f.coordinates(direct)),{code:'shopify_choice_expired'});assert.equal(f.calls,calls,'expired authority cannot dispatch another provider read');
 });
 
 test('current is owner/conversation scoped, restores only references, and persists no merchant display fields',async()=>{

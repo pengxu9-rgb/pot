@@ -154,7 +154,8 @@ function createService({authenticate,store,transaction,getCard,readOffer,quoteBn
     const next=copy(record);next.version++;next.operation_id=null;next.operation_expires_at=null;
     if(request.action==='select'){
      for(const key of ['card_id','product_id','variant_id','merchant_id'])next[key]=request[key];
-     next.choice_id=randomId();next.selected_at=iso(now());next.expires_at=iso(Math.min(now()+AUTHORITY_MS,doc.expiresAt));
+     const selectedAt=now();
+     next.choice_id=randomId();next.selected_at=iso(selectedAt);next.expires_at=iso(Math.min(selectedAt+AUTHORITY_MS,doc.expiresAt));
      next.fingerprint=request.expected_fingerprint;
     }
     next.observed_at=result.offer.observed_at;
