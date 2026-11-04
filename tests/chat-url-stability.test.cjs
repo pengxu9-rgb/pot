@@ -9,7 +9,7 @@ const clone=value=>structuredClone(value);
 
 // Actual hook + deterministic scheduling and transport. The native-history
 // double mirrors Next15's ACTION_RESTORE echo without a server navigation.
-function harness(initialId=null,{browsingBeta=true}={}){
+function harness(initialId=null,{browsingBeta=true,readOnlyOffers=false}={}){
   const cells=[],effects=[],requests=[],routerNavigations=[],historyWrites=[],states=[],stored=new Map(),selections=[];
   let cursor=0,dirty=true,desired=initialId,value,nextId=0,historyEcho=null,sendHold=null,readHold=null;
   const conversation=(id,messages=[])=>({id,version:0,title:'URL stability test',createdAt:1,updatedAt:1,expiresAt:60001,busy:false,messages,
@@ -67,7 +67,7 @@ function harness(initialId=null,{browsingBeta=true}={}){
     if(id.startsWith('@/lib/'))return localRequire(path.resolve(__dirname,'../src/lib',id.slice('@/lib/'.length)));
     throw Error('unexpected import '+id);
   },AbortController,Date,Set,Map,Error});
-  function render(){cursor=0;dirty=false;value=moduleValue.exports.default({browsingBeta});states.push({threadId:value.thread?.id||null,messages:clone(value.messages),ready:value.ready,restoring:value.restoringConversation});while(effects.length)effects.shift()();return value;}
+  function render(){cursor=0;dirty=false;value=moduleValue.exports.default({browsingBeta,readOnlyOffers});states.push({threadId:value.thread?.id||null,messages:clone(value.messages),ready:value.ready,restoring:value.restoringConversation});while(effects.length)effects.shift()();return value;}
   async function settle(){for(let i=0;i<20;i++){if(dirty)render();await Promise.resolve();}if(dirty)render();return value;}
   return{requests,routerNavigations,historyWrites,states,selections,render,settle,get value(){return value;},
     echoHistory(){assert.notEqual(historyEcho,null,'there must be a self-authored URL change');desired=historyEcho;historyEcho=null;dirty=true;},
@@ -149,5 +149,20 @@ test('numeric offer chat cannot select a source-order row when the visible compa
   await h.value.send('select offer 1');await h.settle();
   assert.equal(h.value.sheet,'compare');assert.match(h.value.error,/Choose the listing’s Select button/);
   assert.deepEqual(h.selections,[]);assert.equal(h.requests.length,before);assert.deepEqual(h.historyWrites,[]);assert.deepEqual(h.routerNavigations,[]);
+  h.dispose();
+});
+
+test('complete card questions use durable chat in private seller-research mode, never direct lookup or automatic commerce',async()=>{
+  const h=harness('A',{browsingBeta:true,readOnlyOffers:true});await h.settle();
+  const rich='Compare Japanese Charizard ex 349/190 SV4a seller listings, including Shopify stores. Keep printing and grade groups separate; show seller grade claims and certificate evidence. No orders or payments.';
+  for(const [version,text]of [[0,rich],[1,'リザードンex349/190SV4A']]){
+    await h.value.send(text);await h.settle();
+    const request=h.requests.filter(r=>r.operation==='chat-send').at(-1);
+    assert.deepEqual(request.payload,{id:'A',version,text});assert.equal(h.value.thread.id,'A');assert.equal(h.value.error,'');
+  }
+  assert.equal(h.requests.filter(r=>r.operation==='chat-create').length,0);
+  assert.equal(h.requests.filter(r=>r.operation==='chat-send').length,2);
+  assert.equal(h.requests.filter(r=>r.operation==='catalog/search'||r.operation==='commerce'||r.operation==='shopify-choice').length,0);
+  assert.deepEqual(h.routerNavigations,[]);assert.deepEqual(h.historyWrites,[]);assert.deepEqual(h.selections,[]);
   h.dispose();
 });

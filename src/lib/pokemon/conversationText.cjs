@@ -1,4 +1,5 @@
 'use strict';
+const {catalogChatRequest}=require('./catalogChatRequest.cjs');
 
 // This is a bounded chat interpretation, not a catalog alias or fuzzy matcher.
 // Never rewrite identifiers/links, and retain the original text in the message.
@@ -36,9 +37,13 @@ function missingSubject(result) {
     && ['collection_evidence','collection_scope','scope_or_new_question'].includes(result.next_step?.field);
 }
 
-function conversationText(text,result) {
+function conversationText(text,result,previousUserText) {
   const interpreted=normalize(text,result?200:2000),value=interpreted.text;
-  if (!result) return {action:{type:'ask',question:value},notice:interpreted.notice};
+  const request=catalogChatRequest(value);
+  const separationNotice=(request?.segmented?'I separated the complete card identity from comparison and safety instructions.':'I treated the complete card identity as a new catalog question.')+' Your original message is kept above. Choose the catalog printing separately; seller grade and certificate claims remain unverified.';
+  if (!result) return request&&(request.segmented||!standaloneCardGoal(value))
+    ?{action:{type:'ask',question:request.question},notice:[interpreted.notice,separationNotice].filter(Boolean).join('\n\n')}
+    :{action:{type:'ask',question:value},notice:interpreted.notice};
   // Keep the existing reply length boundary, including after correction. A new
   // question never provides an implicit way around the 200-character limit.
   const bounded=text.length<=200&&value.length<=200;
@@ -46,7 +51,34 @@ function conversationText(text,result) {
   const question=explicit?.[1].trim();
   const freshRequest=/^(?:please\s+)?(?:recommend|find|show(?:\s+me)?|search(?:\s+for)?)\s+/i.test(value);
   const restart=bounded&&((question&&standaloneCardGoal(question))||(!explicit&&(freshRequest||missingSubject(result))&&standaloneCardGoal(value)));
-  return {action:restart?{type:'ask',question:question||value}:{type:'reply',text:value},notice:interpreted.notice};
+  if(restart)return {action:{type:'ask',question:question||value},notice:interpreted.notice};
+  if(bounded&&request){
+    let question=request.question;
+    const requested=/^(?:please\s+)?(?:recommend|find|show(?:\s+me)?|search(?:\s+for)?|compare)\s+|^(?:比较|对比|查找|推荐)/iu.test(value);
+    // A bare correction may replace the polluted prose of a fully understood
+    // prior question, not silently discard hard language/grade/other scope.
+    // Script/native spelling alone never establishes a printing's language.
+    const prior=!requested?catalogChatRequest(result.goal_question):null;
+    const scopes=[result.scope_filters,result.requested_scope,result.discovery?.scope_filters,result.discovery?.requested_scope];
+    const refined=scopes.some(scope=>scope!=null&&(typeof scope!=='object'||Array.isArray(scope)||Object.keys(scope).length>0))||!!result.comparison||!!result.discovery?.comparison;
+    const trace=Array.isArray(result.trace)?result.trace:[];let start=0;
+    for(let i=trace.length-1;i>=0;i--)if(trace[i]?.action==='ask'){start=i;break;}
+    const unresolved=trace.slice(start).filter(turn=>turn?.clarification_needed===true);
+    const previous=!requested?catalogChatRequest(previousUserText):null;
+    // A single legacy unparsed full-identity reply can be repaired using only
+    // canonical server-owned history. Unknown qualifiers and longer unresolved
+    // chains cannot be reconstructed from the goal or latest message alone.
+    const unresolvedSafe=!unresolved.length&&result.status!=='followup_clarification_needed'
+      ||unresolved.length===1&&unresolved[0]===trace.at(-1)&&trace.at(-1)?.action==='reply'&&!!previous;
+    // The original goal is not the effective scope after a later refinement.
+    // Keep those turns on normal clarification instead of reconstructing and
+    // accidentally dropping language, finish, edition or comparison evidence.
+    if(!requested&&(!prior||refined||!unresolvedSafe))return {action:{type:'reply',text:value},notice:interpreted.notice};
+    const language=/^(Japanese|English)\s/u.exec(previous?.question||'')?.[1]||/^(Japanese|English)\s/u.exec(prior?.question||'')?.[1];
+    if(language&&!/^(?:Japanese|English)\s/u.test(question))question=language+' '+question;
+    return {action:{type:'ask',question},notice:[interpreted.notice,separationNotice].filter(Boolean).join('\n\n')};
+  }
+  return {action:{type:'reply',text:value},notice:interpreted.notice};
 }
 
 module.exports={conversationText};
