@@ -38,7 +38,7 @@ function semanticOffer(offer){
  return stable(Object.fromEntries(['card_id','offer_id','source','native_id','title','url','price_minor','currency','availability','scope','identity_status','identity_evidence','grade','certificate_number_claim','certificate','listing_quantity','lot_quantity','seller','listing_photos','shopify_catalog'].map(k=>[k,offer[k]??null])));
 }
 function fingerprintListingUrl(value){
- if(typeof value!=='string'||!value.includes('?'))return value;
+ if(typeof value!=='string'||!value.includes('?')||value.includes('#'))return value;
  const tracking=['_gsid','utm_source','utm_medium'],question=value.indexOf('?'),query=value.slice(question+1),parts=query.split('&');
  // Only unique, literally spelled tracking keys are immaterial. Ambiguous
  // duplicate/case/encoding aliases remain evidence, including variant aliases.

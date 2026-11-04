@@ -42,13 +42,15 @@ test('fingerprints ignore only unambiguous literal listing tracking keys and ret
  for(const suffix of ['', '&_gsid=next', '&utm_source=shopify&utm_medium=catalog', '&_gsid=third&utm_source=new&utm_medium=other']){
   assert.equal(await buying.fingerprint(listingUrl(structuredClone(a),base+suffix)),hash,suffix);
  }
- for(const url of [base+'&_gsid=a&_gsid=b',base+'&_gsid=a&_GSID=b',base+'&_GSID=a',base+'&%5Fgsid=a',base+'&utm%5Fsource=shopify',base+'&UTM_SOURCE=shopify',base+'&variant=1&_gsid=a',base+'&Variant=2&_gsid=a',base+'&unrecognized=1',base.replace('variant=1','variant=2'),base.replace('card-1','card-2'),base.replace('synthetic-cards','other-cards'),base+'&selling_plan=1']){
+ for(const url of [base+'&_gsid=a&_gsid=b',base+'&_gsid=a&_GSID=b',base+'&_GSID=a',base+'&%5Fgsid=a',base+'&utm%5Fsource=shopify',base+'&UTM_SOURCE=shopify',base+'&variant=1&_gsid=a',base+'&Variant=2&_gsid=a',base+'&unrecognized=1',base.replace('variant=1','variant=2'),base.replace('card-1','card-2'),base.replace('synthetic-cards','other-cards'),base+'&selling_plan=1',base+'&_gsid=a#details']){
   assert.notEqual(await buying.fingerprint(listingUrl(structuredClone(a),url)),hash,url);
  }
  const unknownA=listingUrl(structuredClone(a),base+'&tracking=one&_gsid=a'),unknownB=listingUrl(structuredClone(a),base+'&tracking=two&_gsid=b');
  assert.notEqual(await buying.fingerprint(unknownA),await buying.fingerprint(unknownB));
  const encodedA=listingUrl(structuredClone(a),base+'&x=%2F&_gsid=a'),encodedB=listingUrl(structuredClone(a),base+'&x=/&_gsid=b');
  assert.notEqual(await buying.fingerprint(encodedA),await buying.fingerprint(encodedB),'other query bytes are not reserialized');
+ const fragmentA=listingUrl(structuredClone(a),base+'&_gsid=a#details'),fragmentB=listingUrl(structuredClone(a),base+'&_gsid=a#different');
+ assert.notEqual(await buying.fingerprint(fragmentA),await buying.fingerprint(fragmentB),'fragment bytes stay material even on a forged contract-valid offer');
  const photo=structuredClone(a);photo.listing_photos[0].url+='&utm_source=changed';assert.notEqual(await buying.fingerprint(photo),hash,'image evidence URL is material');
  assert.equal(JSON.stringify(a),before,'fingerprinting never rewrites source evidence');
 });
