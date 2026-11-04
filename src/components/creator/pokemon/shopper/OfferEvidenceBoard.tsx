@@ -34,9 +34,9 @@ function certState(offer:Offer,record:PsaVerification|undefined,clock:number){
   return certificateRecordView(offer,record,clock);
 }
 export default function OfferEvidenceBoard({offers,cardId,selectedId="",busy=false,clock=Date.now(),onSelect,onCertificate,onReadCertificate,onShopifyDetail,onShopifyProduct,onShopifyChoose,certificateResults={},research,mode,photoDisplayUrl=(url:string)=>url,controls,about,shopifyFirst=false,shopifyReleased=null,shopifyPending=false,onShopifyReadAgain,shopifyBlockHeight,onShopifyVisibleCountChange,shopifyReturnedCount,onShopifyReveal,requestedPsaGrade="",initialSection="all"}:{offers:Offer[];cardId:string;selectedId?:string;busy?:boolean;clock?:number;onSelect?:(offerId:string)=>void;onCertificate?:(offer:Offer)=>void;onReadCertificate?:(offer:Offer)=>void;onShopifyDetail?:(offer:Offer)=>void;onShopifyProduct?:(offer:Offer)=>void;onShopifyChoose?:(offer:Offer)=>void;certificateResults?:Record<string,PsaVerification>;research?:Research;mode?:string;photoDisplayUrl?:(url:string)=>string;controls?:React.ReactNode;about?:React.ReactNode;shopifyFirst?:boolean;shopifyReleased?:ShopifyRelease|null;shopifyPending?:boolean;onShopifyReadAgain?:()=>void;shopifyBlockHeight?:{current:number};onShopifyVisibleCountChange?:(count:number)=>void;shopifyReturnedCount?:number;onShopifyReveal?:()=>void;requestedPsaGrade?:string;initialSection?:Section}){
-  const [section,setSection]=useState<Section>(initialSection),[source,setSource]=useState("all"),[sort,setSort]=useState("source"),[pins,setPins]=useState<string[]>([]);
-  const targetOnScreen=useRef(cardId),revealShopify=useRef(false);
-  useEffect(()=>{if(targetOnScreen.current!==cardId){targetOnScreen.current=cardId;revealShopify.current=false;setSection("all");setSource("all");setSort("source");setPins([]);}},[cardId]);
+  const [section,setSection]=useState<Section>(initialSection),[source,setSource]=useState("all"),[sort,setSort]=useState("source"),[pins,setPins]=useState<string[]>([]),[revealRequest,setRevealRequest]=useState(0);
+  const targetOnScreen=useRef(cardId),revealShopify=useRef<{cardId:string;release:ShopifyRelease|null}|null>(null);
+  useEffect(()=>{if(targetOnScreen.current!==cardId){targetOnScreen.current=cardId;revealShopify.current=null;setSection("all");setSource("all");setSort("source");setPins([]);}},[cardId]);
   const channelCoverage=comparisonChannels(research);
   const allGroups=isolatedGroups(offers,cardId,clock) as Group[],all=allGroups.flatMap(g=>g.offers),coverage=listingCoverage(offers);
   const quality=comparisonQuality(offers,cardId,clock,certificateResults,requestedPsaGrade);
@@ -53,10 +53,10 @@ export default function OfferEvidenceBoard({offers,cardId,selectedId="",busy=fal
   // Released Shopify rows leave a data-free placeholder of the same height, so
   // nothing the reader is looking at moves. Only a count and a pixel height remain.
   const shopBlock=useRef<HTMLElement>(null),otherListings=useRef<HTMLElement>(null),localShopHeight=useRef(0),shopHeight=shopifyBlockHeight||localShopHeight;
-  function showShopifyListings(){revealShopify.current=true;setSection("all");setSource("shopify");setSort("source");onShopifyReveal?.();}
+  function showShopifyListings(){revealShopify.current={cardId,release:shopifyReleased};setRevealRequest(value=>value+1);setSection("all");setSource("shopify");setSort("source");onShopifyReveal?.();}
   // Scroll only after the user asks to reveal this channel. Independent source
   // arrivals keep their existing order and never trigger navigation or IO.
-  useBrowserLayoutEffect(()=>{if(targetOnScreen.current!==cardId||shopifyReleased||shopifyPending||!returnedShopify){revealShopify.current=false;return;}if(revealShopify.current&&shopRows&&shopBlock.current){revealShopify.current=false;shopBlock.current.scrollIntoView({block:"start",behavior:"auto"});shopBlock.current.focus({preventScroll:true});}},[cardId,shopRows,returnedShopify,section,source,shopifyReleased,shopifyPending]);
+  useBrowserLayoutEffect(()=>{const intent=revealShopify.current;if(!intent)return;if(intent.cardId!==cardId||intent.release!==shopifyReleased||shopifyReleased&&shopifyReleased.reason!=="recheck"||shopifyPending||!returnedShopify){revealShopify.current=null;return;}if(shopRows&&shopBlock.current){revealShopify.current=null;shopBlock.current.scrollIntoView({block:"start",behavior:"auto"});shopBlock.current.focus({preventScroll:true});}},[cardId,shopRows,returnedShopify,section,source,shopifyReleased,shopifyPending,revealRequest]);
   useBrowserLayoutEffect(()=>{onShopifyVisibleCountChange?.(shopRows);},[shopRows,onShopifyVisibleCountChange]);
   useBrowserLayoutEffect(()=>{
     const el=shopBlock.current;if(!shopRows||!el){if(!shopifyReleased&&!shopifyPending)shopHeight.current=0;return;}

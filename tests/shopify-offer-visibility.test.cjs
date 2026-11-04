@@ -39,12 +39,13 @@ test('a new catalog target resets hidden view filters and shows its own unverifi
  assert.doesNotMatch(h.html,/#1<|#2</);assert.match(h.html,/#3</);assert.match(h.html,/Requested grade: PSA 10/);
 });
 
-test('explicit reveal alone may navigate; card changes and released or pending reads cancel delayed navigation',t=>{
+test('each explicit reveal may navigate again; card changes and released or pending reads cancel delayed navigation',t=>{
  for(const cancel of ['card','hidden','expired','pending']){
   const r=rows(),h=board({offers:r.offers,research:r,cardId:card.card_id,clock,shopifyReturnedCount:2});t.after(()=>h.dispose());
   const ref=h.find(n=>n.type==='section'&&label(n)==='Shopify stores listings')[0].ref,calls=[];
   ref.current={getBoundingClientRect(){return {height:100};},scrollIntoView(){calls.push('scroll');},focus(){calls.push('focus');}};
-  h.filter('Offer status filter','available');h.click('Show Shopify listings');assert.deepEqual(calls,['scroll','focus']);calls.length=0;
+  h.filter('Offer status filter','available');h.click('Show Shopify listings');assert.deepEqual(calls,['scroll','focus']);
+  h.click('Show Shopify listings');assert.deepEqual(calls,['scroll','focus','scroll','focus'],'repeat clicks navigate even when every view filter is already settled');calls.length=0;
   // A currency-filtered view can briefly contain no rows while its parent
   // processes reveal. That intent must not survive a new context/source read.
   ref.current=null;h.update({offers:[],shopifyReturnedCount:2});h.click('Show Shopify listings');
@@ -55,6 +56,18 @@ test('explicit reveal alone may navigate; card changes and released or pending r
   h.update({offers:r.offers,cardId:card.card_id,shopifyPending:false,shopifyReleased:null,shopifyReturnedCount:2});
   assert.deepEqual(calls,[],cancel+' must not navigate on a later independent arrival');
  }
+});
+
+test('a new reveal works for the fresh row left by a partial recheck, while a changed release cancels older intent',t=>{
+ const r=rows(),release={count:1,reason:'recheck'},h=board({offers:[r.offers[0]],research:r,cardId:card.card_id,clock,shopifyReturnedCount:1,shopifyReleased:release});t.after(()=>h.dispose());
+ const ref=h.find(n=>n.type==='section'&&label(n)==='Shopify stores listings')[0].ref,calls=[];
+ ref.current={getBoundingClientRect(){return {height:100};},scrollIntoView(){calls.push('scroll');},focus(){calls.push('focus');}};
+ h.click('Show Shopify listings');h.click('Show Shopify listings');assert.deepEqual(calls,['scroll','focus','scroll','focus']);
+ assert.equal(h.find(n=>n.type==='article').length,1);assert.match(h.html,/1 other Shopify listing/);calls.length=0;
+ ref.current=null;h.update({offers:[]});h.click('Show Shopify listings');
+ h.update({shopifyReleased:{count:2,reason:'recheck'}});ref.current={getBoundingClientRect(){return {height:100};},scrollIntoView(){calls.push('scroll');},focus(){calls.push('focus');}};
+ h.update({offers:[r.offers[0]]});assert.deepEqual(calls,[],'a newly published partial-recheck release cannot consume an older click');
+ h.click('Show Shopify listings');assert.deepEqual(calls,['scroll','focus'],'a fresh click can reveal the current partial-recheck row');
 });
 
 test('price sort ranks only qualified offers and keeps unverified Shopify source order',t=>{
