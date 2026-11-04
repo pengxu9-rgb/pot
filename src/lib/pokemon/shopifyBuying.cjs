@@ -37,8 +37,30 @@ function semanticOffer(offer){
  // bound, including URLs, amount/currency, merchant, grade and disclosure flags.
  return stable(Object.fromEntries(['card_id','offer_id','source','native_id','title','url','price_minor','currency','availability','scope','identity_status','identity_evidence','grade','certificate_number_claim','certificate','listing_quantity','lot_quantity','seller','listing_photos','shopify_catalog'].map(k=>[k,offer[k]??null])));
 }
+function fingerprintListingUrl(value){
+ if(typeof value!=='string'||!value.includes('?')||value.includes('#'))return value;
+ const tracking=['_gsid','utm_source','utm_medium'],question=value.indexOf('?'),query=value.slice(question+1),parts=query.split('&');
+ // Only unique, literally spelled tracking keys are immaterial. Ambiguous
+ // duplicate/case/encoding aliases remain evidence, including variant aliases.
+ const seen=new Set();
+ for(const [key]of new URLSearchParams(query)){
+  const folded=key.toLowerCase();if(seen.has(folded))return value;seen.add(folded);
+ }
+ for(const part of parts){
+  const raw=part.split('=',1)[0],decoded=[...new URLSearchParams(part).keys()][0];
+  if(decoded&&tracking.includes(decoded.toLowerCase())&&!tracking.includes(raw))return value;
+ }
+ const retained=parts.filter(part=>!tracking.includes(part.split('=',1)[0]));
+ // Preserve every other byte (including query order/encoding); this never
+ // changes the source URL returned to the shopper or the manual BNS packet.
+ return value.slice(0,question)+(retained.length?'?'+retained.join('&'):'');
+}
 async function fingerprint(offer){
- const bytes=new TextEncoder().encode(JSON.stringify(semanticOffer(offer)));
+ const value=semanticOffer(offer);
+ value.url=fingerprintListingUrl(value.url);
+ if(value.identity_evidence)value.identity_evidence.listing_url=fingerprintListingUrl(value.identity_evidence.listing_url);
+ if(value.listing_photos)for(const photo of value.listing_photos)photo.listing_url=fingerprintListingUrl(photo.listing_url);
+ const bytes=new TextEncoder().encode(JSON.stringify(value));
  const result=await globalThis.crypto.subtle.digest('SHA-256',bytes);
  return Array.from(new Uint8Array(result),v=>v.toString(16).padStart(2,'0')).join('');
 }

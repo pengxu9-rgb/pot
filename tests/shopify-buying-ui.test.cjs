@@ -42,6 +42,21 @@ test('actual hook handles a source-supplied checkout and manual HK/US BNS as sep
  assert.deepEqual(calls.map(x=>x.action),['current','select','direct','bns','bns']);
 });
 
+test('actual hook and service complete both paths when every fresh source URL has a new tracking ID',async t=>{
+ const now=Date.now(),rows=new Map([['chats/'+conversation,{id:conversation,version:1,expiresAt:now+86400000,pending:null,commercePending:null}]]);let serial=0,amount=10000,reads=0;
+ function research(){const p=product({amount}),v=p.variants[0];v.url=`https://synthetic-cards.example.org/products/card-1?variant=1&_gsid=read-${++serial}&utm_source=shopify&utm_medium=catalog`;v.checkout_url='https://synthetic-cards.example.org/cart/1:1';v.eligible={native_checkout:true};v.requires={selling_plan:false,components:false};return normalizeCatalog({products:[p]},card,{now});}
+ const service=require('../src/lib/pokemon/shopifyBuyingServer.cjs').createService({authenticate:async()=>({id:'synthetic-owner'}),isEnabled:()=>true,now:()=>now,
+  store:{async get(_owner,kind,id){return structuredClone(rows.get(kind+'/'+id)||null);},async put(_owner,kind,id,value){rows.set(kind+'/'+id,structuredClone(value));}},getCard:async()=>({card}),readOffer:async()=>{reads++;return research();},quoteBns:args=>require('../src/lib/pokemon/shopifyBnsBridge.cjs').prepareBnsHandoff({...args,now})});
+ const offers=research().offers,requests=[],h=harness('shopper/useShopifyChoice.ts',{props:options(offers,async(_op,p)=>{requests.push(p.action);return service.invoke({},p);})});t.after(()=>h.dispose());await h.settle();
+ await h.value.choose(offers[0]);await h.settle();assert.equal(h.value.result.status,'selected');assert.equal(h.value.error,'');
+ await h.value.direct();await h.settle();assert.equal(h.value.result.status,'direct_ready');
+ amount=12000;await h.value.recheck();await h.settle();assert.equal(h.value.result.status,'needs_confirmation');
+ await h.value.confirm();await h.settle();assert.equal(h.value.result.status,'selected');assert.equal(h.value.result.offer.price_minor,12000);
+ for(const destination of [{country:'HK'},{country:'US',state:'CA'}]){await h.value.bns(destination);await h.settle();assert.equal(h.value.result.status,'bns_manual');assert.equal(h.value.result.bns.handoff.product_url,h.value.result.offer.url);assert.deepEqual(h.value.result.bns.handoff.destination,destination);assert.equal(h.value.result.bns.handoff.quote,null);assert.equal(h.value.result.bns.handoff.order_created,false);}
+ const beforeRestore=reads;h.value.release();await h.settle();await h.value.restore();await h.settle();assert.equal(reads,beforeRestore);assertReferenceOnly(h.value.result);
+ assert.deepEqual(requests,['current','select','direct','recheck','confirm','bns','bns','current']);assert.equal(h.value.error,'');
+});
+
 test('feature off, hidden actions, stale rows, excluded and sold offers cannot start a selection',async t=>{
  const offers=fresh().offers;let calls=0;
  const props=options(offers,async()=>{calls++;return empty();},{enabled:false}),h=harness('shopper/useShopifyChoice.ts',{props});t.after(()=>h.dispose());await h.settle();await h.value.choose(offers[0]);assert.equal(calls,0);
