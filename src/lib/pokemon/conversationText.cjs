@@ -37,7 +37,7 @@ function missingSubject(result) {
     && ['collection_evidence','collection_scope','scope_or_new_question'].includes(result.next_step?.field);
 }
 
-function conversationText(text,result) {
+function conversationText(text,result,previousUserText) {
   const interpreted=normalize(text,result?200:2000),value=interpreted.text;
   const request=catalogChatRequest(value);
   const separationNotice=(request?.segmented?'I separated the complete card identity from comparison and safety instructions.':'I treated the complete card identity as a new catalog question.')+' Your original message is kept above. Choose the catalog printing separately; seller grade and certificate claims remain unverified.';
@@ -59,8 +59,22 @@ function conversationText(text,result) {
     // prior question, not silently discard hard language/grade/other scope.
     // Script/native spelling alone never establishes a printing's language.
     const prior=!requested?catalogChatRequest(result.goal_question):null;
-    if(!requested&&!prior)return {action:{type:'reply',text:value},notice:interpreted.notice};
-    const language=/^(Japanese|English)\s/u.exec(prior?.question||'')?.[1];
+    const scopes=[result.scope_filters,result.requested_scope,result.discovery?.scope_filters,result.discovery?.requested_scope];
+    const refined=scopes.some(scope=>scope!=null&&(typeof scope!=='object'||Array.isArray(scope)||Object.keys(scope).length>0))||!!result.comparison||!!result.discovery?.comparison;
+    const trace=Array.isArray(result.trace)?result.trace:[];let start=0;
+    for(let i=trace.length-1;i>=0;i--)if(trace[i]?.action==='ask'){start=i;break;}
+    const unresolved=trace.slice(start).filter(turn=>turn?.clarification_needed===true);
+    const previous=!requested?catalogChatRequest(previousUserText):null;
+    // A single legacy unparsed full-identity reply can be repaired using only
+    // canonical server-owned history. Unknown qualifiers and longer unresolved
+    // chains cannot be reconstructed from the goal or latest message alone.
+    const unresolvedSafe=!unresolved.length&&result.status!=='followup_clarification_needed'
+      ||unresolved.length===1&&unresolved[0]===trace.at(-1)&&trace.at(-1)?.action==='reply'&&!!previous;
+    // The original goal is not the effective scope after a later refinement.
+    // Keep those turns on normal clarification instead of reconstructing and
+    // accidentally dropping language, finish, edition or comparison evidence.
+    if(!requested&&(!prior||refined||!unresolvedSafe))return {action:{type:'reply',text:value},notice:interpreted.notice};
+    const language=/^(Japanese|English)\s/u.exec(previous?.question||'')?.[1]||/^(Japanese|English)\s/u.exec(prior?.question||'')?.[1];
     if(language&&!/^(?:Japanese|English)\s/u.test(question))question=language+' '+question;
     return {action:{type:'ask',question},notice:[interpreted.notice,separationNotice].filter(Boolean).join('\n\n')};
   }

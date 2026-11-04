@@ -126,9 +126,9 @@ test('APP explains an ungrounded suffix diagnosis honestly while keeping the cat
 
 test('a normal exact ask keeps explicit payment-free preferences and discards old card axes',async()=>{
  const h=harness();let c=await send(h,await h.chats.create(h.ctx,{}),'Recommend English Pikachu cards');
- c=await h.chats.action(h.ctx,{id:c.id,version:c.version,action:{type:'preferences',preferences:{destination:'US',currency:'USD',budget_minor:10000,collecting:{preferred_releases:[{language:'en',set_code:'BASE1'}]}}}});
+ c=await h.chats.action(h.ctx,{id:c.id,version:c.version,action:{type:'preferences',preferences:{destination:'US',currency:'USD',budget_minor:10000,grade_company:'PSA',grade_value:'10',collecting:{preferred_releases:[{language:'en',set_code:'BASE1'}]}}}});
  c=await send(h,c,RICH);exactResult(c);
- const p=c.workspace.result.preferences;assert.equal(p.destination,'US');assert.equal(p.currency,'USD');assert.equal(p.budget_minor,10000);assert.equal(p.collecting?.preferred_releases,undefined);
+ const p=c.workspace.result.preferences;assert.equal(p.destination,'US');assert.equal(p.currency,'USD');assert.equal(p.budget_minor,10000);assert.equal(p.grade_company,'PSA');assert.equal(p.grade_value,'10');assert.equal(p.collecting?.preferred_releases,undefined);
 });
 
 test('normal owner/version/pending gates and the existing followup character bound run before catalog work',async()=>{
@@ -147,7 +147,40 @@ test('bare recovery preserves a known prior language and cannot discard unrecogn
   for(const goal of [RICH.replace('No orders or payments.','No Pikachu.'),'Japanese Charizard ex SV4A 349/190 PSA 10','Japanese Charizard ex SV4A 349/190 holo']){
    assert.deepEqual(conversationText(text,{goal_question:goal}).action,{type:'reply',text},goal);
   }
+  for(const extra of [{scope_filters:{variant:'holo'}},{requested_scope:{language:'en'}},{discovery:{requested_scope:{language:'en'}}},{discovery:{scope_filters:{variant:'holo'}}},{comparison:{}},{discovery:{comparison:{left:{requested_scope:{variant:'holo'}}}}}])assert.deepEqual(conversationText(text,{goal_question:RICH,...extra}).action,{type:'reply',text});
+  assert.deepEqual(conversationText(text,{goal_question:RICH,status:'followup_clarification_needed',trace:[{action:'ask',clarification_needed:true}]},'Japanese Charizard ex SV4A 349/190').action,{type:'reply',text},'an ask is not a proven legacy full-identity reply');
  }
+});
+
+test('bare identity cannot reset an effective language or finish refinement made after the original goal',async()=>{
+ for(const refinement of [{type:'reply',text:'English'},{type:'reply',text:'holo'},{type:'refine',scope:{variant:'normal'}}]){
+  const h=harness();let c=await send(h,await h.chats.create(h.ctx,{}),RICH);
+  c=await h.chats.action(h.ctx,{id:c.id,version:c.version,action:refinement});
+  const filters=structuredClone(c.workspace.result.scope_filters),scope=structuredClone(c.workspace.result.discovery.requested_scope),oldGoal=c.workspace.result.goal_question,id=c.id,wid=c.workspace.id;
+  assert.ok(Object.keys(filters).length);c=await send(h,c,'リザードンex349/190SV4A');
+  assert.deepEqual(h.calls.at(-1).turns.at(-1),{type:'reply',text:'リザードンex349/190SV4A'});
+  assert.equal(c.id,id);assert.equal(c.workspace.id,wid);assert.equal(c.workspace.result.goal_question,oldGoal);
+  assert.deepEqual(c.workspace.result.scope_filters,filters);assert.deepEqual(c.workspace.result.discovery.requested_scope,scope);assert.equal(c.target,null);
+  c=await send(h,c,'Find Japanese Charizard ex SV4A 349/190');exactResult(c);assert.deepEqual(c.workspace.result.scope_filters,{});
+ }
+});
+
+test('server-owned prior text repairs one legacy full-identity clarification but never loses unresolved physical qualifiers',async()=>{
+ for(const previous of ['リザードンex349/190SV4A','English Charizard ex 349/190 SV4A']){
+  const h=harness();let c=await h.chats.create(h.ctx,{});
+  c=await h.chats.action(h.ctx,{id:c.id,version:c.version,action:{type:'ask',question:RICH}});
+  c=await h.chats.action(h.ctx,{id:c.id,version:c.version,action:{type:'reply',text:previous}});
+  assert.equal(c.workspace.result.status,'followup_clarification_needed');const id=c.id,wid=c.workspace.id;
+  c=await send(h,c,'リザードンex349/190SV4A');
+  assert.equal(c.id,id);assert.equal(c.workspace.id,wid);exactResult(c,previous.startsWith('English')?['en:SV4A:349/190:holo']:JA);
+ }
+ for(const extra of [[],[{type:'reply',text:'リザードンex349/190SV4A'}],[{type:'preferences',preferences:{currency:'USD'}}]]){
+  const h=harness();let c=await send(h,await h.chats.create(h.ctx,{}),RICH);
+  c=await send(h,c,'PSA 10');for(const action of extra)c=await h.chats.action(h.ctx,{id:c.id,version:c.version,action});
+  c=await send(h,c,'リザードンex349/190SV4A');assert.equal(h.calls.at(-1).turns.at(-1).type,'reply');assert.equal(c.target,null);assert.equal(c.workspace.result.goal_question,QUESTION);
+ }
+ const h=harness();let c=await send(h,await h.chats.create(h.ctx,{}),RICH);c=await send(h,c,'PSA 10');const n=h.calls.length;
+ await assert.rejects(h.chats.send(h.ctx,{id:c.id,version:c.version,text:'リザードンex349/190SV4A',previousUserText:'Japanese Charizard ex SV4A 349/190'}),/invalid_chat_request/);assert.equal(h.calls.length,n);
 });
 
 test('classic UI uses its actual normal send handler for the shared full-identity intent in both beta modes',async()=>{

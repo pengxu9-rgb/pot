@@ -135,7 +135,7 @@ function createConversationService({workspace,authenticate,store,now=Date.now,re
     try {
       doc=await read(user,payload.id);if(doc.commercePending)fail('logical_turn_in_progress');if(doc.version!==payload.version)fail('chat_version_conflict');
       current=doc.workspaceId?await workspace.get(context,doc.workspaceId):null;
-      const interpreted=textMode?conversationText(payload.text.trim(),current?.result):null;
+      const interpreted=textMode?conversationText(payload.text.trim(),current?.result,[...doc.messages].reverse().find(message=>message.role==='user'&&!message.commerce)?.text):null;
       const action=interpreted?interpreted.action:copy(payload.action);notice=interpreted?.notice||'';
       if(action.type==='reply'&&action.text.length>200)fail('chat_reply_too_long');
       const text=textMode?payload.text.trim():actionText(action);
