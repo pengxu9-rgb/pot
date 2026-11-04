@@ -48,16 +48,25 @@ function recommendationReasons(result,cardId) {
 }
 function assistantReply(workspace,action,now) {
   const r=workspace.result;let text;
+  // The catalog's suffix filter can receive an already-empty identity scope.
+  // Its zero-result message therefore does not establish which condition failed.
+  // Keep the source result intact and avoid asserting an unproven cause in chat.
+  const suffix=r?.discovery?.requested_source_name_suffix;
+  const suffixPrompt=typeof suffix==='string'?'No current catalog title in this scope has the requested '+suffix+' suffix. Explicitly relax the title or coordinate constraint to broaden the search.':null;
+  const unprovenSuffix=r?.discovery?.status==='no_match'&&Array.isArray(r.candidate_cards)&&r.candidate_cards.length===0
+    &&Array.isArray(r.discovery.cards)&&r.discovery.cards.length===0&&suffixPrompt!==null
+    &&r.next_step?.prompt===suffixPrompt&&r.discovery.next_question===suffixPrompt;
+  const prompt=unprovenSuffix?'No current catalog record matches all requested card details. Check the name, language, printed release code and collector number, then try again.':r?.next_step?.prompt;
   const comparisonNeedsRefresh=action?.type==='preferences'&&!!r?.discovery?.comparison;
   if(!r)text=workspace.next_step?.prompt||'No catalog result was confirmed. Restate your card request to continue.';
   else if(r.status==='catalog_target_selected')text='You’ve set '+r.selected_catalog_target.name+' as your current catalog target. Physical copy, price and availability remain unverified.';
-  else if(r?.status==='followup_clarification_needed')text=r.next_step.prompt;
-  else if(comparisonNeedsRefresh)text='I’ve updated your preferences. Your saved cards stay in place. '+(r?.next_step?.prompt||'Refresh the comparison before inspecting a side and setting a target again.');
+  else if(r?.status==='followup_clarification_needed')text=prompt;
+  else if(comparisonNeedsRefresh)text='I’ve updated your preferences. Your saved cards stay in place. '+(prompt||'Refresh the comparison before inspecting a side and setting a target again.');
   else if(r?.discovery?.comparison)text='Here are the recorded differences between these two cards. Open Details to inspect an exact record before deciding.';
-  else if(r?.selection_blockers?.length)text=r.next_step.prompt;
+  else if(r?.selection_blockers?.length)text=prompt;
   else if(action?.type==='preferences')text='I’ve updated your preferences. Your saved cards stay in place. Review these options before setting a target again.';
   else if(r?.candidate_cards?.length)text='Here '+(r.candidate_cards.length===1?'is one source-backed option':'are '+r.candidate_cards.length+' source-backed options')+' for your collection. Save any you want to revisit, or tell me what to change.';
-  else text=r?.next_step?.prompt||'Tell me what you would like to explore next.';
+  else text=prompt||'Tell me what you would like to explore next.';
   const messages=[text];
   if(r?.constraint_acknowledgement?.explanation&&['ask','preferences'].includes(action?.type)&&Object.keys(r.preferences||{}).some(k=>k!=='collecting'))messages.push(r.constraint_acknowledgement.explanation);
   for(const p of r?.discovery?.preference_match_summary||[])if(!p.matched_qualified_records)messages.push(p.explanation);

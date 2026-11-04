@@ -661,7 +661,7 @@ export default function LiveCollector({
     )
       return;
     const intent = commerceIntent(text.trim());
-    if (intent) {
+    if (intent && intent.kind !== "catalog_request") {
       if (browsingBeta) {
         setChatError("This beta supports catalog browsing and saved preferences. Live listings, certificate checks and purchase quotes are not enabled.");
         return;

@@ -184,6 +184,7 @@ export default function useMobileAgent({browsingBeta=false,readOnlyOffers=false,
     if(lookup){if(lookup.error){setError(lookup.error);return;}await searchCatalog(lookup.query);return;}
     const intent=shared.commerceIntent(value);
     if(!intent){await agentTurn(value);return;}
+    if(intent.kind==='catalog_request'){await agentTurn(value);return;}
     if(browsingBeta&&!readOnlyOffers){setSheet("offers");return;}
     if(readOnlyOffers&&intent.kind!=="research"){setSheet("compare");setError("Read-only seller research: selection, BNS quotes, certificate lookups, orders and payments are disabled.");return;}
     if(intent.kind==="research"){

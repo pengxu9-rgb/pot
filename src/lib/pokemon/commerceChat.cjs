@@ -1,9 +1,13 @@
 "use strict";
 // Interpret only bounded commerce actions. Catalog identity always comes from an explicit card choice.
 const SUPPORTED = /https:\/\/(?:jp\.mercari\.com|(?:www\.)?ebay\.com|(?:www\.)?snkrdunk\.com)\/[^\s<>]+/gi;
+const {catalogChatRequest}=require('./catalogChatRequest.cjs');
 function commerceIntent(value) {
   if (typeof value !== "string" || !value.trim() || value.length > 2000) return null;
   const text = value.normalize("NFKC").trim();
+  // Complete card questions use the durable chat route. This never starts
+  // seller/provider work or chooses a card from an earlier conversation.
+  if(catalogChatRequest(text))return {kind:'catalog_request'};
   const grades=[...text.matchAll(/\b(PSA|BGS|CGC|ARS|PGC)\s*(\d+(?:\.\d+)?)/gi)];
   if(grades.some(m=>m[1].toUpperCase()!=="PSA")||new Set(grades.map(m=>m[1].toUpperCase()+":"+m[2])).size>1)return null;
   // Free-form exclusions and competing grade requirements belong to the catalog agent.
