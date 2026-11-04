@@ -17,7 +17,7 @@ test('expired, stopped and pending channel blocks retain measured space and a da
   const text=renderToStaticMarkup(held);assert.doesNotMatch(text,/Synthetic seller|cdn\.shopify|synthetic-cards|\$|<img/);
   assert.match(text,state.shopifyPending?/Reading Shopify stores again/:/Prices, titles and images are not kept/);
   if(state.shopifyReleased?.reason==='stopped')assert.match(text,/cleared when the check stopped/);
-  const jump=walk(held,n=>n.type==='button'&&n.props.children==='Show other listings')[0],target=walk(tree,n=>n.type==='section'&&n.props.tabIndex===-1)[0],calls=[];
+  const jump=walk(held,n=>n.type==='button'&&n.props.children==='Show other listings')[0],target=walk(tree,n=>n.type==='section'&&n.props.tabIndex===-1&&n.props['aria-label']!=='Shopify stores listings')[0],calls=[];
   target.ref.current={scrollIntoView:o=>calls.push(['scroll',JSON.parse(JSON.stringify(o))]),focus:o=>calls.push(['focus',JSON.parse(JSON.stringify(o))])};
   jump.props.onClick();assert.deepEqual(calls,[['scroll',{block:'start',behavior:'auto'}],['focus',{preventScroll:true}]]);
   target.ref.current=null;assert.doesNotThrow(()=>jump.props.onClick(),'a removed target cannot trigger a read or crash');
