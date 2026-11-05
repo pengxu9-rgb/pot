@@ -48,8 +48,7 @@ test('restored research shows an explicit fresh-listings action without reviving
  for(const ready of [true,false]){
   const html=mobile(agent({sheet:null,ready,restoredResearchAnchor:true}),preview);
   const notice=html.slice(html.indexOf('aria-label="Restored research printing"'),html.indexOf('Check fresh listings')+20);
-  assert.match(notice,/Previous research printing restored/);
-  assert.match(notice,/Seller listings and grade claims need a fresh check/);
+  assert.match(notice,/Check this card for current seller listings/);
   assert.equal(notice.includes('disabled=""'),!ready);
   assert.doesNotMatch(notice,/https:|verified certificate|selection_id/);
  }
@@ -66,15 +65,15 @@ test('the read-only preview states its scope once and never as browsing-beta or 
 
 test('the default comparison displays returned observations with zero-comparable warnings and guarded actions',t=>{
  const screen=clientMobile(agent({shopify:{...agent().shopify,research:three()}}));t.after(()=>screen.dispose());const html=screen.html;
- const quality=html.indexOf('No valid comparable offers yet'),about=html.indexOf('About these prices');
+ const quality=html.indexOf('No comparable prices yet'),about=html.indexOf('About these prices');
  assert.ok(quality>0&&about>quality,'quality verdict precedes the explanations');
  assert.ok(html.indexOf('aria-label="Shopify stores listing ')>quality,'zero-comparable warning precedes the first visible unverified listing and item price');
- assert.equal(screen.board.find(n=>n.type==='article').length,3);assert.match(html,/cdn\.shopify|Recheck variant/);
- assert.match(html,/Shopify stores · Needs verification/);assert.match(html,/Printing not confirmed/);assert.match(html,/Number not reported/);assert.match(html,/0 comparable · 3 returned/);
- assert.doesNotMatch(html,/Pin to compare|Lowest in this sample|Comparable asks:|aria-label="Select listing|>Review buying paths</);
- for(const text of ['How grades and certificate checks affect comparison','This catalog record anchors the comparison','2 · Quotes after selection','Shopify stores are read through a live API'])assert.ok(html.indexOf(text)>about,text);
+ assert.equal(screen.board.find(n=>n.type==='article').length,3);assert.match(html,/cdn\.shopify|Check listing/);
+ assert.match(html,/Shopify stores · Needs checking/);assert.match(html,/Card version needs checking/);assert.match(html,/Certificate number missing/);assert.match(html,/No comparable prices yet<\/strong> · 3 to check/);
+ assert.doesNotMatch(html,/Pin to compare|Lowest in this sample|Price range|aria-label="Select listing|>Buying options</);
+ for(const text of ['How grades and certificate checks affect comparison','The card image is for reference','Quotes after you choose','Shopify prices and photos expire after 60 seconds'])assert.ok(html.indexOf(text)>about,text);
  assert.ok(html.indexOf('Channel status')<quality,'channel strip precedes quality verdict');
- assert.match(html,/Shopify stores<\/strong><span[^>]*><span[^>]*>3 listings[^<]*live, not saved/);assert.match(html,/3 current listings · 3 shown/);
+ assert.match(html,/Shopify stores<\/strong><span[^>]*><span[^>]*>3 listings/);assert.match(html,/3 Shopify listings/);
  assert.doesNotMatch(html,/Read-only seller observations|Compare item asks/);
 });
 
@@ -85,15 +84,15 @@ test('pending channels say Checking… instead of an unconfirmed-access warning'
 
 test('one viewer clock: no fixed KST or CST zone anywhere and relative listing ages',t=>{
  const r=three(),screen=clientMobile(agent({shopify:{...agent().shopify,research:r},messages:[{id:'e',role:'assistant',status:'accepted',text:'Research recorded',commerce:{schema:'pokemon.chat-commerce-summary.v1',actor:'user_action',operation:'research',started_at:r.checked_at,recorded_at:r.checked_at,status:'researched',requires_refresh:true,card_id:card.card_id,offer_count:3,platforms:[{source:'snkrdunk',status:'researched'}]}}]}));t.after(()=>screen.dispose());const html=screen.html;
- assert.doesNotMatch(html,/ KST| CST/);assert.match(html,/No valid comparable offers yet/);
+ assert.doesNotMatch(html,/ KST| CST/);assert.match(html,/No comparable prices yet/);
  assert.match(html,/3 listings from SNKRDUNK saved to history\. 3 Shopify stores listings shown live, not saved\./);
 });
 
-test('released Shopify rows leave a data-free placeholder and a Read again action in place',()=>{
+test('released Shopify rows leave a data-free placeholder and a Refresh Shopify action in place',()=>{
  const r=three(),html=renderToStaticMarkup(React.createElement(Board(),{offers:[],cardId:card.card_id,research:r,clock:Date.now(),shopifyReleased:{count:3,reason:'expired'},onShopifyReadAgain(){}}));
- assert.match(html,/3 Shopify listings expired after 60 seconds\. Prices, titles and images are not kept\./);
+ assert.match(html,/Shopify prices expired\./);
  const block=html.slice(html.indexOf('aria-label="Shopify stores listings"'),html.indexOf('About these prices'));
- assert.match(block,/>Read again</);assert.doesNotMatch(block,/unavailable/);
+ assert.match(block,/>Refresh Shopify</);assert.doesNotMatch(block,/unavailable/);
  for(const o of r.offers){assert.ok(!html.includes(o.title),'no title');assert.ok(!html.includes(o.url),'no URL');}
  assert.doesNotMatch(html,/\$|USD|cdn\.shopify|<img/);
  assert.equal((block.match(/<div aria-hidden="true"><\/div>/g)||[]).length,3,'one empty placeholder per released row');
@@ -171,12 +170,12 @@ test('a failed or interrupted single-variant recheck counts every released row',
 
 test('an expired zero-listing Shopify read keeps the empty-result messages visible',()=>{
  const r=normalizeCatalog({products:[]},card),html=mobile(agent({flow:{...agent().flow,research:{...r,offers:[],platforms:[{source:'snkrdunk',status:'no_results',method:'crawl',message:'No listings.'}]}},shopify:{...agent().shopify,released:{count:0,reason:'expired'}}}),preview);
- assert.match(html,/No current observations returned/);assert.match(html,/No current observations in this view/);assert.match(html,/>Read again</);assert.doesNotMatch(html,/0 Shopify listings|<article|cdn\.shopify/);
+ assert.match(html,/No listings found in this check/);assert.match(html,/No listings to show yet/);assert.match(html,/>Refresh Shopify</);assert.doesNotMatch(html,/0 Shopify listings|<article|cdn\.shopify/);
 });
 
-test('release copy agrees in number and the header shows no zero count',()=>{
+test('released results prompt refresh without a zero listing count',()=>{
  const html=renderToStaticMarkup(React.createElement(Board(),{offers:[],cardId:card.card_id,research:three(),clock:Date.now(),shopifyReleased:{count:1,reason:'closed'}}));
- assert.match(html,/1 Shopify listing was cleared when the comparison closed/);assert.doesNotMatch(html,/Shopify stores <span>0/);
+ assert.match(html,/Refresh Shopify to see current listings/);assert.doesNotMatch(html,/Shopify stores <span>0/);
 });
 
 
@@ -205,16 +204,16 @@ test('requested grades retain review/excluded groups while real visible counts f
  for(const [grade,count]of [['10',7],['9',3],['',10]]){
   const screen=clientMobile(agent({thread:{id:'11111111-1111-4111-8111-111111111111'},flow:{...agent().flow,grade},shopify:{...agent().shopify,research:r},messages:[{id:'e',role:'assistant',status:'accepted',text:'Research recorded',commerce}]}),{...preview,shopifyBuyingEnabled:true});t.after(()=>screen.dispose());const html=screen.html;
   assert.equal(screen.board.find(n=>n.type==='article').length,10,'all observations are visible in separate status groups');
-  assert.ok(html.includes(`${count} need verification`));
-  assert.ok(html.includes(`${10-count} excluded`));
+  assert.ok(html.includes(`${count} to check`));
+  if(count<10)assert.ok(html.includes(`${10-count} excluded`));
   assert.ok(html.includes('10 Shopify stores listings shown live, not saved.'));
   assert.match(html,/3 listings from SNKRDUNK saved to history/);
-  assert.ok(html.includes('10 current listings · 10 shown'));assert.match(html,/No valid comparable offers yet/);assert.doesNotMatch(html,/Lowest in this sample|Pin to compare/);
-  const choices=screen.board.find(n=>n.type==='button'&&n.props.children==='Review buying paths');assert.equal(choices.length,10);assert.equal(choices.filter(n=>n.props.disabled).length,10-count);
+  assert.ok(html.includes('10 Shopify listings'));assert.match(html,/No comparable prices yet/);assert.doesNotMatch(html,/Lowest in this sample|Pin to compare/);
+  const choices=screen.board.find(n=>n.type==='button'&&n.props.children==='Buying options');assert.equal(choices.length,10);assert.equal(choices.filter(n=>n.props.disabled).length,10-count);
   for(const choice of choices.filter(n=>n.props.disabled))choice.props.onClick();assert.equal(screen.choices.length,0,'forced grade-mismatch clicks cannot create a buying-path intent');
-  screen.filter('Offer status filter','available');assert.equal(screen.board.find(n=>n.type==='article').length,0);assert.match(screen.html,/0 shown \/ 10 returned/);assert.match(screen.html,/0 Shopify stores listings shown live, not saved \(10 returned before filters\)/);
+  screen.filter('Offer status filter','available');assert.equal(screen.board.find(n=>n.type==='article').length,0);assert.match(screen.html,/10 listings · 0 shown/);assert.match(screen.html,/0 Shopify stores listings shown live, not saved \(10 returned before filters\)/);
   screen.filter('Offer status filter','review');assert.equal(screen.board.find(n=>n.type==='article').length,count);assert.ok(screen.html.includes(`${count} Shopify stores ${count===1?'listing':'listings'} shown live, not saved`));
-  assert.ok(screen.html.includes(`${count} need verification`));assert.ok(screen.html.includes(`${10-count} excluded`));assert.match(screen.html,/3 listings from SNKRDUNK saved to history/);
+  assert.ok(screen.html.includes(`${count} to check`));if(count<10)assert.ok(screen.html.includes(`${10-count} excluded`));assert.match(screen.html,/3 listings from SNKRDUNK saved to history/);
   assert.doesNotMatch(screen.html,/Lowest in this sample|Pin to compare/);
  }
 });
@@ -223,6 +222,6 @@ test('requested grades retain review/excluded groups while real visible counts f
 test('released Shopify rows keep their measured block even when no other channel returned research',()=>{
  const html=mobile(agent({flow:{...agent().flow,error:'Primary channel did not respond'},shopify:{...agent().shopify,released:{count:7,reason:'closed'},blockHeight:{current:1907}}}),preview);
  assert.match(html,/aria-label="Shopify stores listings"[^>]*min-height:1907px/);
- assert.match(html,/7 Shopify listings were cleared when the comparison closed/);
- assert.doesNotMatch(html,/No current research|Synthetic seller|\$100/);
+ assert.match(html,/Refresh Shopify to see current listings/);
+ assert.doesNotMatch(html,/Ready to check listings|Synthetic seller|\$100/);
 });

@@ -109,7 +109,7 @@ test("conflicting captures of one listing retain both versions and disable selec
   assert.ok(normalized.offers.every(o=>offerEvidence(o,clock).reviewRequired&&!offerEvidence(o,clock).canSelect));
   const groups=groupComparableOffers([a,changed],cardId,clock);assert.ok(groups.every(g=>!g.priceComparable));assert.equal(groups.flatMap(g=>g.offers).length,2);
   assert.equal(offerEvidence(a,clock).canSelect,true,"normalization does not mutate the original DTO");
-  const html=render([a,changed]);assert.match(html,/Conflicting observations of 1 listings? require review/);assert.match(html,/Needs review/);assert.equal(chooseButtons(html).length,2);assert.ok(chooseButtons(html).every(button=>/disabled=""/.test(button)));
+  const html=render([a,changed]);assert.match(html,/1 listing has conflicting details/);assert.match(html,/Needs checking/);assert.equal(chooseButtons(html).length,2);assert.ok(chooseButtons(html).every(button=>/disabled=""/.test(button)));
 });
 
 test("conflicting grades of the same listing remain separate grade groups and both require review",()=>{
@@ -127,16 +127,28 @@ test("selection binds seller identity while reputation and capture refreshes do 
   assert.equal(handoffMatches({...sample.preview(),offer:{...legacy,seller:seller()}},{...legacy,seller:seller()},cardId,"buyship",{country:"HK"},undefined,sample.selection().expires_at,clock),true,"old quote binding remains exact URL evidence, not new seller verification");
 });
 
-test("real board render separates seller, listing, item ask, quote stage and authenticity uncertainty",()=>{
+test("real board shows shopping facts before opening seller diagnostics and quote guidance",()=>{
   const html=render([offer("m1"),offer("m2",{seller:seller("seller-b",{reputation:null})})]);
   assert.match(html,/Alice Cards/);assert.match(html,/Bob Cards/);assert.match(html,/Seller profile/);assert.match(html,/Rating 4.8 \/ 5/);assert.match(html,/127 reviews/);assert.match(html,/Seller reputation not reported/);
-  assert.match(html,/2 listings · 2 reported sellers · 1 platform/);assert.match(html,/Shipping and provider fees come later/);assert.match(html,/2 · Quotes after selection/);assert.match(html,/Purchase-only quotes and delivered totals are different/);assert.match(html,/No order or payment is created here/);
-  assert.match(html,/<dt>Certificate<\/dt><dd>Number not reported<\/dd>/);assert.match(html,/Authenticity not verified/);assert.match(html,/PSA 10 · seller claim/);assert.doesNotMatch(html,/Best offer|Best seller|authenticity verified/);
+  assert.match(html,/2 listings · 2 reported sellers · 1 platform/);assert.match(html,/Shipping, taxes and fees are separate/);assert.match(html,/Quotes after you choose/);assert.match(html,/Purchase-only quotes and delivered totals are different/);assert.match(html,/No order or payment is created here/);
+  assert.match(html,/<dt>Certificate<\/dt><dd>Number not reported<\/dd>/);assert.match(html,/Authenticity not verified/);assert.doesNotMatch(html,/Best offer|Best seller|authenticity verified/);
+  const rows=articles(html);
+  assert.equal(rows.length,2);
+  for(const row of rows){
+    const [summary,details]=row.split('<details class="details">');
+    assert.match(summary,/JPY · item price/);
+    assert.match(summary,/PSA 10 · seller claim/);
+    assert.match(summary,/Certificate number missing/);
+    assert.match(summary,/In stock when checked/);
+    assert.doesNotMatch(summary,/Rating 4\.8|127 reviews|Seller reputation not reported|Why this price is not ranked/);
+    assert.match(details,/^<summary>Listing details &amp; photos/);
+    assert.match(details,/Why this price is not ranked/);
+  }
 });
 
 test("sold and flagged offers remain visible and disabled regardless of strong seller metrics",()=>{
   const sold=offer("sold",{availability:"sold_out"}),review=offer("review",{grade:{...sample.offer().grade,review_required:true,review_reasons:["source_conflict"]}});
-  const html=render([sold,review]);assert.equal((html.match(/<article /g)||[]).length,2);assert.match(html,/aria-label="Sold \/ unavailable"/);assert.match(html,/<strong class="dangerText">Sold<\/strong>/);assert.match(html,/Needs review/);
+  const html=render([sold,review]);assert.equal((html.match(/<article /g)||[]).length,2);assert.match(html,/aria-label="Sold or unavailable"/);assert.match(html,/<strong class="dangerText">Sold out<\/strong>/);assert.match(html,/Needs checking/);
   assert.equal(chooseButtons(html).length,2);assert.ok(chooseButtons(html).every(button=>/disabled=""/.test(button)),"sold and flagged choice actions are disabled independently of pin controls");
 });
 
@@ -147,8 +159,8 @@ test("seller names are escaped and unsafe profile links are not rendered even by
 
 test("a valid exact match for another printing is explicitly excluded with choice disabled and no price winner",()=>{
   const other="ja:SV2A:174/165:holo",offers=[exactListing(offer("other-a"),other),exactListing(offer("other-b",{price_minor:1000}),other)],html=render(offers);
-  assert.equal(articles(html).length,2);assert.match(html,/<option value="available">Comparable available \(0\)<\/option>/);assert.match(html,/<option value="excluded">Excluded from comparison \(2\)<\/option>/);
-  assert.match(html,/Different catalog printing/);assert.doesNotMatch(html,/class="lowest"|class="stats"/);assert.ok(chooseButtons(html).every(button=>/disabled=""/.test(button)));
+  assert.equal(articles(html).length,2);assert.match(html,/<option value="available">Comparable \(0\)<\/option>/);assert.match(html,/<option value="excluded">Excluded from comparison \(2\)<\/option>/);
+  assert.match(html,/Different card version/);assert.doesNotMatch(html,/class="lowest"|class="stats"/);assert.ok(chooseButtons(html).every(button=>/disabled=""/.test(button)));
 });
 
 test("certificate-conflicted exact offers leave the available section and cannot claim the lowest eligible ask",()=>{
@@ -157,7 +169,7 @@ test("certificate-conflicted exact offers leave the available section and cannot
     certificate_verified:false,authenticity_verified:false,physical_authenticity_verified:false,reason:"not_found",message:"No PSA record found.",record:null,comparison:{status:"not_compared",matched_fields:[],mismatched_fields:[],missing_fields:[]}};
   assert.doesNotThrow(()=>validateCommerceResponse("psa",{schema:"pokemon.agent-commerce.v1",mode:"on_demand_research",verification:record}));
   const html=render([good,bad],{certificateResults:{[bad.offer_id]:record}}),rows=articles(html),goodRow=rows.find(row=>row.includes("listing good,")),badRow=rows.find(row=>row.includes("listing bad,"));
-  assert.match(html,/<option value="available">Comparable available \(1\)<\/option>/);assert.match(html,/<option value="excluded">Excluded from comparison \(1\)<\/option>/);
+  assert.match(html,/<option value="available">Comparable \(1\)<\/option>/);assert.match(html,/<option value="excluded">Excluded from comparison \(1\)<\/option>/);
   assert.ok(goodRow&&badRow);assert.ok(!/disabled=""/.test(chooseButtons(goodRow)[0]));assert.match(chooseButtons(badRow)[0],/disabled=""/);
   assert.match(badRow,/No record found/);assert.doesNotMatch(badRow,/class="lowest"/);assert.doesNotMatch(html,/class="stats"/,"one eligible ask has no distribution summary");
 });
@@ -175,5 +187,5 @@ test("offered-copy photos are shown only from validated listing attachments, nev
   const o=offer("photo");o.listing_photos=[photo(o)];const permission={research:{...sample.research(),offers:[o],source_readiness:readiness()}};const html=render([o],permission);assert.equal((html.match(/<img\b/g)||[]).length,2);
   assert.match(html,/offered copy/);assert.match(html,/physical-copy connection unverified/);assert.match(html,/referrerPolicy="no-referrer"/);
   for(const research of [undefined,{...sample.research(),source_readiness:[{}]},{...sample.research(),source_readiness:readiness({photos:false})}]){const hidden=render([o],{research});assert.doesNotMatch(hidden,/<img\b|href="https:\/\/static\.mercdn/);assert.match(hidden,/display permission is confirmed/);}
-  const unsafe=render([{...o,listing_photos:[photo(o,{url:"https://catalog.example/art.jpg"})]}],permission);assert.doesNotMatch(unsafe,/<img\b|catalog\.example/);assert.match(unsafe,/No listing<br\/>photo/);
+  const unsafe=render([{...o,listing_photos:[photo(o,{url:"https://catalog.example/art.jpg"})]}],permission);assert.doesNotMatch(unsafe,/<img\b|catalog\.example/);assert.match(unsafe,/No photo<br\/>shown/);
 });

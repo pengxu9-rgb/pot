@@ -51,8 +51,8 @@ test("two sellers on each platform retain individual listings within the same re
   const html=render(rows);assert.equal((html.match(/<article /g)||[]).length,4);assert.match(html,/4 listings · 4 reported sellers · 2 platforms/);
   assert.match(html,/eBay listings/);assert.match(html,/Other marketplace listings/);
   for(const row of rows)assert.ok(html.includes("Seller "+row.native_id));
-  assert.match(html,/1 · ITEM PRICES/);assert.match(html,/JPY · item ask/);assert.match(html,/USD · item ask/);assert.match(html,/Shipping and provider fees come later/);
-  assert.match(html,/2 · Quotes after selection/);assert.doesNotMatch(html,/Provider-reported quote total|Delivered total|Free shipping/);
+  assert.match(html,/<strong>Item prices<\/strong>/);assert.match(html,/JPY · item price/);assert.match(html,/USD · item price/);assert.match(html,/Shipping, taxes and fees are separate/);
+  assert.match(html,/Quotes after you choose/);assert.doesNotMatch(html,/Provider-reported quote total|Delivered total|Free shipping/);
 });
 
 test("grade, label, language, currency and quantity boundaries survive a mixed seller board",()=>{
@@ -67,22 +67,27 @@ test("grade, label, language, currency and quantity boundaries survive a mixed s
   assert.equal(groups.find(g=>g.offers[0].native_id==="lot-unknown").priceComparable,false);
   assert.equal(groups.find(g=>g.offers[0].native_id==="unknown").priceComparable,false);
   assert.equal(groups.find(g=>g.offers[0].native_id==="en").priceComparable,false,"foreign catalog target never enters the requested-card price cohort");
-  const html=render([a,b,...others]);assert.match(html,/Recorded printing: Japanese · SV2A · 173\/165 · holo · standard/);
-  assert.match(html,/Recorded printing: English · SV2A · 173\/165 · holo · standard/);assert.match(html,/Different catalog printing/);
-  assert.match(html,/PSA 10 · seller claim/);assert.match(html,/Number not reported/);assert.match(html,/Authenticity not verified/);
+  const html=render([a,b,...others]);assert.match(html,/Catalog version Japanese · SV2A · 173\/165 · holo · standard/);
+  assert.match(html,/Catalog version English · SV2A · 173\/165 · holo · standard/);assert.match(html,/Different card version/);
+  assert.match(html,/PSA 10 · seller claim/);assert.match(html,/Certificate number missing/);assert.match(html,/Authenticity not verified/);
 });
 
 test("printing, source-photo and certificate evidence stay separately qualified on the real board",()=>{
   const o=otherPrinting(offer("photo"),"edition","first_edition");o.listing_photos=[photo(o)];
-  const html=render([o]);assert.match(html,/Recorded printing: Japanese · SV2A · 173\/165 · holo · first edition/);
+  const html=render([o]);assert.match(html,/Catalog version Japanese · SV2A · 173\/165 · holo · first edition/);
   assert.match(html,/physical-copy connection unverified/);assert.match(html,/Photo source: fixture:exact-listing-photo · https:\/\/jp\.mercari\.com\/item\/photo/);
-  assert.match(html,/Number not reported/);assert.match(html,/PSA 10 · seller claim/);assert.match(html,/Record matching and photos do not authenticate/);
+  const row=html.match(/<article\b[\s\S]*?<\/article>/)[0], [summary,details]=row.split('<details class="details">');
+  assert.match(summary,/Certificate number missing/);assert.match(summary,/PSA 10 · seller claim/);
+  assert.doesNotMatch(summary,/Catalog version|Photo source:|Record matching and photos/);
+  assert.match(details,/Record matching and photos do not authenticate/);
   const record={schema:"pokemon.psa-cert.v1",provider:"psa",status:"found",certificate_number:"12345678",checked_at:"2026-10-22T01:00:00Z",expires_at:"2026-10-22T01:15:00Z",cached:false,record_found:true,
     certificate_verified:false,authenticity_verified:false,physical_authenticity_verified:false,reason:null,message:"Record fields matched; offered physical copy remains unverified.",
     record:{certificate_number:"12345678",subject:"Pikachu",card_number:"173/165",year:null,brand:null,variety:null,grade:"10",grade_description:null,item_status:null},
     comparison:{status:"matched",matched_fields:["grade"],mismatched_fields:[],missing_fields:[]}};
   assert.equal(validatePsaVerification(record),record);
-  const matched=render([o],{certificateResults:{[o.offer_id]:record}});assert.match(matched,/Record fields matched/);assert.match(matched,/PSA 10 · seller claim/);assert.match(matched,/Authenticity not verified/);
+  const matched=render([o],{certificateResults:{[o.offer_id]:record}});assert.match(matched,/Record fields matched/);assert.match(matched,/Authenticity not verified/);
+  const matchedSummary=matched.match(/<article\b[\s\S]*?<\/article>/)[0].split('<details class="details">')[0];
+  assert.match(matchedSummary,/PSA 10 · seller claim/);assert.match(matchedSummary,/PSA record found · listing link unconfirmed/);
   assert.doesNotMatch(matched,/Authenticity verified|Physical card verified|Verified seller grade/);
   const unrelated={...o,listing_photos:[photo(o,{listing_url:"https://jp.mercari.com/item/another-copy"})]};
   assert.throws(()=>validateOffer(unrelated),/invalid_commerce_response/);assert.doesNotMatch(render([unrelated]),/<img\b/);
@@ -95,7 +100,7 @@ test("sold, stale and changed-price observations never win the comparable asking
   const rows=[good,sold,stale,first,second],groups=groupComparableOffers(rows,cardId,now);
   assert.ok(groups.every(g=>comparableAskStats(g,now)===null));
   const html=render(rows);assert.equal((html.match(/<article /g)||[]).length,5);
-  assert.match(html,/Sold \/ unavailable/);assert.match(html,/Observation expired/);assert.match(html,/Conflicting observations of 1 listings require review/);
-  assert.doesNotMatch(html,/Lowest in this sample|Comparable asks:/);
+  assert.match(html,/Sold or unavailable/);assert.match(html,/Price check expired/);assert.match(html,/1 listing has conflicting details/);
+  assert.doesNotMatch(html,/Lowest in this sample|class="stats"/);
   const buttons=choiceButtons(html);assert.equal(buttons.length,5);assert.equal(buttons.filter(v=>!v.includes('disabled=""')).length,1);
 });

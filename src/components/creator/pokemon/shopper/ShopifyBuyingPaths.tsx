@@ -37,23 +37,34 @@ export default function ShopifyBuyingPaths({controller, disabled = false}: {
       "One merchant checkout unit does not establish one card. Printing, grade, certificate and physical copy are unverified.",
       "No BNS quote, delivery eligibility, order or payment is established."].join("\n");
     try {await navigator.clipboard.writeText(packet); setCopyStatus("Details copied");}
-    catch {setCopyStatus("Copy unavailable; review the exact references above.");}
+    catch {setCopyStatus("Couldn’t copy. You can find the listing references above.");}
   }
 
   if (!choice && !pending && !error && !result.busy) return null;
   return <section className={s.panel} aria-label="Selected Shopify buying paths" aria-busy={!!pending}>
-    <header className={s.header}><div><span className={s.eyebrow}>YOUR CHOICE · SHOPIFY</span><h3>Selected offer, two buying paths</h3></div>
+    <header className={s.header}><div><span className={s.eyebrow}>SHOPIFY</span><h3>Buying options</h3></div>
       {choice && <button type="button" className={s.textButton} disabled={busy} onClick={controller.clear}>Clear choice</button>}
     </header>
-    <p className={s.warning}>This is your selected merchant and variant. Printing, grade, certificate and the physical copy remain unverified. Choosing it does not qualify it for a cheapest-price comparison.</p>
+    <p className={s.warning}>Card version, grade, certificate and authenticity still need checking.</p>
     {!!result.warnings?.length && <ul className={s.warning}>{result.warnings.map(warning => <li key={warning}>{warning}</li>)}</ul>}
-    {pending && <p role="status">{pending === "current" ? "Opening the saved choice…" : pending === "select" ? "Checking the exact merchant and variant…" : "Checking your selected offer…"}</p>}
-    {result.busy && !pending && <p role="status">Another choice action is still settling. <button type="button" className={s.textButton} disabled={disabled} onClick={() => void controller.restore()}>Reopen saved choice</button></p>}
+    {pending && <p role="status">{pending === "current" ? "Opening your saved listing…" : pending === "select" ? "Checking the listing you chose…" : "Checking your listing…"}</p>}
+    {result.busy && !pending && <p role="status">Your last check is still finishing. <button type="button" className={s.textButton} disabled={disabled} onClick={() => void controller.restore()}>Reopen saved listing</button></p>}
     {choice && <>
-      <div className={s.identity}><strong>{offer?.title || "Saved merchant and variant intent"}</strong><p>{choice.card_id}</p>
-        <details><summary>Exact selected references</summary><dl className={s.references}><div><dt>Merchant</dt><dd>{choice.merchant_id}</dd></div><div><dt>Product</dt><dd>{choice.product_id}</dd></div><div><dt>Variant</dt><dd>{choice.variant_id}</dd></div></dl></details>
+      <div className={s.identity}>
+        <strong>{offer?.title || "Saved Shopify listing"}</strong>
+        {offer?.seller?.display_name && <p>{offer.seller.display_name}</p>}
+        <details>
+          <summary>Listing references</summary>
+          <dl className={s.references}>
+            <div><dt>Card</dt><dd>{choice.card_id}</dd></div>
+            <div><dt>Merchant</dt><dd>{choice.merchant_id}</dd></div>
+            <div><dt>Product</dt><dd>{choice.product_id}</dd></div>
+            <div><dt>Variant</dt><dd>{choice.variant_id}</dd></div>
+          </dl>
+        </details>
       </div>
-      {offer && <section className={s.evidence} aria-label="Current merchant evidence"><h4>Current merchant evidence</h4>
+      {offer && <details className={s.evidence} aria-label="Current merchant evidence" open={confirmation || undefined}>
+        <summary>Listing details and photos</summary>
         <dl>
           <div><dt>Seller grade claim</dt><dd>{gradeLabel}{offer.grade.special_label ? ` · ${offer.grade.special_label.replaceAll("_", " ")}` : ""} · unverified{offer.grade.review_required ? " · needs review" : ""}{offer.seller_condition ? ` · condition: ${offer.seller_condition}` : ""}</dd></div>
           <div><dt>Certificate number claim</dt><dd>{offer.certificate_number_claim || offer.certificate?.number_claim || "Not supplied"} · not verified with the grader{offer.certificate ? ` · record status: ${offer.certificate.status.replaceAll("_", " ")}` : ""}</dd></div>
@@ -68,37 +79,37 @@ export default function ShopifyBuyingPaths({controller, disabled = false}: {
           {offer.listing_photos?.length ? <ul>{offer.listing_photos.map((photo, index) => <li key={photo.url}><a href={photo.url} target="_blank" rel="noopener noreferrer" onClick={event => follow(event)}><img src={photo.url} alt={`Variant image ${index + 1}; physical copy unconfirmed`} loading="lazy" referrerPolicy="no-referrer"/>Open variant image {index + 1} ↗</a><span>Attached to this merchant listing; physical-copy connection unverified. Source: {photo.evidence_ref} · observed {photo.observed_at}.</span></li>)}</ul> : <p>No variant images supplied. Catalog art does not establish this copy.</p>}
           {!!offer.shopify_catalog?.product_images.length && <><strong>Shared catalog images · merchant and copy unconfirmed</strong><ul>{offer.shopify_catalog.product_images.map((url, index) => <li key={url}><a href={url} target="_blank" rel="noopener noreferrer" onClick={event => follow(event)}><img src={url} alt={`Shared catalog reference ${index + 1}; merchant and copy unconfirmed`} loading="lazy" referrerPolicy="no-referrer"/>Open shared catalog image {index + 1} ↗</a><span>Product reference only; this is not additional variant or physical-copy evidence.</span></li>)}</ul></>}
         </div>
-      </section>}
-      {needsRecheck && !confirmation && <div className={s.recheck} role="status"><p>{expired ? "This choice expired. Read the source again and explicitly choose the merchant and variant anew." : "Only your choice reference is saved. Source prices and photos have been released."}</p>{!expired && <button type="button" disabled={busy} onClick={controller.recheck}>Recheck selected offer</button>}</div>}
+      </details>}
+      {needsRecheck && !confirmation && <div className={s.recheck} role="status"><p>{expired ? "This choice expired. Refresh Shopify and choose the listing again." : "Refresh this listing for its current price and photos."}</p>{!expired && <button type="button" disabled={busy} onClick={controller.recheck}>Refresh this listing</button>}</div>}
       <dl className={s.costs} aria-label="Separate buying costs">
-        <div><dt>Product price</dt><dd>{offer ? money(offer.price_minor, offer.currency) : "Fresh check needed"}</dd><small>{offer?.currency ? `${offer.currency} · ` : ""}Merchant item ask. Shipping and provider fees are separate.</small></div>
-        <div><dt>BNS purchase quote</dt><dd>Not quoted</dd><small>Manual buying review only. This handoff does not contact a quote API or establish provider acceptance.</small></div>
-        <div><dt>International shipping</dt><dd>Not quoted</dd><small>Destination eligibility, shipping, tax and customs need separate confirmation.</small></div>
+        <div><dt>Item price</dt><dd>{offer ? money(offer.price_minor, offer.currency) : "Refresh needed"}</dd><small>{offer?.currency ? `${offer.currency} · ` : ""}Before shipping and fees</small></div>
+        <div><dt>Buy&amp;Ship quote</dt><dd>Not quoted</dd><small>Ask Buy&amp;Ship for a quote.</small></div>
+        <div><dt>International shipping</dt><dd>Not quoted</dd><small>Check delivery, taxes and duties for your destination.</small></div>
       </dl>
-      {confirmation && <div className={s.changed} role="alert"><strong>The offer changed. Review it again.</strong><p>The fresh price, grade, stock or evidence differs from your earlier view. Neither buying path proceeds until you explicitly accept this exact offer.</p>
-        <button type="button" disabled={busy || !offer} onClick={() => void controller.confirm()}>Confirm reviewed changes</button></div>}
+      {confirmation && <div className={s.changed} role="alert"><strong>The offer changed</strong><p>Review the updated price, availability and listing details before you continue.</p>
+        <button type="button" disabled={busy || !offer} onClick={() => void controller.confirm()}>Confirm changes</button></div>}
       <div className={s.paths} role="group" aria-label="Choose a Shopify buying path">
-        <button type="button" aria-pressed={path === "direct"} disabled={busy} onClick={() => setPath("direct")}><strong>Direct merchant checkout</strong><span>Continue on the merchant’s checkout, if an exact checkout link is available.</span></button>
-        <button type="button" aria-pressed={path === "bns"} disabled={busy} onClick={() => setPath("bns")}><strong>BNS proxy buying</strong><span>Prepare a manual review for proxy buying and cross-border delivery.</span></button>
+        <button type="button" aria-pressed={path === "direct"} disabled={busy} onClick={() => setPath("direct")}><strong>Buy from the store</strong><span>Check for a store checkout link.</span></button>
+        <button type="button" aria-pressed={path === "bns"} disabled={busy} onClick={() => setPath("bns")}><strong>Use Buy&amp;Ship</strong><span>Prepare details for a Buy&amp;Ship request.</span></button>
       </div>
-      {path === "direct" && <section className={s.pathDetail} aria-label="Direct merchant checkout review"><h4>Direct merchant checkout</h4><p>The merchant controls checkout, stock, delivery and payment. Pot does not create an order or pay.</p>
-        <button type="button" disabled={busy || confirmation || expired} onClick={controller.direct}>Recheck and prepare merchant checkout</button>
+      {path === "direct" && <section className={s.pathDetail} aria-label="Direct merchant checkout review"><h4>Buy from the store</h4><p>The store handles availability, shipping and payment.</p>
+        <button type="button" disabled={busy || confirmation || expired} onClick={controller.direct}>Check store checkout</button>
         {!confirmation && !expired && result.status === "direct_ready" && result.direct?.status === "ready" && result.direct.checkout_url && <a className={s.continue} href={result.direct.checkout_url} target="_blank" rel="noopener noreferrer" onClick={event => follow(event, "direct")}>Open merchant checkout ↗</a>}
-        {result.status === "direct_unavailable" && <p role="status">An exact merchant checkout link is unavailable. Recheck the variant or view the ordinary merchant product page.</p>}
+        {result.status === "direct_unavailable" && <p role="status">Checkout link unavailable. You can still view the store’s listing.</p>}
         {offer && <a href={offer.url} target="_blank" rel="noopener noreferrer" onClick={event => follow(event)}>View merchant product page ↗</a>}
       </section>}
-      {path === "bns" && <section className={s.pathDetail} aria-label="BNS proxy buying review"><h4>BNS proxy buying</h4><p>A selected Shopify variant does not establish BNS support, a purchase quote or cross-border shipping.</p>
+      {path === "bns" && <section className={s.pathDetail} aria-label="BNS proxy buying review"><h4>Use Buy&amp;Ship</h4><p>Confirm availability, price and delivery with Buy&amp;Ship.</p>
         <div className={s.destination}><label>Deliver to<select aria-label="Shopify BNS destination" disabled={busy} value={country} onChange={event => {controller.release(); setCountry(event.target.value); setState("");}}>{[["HK", "Hong Kong"], ["US", "United States"]].map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
           {country === "US" && <label>US state<input aria-label="Shopify BNS US state" disabled={busy} maxLength={2} value={state} onChange={event => {controller.release(); setState(event.target.value.toUpperCase());}}/></label>}</div>
-        <button type="button" disabled={busy || confirmation || expired || country === "US" && !/^[A-Z]{2}$/.test(state)} onClick={() => controller.bns({country, ...(country === "US" ? {state} : {})})}>Prepare BNS manual handoff</button>
-        {result.bns && <p role="status">{result.status === "bns_unavailable" ? "BNS buying is unavailable for this choice. " : ""}{result.bns.message}</p>}
-        {!confirmation && result.bns?.status === "manual" && <div className={s.recheck}><strong>Manual handoff · no quote or submission</strong><p>Copy the exact merchant, product and variant details, then review them with Buy&amp;Ship. Stock, product eligibility and delivery support remain unconfirmed. One merchant item does not establish one card.</p>
-          {result.bns.handoff?.mode === "synthetic_fixture" ? <p>Simulation only. Outbound buying actions are unavailable.</p> : <><button type="button" disabled={busy || !offer} onClick={() => void copyPacket()}>Copy full buying details</button>{result.bns.entry_url && <a className={s.continue} href={result.bns.entry_url} target="_blank" rel="noopener noreferrer" onClick={event => follow(event, "bns")}>{country === "US" ? "Open Buy&Ship Global website ↗" : "Open Buy&Ship request entry ↗"}</a>}</>}
-          <p>{country === "US" ? "The US guest entry and prefilled quote return are pending. This opens the general website; no listing or destination is transmitted." : "Paste the listing URL into the request form and include the exact variant details. Opening it does not submit a request or confirm a price."}</p>{copyStatus && <p role="status">{copyStatus}</p>}
+        <button type="button" disabled={busy || confirmation || expired || country === "US" && !/^[A-Z]{2}$/.test(state)} onClick={() => controller.bns({country, ...(country === "US" ? {state} : {})})}>Prepare Buy&amp;Ship details</button>
+        {result.bns && <p role="status">{result.status === "bns_unavailable" ? "Buy&Ship is unavailable for this listing. " : ""}{result.bns.message}</p>}
+        {!confirmation && result.bns?.status === "manual" && <div className={s.recheck}><strong>Copy details for Buy&amp;Ship</strong><p>Use these details to request your own quote. Check how many cards the listing includes.</p>
+          {result.bns.handoff?.mode === "synthetic_fixture" ? <p>Simulation only. Outbound buying actions are unavailable.</p> : <><button type="button" disabled={busy || !offer} onClick={() => void copyPacket()}>Copy buying details</button>{result.bns.entry_url && <a className={s.continue} href={result.bns.entry_url} target="_blank" rel="noopener noreferrer" onClick={event => follow(event, "bns")}>{country === "US" ? "Open Buy&Ship Global website ↗" : "Open Buy&Ship request form ↗"}</a>}</>}
+          <p>{country === "US" ? "For US delivery, open Buy&Ship Global and ask about this listing. Enter the details yourself." : "Paste the listing URL and option details into the form, then request a quote from Buy&Ship."}</p>{copyStatus && <p role="status">{copyStatus}</p>}
         </div>}
       </section>}
     </>}
-    {error && <p className={s.changed} role="alert">{error} <button type="button" disabled={!!pending || disabled} onClick={() => void controller.restore()}>Reopen saved choice</button></p>}
-    <p className={s.scope}>Each next step is explicit. No automatic order, payment or stock reservation. Source prices and photos expire after 60 seconds; the saved choice is a reference, not saved listing evidence.</p>
+    {error && <p className={s.changed} role="alert">{error} <button type="button" disabled={!!pending || disabled} onClick={() => void controller.restore()}>Reopen saved listing</button></p>}
+    <p className={s.scope}>Refresh after 60 seconds for current prices and photos. Orders and payments are handled by the store or Buy&Ship.</p>
   </section>;
 }

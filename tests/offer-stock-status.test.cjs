@@ -64,6 +64,6 @@ test("actual comparison rows retain the shared non-reservation availability labe
   }});
   const rows=[offer()],research={...sample.research(),offers:rows};
   const html=renderToStaticMarkup(React.createElement(mod.exports.default,{research,offers:rows,cardId:card,clock:now}));
-  assert.match(html,/Available when checked · not reserved/);assert.match(html,/Checked /);
+  assert.match(html,/In stock when checked/);assert.match(html,/Available when checked · not reserved/);assert.match(html,/Checked /);
   assert.doesNotMatch(html,/Seller reports available/);
 });

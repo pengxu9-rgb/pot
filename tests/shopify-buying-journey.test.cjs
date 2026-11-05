@@ -42,11 +42,11 @@ test('offline selected Shopify choice crosses actual route/service/hook/UI into 
  await reloaded.value.recheck();await reloaded.settle();assert.equal(reloaded.value.result.status,'selected');assert.equal(sourceReads,2);
  assert.equal(reloaded.value.result.choice.choice_id,choice.choice_id);assert.equal(reloaded.value.result.choice.expires_at,choice.expires_at);
  const ui=component('ShopifyBuyingPaths.tsx',{controller:reloaded.value});t.after(()=>ui.dispose());
- ui.click('Direct merchant checkout');assert.equal(sourceReads,2,'switching the displayed path never calls a provider');
- ui.click('Recheck and prepare merchant checkout');await until(reloaded,()=>reloaded.value.result.status==='direct_ready');ui.update({controller:reloaded.value});
+ ui.click('Buy from the store');assert.equal(sourceReads,2,'switching the displayed path never calls a provider');
+ ui.click('Check store checkout');await until(reloaded,()=>reloaded.value.result.status==='direct_ready');ui.update({controller:reloaded.value});
  assert.equal(sourceReads,3);const checkout=ui.find(n=>n.type==='a'&&n.props.children==='Open merchant checkout ↗')[0];assert.ok(checkout);assert.equal(checkout.props.href,offer.shopify_catalog.checkout_url);assert.notEqual(checkout.props.href,offer.url);
- ui.click('BNS proxy buying');assert.equal(sourceReads,3);ui.click('Prepare BNS manual handoff');await until(reloaded,()=>reloaded.value.result.status==='bns_manual');ui.update({controller:reloaded.value});
- assert.equal(sourceReads,4);assert.match(ui.html,/Manual handoff · no quote or submission/);
+ ui.click('Use Buy&Ship');assert.equal(sourceReads,3);ui.click('Prepare Buy&amp;Ship details');await until(reloaded,()=>reloaded.value.result.status==='bns_manual');ui.update({controller:reloaded.value});
+ assert.equal(sourceReads,4);assert.match(ui.html,/Copy details for Buy&amp;Ship/);
  const manual=reloaded.value.result.bns;assert.equal(manual.handoff.product_url,offer.url);assert.equal(manual.handoff.offer.shopify_catalog.variant_id,choice.variant_id);assert.deepEqual(manual.handoff.destination,{country:'HK'});assert.equal(manual.handoff.quote,null);assert.equal(manual.handoff.order_created,false);assert.equal(manual.handoff.purchasable,false);assert.equal(manual.handoff.purchase_action,null);
  await reloaded.value.bns({country:'US',state:'CA'});await reloaded.settle();assert.equal(sourceReads,5);assert.deepEqual(reloaded.value.result.bns.handoff.destination,{country:'US',state:'CA'});assert.equal(reloaded.value.result.bns.entry_url,'https://global.buynship.com/');
  for(const request of sourceRequests){assert.equal(request.card_id,card.card_id);assert.deepEqual(request.platforms,['shopify']);assert.deepEqual(request.shopify_request,{product_id:choice.product_id,variant_id:choice.variant_id,merchant_id:choice.merchant_id});}
