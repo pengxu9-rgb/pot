@@ -54,6 +54,19 @@ class MemoryGuardTests(unittest.TestCase):
         return p.loop.select('synthetic-owner',dict(card_id=CARD,offer_id=o['offer_id'],
             expected_observed_at=o['observed_at'],expected_price_minor=o['price_minor'],currency=o['currency']))
 
+    def mercari_search(self, p):
+        from pokemon_index.marketplace_crawl import Crawler, PublicHTMLFetch
+
+        crawler = Crawler(PublicHTMLFetch(enabled=True), authorized_sources=('mercari',), dispatch_budget=p.budget)
+        p.sources.crawler = crawler
+        crawler.fetch.source_authorized = p.sources._crawl_authorizer
+        p.sources.policies['mercari'] = {**p.sources.policies['ebay_us'], 'mode': 'crawl_only',
+            'api_approved': False, 'crawl_approved': True}
+        raw = FixtureCrawler(now=lambda: p.instant.isoformat())._listing('mercari')
+        raw['url'] = 'https://jp.mercari.com/item/m123456789'
+        raw['listing_photos'] = []
+        return patch.object(crawler, 'search', return_value={'source': 'mercari', 'listings': [raw]})
+
     def test_real_guard_private_bindings_never_enter_public_dto_and_later_refresh_works(self):
         with self.pilot() as p:
             r=self.research(p);first=r['offers'][0];selected=self.select(p,first)
@@ -144,21 +157,77 @@ class MemoryGuardTests(unittest.TestCase):
     def test_pure_non_ebay_research_and_psa_do_not_touch_guard_with_ebay_already_retained(self):
         with self.pilot() as p:
             self.research(p)
-            from pokemon_index.marketplace_crawl import Crawler,PublicHTMLFetch
-            # Add the existing approved crawler shape; data itself comes from
-            # a synthetic fixture normalized into the same strict loop DTO.
-            crawler=Crawler(PublicHTMLFetch(enabled=True),authorized_sources=('mercari',),dispatch_budget=p.budget)
-            p.sources.crawler=crawler;crawler.fetch.source_authorized=p.sources._crawl_authorizer
-            p.sources.policies['mercari']={**p.sources.policies['ebay_us'],'mode':'crawl_only','api_approved':False,'crawl_approved':True}
-            raw=FixtureCrawler(now=lambda:p.instant.isoformat())._listing('mercari')
-            raw['url']='https://jp.mercari.com/item/m123456789';raw['listing_photos']=[]
             self.authority.calls.clear()
             self.authority.on_read=lambda _name:(_ for _ in ()).throw(AssertionError('non-eBay must not poll guard'))
-            with patch.object(crawler,'search',return_value={'source':'mercari','listings':[raw]}):
+            with self.mercari_search(p):
                 result=p.loop.research('synthetic-owner',{'card_id':CARD,'query':TITLE,'platforms':['mercari']})
             self.assertEqual(len(result['offers']),1)
             p.loop.psa('synthetic-owner',{'certificate_number':'12345678'})
             self.assertEqual(self.authority.calls,[])
+
+    def test_mixed_research_withholds_ebay_if_gate_fails_before_final_publication(self):
+        for mode in ('closed', 'replay', 'missing', 'unreadable'):
+            with self.subTest(mode=mode), self.pilot() as p, self.mercari_search(p):
+                publish = p.loop._publish
+
+                def gate_failure(result, **kwargs):
+                    self.assertEqual({offer['source'] for offer in result['offers']}, {'ebay_us', 'mercari'})
+                    if mode == 'missing':
+                        del self.authority.rows[GATE]
+                    elif mode == 'unreadable':
+                        def unavailable(name):
+                            if name == GATE:
+                                raise OSError('synthetic gate read failure')
+                        self.authority.on_read = unavailable
+                    else:
+                        self.authority.put(GATE, {**self.authority.rows[GATE]['value'], 'mode': mode})
+                    return publish(result, **kwargs)
+
+                with patch.object(p.loop, '_publish', side_effect=gate_failure):
+                    result = p.loop.research('synthetic-owner', {'card_id': CARD, 'query': TITLE,
+                        'platforms': ['ebay_us', 'mercari']})
+                self.assertEqual([offer['source'] for offer in result['offers']], ['mercari'])
+                self.assertEqual({row['source']: row['status'] for row in result['platforms']},
+                    {'ebay_us': 'unavailable', 'mercari': 'researched'})
+                readiness = {row['source']: row for row in result['source_readiness']}
+                self.assertFalse(readiness['ebay_us']['listing_read_enabled'])
+                self.assertTrue(readiness['mercari']['listing_read_enabled'])
+                self.assertEqual(result['marketplace_connections'][0]['status'], 'configured_offline')
+                retained_ebay = [row['offer'] for row in p.loop._offers.values() if row['offer']['source'] == 'ebay_us']
+                self.assertTrue(retained_ebay)
+                with self.assertRaises(CommerceError) as exc:
+                    self.select(p, retained_ebay[0])
+                self.assertEqual(exc.exception.status, 503)
+                self.assertEqual(self.select(p, result['offers'][0])['offer']['source'], 'mercari')
+
+    def test_closed_gate_before_research_marks_ebay_offline_without_dispatch(self):
+        with self.pilot() as p, self.mercari_search(p):
+            self.authority.put(GATE, {**self.authority.rows[GATE]['value'], 'mode': 'closed'})
+            with patch.object(p.api, 'search', wraps=p.api.search) as search:
+                result = p.loop.research('synthetic-owner', {'card_id': CARD, 'query': TITLE,
+                    'platforms': ['ebay_us', 'mercari']})
+            search.assert_not_called()
+            self.assertEqual([offer['source'] for offer in result['offers']], ['mercari'])
+            readiness = {row['source']: row for row in result['source_readiness']}
+            self.assertFalse(readiness['ebay_us']['listing_read_enabled'])
+            self.assertEqual(readiness['ebay_us']['blocker'], 'source_adapter_unavailable')
+            self.assertTrue(readiness['mercari']['listing_read_enabled'])
+            self.assertEqual(result['marketplace_connections'][0]['status'], 'configured_offline')
+            ebay = next(row for row in result['platforms'] if row['source'] == 'ebay_us')
+            self.assertEqual((ebay['status'], ebay['reason_code']), ('unavailable', 'source_adapter_unavailable'))
+
+    def test_ebay_only_publication_still_fails_closed_if_gate_changes(self):
+        with self.pilot() as p:
+            publish = p.loop._publish
+
+            def close_gate(result, **kwargs):
+                self.assertTrue(result['offers'])
+                self.authority.put(GATE, {**self.authority.rows[GATE]['value'], 'mode': 'closed'})
+                return publish(result, **kwargs)
+
+            with patch.object(p.loop, '_publish', side_effect=close_gate), self.assertRaises(CommerceError) as exc:
+                self.research(p)
+            self.assertEqual(exc.exception.status, 503)
 
     def test_certificate_and_psa_check_before_provider_and_after_wait(self):
         for operation in ('certificate','psa'):

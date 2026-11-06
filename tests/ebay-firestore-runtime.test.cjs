@@ -12,8 +12,8 @@ const NOW=1900000000000;
 const normalized=(id='synthetic-runtime',userId='synthetic-target')=>notification(Buffer.from(JSON.stringify({metadata:{topic:'MARKETPLACE_ACCOUNT_DELETION',schemaVersion:'1.0'},notification:{notificationId:id,eventDate:'2026-11-04T00:00:00Z',publishDate:'2026-11-04T00:00:01Z',publishAttemptCount:1,data:{userId,username:'old-name'}}})),KEY,{includeIdentityHashes:true});
 const offer=(source,userId,id)=>({source,seller:{userId,id},title:'Synthetic listing'});
 const mixed=()=>({version:1,offers:[offer('ebay_us','synthetic-target','renamed'),offer('ebay_us','different-user','old-name'),offer('mercari','synthetic-target','old-name')]});
-async function harness(){
- let clock=NOW;const h=firestoreMemory({now:()=>clock}),q=brandedMemory('synthetic-aux-queue'),s=brandedMemory('synthetic-state');await gate(q,'open');const events=[];
+async function harness(firestoreOptions={}){
+ let clock=NOW;const h=firestoreMemory({now:()=>clock,...firestoreOptions}),q=brandedMemory('synthetic-aux-queue'),s=brandedMemory('synthetic-state');await gate(q,'open');const events=[];
  const c=createController({ledger:h.ledger,queue:q.backend,state:s.backend,hashKey:KEY,now:()=>clock,emit:e=>events.push(e)});
  const guarded=withDeletionGuard(s.backend,{queue:q.backend,indexed:h.ledger,hashKey:KEY,now:()=>clock});
  return {...h,q,s,c,guarded,events,tick:n=>clock+=n};
@@ -106,5 +106,49 @@ test('explicit independent maintenance or either closed gate blocks proven non-e
   await assert.rejects(guarded.write(name,{...raw,version:1},before.generation,undefined,hint),{code:'state_unavailable'});
   await assert.rejects(guarded.remove(name,before.generation),{code:'state_unavailable'});
   assert.deepEqual(await h.s.read(name),before);
+ }
+});
+
+test('either restore control blocks proven non-eBay operations when the other control stalls', async t => {
+ const cases = [['firestore', 'closed'], ['firestore', 'replay'], ['gcs', 'closed'], ['gcs', 'replay']];
+ for (const [control, mode] of cases) {
+  await t.test(`${control} ${mode}`, async subtest => {
+   let release;
+   const stalled = new Promise(resolve => { release = resolve; });
+   subtest.after(() => release());
+   const h = await harness({
+    hook: ({action}) => control === 'gcs' && action === 'beginTransaction' ? stalled : undefined,
+   });
+   const id = '00000000-0000-4000-8000-000000000005';
+   const name = stateKey('chats', 'a'.repeat(64), id);
+   const hint = {origin: 'catalog', sources: ['catalog']};
+   const raw = {
+    id, version: 0, title: 'New chat', createdAt: NOW, updatedAt: NOW, expiresAt: NOW + 86400000,
+    messages: [], workspaceId: null, pending: null, requiresReconfirmation: true,
+   };
+   const value = sealNonEbayState(name, raw, KEY, hint, null);
+   assert.ok(value);
+   await h.s.write(name, value, '0');
+   if (control === 'gcs') {
+    await gate(h.q, mode);
+   } else {
+    const expectedProof = await h.ledger.healthProof();
+    await h.ledger.setMode({expectedProof, mode, maintenanceConfirmed: true});
+    const read = h.q.read;
+    h.q.read = async (...args) => {
+     await stalled;
+     return read(...args);
+    };
+   }
+   const guarded = withDeletionGuard(h.s.backend, {
+    queue: h.q.backend, indexed: h.ledger, hashKey: KEY, now: () => NOW, independentProbeMs: 100,
+   });
+   const before = await h.s.read(name);
+   const blocked = {code: 'state_unavailable', reason: 'deletion_restore_blocked'};
+   await assert.rejects(guarded.read(name), blocked);
+   await assert.rejects(guarded.write(name, {...raw, version: 1}, before.generation, undefined, hint), blocked);
+   await assert.rejects(guarded.remove(name, before.generation), blocked);
+   assert.deepEqual(await h.s.read(name), before);
+  });
  }
 });
