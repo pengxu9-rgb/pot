@@ -286,7 +286,7 @@ def safety(service, data, namespace, iam, iap):
         require(not name.startswith(("EBAY_", "BNS_PARTNER_", "PSA_API_"))
                 and not (name.startswith("POKEMON_COMMERCE_EBAY_") and name != "POKEMON_COMMERCE_EBAY_BROWSE_ENABLED"), "provider credential/endpoint override forbidden")
         if (re.search(r"(?:CRAWL|BNS|PSA|EBAY|ORDER|PAYMENT).*ENABLED$", name)
-                or name in {"POKEMON_COMMERCE_BNS_URL_PREVIEW", "POKEMON_COMMERCE_FIXTURE", "POKEMON_PHYSICAL_FIXTURE_ENABLED",
+                or name in {"POKEMON_CREATOR_MODEL_ENABLED", "POKEMON_COMMERCE_BNS_URL_PREVIEW", "POKEMON_COMMERCE_FIXTURE", "POKEMON_PHYSICAL_FIXTURE_ENABLED",
                             "POKEMON_CREATOR_TEST_MODE", "POKEMON_CREATOR_SYNTHETIC_DEMO", "POKEMON_CREATOR_MANUAL_RESEARCH"}):
             require(value.get("value") == "false", "provider/order/payment/fixture enablement forbidden")
     require(any(row.get("type") == "Ready" and row.get("status") == "True" for row in data["status"].get("conditions", [])), "service is not Ready")

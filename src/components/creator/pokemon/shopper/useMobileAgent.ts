@@ -10,6 +10,7 @@ import type {Card,Conversation,ConversationSummary,Bookmark,CollectorAction} fro
 const shared=require("@/lib/pokemon/mobileAgent.cjs");
 const {changeBookmark}=require("@/lib/pokemon/bookmarkChange.cjs");
 const {preferencePatch}=require("@/lib/pokemon/bnsChatState.cjs");
+const {OPERATION,candidateRequest,catalogSearchQuery}=require("@/lib/pokemon/externalCandidate.cjs");
 const ROOT="/creator/pokemon-collector/shopper";
 // The usage-limit check can lose a race with this page's own parallel reads.
 // One delayed retry of the same reads; nothing is substituted and no write is
@@ -17,8 +18,10 @@ const ROOT="/creator/pokemon-collector/shopper";
 // the generic Retry-After (60 s) is not honoured: contention clears in seconds.
 const BOOT_RETRY="beta_limit_unavailable",BOOT_ATTEMPTS=2,BOOT_BACKOFF_MS=1500;
 type Sheet="offers"|"compare"|"preferences"|"saved"|"history"|"handoff"|"psa"|"certificate-evidence"|null;
-export type CatalogDraft={text:string;cards:Card[];product_urls:string[];grade:string;catalogOnly?:boolean;total?:number};
-export default function useMobileAgent({browsingBeta=false,readOnlyOffers=false,readOnlySources=["snkrdunk"],shopifyEnabled=false}:{browsingBeta?:boolean;readOnlyOffers?:boolean;readOnlySources?:string[];shopifyEnabled?:boolean}={}){
+type ExternalRequest={catalog_query:string;product_url:string};
+type ExternalCandidate={source:"snkrdunk";product_url:string;title:string;price_minor:number;currency:string;observed_at:string;fresh_until:string};
+export type CatalogDraft={text:string;cards:Card[];product_urls:string[];grade:string;catalogOnly?:boolean;total?:number;externalRequest?:ExternalRequest;externalCandidate?:ExternalCandidate};
+export default function useMobileAgent({browsingBeta=false,readOnlyOffers=false,readOnlySources=["snkrdunk"],externalCandidateEnabled=false,shopifyEnabled=false}:{browsingBeta?:boolean;readOnlyOffers?:boolean;readOnlySources?:string[];externalCandidateEnabled?:boolean;shopifyEnabled?:boolean}={}){
   const router=useRouter(),params=useSearchParams(),desired=params.get("conversation");
   const [transportPending,setTransportPending]=useState(false),[psaPending,setPsaPending]=useState(false),[ready,setReady]=useState(false),[error,setError]=useState(""),[pending,setPending]=useState(""),[thread,setThread]=useState<Conversation|null>(null),
     [history,setHistory]=useState<ConversationSummary[]>([]),[bookmarks,setBookmarks]=useState<Bookmark[]>([]),[bookmarkUnverified,setBookmarkUnverified]=useState(false),
@@ -110,6 +113,10 @@ export default function useMobileAgent({browsingBeta=false,readOnlyOffers=false,
     finally{if(current())setPending("");}
   }
   async function stop(){
+    if(pending===OPERATION){
+      // This transient read does not own any durable chat turn.
+      generation.current++;flight.current?.abort();running.current=false;setPending("");setError("");return;
+    }
     shopify.release("stopped");
     transport.invalidate?.();
     if(sheet==='certificate-evidence'){setSheet(null);setCertificateEvidenceOffer(null);setPsaPending(false);}
@@ -136,11 +143,51 @@ export default function useMobileAgent({browsingBeta=false,readOnlyOffers=false,
     await task("agent",async(signal,current)=>{try{const value=await api<Conversation>("chat-action",{id:active.id,version:active.version,action},signal);if(current())adopt(value,true);}catch(e){try{const latest=await api<Conversation>("chat-get",{id:active.id},signal);if(current())adopt(latest,true);}catch{if(current())setReady(false);}throw e;}});
   }
   async function findCatalog(text:string,urls:string[]=[]){
-    if(!canAct())return;clearCurrent();const q=shared.catalogQuery(text.normalize("NFKC"));
+    if(!canAct())return;clearCurrent();
+    const externalRequest:ExternalRequest|undefined=externalCandidateEnabled?candidateRequest(text,urls)??undefined:undefined;
+    const q=externalRequest?catalogSearchQuery(externalRequest.catalog_query):shared.catalogQuery(text.normalize("NFKC"));
     if(!q){setError("Name the catalog printing before checking a product URL.");return;}
     const grade=shared.requestedResearchGrade(text,threadRef.current?.workspace?.result?.preferences);flow.setGrade(grade);
-    await task("catalog",async(signal,current)=>{const result=await api<{cards:Card[]}>("catalog/search",{q,offset:0},signal);if(current())setDraft({text,cards:result.cards.slice(0,12),product_urls:urls,grade});});
+    await task("catalog",async(signal,current)=>{
+      const result=await api<{cards:Card[];total:number}>("catalog/search",{q,offset:0},signal);
+      if(current())setDraft({text,cards:result.cards.slice(0,12),product_urls:urls,grade,
+        externalRequest:result.total===0&&result.cards.length===0?externalRequest:undefined});
+    });
   }
+  async function checkExternalCandidate(){
+    const request=draft?.externalRequest;
+    if(!request||!canAct())return;
+    await task("external-candidate",async(signal,current)=>{
+      setDraft(prev=>prev?.externalRequest===request?{...prev,externalCandidate:undefined}:prev);
+      try{
+        const candidate=await api<ExternalCandidate>("commerce/"+OPERATION,request,signal);
+        if(current())setDraft(prev=>prev?.externalRequest===request?{...prev,externalCandidate:candidate}:prev);
+      }catch(e){
+        if(current()&&(e as {code?:string})?.code==="external_candidate_catalog_match"){
+          setDraft(prev=>prev?.externalRequest===request?{...prev,externalRequest:undefined}:prev);
+        }
+        throw e;
+      }
+    });
+  }
+  const candidateExpiry=draft?.externalCandidate?.fresh_until;
+  useEffect(()=>{
+    if(!candidateExpiry)return;
+    const deadline=Date.parse(candidateExpiry);
+    function expire(){
+      if(Date.now()>=deadline)setDraft(prev=>prev&&prev.externalCandidate?.fresh_until===candidateExpiry?{...prev,externalCandidate:undefined}:prev);
+    }
+    const timer=setTimeout(expire,Math.max(0,deadline-Date.now()+5));
+    if(typeof document!=="undefined"){
+      document.addEventListener("visibilitychange",expire);window.addEventListener("focus",expire);
+    }
+    return()=>{
+      clearTimeout(timer);
+      if(typeof document!=="undefined"){
+        document.removeEventListener("visibilitychange",expire);window.removeEventListener("focus",expire);
+      }
+    };
+  },[candidateExpiry]);
   async function searchCatalog(query:string){
     clearCurrent();
     await task("catalog",async(signal,current)=>{const result=await api<{cards:Card[];total:number}>("catalog/search",{q:query,offset:0},signal);if(current())setDraft({text:query,cards:result.cards.slice(0,12),product_urls:[],grade:"",catalogOnly:true,total:result.total});});
@@ -222,5 +269,5 @@ export default function useMobileAgent({browsingBeta=false,readOnlyOffers=false,
     latestCatalogMessage=[...messages].reverse().find(m=>m.role==="assistant"&&!m.commerce&&m.status==="accepted"),feedback=thread?.workspace?.collecting_feedback||{};
   const restoringConversation=!ready&&!!desired&&!thread;
   return {ready,restoringConversation,error:error||flow.error,pending:pending||flow.pending||(shopify.pending?"shopify":"")||(transportPending?"commerce":"")||(psaPending?"psa":""),thread,history,bookmarks,bookmarkUnverified,messages,cards,draft,card,sheet,restoredResearchAnchor,certificate,certificateOfferId,openCertificate,certificateEvidenceOffer,openCertificateEvidence,useCertificateNumber,budget,budgetCurrency,gradePreference,compareIds,feedback,latestCatalogMessage,flow,shopify,
-    transport,setPsaPending,setSheet,setError,setCertificate,send,researchCard,researchPsa10,historicalResearch,prepareHandoff,saveCard,updatePreferences,newChat,resume,toggleCompare,catalogAction,refreshConversation,stop};
+    transport,setPsaPending,setSheet,setError,setCertificate,send,researchCard,researchPsa10,historicalResearch,prepareHandoff,saveCard,updatePreferences,newChat,resume,toggleCompare,catalogAction,refreshConversation,checkExternalCandidate,stop};
 }

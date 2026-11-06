@@ -223,6 +223,7 @@ function validateCommerceMode(mode, env = process.env) {
   return mode;
 }
 function publicReadOperationAllowed(operation,env=process.env){
+  if(operation==="external-candidate")return env.POKEMON_COMMERCE_BETA_CRAWL==="snkrdunk_readonly_v1";
   if(env.POKEMON_COMMERCE_BETA_CRAWL!==undefined)return ["snkrdunk_readonly_v1","marketplaces_readonly_v1"].includes(env.POKEMON_COMMERCE_BETA_CRAWL)&&["research","read-certificate"].includes(operation);
   return !Object.hasOwn(env,"POKEMON_COMMERCE_PUBLIC_LISTING_URLS")||operation==="research";
 }

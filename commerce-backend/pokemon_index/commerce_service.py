@@ -106,12 +106,14 @@ def create_server(loop, *, token, host="127.0.0.1", port=8766, research_only=Fal
         def do_POST(self):
             try:
                 owner = self._owner()
-                if research_only and self.path not in {"/commerce/research", "/commerce/read-certificate"}:
+                if research_only and self.path not in {"/commerce/research", "/commerce/read-certificate", "/commerce/external-candidate"}:
                     raise CommerceError("read_only_scope", "Only seller research is enabled.", 403)
                 routes = {"/commerce/research": loop.research,
                           "/commerce/read-certificate": loop.read_certificate,
                           "/commerce/select": loop.select, "/commerce/handoff": loop.handoff,
                           "/commerce/psa": loop.psa}
+                if research_only and self.path == "/commerce/external-candidate":
+                    routes["/commerce/external-candidate"] = loop.external_candidate
                 if self.path not in routes:
                     raise CommerceError("not_found", "Unknown commerce route.", 404)
                 lengths = self.headers.get_all("Content-Length") or []
@@ -128,6 +130,8 @@ def create_server(loop, *, token, host="127.0.0.1", port=8766, research_only=Fal
                 except (ValueError, UnicodeError, RecursionError) as exc:
                     raise CommerceError("invalid_request", "A bounded unambiguous JSON object is required.") from exc
                 budget = getattr(loop.crawler, 'budget', None)
+                if self.path == "/commerce/external-candidate" and (budget is None or budget.lifecycle is None):
+                    raise CommerceError("read_only_scope", "This read requires a bounded research action.", 403)
                 if budget is not None and budget.lifecycle is not None:
                     from .dispatch_budget import DispatchDenied
                     from .source_readiness import MESSAGES
@@ -145,7 +149,7 @@ def create_server(loop, *, token, host="127.0.0.1", port=8766, research_only=Fal
                         raise CommerceError(code, MESSAGES[code], 409) from None
                 else:
                     result = routes[self.path](owner, payload)
-                if research_only:
+                if research_only and self.path != "/commerce/external-candidate":
                     result = {**result, "forwarders": []}
                 self._send(200, result)
             except CommerceError as exc:

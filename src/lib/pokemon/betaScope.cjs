@@ -27,7 +27,9 @@ function betaScope(env=process.env){
       (env.POKEMON_COMMERCE_URL!=="http://127.0.0.1:8766"||!/^[a-f0-9]{64}$/.test(env.POKEMON_COMMERCE_TOKEN||""))))
     throw Error("invalid_beta_configuration");
   return {project:PROJECT,service:SERVICE,bucket:STATE_BUCKET,namespace:"beta-v1",imageBucket:IMAGE_BUCKET,
-    imageNamespace:env.POKEMON_CREATOR_IMAGE_NAMESPACE,retentionMs:RETENTION_MS,readOnlyCrawl,shopifyBuying:env.POKEMON_SHOPIFY_BUYING_ENABLED==="true",researchSources:env.POKEMON_COMMERCE_BETA_CRAWL==="marketplaces_readonly_v1"?["snkrdunk","mercari","ebay"]:["snkrdunk"]};
+    imageNamespace:env.POKEMON_CREATOR_IMAGE_NAMESPACE,retentionMs:RETENTION_MS,readOnlyCrawl,
+    externalCandidate:env.POKEMON_COMMERCE_BETA_CRAWL==="snkrdunk_readonly_v1",
+    shopifyBuying:env.POKEMON_SHOPIFY_BUYING_ENABLED==="true",researchSources:env.POKEMON_COMMERCE_BETA_CRAWL==="marketplaces_readonly_v1"?["snkrdunk","mercari","ebay"]:["snkrdunk"]};
 }
 function principalSession(principal){
   if(typeof principal!=="string"||!/^[a-f0-9]{64}$/.test(principal))throw Error("beta_account_required");

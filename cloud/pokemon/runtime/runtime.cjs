@@ -261,8 +261,10 @@ function proxy(req, res) {
             res.writeHead(403,{"Content-Type":"application/json","Cache-Control":"no-store"});
             res.end(JSON.stringify({error:"shopify_buying_disabled"}));return;
           }
-          if(req.url.startsWith("/api/creator-agent/pokemon-collector/commerce/")&&
-            !(beta.readOnlyCrawl&&["/api/creator-agent/pokemon-collector/commerce/research","/api/creator-agent/pokemon-collector/commerce/read-certificate"].includes(req.url))){
+          const commercePrefix="/api/creator-agent/pokemon-collector/commerce/";
+          const betaCommerceAllowed=beta.readOnlyCrawl&&[commercePrefix+"research",commercePrefix+"read-certificate"].includes(req.url)||
+            beta.externalCandidate&&req.url===commercePrefix+"external-candidate";
+          if(req.url.startsWith(commercePrefix)&&!betaCommerceAllowed){
             res.writeHead(503,{"Content-Type":"application/json","Cache-Control":"no-store"});
             res.end(JSON.stringify({error:"browsing_beta_only"}));return;
           }

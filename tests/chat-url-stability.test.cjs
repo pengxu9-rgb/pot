@@ -9,9 +9,9 @@ const clone=value=>structuredClone(value);
 
 // Actual hook + deterministic scheduling and transport. The native-history
 // double mirrors Next15's ACTION_RESTORE echo without a server navigation.
-function harness(initialId=null,{browsingBeta=true,readOnlyOffers=false}={}){
+function harness(initialId=null,{browsingBeta=true,readOnlyOffers=false,externalCandidateEnabled=false,catalogResult={total:0,cards:[]},candidateError}={}){
   const cells=[],effects=[],requests=[],routerNavigations=[],historyWrites=[],states=[],stored=new Map(),selections=[];
-  let cursor=0,dirty=true,desired=initialId,value,nextId=0,historyEcho=null,sendHold=null,readHold=null;
+  let cursor=0,dirty=true,desired=initialId,value,nextId=0,historyEcho=null,sendHold=null,readHold=null,candidateHold=null;
   const conversation=(id,messages=[])=>({id,version:0,title:'URL stability test',createdAt:1,updatedAt:1,expiresAt:60001,busy:false,messages,
     workspace:{version:0,result:{candidate_cards:[],preferences:{}}}});
   const assistant=(id,text)=>({id,role:'assistant',status:'accepted',text,createdAt:1});
@@ -27,6 +27,12 @@ function harness(initialId=null,{browsingBeta=true,readOnlyOffers=false}={}){
     const request={operation,payload:clone(payload),signal};requests.push(request);
     if(operation==='bootstrap')return{synthetic_demo:false};
     if(operation==='bookmark-list'||operation==='chat-list')return[];
+    if(operation==='catalog/search')return clone(catalogResult);
+    if(operation==='commerce/external-candidate'){
+      if(candidateHold){const hold=candidateHold;candidateHold=null;await hold.promise;}
+      if(candidateError)throw candidateError;
+      return {source:'snkrdunk',product_url:payload.product_url,price_minor:12000,currency:'JPY',fresh_until:new Date(Date.now()+60000).toISOString()};
+    }
     if(operation==='chat-create'){
       const c=conversation('new-'+(++nextId));stored.set(c.id,c);return clone(c);
     }
@@ -66,12 +72,12 @@ function harness(initialId=null,{browsingBeta=true,readOnlyOffers=false}={}){
     if(id==='../live/useConversationCommerce')return{__esModule:true,default:()=>()=>{throw Error('commerce must not run');}};
     if(id.startsWith('@/lib/'))return localRequire(path.resolve(__dirname,'../src/lib',id.slice('@/lib/'.length)));
     throw Error('unexpected import '+id);
-  },AbortController,Date,Set,Map,Error});
-  function render(){cursor=0;dirty=false;value=moduleValue.exports.default({browsingBeta,readOnlyOffers});states.push({threadId:value.thread?.id||null,messages:clone(value.messages),ready:value.ready,restoring:value.restoringConversation});while(effects.length)effects.shift()();return value;}
+  },AbortController,Date,Set,Map,Error,setTimeout,clearTimeout});
+  function render(){cursor=0;dirty=false;value=moduleValue.exports.default({browsingBeta,readOnlyOffers,externalCandidateEnabled});states.push({threadId:value.thread?.id||null,messages:clone(value.messages),ready:value.ready,restoring:value.restoringConversation});while(effects.length)effects.shift()();return value;}
   async function settle(){for(let i=0;i<20;i++){if(dirty)render();await Promise.resolve();}if(dirty)render();return value;}
   return{requests,routerNavigations,historyWrites,states,selections,render,settle,get value(){return value;},
     echoHistory(){assert.notEqual(historyEcho,null,'there must be a self-authored URL change');desired=historyEcho;historyEcho=null;dirty=true;},
-    navigate(id){desired=id;dirty=true;},holdNextSend(){sendHold=deferred();return sendHold;},holdNextRead(){readHold=deferred();return readHold;},
+    navigate(id){desired=id;dirty=true;},holdNextSend(){sendHold=deferred();return sendHold;},holdNextRead(){readHold=deferred();return readHold;},holdNextCandidate(){candidateHold=deferred();return candidateHold;},
     dispose(){for(const cell of cells)cell?.cleanup?.();},
   };
 }
@@ -165,4 +171,74 @@ test('complete card questions use durable chat in private seller-research mode, 
   assert.equal(h.requests.filter(r=>r.operation==='catalog/search'||r.operation==='commerce'||r.operation==='shopify-choice').length,0);
   assert.deepEqual(h.routerNavigations,[]);assert.deepEqual(h.historyWrites,[]);assert.deepEqual(h.selections,[]);
   h.dispose();
+});
+
+test('mobile off-index result waits for an explicit check and cannot survive a chat switch',async()=>{
+  const h=harness('A',{readOnlyOffers:true,externalCandidateEnabled:true});
+  try{
+    await h.settle();
+    const url='https://snkrdunk.com/apparels/123/used/456',query='Japanese Charizard ex SV4A 350/190';
+    await h.value.send(query+' '+url);await h.settle();
+    assert.deepEqual(h.requests.filter(r=>r.operation==='catalog/search').map(r=>r.payload),[{q:'ja Charizard ex SV4A 350/190',offset:0}]);
+    assert.equal(h.value.draft.cards.length,0);
+    assert.equal(h.requests.some(r=>r.operation.startsWith('commerce/')),false,'initial chat send is catalog only');
+    await h.value.checkExternalCandidate();await h.settle();
+    assert.deepEqual(h.requests.filter(r=>r.operation==='commerce/external-candidate').map(r=>r.payload),[{catalog_query:query,product_url:url}]);
+    assert.equal(h.value.draft.externalCandidate.price_minor,12000);
+    assert.equal(h.value.card,null);assert.equal(h.value.flow.research,null);assert.deepEqual(h.selections,[]);
+    const hold=h.holdNextCandidate(),checking=h.value.checkExternalCandidate();await h.settle();
+    const sent=h.requests.filter(r=>r.operation==='commerce/external-candidate').at(-1);
+    h.navigate('B');await h.settle();
+    assert.equal(sent.signal.aborted,true);
+    hold.resolve();await checking;await h.settle();
+    assert.equal(h.value.thread.id,'B');assert.equal(h.value.draft,null);
+  }finally{h.dispose();}
+});
+
+test('mobile candidate check is absent if the current catalog returns a match',async()=>{
+  const h=harness('A',{readOnlyOffers:true,externalCandidateEnabled:true,catalogResult:{total:1,cards:[{card_id:'trusted-catalog-record'}]}});
+  try{
+    await h.settle();
+    await h.value.send('Japanese Charizard ex SV4A 350/190 https://snkrdunk.com/apparels/123/used/456');await h.settle();
+    assert.equal(h.value.draft.externalRequest,undefined);
+    await h.value.checkExternalCandidate();
+    assert.equal(h.requests.some(r=>r.operation.startsWith('commerce/')),false);
+  }finally{h.dispose();}
+});
+
+test('mobile clears the candidate action when the server finds occupied catalog coordinates',async()=>{
+  const message='The catalog now has a possible match. Search for the printing again before checking sellers.';
+  const candidateError=Object.assign(Error(message),{code:'external_candidate_catalog_match'});
+  const h=harness('A',{readOnlyOffers:true,externalCandidateEnabled:true,candidateError});
+  try{
+    await h.settle();
+    await h.value.send('Japanese Charizard ex SV4A 353/190 https://snkrdunk.com/apparels/123/used/456');
+    await h.settle();
+    assert.ok(h.value.draft.externalRequest);
+    await h.value.checkExternalCandidate();await h.settle();
+    assert.equal(h.value.error,message);
+    assert.equal(h.value.draft.externalRequest,undefined);
+    assert.equal(h.value.draft.externalCandidate,undefined);
+    await h.value.checkExternalCandidate();
+    assert.equal(h.requests.filter(r=>r.operation==='commerce/external-candidate').length,1);
+  }finally{h.dispose();}
+});
+
+test('stopping a mobile candidate check aborts only the local read',async()=>{
+  const h=harness('A',{readOnlyOffers:true,externalCandidateEnabled:true});
+  try{
+    await h.settle();
+    await h.value.send('Japanese Charizard ex SV4A 353/190 https://snkrdunk.com/apparels/123/used/456');await h.settle();
+    const hold=h.holdNextCandidate(),checking=h.value.checkExternalCandidate();
+    await h.settle();
+    assert.equal(h.value.pending,'external-candidate');
+    const request=h.requests.at(-1),before=h.requests.length;
+    await h.value.stop();await h.settle();
+    assert.equal(request.signal.aborted,true);
+    assert.equal(h.value.pending,'');
+    hold.resolve();await checking;await h.settle();
+    assert.equal(h.requests.length,before,'no durable cancellation, recovery, or replay');
+    assert.equal(h.value.thread.id,'A');
+    assert.equal(h.value.draft.externalCandidate,undefined);
+  }finally{h.dispose();}
 });

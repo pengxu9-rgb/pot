@@ -14,6 +14,7 @@ const {
 const { fixtureEnabled, cloudTestScope } = require("./cloudTestScope.cjs");
 const { createDurableState, stateConfiguration } = require("./googleState.cjs");
 const { betaScope } = require("./betaScope.cjs");
+const { createRuntimeModelRouter } = require("./modelRuntime.cjs");
 const {
   createConversationService,
   createConversationFileStore,
@@ -172,10 +173,22 @@ export function demoRuntime(): Runtime {
         directory: path.join(directory, "workspaces"),
       }),
   }) as Service;
+  let interpretCatalogQuestion = null;
+  try {
+    interpretCatalogQuestion = createRuntimeModelRouter();
+  } catch {
+    void recordDemoEvent({
+      kind: "model_configuration", outcome: "fallback", code: "invalid_model_configuration",
+    }).catch(() => {});
+  }
   const rawChats = createConversationService({
     ...(configuration?.scope==="beta"?{retentionMs:configuration.retentionMs}:{}),
     workspace,
     admitPresentation,
+    interpretCatalogQuestion,
+    onModelEvent: (event: { outcome: string; code: string }) => {
+      void recordDemoEvent({ kind: "model_attempt", ...telemetry.getStore(), ...event }).catch(() => {});
+    },
     localFixtureGuard: false,
     authenticate: async (ctx: Context) =>
       (await validDemoSession(directory, ctx?.demoSession))

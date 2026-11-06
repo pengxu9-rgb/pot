@@ -10,5 +10,5 @@ export default async function Page() {
   const beta=require("@/lib/pokemon/betaScope.cjs").betaScope();
   const shopifyEnabled=require("@/lib/pokemon/shopifyCatalogServer.cjs").enabled();
   const shopifyBuyingEnabled=require("@/lib/pokemon/shopifyBuyingServer.cjs").enabled();
-  return <MobileAgent browsingBeta={!!beta} readOnlyOffers={!!beta?.readOnlyCrawl} readOnlySources={beta?.researchSources} shopifyEnabled={shopifyEnabled} shopifyBuyingEnabled={shopifyBuyingEnabled} />;
+  return <MobileAgent browsingBeta={!!beta} readOnlyOffers={!!beta?.readOnlyCrawl} readOnlySources={beta?.researchSources} externalCandidateEnabled={!!beta?.externalCandidate} shopifyEnabled={shopifyEnabled} shopifyBuyingEnabled={shopifyBuyingEnabled} />;
 }

@@ -182,7 +182,7 @@ class ReleaseTests(unittest.TestCase):
             self.assertEqual([], cloud.mutations)
 
     def test_provider_secret_and_payment_enablement_rejected(self):
-        for name, value in [("POKEMON_COMMERCE_EBAY_BROWSE_ENABLED", "true"), ("PAYMENTS_ENABLED", "true"),
+        for name, value in [("POKEMON_CREATOR_MODEL_ENABLED", "true"), ("POKEMON_COMMERCE_EBAY_BROWSE_ENABLED", "true"), ("PAYMENTS_ENABLED", "true"),
                             ("ORDERS_ENABLED", "true"), ("BNS_PARTNER_CLIENT_SECRET", "secret-synthetic"), ("POKEMON_CREATOR_STATE_ENDPOINT", "https://synthetic.invalid")]:
             cloud = FakeCloud()
             cloud.services["pot-beta-app"]["spec"]["template"]["spec"]["containers"][0]["env"].append({"name": name, "value": value})

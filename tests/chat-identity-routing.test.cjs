@@ -82,6 +82,24 @@ test('unknown title words stay constraints; unsafe or incomplete interpretations
  assert.equal(catalogChatRequest('Compare English Mr. Mime 001/100 SV1 seller listings. No orders or payments.').question,'English Mr. Mime SV1 001/100','title punctuation stays literal');
 });
 
+test('complete spoken exact requests retain the original message and query the precise printing',async()=>{
+ const first='Show me the Japanese Charizard ex SV4a 349/190.';
+ const followup='Find the English Charizard ex 349/190 SV4a?';
+ const h=harness();let c=await send(h,await h.chats.create(h.ctx,{}),first);
+ assert.deepEqual(h.calls.at(-1).turns.at(-1),{type:'ask',question:QUESTION});
+ assert.equal(c.messages.at(-2).text,first);exactResult(c);
+ c=await send(h,c,followup);
+ assert.deepEqual(h.calls.at(-1).turns.at(-1),{type:'ask',question:'English Charizard ex SV4A 349/190'});
+ assert.equal(c.messages.at(-2).text,followup);exactResult(c,['en:SV4A:349/190:holo']);
+ assert.equal(catalogChatRequest('Show me The Charizard ex SV4a 349/190.').question,'The Charizard ex SV4A 349/190','an article outside an explicit language wrapper stays part of the title');
+ assert.equal(catalogChatRequest('Show me the Japanese English Charizard ex SV4a 349/190.'),null,'conflicting language constraints stay intact');
+ const bad='Show me the Japanese Charizard V SV4a 349/190.';
+ c=await send(h,c,bad);
+ assert.deepEqual(h.calls.at(-1).turns.at(-1),{type:'ask',question:'Japanese Charizard V SV4A 349/190'});
+ assert.equal(c.messages.at(-2).text,bad);
+ assert.deepEqual(c.workspace.result.candidate_cards,[]);assert.equal(c.workspace.result.recommendation,null);assert.equal(c.target,null);
+});
+
 test('the primary durable rich request retains original text and exact choice while withdrawing the old target',async()=>{
  const h=harness();let c=await send(h,await h.chats.create(h.ctx,{}),'Recommend English Pikachu cards');
  c=await h.chats.action(h.ctx,{id:c.id,version:c.version,action:{type:'select',card_id:'en:BASE1:058/102:normal'}});assert.ok(c.target);
