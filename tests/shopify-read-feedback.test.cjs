@@ -57,12 +57,13 @@ test('untouched, hidden-rejected and explicitly retried first reads have distinc
  let ui=render(snapshot(h.value));assert.match(ui.html,/Not checked yet/);assert.equal(ui.readAgain.props.disabled,false);
  const staleRead=h.value.check,staleClick=ui.readAgain.props.onClick;
  h.hide();await h.settle();ui=render(snapshot(h.value));
- assert.equal(h.value.readState,'never','backgrounding alone does not invent an attempt');assert.match(ui.html,/Not checked yet/);assert.equal(ui.readAgain.props.disabled,true);
+ assert.equal(h.value.readState,'never','backgrounding alone does not invent an attempt');assert.match(ui.html,/>Return to this tab to check Shopify\.<\/span>/);assert.equal(ui.readAgain.props.disabled,true);
  staleClick();await staleRead(card.card_id,'PSA 10');await h.settle();
  assert.equal(calls,0);assert.equal(h.value.readState,'paused');assert.equal(h.value.pending,false);assertDataFree(h.value);
- ui=render(snapshot(h.value));assert.match(ui.html,/Check paused/);assert.equal(ui.readAgain.props.disabled,true);
- h.show();await h.settle();assert.equal(calls,0,'visibility return never retries');
- ui=render(snapshot(h.value));assert.match(ui.html,/Select Refresh Shopify to start/);assert.equal(ui.readAgain.props.disabled,false);
+ ui=render(snapshot(h.value));assert.match(ui.html,/>Return to this tab to check Shopify\.<\/span>/);assert.equal(ui.readAgain.props.disabled,true);
+ h.show('focus');await h.settle();assert.equal(calls,0,'focus can restore the button without retrying');
+ const busy=render({...snapshot(h.value),pending:'research'});assert.match(busy.html,/Check not started/);assert.equal(busy.readAgain.props.disabled,true);
+ ui=render(snapshot(h.value));assert.match(ui.html,/>Ready to check<\/span>/);assert.equal(ui.readAgain.props.disabled,false);
  ui.readAgain.props.onClick();ui.readAgain.props.onClick();await h.settle();
  assert.equal(calls,1,'one explicit action starts one request despite a repeated callback');assert.equal(h.value.readState,'reading');
  assert.match(render(snapshot(h.value)).html,/Checking…/);
@@ -76,11 +77,11 @@ test('a started first read keeps scalar interrupted feedback after hide or close
   t.after(()=>h.dispose());await h.settle();const stale=h.value.check,pending=stale(card.card_id,'PSA 10');await h.settle();
   if(reason==='hidden')h.hide();else h.value.release('closed');await h.settle();
   assert.equal(signal.aborted,true);assert.equal(h.value.pending,false);assert.equal(h.value.readState,'interrupted');assert.equal(h.value.released,null);assertDataFree(h.value);
-  const ui=consumer()(snapshot(h.value));assert.match(ui.html,/Check interrupted/);assert.equal(ui.readAgain.props.disabled,reason==='hidden');
+  const ui=consumer()(snapshot(h.value));assert.match(ui.html,reason==='hidden'?/Return to this tab to check Shopify/:/Check interrupted/);assert.equal(ui.readAgain.props.disabled,reason==='hidden');
   if(reason==='hidden'){await stale(card.card_id,'PSA 10');await h.settle();assert.equal(calls,1);assert.equal(h.value.readState,'interrupted');}
   if(outcome==='resolve')response.resolve(fresh());else response.reject(Error('late synthetic merchant error'));
   await pending;await h.settle();assert.equal(h.value.readState,'interrupted');assertDataFree(h.value);
-  if(reason==='hidden'){h.show();await h.settle();assert.equal(calls,1);assert.equal(consumer()(snapshot(h.value)).readAgain.props.disabled,false);}
+  if(reason==='hidden'){h.show('pageshow');await h.settle();assert.equal(calls,1);assert.equal(consumer()(snapshot(h.value)).readAgain.props.disabled,false);}
   h.value.reset();await h.settle();assert.equal(h.value.readState,'never','a new research context intentionally resets attempt history');
  }
 });
@@ -118,7 +119,7 @@ test('hidden entry gates release completed merchant content before the visibilit
   if(entry==='consumer')staleClick();else h.value[entry](offer);
   await h.settle();assert.equal(calls,1);assertDataFree(h.value);assert.equal(h.value.hidden,true);
   assert.equal(h.value.readState,'complete');assert.equal(h.value.released.reason,'hidden');assert.equal(h.value.released.count,1);
-  const ui=render(snapshot(h.value));assert.match(ui.html,/Refresh needed/);assert.equal(ui.readAgain.props.disabled,true);
+  const ui=render(snapshot(h.value));assert.match(ui.html,/Return to this tab to check Shopify/);assert.equal(ui.readAgain.props.disabled,true);
   h.show();await h.settle();assert.equal(calls,1,'returning visible does not retry');
  }
 });
@@ -130,7 +131,7 @@ test('a hidden stale recovery callback interrupts pending first IO before the vi
   t.after(()=>h.dispose());await h.settle();const render=consumer(),staleClick=render(snapshot(h.value)).readAgain.props.onClick;
   const pending=h.value.check(card.card_id,'PSA 10');await h.settle();h.hide({dispatch:false});staleClick();await h.settle();
   assert.equal(signal.aborted,true);assert.equal(calls,1);assert.equal(h.value.readState,'interrupted');assert.equal(h.value.pending,false);assertDataFree(h.value);
-  assert.match(render(snapshot(h.value)).html,/Check interrupted/);
+  assert.match(render(snapshot(h.value)).html,/Return to this tab to check Shopify/);
   h.show();await h.settle();assert.equal(calls,1);const retry=render(snapshot(h.value)).readAgain;assert.equal(retry.props.disabled,false);
   retry.props.onClick();await h.settle();assert.equal(calls,2);assert.equal(h.value.readState,'complete');assert.equal(h.value.research.offers[0].price_minor,12000);
   if(outcome==='resolve')response.resolve(fresh());else response.reject(Error('late merchant failure'));

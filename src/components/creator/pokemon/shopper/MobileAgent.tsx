@@ -61,6 +61,7 @@ export default function MobileAgent({browsingBeta=false,readOnlyOffers=false,rea
   function channelState(source:string):{text:string;detail?:string;tone?:"ok"|"warn"}{
     const row=channelRows.find(r=>r.source===source),seconds=row?.duration_ms!=null?` · ${(row.duration_ms/1000).toFixed(1)}s`:"",count=(n:number)=>`${n} ${n===1?"listing":"listings"}`;
     if(source==="shopify"){
+      if(a.shopify.hidden)return {text:"Return to this tab to check Shopify.",tone:"warn"};
       if(a.shopify.pending)return {text:"Checking…"};
       if(liveShopify)return {
         text:count(returnedShopifyCount)+(visibleShopifyCount===returnedShopifyCount?"":` · ${visibleShopifyCount} shown`),
@@ -68,7 +69,7 @@ export default function MobileAgent({browsingBeta=false,readOnlyOffers=false,rea
         tone:"ok",
       };
       if(a.shopify.error)return {text:"Couldn’t load listings",detail:a.shopify.error,tone:"warn"};
-      if(a.shopify.readState==="paused")return {text:"Check paused",detail:a.shopify.hidden?"Return to this tab to refresh Shopify.":"Select Refresh Shopify to start.",tone:"warn"};
+      if(a.shopify.readState==="paused")return {text:canMutate?"Ready to check":"Check not started"};
       if(a.shopify.readState==="interrupted")return {text:"Check interrupted",tone:"warn"};
       if(shopifyReleased)return {text:shopifyReleased.reason==="expired"?"Prices expired":"Refresh needed",tone:"warn"};
       if(a.shopify.readState==="failed")return {text:"Check failed",tone:"warn"};

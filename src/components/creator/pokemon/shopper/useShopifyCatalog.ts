@@ -71,7 +71,15 @@ export default function useShopifyCatalog({enabled,transport=pokemonApi}:{enable
  useEffect(()=>{
   const visibility=()=>{const value=isHidden();setHidden(value);if(value)reset("hidden");};
   visibility();document.addEventListener("visibilitychange",visibility);
-  return()=>document.removeEventListener("visibilitychange",visibility);
+  // Reconcile the button after a window or page resumes. A visibility change
+  // only clears merchant data; a new request still requires a shopper action.
+  window.addEventListener("focus",visibility);
+  window.addEventListener("pageshow",visibility);
+  return()=>{
+   document.removeEventListener("visibilitychange",visibility);
+   window.removeEventListener("focus",visibility);
+   window.removeEventListener("pageshow",visibility);
+  };
  },[reset]);
  return {research,released,pending,error,notice,readState,hidden,running,blockHeight,reset,release,check,detail,product};
 }
