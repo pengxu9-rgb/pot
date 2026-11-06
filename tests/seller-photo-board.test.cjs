@@ -31,7 +31,7 @@ test('two listing observations stay separate while unsupported media envelopes p
  first.seller_photos={state:'available',items:[photo(first)]};const html=board([first,second]);
  assert.match(html,/mercari/i); assert.match(html,/seller1/); assert.match(html,/seller2/);
  assert.equal(sellerPhotoEvidence(first,clock).state,'available','the presentation guard is not a delivery grant');
- assert.match(html,/synthetic:evidence:first/);assert.match(html,/Sold \/ unavailable/);
+ assert.match(html,/synthetic:evidence:first/);assert.match(html,/Sold or unavailable/);
  assert.match(html,/No photos of this offered copy were extracted/);assert.match(html,/Record matching and photos do not authenticate/);
  assert.doesNotMatch(html,/Seller front|Seller back|Slab photo|verified authentic/i);
  assert.equal((html.match(/<img /g)||[]).length,0);assert.equal(html.includes(photo(first).media_path),false,'private beta has no approved same-origin seller-media backend');

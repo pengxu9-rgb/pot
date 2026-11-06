@@ -98,19 +98,19 @@ test('actual buying panel has two explicit entries and never calls a path just b
  const offers=fresh().offers,response=await selected(offers[0]),calls=[];
  const h=harness('shopper/useShopifyChoice.ts',{props:options(offers,async(_op,p)=>{calls.push(p);return p.action==='current'?empty():response;})});t.after(()=>h.dispose());await h.settle();await h.value.choose(offers[0]);await h.settle();
  const ui=component('ShopifyBuyingPaths.tsx',{controller:h.value});t.after(()=>ui.dispose());
- assert.match(ui.html,/Direct merchant checkout/);assert.match(ui.html,/BNS proxy buying/);assert.match(ui.html,/Printing, grade, certificate and the physical copy remain unverified/);assert.match(ui.html,/International shipping/);assert.match(ui.html,/Not quoted/);
- ui.click('Direct merchant checkout');assert.equal(calls.length,2);assert.match(ui.html,/Recheck and prepare merchant checkout/);assert.doesNotMatch(ui.html,/>Open merchant checkout/);
- ui.click('BNS proxy buying');assert.equal(calls.length,2);assert.match(ui.html,/Prepare BNS manual handoff/);assert.doesNotMatch(ui.html,/Place order|Pay now|Lowest in this sample/);
+ assert.match(ui.html,/Buy from the store/);assert.match(ui.html,/Use Buy&amp;Ship/);assert.match(ui.html,/Card version, grade, certificate and authenticity still need checking/);assert.match(ui.html,/International shipping/);assert.match(ui.html,/Not quoted/);
+ ui.click('Buy from the store');assert.equal(calls.length,2);assert.match(ui.html,/Check store checkout/);assert.doesNotMatch(ui.html,/>Open merchant checkout/);
+ ui.click('Use Buy&Ship');assert.equal(calls.length,2);assert.match(ui.html,/Prepare Buy&amp;Ship details/);assert.doesNotMatch(ui.html,/Place order|Pay now|Lowest in this sample/);
  h.hide();await h.settle();ui.update({controller:h.value});assert.doesNotMatch(ui.html,/Synthetic Japanese|\$100/);assertReferenceOnly(h.value.result);
 });
 
 test('manual BNS and unavailable direct paths render honestly with distinct product, quote and shipping amounts',async t=>{
  const offer=fresh().offers[0],response=await selected(offer,4,'bns_manual');response.bns={status:'manual',code:'manual_handoff',message:'Manual URL review only.',entry_url:'https://www.buyandship.today/account/v2020/buyforyou/new/',handoff:{schema:'pokemon.commerce-handoff.v1',status:'manual_handoff_required',mode:'on_demand_research',product_url:offer.url,forwarder:{id:'buyship',label:'Buy&Ship'},message:'Manual URL review only.',quote:null,order_created:false,purchasable:false,purchase_action:null}};
  const controller={result:response,pending:'',error:'',hidden:false,clear(){},release(){},restore(){},recheck(){},confirm(){},direct(){},bns(){}};
- const ui=component('ShopifyBuyingPaths.tsx',{controller});t.after(()=>ui.dispose());ui.click('BNS proxy buying');
- assert.match(ui.html,/Manual handoff · no quote or submission/);assert.match(ui.html,/Copy full buying details/);assert.match(ui.html,/Open Buy&amp;Ship request entry/);assert.match(ui.html,/one card/);assert.doesNotMatch(ui.html,/provider accepted|Quote ready|Pay now/);
- const changed={...response,status:'needs_confirmation',bns:undefined};ui.update({controller:{...controller,result:changed}});assert.match(ui.html,/The offer changed/);assert.ok(ui.find(n=>n.type==='button'&&n.props.children==='Prepare BNS manual handoff')[0].props.disabled);
- ui.update({controller:{...controller,result:{...response,status:'direct_unavailable',bns:undefined,direct:{status:'unavailable',checkout_url:null}}}});ui.click('Direct merchant checkout');assert.match(ui.html,/exact merchant checkout link is unavailable/);assert.doesNotMatch(ui.html,/>Open merchant checkout/);assert.match(ui.html,/View merchant product page/);
+ const ui=component('ShopifyBuyingPaths.tsx',{controller});t.after(()=>ui.dispose());ui.click('Use Buy&Ship');
+ assert.match(ui.html,/Copy details for Buy&amp;Ship/);assert.match(ui.html,/Copy buying details/);assert.match(ui.html,/Open Buy&amp;Ship request form/);assert.match(ui.html,/one card/);assert.doesNotMatch(ui.html,/provider accepted|Quote ready|Pay now/);
+ const changed={...response,status:'needs_confirmation',bns:undefined};ui.update({controller:{...controller,result:changed}});assert.match(ui.html,/The offer changed/);assert.ok(ui.find(n=>n.type==='button'&&n.props.children==='Prepare Buy&Ship details')[0].props.disabled);
+ ui.update({controller:{...controller,result:{...response,status:'direct_unavailable',bns:undefined,direct:{status:'unavailable',checkout_url:null}}}});ui.click('Buy from the store');assert.match(ui.html,/Checkout link unavailable/);assert.doesNotMatch(ui.html,/>Open merchant checkout/);assert.match(ui.html,/View merchant product page/);
 });
 
 test('actual changed-evidence review visibly exposes certificate-only and grade-only changes before confirmation',async t=>{
@@ -120,9 +120,10 @@ test('actual changed-evidence review visibly exposes certificate-only and grade-
   else{offer.grade={...offer.grade,company:'BGS',value:'9.5',special_label:'black_label'};}
   const value=await selected(offer,4,'needs_confirmation');value.choice.fingerprint=await fingerprint(original);value.choice.candidate_fingerprint=await fingerprint(offer);let confirmed=0;
   const controller={result:value,pending:'',error:'',hidden:false,clear(){},release(){},restore(){},recheck(){},confirm(){confirmed++;},direct(){},bns(){},guard(){return true;}};
-  const ui=component('ShopifyBuyingPaths.tsx',{controller});t.after(()=>ui.dispose());const beforeConfirm=ui.html.split('Confirm reviewed changes')[0];
+  const ui=component('ShopifyBuyingPaths.tsx',{controller});t.after(()=>ui.dispose());const beforeConfirm=ui.html.split('Confirm changes')[0];
+  const details=ui.find(n=>n.type==='details'&&n.props['aria-label']==='Current merchant evidence')[0];assert.equal(details.props.open,true);
   assert.match(beforeConfirm,change==='certificate'?/87654321/:/BGS 9.5 · black label/);assert.match(beforeConfirm,/not verified with the grader/);assert.match(beforeConfirm,/Availability/);assert.match(beforeConfirm,/Card quantity/);assert.match(beforeConfirm,/Printing remains unverified/);assert.match(beforeConfirm,/actual-copy photos are not confirmed/);assert.match(beforeConfirm,/physical-copy connection unverified/);assert.match(beforeConfirm,/src="https:\/\/cdn\.shopify/);
-  ui.click('Confirm reviewed changes');assert.equal(confirmed,1);assert.doesNotMatch(ui.html,/Lowest in this sample|Authenticated copy|Certificate verified/);
+  ui.click('Confirm changes');assert.equal(confirmed,1);assert.doesNotMatch(ui.html,/Lowest in this sample|Authenticated copy|Certificate verified/);
  }
 });
 
@@ -133,7 +134,7 @@ test('choice authority bounds the timer and stale direct/product/photo clicks fa
   const offers=normalizeCatalog({products:[p]},card,{now}).offers,value=await selected(offers[0]);value.choice.expires_at=new Date(now+1000).toISOString();const ready={...value,status:'direct_ready',direct:{status:'ready',checkout_url:offers[0].shopify_catalog.checkout_url}};
   let calls=0;const props=options(offers,async(_op,payload)=>{calls++;return payload.action==='current'?empty():payload.action==='direct'?ready:value;});
   const h=harness('shopper/useShopifyChoice.ts',{props});t.after(()=>h.dispose());await h.settle();await h.value.choose(offers[0]);await h.settle();await h.value.direct();await h.settle();assert.deepEqual(h.timerDelays(),[1000]);
-  const ui=component('ShopifyBuyingPaths.tsx',{controller:h.value});t.after(()=>ui.dispose());ui.click('Direct merchant checkout');const links=ui.find(n=>n.type==='a');assert.ok(links.some(n=>n.props.children==='Open merchant checkout ↗'));
+  const ui=component('ShopifyBuyingPaths.tsx',{controller:h.value});t.after(()=>ui.dispose());ui.click('Buy from the store');const links=ui.find(n=>n.type==='a');assert.ok(links.some(n=>n.props.children==='Open merchant checkout ↗'));
   if(reason==='deadline')now+=1500;else if(reason==='hidden')h.hide({dispatch:false});else{props.conversationId='33333333-3333-4333-8333-333333333333';h.render();}
   for(const link of links){let prevented=false;link.props.onClick({preventDefault(){prevented=true;}});assert.equal(prevented,true);}
   await h.settle();assert.equal(h.value.result.direct,undefined);assert.equal(h.value.result.offer,undefined);assert.equal(calls,reason==='context'?4:3);
@@ -146,7 +147,7 @@ test('manual BNS copy and entry clicks reject expired authority and a different 
   const offers=fresh().offers,value=await selected(offers[0]);value.choice.expires_at=new Date(now+1000).toISOString();const destination=reason==='destination'?{country:'US',state:'CA'}:{country:'HK'};
   const manual={...value,status:'bns_manual',bns:await require('../src/lib/pokemon/shopifyBnsBridge.cjs').prepareBnsHandoff({offer:offers[0],card_id:card.card_id,destination,now})};
   const h=harness('shopper/useShopifyChoice.ts',{props:options(offers,async(_op,p)=>p.action==='current'?empty():p.action==='bns'?manual:value)});t.after(()=>h.dispose());await h.settle();await h.value.choose(offers[0]);await h.settle();await h.value.bns(destination);await h.settle();assert.deepEqual(h.timerDelays(),[1000]);
-  const copied=[],ui=component('ShopifyBuyingPaths.tsx',{controller:h.value},{},{navigator:{clipboard:{async writeText(text){copied.push(text);}}}});t.after(()=>ui.dispose());ui.click('BNS proxy buying');const entry=ui.find(n=>n.type==='a'&&n.props.href===manual.bns.entry_url)[0],copy=ui.find(n=>n.type==='button'&&n.props.children==='Copy full buying details')[0];assert.ok(entry);assert.ok(copy);
+  const copied=[],ui=component('ShopifyBuyingPaths.tsx',{controller:h.value},{},{navigator:{clipboard:{async writeText(text){copied.push(text);}}}});t.after(()=>ui.dispose());ui.click('Use Buy&Ship');const entry=ui.find(n=>n.type==='a'&&n.props.href===manual.bns.entry_url)[0],copy=ui.find(n=>n.type==='button'&&n.props.children==='Copy buying details')[0];assert.ok(entry);assert.ok(copy);
   if(reason==='expired')now+=1500;
   copy.props.onClick();let prevented=false;entry.props.onClick({preventDefault(){prevented=true;}});await h.settle();assert.equal(prevented,true);assert.equal(copied.length,0);assert.equal(h.value.result.bns,undefined);
  }
@@ -155,7 +156,7 @@ test('manual BNS copy and entry clicks reject expired authority and a different 
 test('board review-choice callback is separate from legacy selection and rejects sold or excluded rows',()=>{
  const good=fresh(),sold=fresh({id:'2',available:false}),bad={...fresh({id:'3'}).offers[0],grade:{kind:'slab',company:'PSA',value:'9',certificate_verified:false}},chosen=[];
  const ui=board({offers:[...good.offers,...sold.offers,bad],cardId:card.card_id,research:good,clock:Date.now(),requestedPsaGrade:'10',initialSection:'all',onShopifyChoose:o=>chosen.push(o)});
- try{const buttons=ui.find(n=>n.type==='button'&&n.props.children==='Review buying paths');assert.equal(buttons.length,3);assert.equal(buttons.filter(n=>!n.props.disabled).length,1);for(const n of buttons)n.props.onClick();assert.deepEqual(chosen,[good.offers[0]]);assert.doesNotMatch(ui.html,/Select listing|Lowest in this sample/);}finally{ui.dispose();}
+ try{const buttons=ui.find(n=>n.type==='button'&&n.props.children==='Buying options');assert.equal(buttons.length,3);assert.equal(buttons.filter(n=>!n.props.disabled).length,1);for(const n of buttons)n.props.onClick();assert.deepEqual(chosen,[good.offers[0]]);assert.doesNotMatch(ui.html,/Select listing|Lowest in this sample/);}finally{ui.dispose();}
 });
 
 test('actual MobileAgent exposes the distinct review action in read-only mode only behind the flag',async t=>{

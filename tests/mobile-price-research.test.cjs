@@ -27,21 +27,21 @@ function render({synthetic=false,forwarders=[],selected=true,expired=false,sheet
 }
 test('no usable forwarder renders price research only with canonical selection review and a validated seller ID',()=>{
   for(const forwarders of [[],[{id:'buyship',label:'Buy & Ship',quote_available:false,manual_handoff_available:false}]]){
-    const html=render({forwarders});assert.match(html,/Price research only/);assert.match(html,/Selected for price review/);assert.match(html,/Seller fixture-seller-1/);assert.doesNotMatch(html,/Seller unreported/);
+    const html=render({forwarders});assert.match(html,/Buying and PSA certificate lookup are unavailable here/);assert.match(html,/Selected for price review/);assert.match(html,/Seller fixture-seller-1/);assert.doesNotMatch(html,/Seller unreported/);
     assert.match(html,/<input[^>]*aria-label="Selected canonical URL"[^>]*readonly=""[^>]*value="https:\/\/jp.mercari.com\/item\/m12345678901"/);
     assert.doesNotMatch(html,/aria-label="Buying path"|Listing-check destination|Prepare URL handoff|Check BNS quote|informational URL handoff|Look up a PSA certificate record|Check certificate record/);
   }
 });
 test('synthetic research suppresses provider controls even if a producer reports a forwarder',()=>{
   const html=render({synthetic:true,forwarders:[{id:'buyship',label:'Buy & Ship',quote_available:true,manual_handoff_available:true}]});
-  assert.match(html,/These are synthetic listing examples/);assert.match(html,/No artwork/);assert.match(html,/Synthetic fixture/);
+  assert.match(html,/Example listings/);assert.match(html,/No artwork/);assert.match(html,/Synthetic fixture/);
   assert.doesNotMatch(html,/aria-label="Buying path"|Listing-check destination|Prepare URL handoff|Check BNS quote|Look up a PSA certificate record|Check certificate record|href="https:\/\/jp.mercari.com\/item/);
 });
 test('ordinary live quote and manual forwarders retain their existing controls',()=>{
   for(const quote of [true,false]){
     const html=render({forwarders:[{id:'buyship',label:'Buy & Ship',quote_available:quote,manual_handoff_available:true}]});
     assert.match(html,/aria-label="Buying path"/);assert.match(html,/Listing-check destination/);assert.match(html,/Look up a PSA certificate record/);
-    assert.match(html,quote?/Check BNS quote/:/Prepare URL handoff/);assert.doesNotMatch(html,/Price research only|Selected canonical URL/);
+    assert.match(html,quote?/Check BNS quote/:/Prepare URL handoff/);assert.doesNotMatch(html,/Buying and PSA certificate lookup are unavailable here|Selected canonical URL/);
   }
 });
 test('price-only empty and expired choices cannot be presented as current selected reviews',()=>{

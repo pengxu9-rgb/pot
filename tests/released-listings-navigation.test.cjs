@@ -15,8 +15,8 @@ test('expired, stopped and pending channel blocks retain measured space and a da
   const p=props({...state,shopifyFirst}),tree=board(p),html=renderToStaticMarkup(tree),held=walk(tree,n=>n.type==='section'&&n.props['aria-label']==='Shopify stores listings')[0];
   assert.equal(held.props.style.minHeight,6000);assert.match(held.props.className,/\bheld\b/);assert.match(html,/Show other listings/);
   const text=renderToStaticMarkup(held);assert.doesNotMatch(text,/Synthetic seller|cdn\.shopify|synthetic-cards|\$|<img/);
-  assert.match(text,state.shopifyPending?/Reading Shopify stores again/:/Prices, titles and images are not kept/);
-  if(state.shopifyReleased?.reason==='stopped')assert.match(text,/cleared when the check stopped/);
+  assert.match(text,state.shopifyPending?/Checking Shopify listings/:state.shopifyReleased.reason==='stopped'?/Shopify check stopped/:/Shopify prices expired/);
+  if(!state.shopifyPending)assert.match(text,/Refresh Shopify<\/button>/);
   const jump=walk(held,n=>n.type==='button'&&n.props.children==='Show other listings')[0],target=walk(tree,n=>n.type==='section'&&n.props.tabIndex===-1&&n.props['aria-label']!=='Shopify stores listings')[0],calls=[];
   target.ref.current={scrollIntoView:o=>calls.push(['scroll',JSON.parse(JSON.stringify(o))]),focus:o=>calls.push(['focus',JSON.parse(JSON.stringify(o))])};
   jump.props.onClick();assert.deepEqual(calls,[['scroll',{block:'start',behavior:'auto'}],['focus',{preventScroll:true}]]);
@@ -37,5 +37,5 @@ test('a partial recheck also avoids stretching the remaining row across the old 
  assert.equal(held.props.style.minHeight,6000);assert.match(held.props.className,/\bheld\b/);
  assert.equal(walk(held,n=>n.type==='article').length,1);
  const notice=walk(held,n=>n.props.role==='status')[0],html=renderToStaticMarkup(notice);
- assert.match(html,/9 other Shopify listings/);assert.doesNotMatch(html,/Synthetic seller|cdn\.shopify|synthetic-cards|<img/);
+ assert.match(html,/Refresh Shopify to see the other listings again/);assert.doesNotMatch(html,/Synthetic seller|cdn\.shopify|synthetic-cards|<img/);
 });

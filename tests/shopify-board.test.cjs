@@ -6,7 +6,7 @@ function board(){const m={exports:{}},source=fs.readFileSync(path.resolve(__dirn
 test('actual comparison renders separate currencies, merchant IDs, direct images, disclosure and no purchase controls',()=>{
  const p=product({cert:'12345678',description:'Stock photo; certificate number will vary.'});p.media.push({type:'image',url:'https://cdn.shopify.com/s/files/1/0001/files/shared-back.png'});const r=normalizeCatalog({products:[p,product({id:'2',shop:'2',currency:'JPY'})]},card),Board=board();
  const markup=renderToStaticMarkup(React.createElement(Board,{offers:r.offers,cardId:card.card_id,research:r,clock:Date.now(),onShopifyDetail(){}}));
- assert.match(markup,/Shopify stores/);assert.match(markup,/Synthetic seller 1/);assert.match(markup,/Shared catalog product images/);assert.match(markup,/seller\/copy unconfirmed/);assert.match(markup,/Merchant discloses stock photos/);assert.match(markup,/certificate numbers may vary/);assert.match(markup,/USD/);assert.match(markup,/JPY/);assert.match(markup,/Recheck variant/);assert.doesNotMatch(markup,/Lowest in this sample/);assert.doesNotMatch(markup,/Select listing|Check BNS quote|Read number from listing photos/);assert.match(markup,/src="https:\/\/cdn.shopify.com/);assert.doesNotMatch(markup,/\/_next\/image|media_path/);
+ assert.match(markup,/Shopify stores/);assert.match(markup,/Synthetic seller 1/);assert.match(markup,/Shared catalog product images/);assert.match(markup,/seller\/copy unconfirmed/);assert.match(markup,/Merchant discloses stock photos/);assert.match(markup,/certificate numbers may vary/);assert.match(markup,/USD/);assert.match(markup,/JPY/);assert.match(markup,/Check listing/);assert.doesNotMatch(markup,/Lowest in this sample/);assert.doesNotMatch(markup,/Select listing|Check BNS quote|Read number from listing photos/);assert.match(markup,/src="https:\/\/cdn.shopify.com/);assert.doesNotMatch(markup,/\/_next\/image|media_path/);
 });
 
 test('actual mobile comparison keeps a later independent response fresh without moving the quote clock',()=>{
@@ -29,6 +29,6 @@ test('actual mobile comparison keeps a later independent response fresh without 
   const markup=renderToStaticMarkup(React.createElement(m.exports.default,{browsingBeta:true,readOnlyOffers:true,shopifyEnabled:true}));
   assert.equal(flow.clock,oldClock,'quote lifecycle clock must not be rewritten');return markup;
  }
- const current=render(1000);assert.doesNotMatch(current,/Freshness unreported/);assert.match(current,/<button type="button">Recheck variant &amp; photos<\/button>/);
- const expired=render(120000);assert.match(expired,/Observation expired/);assert.match(expired,/<button type="button" disabled="">Recheck variant &amp; photos<\/button>/);
+ const current=render(1000);assert.doesNotMatch(current,/Freshness unreported/);assert.match(current,/<button type="button">Check listing &amp; photos<\/button>/);
+ const expired=render(120000);assert.match(expired,/Price check expired/);assert.match(expired,/<button type="button" disabled="">Check listing &amp; photos<\/button>/);
 });
