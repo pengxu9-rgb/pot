@@ -219,22 +219,39 @@ function withDeletionGuard(backend,{queue,authority,indexed,hashKey,maintenance=
     let probe=held?.probe;
     if(!probe){
       const budget=Math.min(independentProbeMs,deadline===undefined?Infinity:deadline-now());
-      let timer;
-      const read=(async()=>{
-        const results=await Promise.allSettled([
-          queue.read(GATE,now()+budget),
-          ...(indexed?[indexed.healthProof({deadline:now()+budget})]:[]),
-        ]);
-        return results.some(r=>r.status==='fulfilled'&&['closed','replay'].includes(r.value?.value?.mode??r.value?.mode))?'blocked':'allowed';
-      })();
       // This is a best-effort restore signal for proven-only data. Whole-store
       // restore MUST first enable independent service maintenance and drain all
       // writers. Sensitive gate/tombstone reads never use this cache/deadline.
-      probe=Promise.race([read,new Promise(resolve=>{timer=setTimeout(()=>resolve('unavailable'),budget);})]).finally(()=>clearTimeout(timer));
+      // A timely block from either control wins even if the other read stalls.
+      const probeDeadline = now() + budget;
+      probe = new Promise(resolve => {
+        const timer = setTimeout(() => resolve(false), budget);
+        let remaining = indexed ? 2 : 1;
+        const finish = blocked => {
+          clearTimeout(timer);
+          resolve(blocked);
+        };
+        const observe = async read => {
+          try {
+            const row = await read();
+            const mode = row?.value?.mode ?? row?.mode;
+            if (mode === 'closed' || mode === 'replay') {
+              finish(true);
+              return;
+            }
+          } catch {
+            // An unavailable control cannot block proven-only access.
+          }
+          remaining -= 1;
+          if (remaining === 0) finish(false);
+        };
+        void observe(() => queue.read(GATE, probeDeadline));
+        if (indexed) void observe(() => indexed.healthProof({deadline: probeDeadline}));
+      });
       if(held)held.probe=probe;
     }
-    const result=await probe;assertActive();
-    if(result==='blocked')unavailable('deletion_restore_blocked');
+    const blocked=await probe;assertActive();
+    if(blocked)unavailable('deletion_restore_blocked');
   }
   function candidateIdentities(value){
     const found=new Map();let count=0;

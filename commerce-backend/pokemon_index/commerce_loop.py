@@ -490,7 +490,8 @@ class CommerceLoop:
         return withheld
 
     def _publish(self, result, *, offer=None, selection=None, contextual_offer=None,
-                 partner_handoff=False, search_used=None, selection_binding=None,offer_receipt=None):
+                 partner_handoff=False, search_used=None, selection_binding=None,offer_receipt=None,
+                 ebay_unavailable=False):
         """Commit one detached response snapshot after all readiness/provider waits.
 
         Read admission may end without revoking captured evidence. Source and
@@ -530,7 +531,16 @@ class CommerceLoop:
                 if blocker:
                     readiness.update(status="configured_offline", listing_read_enabled=False,
                                      blocker=blocker, message=MESSAGES[blocker])
-            deletion_view=self._deletion_snapshot([offer,*result.get('offers',[])])
+            try:
+                deletion_view = self._deletion_snapshot([offer, *result.get('offers', [])])
+            except CommerceError:
+                if (offer is not None or search_used is None
+                        or not any(row['source'] != 'ebay_us' for row in result['platforms'])):
+                    raise
+                # A failed snapshot cannot authorize an eBay response or prove
+                # any retained offer was deleted. Keep the other sources usable.
+                deletion_view, ebay_unavailable = None, True
+                result['offers'] = [row for row in result['offers'] if row['source'] != 'ebay_us']
             with self._lock, self.crawler._revocation_lock:
                 result["checked_at"] = self.now()
                 instant = _time(result["checked_at"])
@@ -552,6 +562,8 @@ class CommerceLoop:
                             method = self.crawler._method(source)
                         except ValueError:
                             blocker = "source_revoked" if revoked else "source_disabled" if mode == "disabled" else "source_adapter_unavailable"
+                    if source == 'ebay_us' and ebay_unavailable and blocker is None:
+                        blocker = 'source_adapter_unavailable'
                     enabled = blocker is None
                     readiness.update(status="enabled" if enabled else "configured_offline" if policy else "not_configured",
                         method=method, listing_read_enabled=enabled, blocker=blocker,
@@ -605,7 +617,9 @@ class CommerceLoop:
                         for row in result["offers"] if row["offer_id"] in self._offers and row['offer_id'] not in withheld]
                 for platform in result.get("platforms", []):
                     readiness = next(row for row in result["source_readiness"] if row["source"] == platform["source"])
-                    if readiness["blocker"] in {"source_revoked", "source_disabled", "source_adapter_unavailable", "source_access_required"}:
+                    if platform['source'] == 'ebay_us' and ebay_unavailable:
+                        platform.update(status='unavailable', reason_code=readiness['blocker'], message=readiness['message'])
+                    elif readiness["blocker"] in {"source_revoked", "source_disabled", "source_adapter_unavailable", "source_access_required"}:
                         platform.update(status="unavailable", message=readiness["message"])
                 if search_used is not None:
                     result["coverage"] = research_coverage(result["offers"], search_used=search_used)
@@ -845,6 +859,7 @@ class CommerceLoop:
         return projected
 
     def research(self, owner, request):
+        from .approved_sources import ApprovedSources, EbayDeletionUnavailable
         from .marketplace_crawl import CrawlBlocked
         owner = self._owner(owner)
         _request(request, ("card_id", "query"), ("platforms", "product_urls"))
@@ -873,9 +888,9 @@ class CommerceLoop:
         from .marketplace_connections import marketplace_connections
         result["marketplace_connections"] = marketplace_connections(self.crawler)
         target = self._target(card_id)
+        ebay_unavailable = False
         for source in sources:
             channel_started, channel_method = self.monotonic(), None
-            from .approved_sources import ApprovedSources
             if type(self.crawler) is ApprovedSources:
                 from .source_readiness import source_readiness
                 ready = next(r for r in source_readiness(self.crawler) if r["source"] == source)
@@ -885,7 +900,6 @@ class CommerceLoop:
                     continue
                 channel_method = ready["method"]
             try:
-                from .approved_sources import ApprovedSources
                 chosen = [url for src, url in validated if src == source]
                 response = self._produce(lambda: (
                     {"status": "researched", "listings": [(self.crawler.onboard_url(url) if type(self.crawler) is ApprovedSources else self.crawler.detail(url)) for url in chosen]}
@@ -933,6 +947,10 @@ class CommerceLoop:
                 if exc.status == 503:
                     raise
                 result["platforms"].append({"source": source, "status": "unavailable", "message": "The research route returned unsupported listing evidence."})
+            except EbayDeletionUnavailable:
+                ebay_unavailable = True
+                result['platforms'].append({'source': source, 'status': 'unavailable',
+                    'message': 'eBay account-deletion state is unavailable.'})
             except CrawlBlocked as exc:
                 reason = str(exc)
                 restricted_reason = reason in {"public_listing_url_not_authorized", "public_listing_redirect_not_allowed",
@@ -949,7 +967,7 @@ class CommerceLoop:
             if channel_method is not None:
                 result["platforms"][-1].update(method=channel_method,
                     duration_ms=min(60000, max(0, int((self.monotonic()-channel_started)*1000))))
-        return self._publish(result, search_used=any(
+        return self._publish(result, ebay_unavailable=ebay_unavailable, search_used=any(
             not any(src == source for src, _ in validated) for source in sources))
 
     def select(self, owner, request):

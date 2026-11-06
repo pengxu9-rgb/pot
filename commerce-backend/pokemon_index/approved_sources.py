@@ -19,6 +19,9 @@ from .marketplace_crawl import Crawler,PublicHTMLFetch,canonical_product_url
 
 class SourceWiringError(ValueError): pass
 
+class EbayDeletionUnavailable(SourceWiringError):
+ """The request could not obtain a trustworthy eBay deletion snapshot."""
+
 _ADAPTER_LOCK=RLock()
 
 @dataclass(frozen=True)
@@ -128,7 +131,7 @@ class ApprovedSources:
     callback=observer()
     if callback is not None: callback(view)
    return view
-  except Exception: raise SourceWiringError('eBay deletion state unavailable') from None
+  except Exception: raise EbayDeletionUnavailable('eBay deletion state unavailable') from None
  def _capture_key(self,item):
   values=[item.get(k) for k in ('source','native_id','url','observed_at','evidence_ref')]
   values[3]=self._observation(item).astimezone(timezone.utc).isoformat()
