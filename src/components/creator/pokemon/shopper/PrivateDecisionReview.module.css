@@ -1,0 +1,28 @@
+.review {
+  display: grid;
+  gap: 7px;
+  padding: 12px 14px;
+  margin: 12px 0;
+  border: 1px solid #dce1ec;
+  border-radius: 12px;
+  background: #f7f8fc;
+  color: #272c45;
+  font-size: 13px;
+}
+.review h3 { margin: 0 0 2px; font-size: 16px; }
+.review p { margin: 0; }
+.review details { padding: 6px 0; border-top: 1px solid #dce1ec; }
+.review summary { cursor: pointer; font-weight: 650; }
+.review dl { display: grid; gap: 4px; margin: 6px 0; }
+.review dl div { display: flex; justify-content: space-between; gap: 8px; }
+.review dd { margin: 0; text-align: right; }
+.note { color: #535b73; }
+.review button {
+  justify-self: start;
+  border: 1px solid #c8cfe0;
+  border-radius: 8px;
+  padding: 6px 9px;
+  background: #fff;
+  font-weight: 650;
+}
+.review button:disabled { opacity: .6; }

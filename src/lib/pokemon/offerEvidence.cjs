@@ -158,6 +158,23 @@ function listingCoverage(offers) {
     duplicateObservations: normalized.duplicateObservations, conflictingListings: normalized.conflictingListings};
 }
 
+function comparableOfferGroupKey(offer, target, evidence) {
+  // The catalog handle alone must not merge contradictory printing facts.
+  // Use only the already validated exact proof, never a title or raw claim.
+  const printing = evidence.identityEvidence?.status === "exact_match" ?
+    ["language", "set_code", "collector_number", "finish", "edition"].map(field => evidence.identityEvidence.target[field]) : null;
+  return JSON.stringify([
+    target, evidence.cardId, printing,
+    offer?.source==='shopify'?[offer.identity_evidence?.claims,offer.identity_evidence?.status]:null,
+    !printing&&evidence.platformProduct?[evidence.platformProduct.source,evidence.platformProduct.source_product_id,evidence.platformProduct.status,evidence.platformProduct.set_code,evidence.platformProduct.collector_number]:null,
+    text(offer?.scope), evidence.gradeKind, evidence.gradeCompany, evidence.gradeValue,
+    evidence.specialLabel?.toLowerCase().replace(/[\s_]+/g, " ") || null,
+    evidence.gradeKind === "raw" ? evidence.sellerCondition?.toLowerCase() || null : null,
+    evidence.currency, evidence.identityStatus, evidence.lotQuantity,
+    evidence.availability, evidence.freshness, evidence.reviewRequired, evidence.hasPrice,
+  ]);
+}
+
 function groupComparableOffers(offers, cardId, clock = Date.now(), options = {}) {
   if (!Array.isArray(offers)) return [];
   const target = text(cardId), groups = new Map();
@@ -165,20 +182,7 @@ function groupComparableOffers(offers, cardId, clock = Date.now(), options = {})
     const evidence = offerEvidence(offer, clock);
     const matchesTarget = target !== null && evidence.cardId === target;
     const priceComparable = evidence.priceComparable && matchesTarget;
-    // The catalog handle alone must not merge contradictory printing facts.
-    // Use only the already validated exact proof, never a title or raw claim.
-    const printing = evidence.identityEvidence?.status === "exact_match" ?
-      ["language", "set_code", "collector_number", "finish", "edition"].map(field => evidence.identityEvidence.target[field]) : null;
-    const key = JSON.stringify([
-      target, evidence.cardId, printing,
-      offer?.source==='shopify'?[offer.identity_evidence?.claims,offer.identity_evidence?.status]:null,
-      !printing&&evidence.platformProduct?[evidence.platformProduct.source,evidence.platformProduct.source_product_id,evidence.platformProduct.status,evidence.platformProduct.set_code,evidence.platformProduct.collector_number]:null,
-      text(offer?.scope), evidence.gradeKind, evidence.gradeCompany, evidence.gradeValue,
-      evidence.specialLabel?.toLowerCase().replace(/[\s_]+/g, " ") || null,
-      evidence.gradeKind === "raw" ? evidence.sellerCondition?.toLowerCase() || null : null,
-      evidence.currency, evidence.identityStatus, evidence.lotQuantity,
-      evidence.availability, evidence.freshness, evidence.reviewRequired, evidence.hasPrice,
-    ]);
+    const key = comparableOfferGroupKey(offer, target, evidence);
     if (!groups.has(key)) {
       const notes = [];
       if (offer?.scope !== "listing") notes.push("This is not an exact seller listing; it cannot be selected as an offer.");
@@ -266,5 +270,5 @@ function comparableAskStats(group,clock=Date.now(),certificateResults={},targetC
     maximum_minor:prices.at(-1),currency:rows[0].currency,listingCount:rows.length,sellerCount:listingCoverage(rows).reportedSellerIdentities,
     oldest_observed_at:times[0],newest_observed_at:times.at(-1)};
 }
-module.exports = {offerEvidence, groupComparableOffers, certificateBlocksSelection, listingObservations, listingCoverage,
+module.exports = {offerEvidence, comparableOfferGroupKey, groupComparableOffers, certificateBlocksSelection, listingObservations, listingCoverage,
   offerSection,comparisonSections,filterComparisonOffers,comparableAskStats,canSelectForTarget};
