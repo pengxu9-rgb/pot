@@ -7,6 +7,11 @@ export const metadata = { title: "Pot · Your card agent" };
 export default async function Page() {
   const origin = previewOrigin();
   if (!origin || (await headers()).get("host") !== new URL(origin).host) notFound();
+  const decision = require("@/lib/pokemon/decision/config.cjs").config();
+  if (decision) {
+    const { default: DecisionDesk } = await import("@/components/creator/pokemon/shopper/DecisionDesk");
+    return <DecisionDesk brand={decision.brand} />;
+  }
   const beta=require("@/lib/pokemon/betaScope.cjs").betaScope();
   const shopifyEnabled=require("@/lib/pokemon/shopifyCatalogServer.cjs").enabled();
   const shopifyBuyingEnabled=require("@/lib/pokemon/shopifyBuyingServer.cjs").enabled();
