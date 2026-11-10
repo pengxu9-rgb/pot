@@ -764,6 +764,35 @@ class CommerceLoop:
             projected.pop(field, None)
         return projected
 
+    def external_candidate(self, owner, request):
+        """Read an approved listing without making it eligible for any commerce action."""
+        from .approved_sources import ApprovedSources
+        from .dispatch_budget import DispatchDenied
+        self._owner(owner)
+        _request(request, ("product_url",))
+        if type(self.crawler) is not ApprovedSources:
+            raise CommerceError("read_only_scope", "This read requires an approved source.", 403)
+        url = _text(request["product_url"], "product URL", 2048)
+        if (url != request["product_url"]
+                or not re.fullmatch(r"https://snkrdunk\.com/apparels/[0-9]{1,20}/used/[0-9]{1,20}", url)
+                or url not in self.crawler.public_listing_urls):
+            raise CommerceError("external_candidate_url_not_approved", "The listing URL is outside the approved source scope.", 403)
+        try:
+            raw = self._produce(lambda: self.crawler.onboard_url(url, retain=False))
+            offer = self._offer(raw, "snkrdunk", _time(self.now()))
+        except DispatchDenied:
+            raise
+        except (ValueError, TimeoutError, ConnectionError):
+            raise CommerceError("external_candidate_unavailable", "No current listing evidence could be checked.", 409) from None
+        if (offer["url"] != url or offer["scope"] != "listing" or offer["availability"] != "available"
+                or offer["price_minor"] is None or offer["price_minor"] >= 2**53):
+            raise CommerceError("external_candidate_unavailable", "No current listing evidence could be checked.", 409)
+        return {"schema": "pokemon.external-listing-candidate.v1", "source": "snkrdunk",
+                "product_url": url, "title": offer["title"], "price_minor": offer["price_minor"],
+                "currency": offer["currency"], "observed_at": offer["observed_at"],
+                "fresh_until": offer["fresh_until"], "availability": offer["availability"],
+                "catalog_identity": "unverified", "grade_verification": "unverified"}
+
     def research(self, owner, request):
         from .marketplace_crawl import CrawlBlocked
         owner = self._owner(owner)

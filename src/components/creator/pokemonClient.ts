@@ -41,6 +41,10 @@ const ERRORS: Record<string, string> = {
   selection_not_found: "This selection is unavailable in your session. Choose the listing again.",
   quote_unavailable: "A provider quote is unavailable for this listing and destination.",
   unsupported_url: "Use a supported HTTPS Mercari, eBay or SNKRDUNK product URL.",
+  invalid_external_candidate_request: "Name one exact printing with its language, release code and card number, and paste one supported seller URL.",
+  external_candidate_url_not_approved: "This URL is outside the approved SNKRDUNK listing scope for this preview.",
+  external_candidate_catalog_match: "The catalog now has a possible match. Search for the printing again before checking sellers.",
+  external_candidate_unavailable: "No current seller price could be read from this URL.",
   unsupported_forwarder: "This buying path is unavailable. Choose another reported forwarder.",
   catalog_market_display_denied:
     "The catalog source has not approved market data display for this card.",

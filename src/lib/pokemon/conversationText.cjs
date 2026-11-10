@@ -41,9 +41,12 @@ function conversationText(text,result,previousUserText) {
   const interpreted=normalize(text,result?200:2000),value=interpreted.text;
   const request=catalogChatRequest(value);
   const separationNotice=(request?.segmented?'I separated the complete card identity from comparison and safety instructions.':'I treated the complete card identity as a new catalog question.')+' Your original message is kept above. Choose the catalog printing separately; seller grade and certificate claims remain unverified.';
-  if (!result) return request&&(request.segmented||!standaloneCardGoal(value))
-    ?{action:{type:'ask',question:request.question},notice:[interpreted.notice,separationNotice].filter(Boolean).join('\n\n')}
-    :{action:{type:'ask',question:value},notice:interpreted.notice};
+  if (!result) {
+    const notice=request&&(request.segmented||!standaloneCardGoal(value))
+      ?[interpreted.notice,separationNotice].filter(Boolean).join('\n\n')
+      :interpreted.notice;
+    return {action:{type:'ask',question:request?.question||value},notice};
+  }
   // Keep the existing reply length boundary, including after correction. A new
   // question never provides an implicit way around the 200-character limit.
   const bounded=text.length<=200&&value.length<=200;
@@ -51,7 +54,10 @@ function conversationText(text,result,previousUserText) {
   const question=explicit?.[1].trim();
   const freshRequest=/^(?:please\s+)?(?:recommend|find|show(?:\s+me)?|search(?:\s+for)?)\s+/i.test(value);
   const restart=bounded&&((question&&standaloneCardGoal(question))||(!explicit&&(freshRequest||missingSubject(result))&&standaloneCardGoal(value)));
-  if(restart)return {action:{type:'ask',question:question||value},notice:interpreted.notice};
+  if(restart){
+    const exact=question?catalogChatRequest(question):request;
+    return {action:{type:'ask',question:exact?.question||question||value},notice:interpreted.notice};
+  }
   if(bounded&&request){
     let question=request.question;
     const requested=/^(?:please\s+)?(?:recommend|find|show(?:\s+me)?|search(?:\s+for)?|compare)\s+|^(?:比较|对比|查找|推荐)/iu.test(value);

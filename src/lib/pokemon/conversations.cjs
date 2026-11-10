@@ -3,6 +3,9 @@ const family = require('./sourceFamilyAdvisory.cjs');
 const commerceHistory=require('./commerceHistory.cjs');
 const {comparisonRecords}=require('./comparisonRecords.cjs');
 const {conversationText}=require('./conversationText.cjs');
+const {
+  catalogModelCandidate,MODEL_CALL_LIMIT,MODEL_TIMEOUT_MS,MODEL_MIN_WINDOW_MS,CATALOG_RESERVE_MS,
+}=require('./modelRuntime.cjs');
 const fs=require('node:fs/promises');
 const path=require('node:path');
 const {randomUUID,createHash}=require('node:crypto');
@@ -98,8 +101,11 @@ const FAILURE_TEXT={catalog_cancelled:'The turn was interrupted. Your conversati
   catalog_rejected_action:'That choice needs current scope or evidence. Check the latest prompt before setting a target.',
   catalog_snapshot_changed:'The catalog snapshot changed. Start a new chat and review the card again before confirming a target.'};
 
-function createConversationService({workspace,authenticate,store,now=Date.now,retentionMs=86400000,localFixtureGuard=false,admitPresentation}) {
+function createConversationService({workspace,authenticate,store,now=Date.now,retentionMs=86400000,localFixtureGuard=false,admitPresentation,interpretCatalogQuestion,onModelEvent}) {
   const locks=new Map();
+  function modelEvent(outcome,code){
+    try{onModelEvent?.({outcome,code});}catch{/* Telemetry cannot affect chat. */}
+  }
   async function owner(context){let principal;try{principal=await authenticate(context);}catch{fail('collector_caller_denied');}if(!principal||typeof principal.id!=='string'||!principal.id.trim()||principal.id.length>200)fail('collector_caller_denied');return createHash('sha256').update(principal.id).digest('hex');}
   async function read(user,id,admit=true){if(!uuid(id))fail('chat_not_found');const doc=await store.get(user,'chats',id);if(!doc||doc.expiresAt<=now())fail('chat_not_found');if(admit)await family.admitStoredPresentation(doc,admitPresentation);return doc;}
   function lock(user,id,cancellable=false){if(locks.has(user))fail('logical_turn_in_progress');let finish;const settled=new Promise(r=>{finish=r;});const value={id,cancellable,controller:new AbortController(),finish,settled};locks.set(user,value);return value;}
@@ -123,7 +129,7 @@ function createConversationService({workspace,authenticate,store,now=Date.now,re
       await store.put(user,'chats',doc.id,doc);return view(await read(user,doc.id),null);
     }finally{release(user,held);}
   }
-  async function operate(context,payload,{signal}={},textMode=false){
+  async function operate(context,payload,{signal,deadline=Infinity}={},textMode=false){
     const user=await owner(context);
     if(!exact(payload,textMode?['id','version','text']:['id','version','action'])||!Number.isInteger(payload.version))fail('invalid_chat_request');
     if(textMode&&(typeof payload.text!=='string'||!payload.text.trim()||payload.text.length>2000))fail('invalid_chat_request');
@@ -136,13 +142,38 @@ function createConversationService({workspace,authenticate,store,now=Date.now,re
       doc=await read(user,payload.id);if(doc.commercePending)fail('logical_turn_in_progress');if(doc.version!==payload.version)fail('chat_version_conflict');
       current=doc.workspaceId?await workspace.get(context,doc.workspaceId):null;
       const interpreted=textMode?conversationText(payload.text.trim(),current?.result,[...doc.messages].reverse().find(message=>message.role==='user'&&!message.commerce)?.text):null;
-      const action=interpreted?interpreted.action:copy(payload.action);notice=interpreted?.notice||'';
+      let action=interpreted?interpreted.action:copy(payload.action);notice=interpreted?.notice||'';
       if(action.type==='reply'&&action.text.length>200)fail('chat_reply_too_long');
       const text=textMode?payload.text.trim():actionText(action);
+      const candidate=textMode&&interpretCatalogQuestion&&!notice?catalogModelCandidate(text,action):null;
+      const calls=doc.modelCalls===undefined?0:doc.modelCalls;
+      const reserved=!!candidate&&!held.controller.signal.aborted&&Number.isSafeInteger(calls)&&calls>=0&&calls<MODEL_CALL_LIMIT&&
+        deadline-Date.now()>=CATALOG_RESERVE_MS+MODEL_MIN_WINDOW_MS;
       const time=now();doc={...doc,version:doc.version+1,updatedAt:time,title:doc.messages.length?doc.title:text.slice(0,100),requiresReconfirmation:true,pending:true,pendingTextNotice:notice||null,commerceAnchor:null,researchResume:null,
+        ...(reserved?{modelCalls:calls+1}:{}),
         messages:[...doc.messages,{id:randomUUID(),role:'user',status:'submitted',text,createdAt:time}]};
       // The pending marker survives a process interruption and never confers target authority.
       await store.put(user,'chats',doc.id,doc);
+      if(held.controller.signal.aborted)fail('catalog_cancelled');
+      if(reserved){
+        const modelDeadline=Math.min(Date.now()+MODEL_TIMEOUT_MS,deadline-CATALOG_RESERVE_MS);
+        if(modelDeadline-Date.now()>=MODEL_MIN_WINDOW_MS){
+          modelEvent('attempted','vertex');
+          try{
+            const phrase=await interpretCatalogQuestion(text,candidate.phrase,{signal:held.controller.signal,deadline:modelDeadline});
+            if(held.controller.signal.aborted)fail('catalog_cancelled');
+            if(Date.now()>=modelDeadline)modelEvent('fallback','gemini_timeout');
+            else if(phrase===candidate.phrase){
+              action={type:'ask',question:candidate.question};
+              modelEvent('accepted','catalog_search');
+            }else modelEvent('fallback','proposal_not_admitted');
+          }catch(error){
+            if(held.controller.signal.aborted){modelEvent('fallback','cancelled');fail('catalog_cancelled');}
+            const code=['gemini_timeout','gemini_access_denied','gemini_rate_limited','gemini_auth_unavailable'].includes(error?.code)?error.code:'model_unavailable';
+            modelEvent('fallback',code);
+          }
+        }else modelEvent('fallback','catalog_time_reserved');
+      }
       if(held.controller.signal.aborted)fail('catalog_cancelled');
       if(!current){current=await workspace.start(context,{question:action.question,limit:5},{signal:held.controller.signal});doc.workspaceId=current.id;}
       else current=await workspace.advance(context,{id:current.id,version:current.version,action},{signal:held.controller.signal});

@@ -42,7 +42,8 @@ test('Pikachu → explicit exact Charizard request persists the new goal and wit
   assert.ok(c.target);const id=c.id,wid=c.workspace.id;
   c=await send(h,c,'Recommend English Charizard ex SV4a 349/190');
   assert.equal(c.id,id);assert.equal(c.workspace.id,wid);assert.equal(h.calls.at(-1).turns.at(-1).type,'ask');
-  assert.equal(c.workspace.result.goal_question,'Recommend English Charizard ex SV4a 349/190');
+  assert.equal(c.workspace.result.goal_question,'English Charizard ex SV4A 349/190');
+  assert.equal(c.messages.at(-2).text,'Recommend English Charizard ex SV4a 349/190');
   assert.equal(c.workspace.result.discovery.task,'exact_coordinates');assert.equal(c.workspace.result.recommendation,null,'the primary exact path must not accept a soft fallback');
   assert.ok(c.workspace.result.candidate_cards.length);
   assert.deepEqual(new Set(c.workspace.result.candidate_cards.map(r=>r.card_id)),new Set(['en:SV4A:349/190:holo']));

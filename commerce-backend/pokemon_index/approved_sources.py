@@ -178,7 +178,7 @@ class ApprovedSources:
    ids.add(native);pending[url]=(source,native,method);row=self._project(item,source);row['source_provenance']={'source':source,'method':method,'observed_at':item['observed_at']};rows.append(row)
   self.listings.update(pending);self.observations.update(pending_times);self.snapshots.update(pending_snapshots);self.native_urls.update(pending_native);return dict(response,listings=rows)
  @_serialized
- def onboard_url(self,url):
+ def onboard_url(self,url,*,retain=True):
   """Resolve one canonical public URL through its approved source, not a card match.
 
   This is not a purchase or authenticity check. A fresh detail response must
@@ -205,8 +205,9 @@ class ApprovedSources:
    raise SourceWiringError('ambiguous listing identity')
   observed=self._observation(item)
   snapshot=self._validate_observation(url,observed,self._snapshot(item,method))
-  self.listings[url]=binding;self.native_urls[key]=url
-  self.observations[url]=observed;self.snapshots[url]=snapshot
+  if retain:
+   self.listings[url]=binding;self.native_urls[key]=url
+   self.observations[url]=observed;self.snapshots[url]=snapshot
   result=self._project(item,source);result['source_provenance']={'source':source,'method':method,'observed_at':item['observed_at']};return result
  @_serialized
  def detail(self,url):

@@ -51,7 +51,8 @@ test('explicit non-negated new questions accept optional colon without reclassif
 });
 
 test('a complete new recommendation does not require the user to know the New question command',()=>{
-  for(const raw of ['Recommend Japanese Mew cards','Recommend Japanese Charizard ex SV4a 349/190','Find Japanese Charizard ex SV4a 349/190'])assert.deepEqual(conversationText(raw,results()).action,{type:'ask',question:raw});
+  assert.deepEqual(conversationText('Recommend Japanese Mew cards',results()).action,{type:'ask',question:'Recommend Japanese Mew cards'});
+  for(const raw of ['Recommend Japanese Charizard ex SV4a 349/190','Find Japanese Charizard ex SV4a 349/190'])assert.deepEqual(conversationText(raw,results()).action,{type:'ask',question:'Japanese Charizard ex SV4A 349/190'});
   for(const raw of ['Recommend these cards','Recommend more cards','Recommend Charizard instead','Recommend Japanese Charizard ex SV4a 349/190 PSA 10','Recommend Pikachu and Charizard cards','Recommend Charizard ex SV4a 349/190 or 348/190','Recommend Charizard ex SV4a 349/190 https://example.com','Recommend Charizard ex SV4a 349/190 not Pikachu'])assert.equal(conversationText(raw,results()).action.type,'reply',raw);
 });
 

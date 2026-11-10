@@ -34,8 +34,15 @@ function catalogChatRequest(input) {
     if(!tail||!AUXILIARY.some(rule=>rule.test(tail[1].trim())))break;
     identity=identity.slice(0,tail.index).trim();segmented=true;
   }
-  const command = /^(?:(?:please\s+)?(?:recommend|find|show(?:\s+me)?|search(?:\s+for)?|compare)\s+|(?:比较|对比|查找|推荐)\s*)/iu;
-  identity = identity.replace(command, '');
+  const command = /^(?:(?:please\s+)?(recommend|find|show(?:\s+me)?|search(?:\s+for)?|compare)\s+|(?:比较|对比|查找|推荐)\s*)/iu.exec(identity);
+  if (command) {
+    identity = identity.slice(command[0].length);
+    // "Show me the Japanese …" wraps an explicit language, while "The …"
+    // can be part of a literal title. Only consume the former after Show/Find.
+    if (/^(?:find|show\b)/iu.test(command[1] || '')) {
+      identity = identity.replace(/^the\s+(?=(?:Japanese|English|ja|en)\s+)/iu, '');
+    }
+  }
   // Consume a complete, recognized market-action wrapper, never isolated words.
   const before = identity;
   identity = identity.replace(/^(?:seller|merchant) (?:listings|offers) for\s+/iu, '')

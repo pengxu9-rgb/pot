@@ -352,10 +352,10 @@ function createDurableState({
           held.dirty = true;
           await withdraw(owner);
         }
-        timer = setTimeout(
-          abort,
-          Math.max(1, Math.min(workMs, held.deadline - now() - 3000)),
-        );
+        const workStarted=now();
+        const workTime=Math.max(1,Math.min(workMs,held.deadline-workStarted-3000));
+        const workDeadline=workStarted+workTime;
+        timer=setTimeout(abort,workTime);
         const tick = () => {
           if (stopped) return;
           polling = fence()
@@ -365,7 +365,7 @@ function createDurableState({
             });
         };
         poll = setTimeout(tick, pollMs);
-        const result = await operation(held.controller.signal);
+        const result = await operation(held.controller.signal,workDeadline);
         if (held.controller.signal.aborted) fail("catalog_cancelled");
         const latest = await backend.read(key, held.deadline);
         if (!latest || latest.value.id !== held.id) fail("state_lease_lost");
@@ -504,7 +504,7 @@ function createDurableState({
           return run(
             ownerFor(ctx.demoSession),
             payload?.id || payload?.conversation_id,
-            (signal) => fn(ctx, payload, { signal }),
+            (signal,deadline) => fn(ctx, payload, { signal,deadline }),
             options.signal,
             options.deadline,
             !['beginCommerce','finishCommerce','get'].includes(name),

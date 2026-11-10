@@ -135,3 +135,25 @@ test("actual mobile comparison renders not-connected provider state even with ze
   assert.match(html,/Marketplace connections/);assert.match(html,/eBay official API/);assert.match(html,/Fanatics Collect/);
   assert.match(html,/Not connected/);assert.match(html,/No listings found in this check/);assert.match(html,/No listings to show yet/);assert.doesNotMatch(html,/View on eBay|Application pending|<article/);
 });
+
+test("mobile off-index candidate shows a seller observation without comparison or buying controls",()=>{
+  const product_url="https://snkrdunk.com/apparels/123/used/456";
+  const state={ready:true,pending:"",error:"",thread:null,messages:[],cards:[],history:[],bookmarks:[],compareIds:[],feedback:{},sheet:null,
+    draft:{text:"Japanese Charizard ex SV4A 353/190",cards:[],product_urls:[product_url],
+      externalRequest:{product_url},externalCandidate:{product_url,source:"snkrdunk",title:"Seller-reported title",price_minor:12000,currency:"JPY",
+        observed_at:new Date().toISOString(),fresh_until:new Date(Date.now()+60000).toISOString()}},
+    flow:{research:null,receipt:null,country:"HK",region:"",rows:[],clock,grade:"",currency:"",forwarder:"",certificateResults:{}}};
+  const Mobile=component("pokemon/shopper/MobileAgent.tsx",{
+    "next/link":{__esModule:true,default:({children,...props})=>React.createElement("a",props,children)},
+    "./useMobileAgent":{__esModule:true,default:()=>state},
+    "../live/LiveCollector":{CurrentCards:({children})=>children,CatalogArtwork:()=>null},
+    "../live/PsaCertificate":{__esModule:true,default:()=>null},
+    "../live/BnsReview":{__esModule:true,default:()=>null},
+  });
+  const html=renderToStaticMarkup(React.createElement(Mobile,{browsingBeta:true,readOnlyOffers:true,externalCandidateEnabled:true}));
+  const candidate=html.match(/aria-label="Unverified external listing"[^>]*>(.*?)<\/div>/)?.[1];
+  assert.match(candidate,/identity and grade unverified/);
+  assert.match(candidate,/SNKRDUNK seller item ask .*12,000 JPY · observed/);
+  assert.ok(candidate.includes(`href="${product_url}"`));
+  assert.doesNotMatch(candidate,/Select|quote|checkout|purchase|<button/);
+});
