@@ -32,11 +32,9 @@ test('title wording that means "not a normal copy of this card" is named',()=>{
   ['リザードンex 199/165 オリカ','not an original card'],['リザードンex PSA10 ケースのみ 空スラブ','not the card itself'],['リザードンex 199/165 傷あり','damage mentioned'],
  ])assert.ok(wordingCautions(title,'Charizard ex').includes(label),title);
 });
-test('ordinary titles, a seller ruling a problem out, and card names that contain a warning word are not accused',()=>{
+test('ordinary titles and card names that contain a warning word are not accused',()=>{
  for(const title of ['Charizard ex (199/165) [Scarlet & Violet 151]','Pokemon TCG 2023 Charizard EX Scarlet & Violet 151, 199/165, PSA 9 Mint','Charizard ex - 199/165 - NM','リザードンex SAR SV4a 349/190 PSA10',
   'Charizard ex 199/165 Holo Rare','Charizard ex 199/165 HP 330','Charizard ex 199/165 Lightly Played',
-  // Negations.
-  'Charizard ex 199/165 Not damaged','Charizard ex 199/165 no creases','Charizard ex 199/165 not a proxy, real card','リザードンex 199/165 折れなし','リザードンex 199/165 傷なし',
   // A collector number is not a multiplier.
   'Mega Charizard X 2/12'])assert.deepEqual(wordingCautions(title,'Charizard ex'),[],title);
  // Real card names: with or without the chosen card's name passed in.
@@ -49,7 +47,7 @@ test('ordinary titles, a seller ruling a problem out, and card names that contai
  assert.deepEqual(wordingCautions('Iron Bundle 056/182 lot of 4','Iron Bundle'),['more than one card or a choice of cards']);
  assert.deepEqual(wordingCautions(undefined),[]);
  // No runaway matching on a very long title.
- const started=Date.now();wordingCautions(('Charizard ex 199/165 not a '.repeat(80)).slice(0,2000),'Charizard ex');assert.ok(Date.now()-started<200);
+ const started=Date.now();wordingCautions(('Charizard ex 199/165 not a '.repeat(80)).slice(0,2000),'Charizard ex');wordingCautions('no creases'+' '.repeat(200000)+'x','Charizard ex');assert.ok(Date.now()-started<200);
 });
 test('the suspect $15 listing is cautioned and kept out of the ranking; the like-for-like listings are lined up by price',()=>{
  const r=read(live),view=r.view(),cheap=r.entry(view,live[4][0]);
@@ -98,9 +96,6 @@ test('a likely-match group never mixes grades, currencies, other card numbers, u
  const market=r.offers.slice(0,3).map((o,i)=>({...o,offer_id:'mercari:'+i,source:'mercari',native_id:'m'+i,url:'https://jp.mercari.com/item/m'+i})),ebay2={...ebay,offer_id:'ebay:2',native_id:'2'};
  const both=likelyMatches([...market,ebay2],{cardId:card.card_id,cardName:card.name,clock:r.now,sectionOf:()=>'review'});
  assert.equal(both.groups.length,1);assert.equal(both.groups[0].count,3);assert.deepEqual([...both.groups[0].offer_ids].sort(),['mercari:0','mercari:1','mercari:2']);assert.equal(both.byId.get('ebay:2').rank,null);
- // A special slab label is its own class: a Black Label is not ranked against plain copies of the same grade.
- const slabs=read([['Charizard ex 199/165 BGS 10',50000],['Charizard ex - 199/165 BGS 10',52000],['Charizard ex (199/165) BGS 10',51000],['Charizard ex 199/165 BGS 10 Black Label',900000]]),v3=slabs.view();
- assert.equal(v3.groups.length,1);assert.equal(v3.groups[0].count,3);assert.equal(v3.groups[0].maximum_minor,52000);assert.equal(slabs.entry(v3,'Charizard ex 199/165 BGS 10 Black Label').rank,null);
 });
 test('ties share a rank and the lowest label, duplicates are counted once, and an even spread is not an outlier',()=>{
  const tie=read([['Charizard ex 199/165',30000],['Charizard ex - 199/165',30000],['Charizard ex (199/165)',30000],['199/165 Charizard ex',35000]]),v=tie.view();
@@ -131,44 +126,54 @@ test('the low-price rule is strict at exactly 40% of the median, and a zero pric
  const zero=read([['Charizard ex 199/165',0],['Charizard ex - 199/165',30000],['Charizard ex (199/165)',31000],['199/165 Charizard ex',32000]]),z=zero.view();
  assert.equal(zero.entry(z,'Charizard ex 199/165').rank,null);assert.equal(z.groups[0].count,3);assert.equal(z.groups[0].minimum_minor,30000);
 });
-test('more ways of ruling damage out, and more ways of stating it',()=>{
- for(const title of ['Charizard ex 199/165 no bends or creases','Charizard ex 199/165 no scratches, dents or creases','Charizard ex 199/165 free of scratches and dents','Charizard ex 199/165 scratch free',
-  'Charizard ex 199/165 damage-free','リザードンex 199/165 折れや傷はありません','リザードンex 199/165 折れ、傷なし','Charizard ex 199/165 (not the jumbo)','CGC 10 Charizard ex 199/165 Custom Label'])assert.deepEqual(wordingCautions(title,'Charizard ex'),[],title);
+test('more ways of stating a problem are caught',()=>{
  for(const [title,label] of [['リザードンex 199/165 キズあり','damage mentioned'],['リザードンex 199/165 傷有り','damage mentioned'],['Charizard ex 199/165 small bend','damage mentioned'],['Charizard ex 199/165 torn corner','damage mentioned'],
-  ['Charizard ex card lot','more than one card or a choice of cards'],['Charizard ex 199/165 3 copies','more than one card or a choice of cards'],['Charizard ex 199/165 Fan Made','not an original card'],['Charizard ex 199/165 homemade','not an original card'],
-  // Ruling one thing out does not excuse another stated in the same title.
-  ['Charizard ex 199/165 damaged, no creases','damage mentioned']])assert.ok(wordingCautions(title,'Charizard ex').includes(label),title);
- const started=Date.now();wordingCautions('no '.repeat(600)+'creases or '.repeat(30),'Charizard ex');assert.ok(Date.now()-started<200);
+  ['Charizard ex 199/165 small tear','damage mentioned'],['Charizard ex card lot','more than one card or a choice of cards'],['Charizard ex 199/165 3 copies','more than one card or a choice of cards'],
+  ['Charizard ex 199/165 10 copies','more than one card or a choice of cards'],['Charizard ex 199/165 Fan Made','not an original card'],['Charizard ex 199/165 homemade','not an original card']])
+  assert.ok(wordingCautions(title,'Charizard ex').includes(label),title);
+ assert.deepEqual(wordingCautions('CGC 10 Charizard ex 199/165 Custom Label','Charizard ex'),[]);assert.deepEqual(wordingCautions('Torn World 090/100'),[]);
 });
-test('ruling something out never hides a different warning in the same title',()=>{
- // Third-review regression: "Proxy Free Shipping" was read as "proxy-free" and ranked as the uncautioned lowest.
- for(const [suffix,label] of [['Proxy Free Shipping','not an original card'],['Jumbo Free Shipping','not the card itself'],['Damaged Free Shipping','damage mentioned'],['bent free shipping','damage mentioned'],
-  ['fake free top loader','not an original card'],['custom free gift','not an original card'],['damage free shipping','damage mentioned'],
-  // A plain comma starts a new statement; and/or only continues a list of damage nouns.
-  ['no creases, bent corner','damage mentioned'],['no creases, damaged','damage mentioned'],['no creases and scratched back','damage mentioned'],['NM, no creases, custom','not an original card'],
-  ['no damage, replica','not an original card'],['no creases or scratches, proxy','not an original card'],['not the jumbo, creased','damage mentioned'],['small tear','damage mentioned'],
-  ['10 copies','more than one card or a choice of cards'],['12 copies','more than one card or a choice of cards']])
-  assert.ok(wordingCautions('Charizard ex 199/165 '+suffix,'Charizard ex').includes(label),suffix);
- for(const suffix of ['no creases','not creased','without any visible whitening','no bends or creases','scratch free','damage-free','not a proxy, real card'])assert.deepEqual(wordingCautions('Charizard ex 199/165 '+suffix,'Charizard ex'),[],suffix);
- assert.deepEqual(wordingCautions('Torn World 090/100','Torn World'),[]);assert.deepEqual(wordingCautions('Torn World 090/100'),[]);
- // End to end: the proxy row is cautioned and is not the "lowest".
- const r=read([['Charizard ex 199/165 Proxy Free Shipping',25000],['Charizard ex 199/165',31000],['Charizard ex - 199/165',32000],['Charizard ex (199/165)',33000]]),v=r.view(),proxy=r.entry(v,'Charizard ex 199/165 Proxy Free Shipping');
- assert.deepEqual(proxy.cautions,['not an original card']);assert.equal(proxy.rank,null);assert.equal(v.groups[0].count,3);assert.equal(v.groups[0].minimum_minor,31000);
- const started=Date.now();wordingCautions('no '.repeat(5000)+'creases, '.repeat(5000),'Charizard ex');wordingCautions('not a '.repeat(8000),'Charizard ex');assert.ok(Date.now()-started<300);
+test('there is no "ruled out" exception: a warning word is never argued away by the words around it',()=>{
+ // Three attempts at reading "no creases" / "scratch free" each let a real warning through. Every title below once came
+ // back clean and ranked; all must keep a caution. The price is a spare note on a clean "not damaged" listing.
+ for(const suffix of ['Proxy Free Shipping','Jumbo Free Shipping','Damaged Free Shipping','bent free shipping','fake free top loader','custom free gift',
+  'Small Dent Free Tracked Shipping','Corner Crease Free UK Delivery','damage free with purchase','crease free royal mail','scratch free tracking','dent free penny sleeve','tear free pack',
+  'no creases, bent corner','no creases, damaged','no creases and scratched back','no creases and dent on back','no bends and tears on corner','NM, no creases, custom','no damage, replica',
+  'no creases or scratches, proxy','not the jumbo, creased','not without creases',
+  // The spare cautions this costs.
+  'Not damaged','no creases','no bends or creases','scratch free','damage-free','not a proxy, real card','(not the jumbo)'])
+  assert.notDeepEqual(wordingCautions('Charizard ex 199/165 '+suffix,'Charizard ex'),[],suffix);
+ for(const title of ['リザードンex 199/165 傷なし 折れあり','リザードンex 199/165 折れなし','リザードンex 傷なしではありません'])assert.notDeepEqual(wordingCautions(title,'リザードンex'),[],title);
+ // End to end: neither row is ranked, and neither is "lowest".
+ const r=read([['Charizard ex 199/165 Proxy Free Shipping',25000],['Charizard ex 199/165 Small Dent Free Tracked Shipping',26000],['Charizard ex 199/165',31000],['Charizard ex - 199/165',32000],['Charizard ex (199/165)',33000]]),v=r.view();
+ for(const t of ['Charizard ex 199/165 Proxy Free Shipping','Charizard ex 199/165 Small Dent Free Tracked Shipping']){assert.equal(r.entry(v,t).rank,null,t);assert.equal(r.entry(v,t).lowest,false,t);}
+ assert.equal(v.groups[0].count,3);assert.equal(v.groups[0].minimum_minor,31000);
 });
-test('only an unclear grade claim removes a row; the marketplace backend\'s routine review flags do not',()=>{
- // The crawler sets review_required with `grade_not_reported` on every ungraded listing and `source_review_required`
- // on a plain title-claim slab. Neither is an unclear grade.
+test('a graded line-up needs a structured grade; a grade read from a title never forms one',()=>{
+ // The crawler gives "PSA10", "PSA10 提出用" and "PSA 10 candidate" the same grade object (slab, seller_title_claim,
+ // source_review_required). A title cannot tell a slab from a hope, so title-claimed slabs are not lined up at all.
  const r=read(live.slice(0,4)),asMarket=(o,i,grade)=>({...o,offer_id:'mercari:'+i,source:'mercari',native_id:'m'+i,url:'https://jp.mercari.com/item/m'+i,grade});
- const ungraded=r.offers.map((o,i)=>asMarket(o,i,{kind:'unknown',company:null,value:null,certificate_verified:false,evidence:'no_grade_claim',review_required:true,review_reasons:['grade_not_reported'],special_label:null}));
- const v1=likelyMatches(ungraded,{cardId:card.card_id,cardName:card.name,clock:r.now,sectionOf:()=>'review'});assert.equal(v1.groups.length,1);assert.equal(v1.groups[0].count,4);assert.equal(v1.groups[0].gradeLabel,'No grade stated');
- const slabs=r.offers.map((o,i)=>asMarket(o,i,{kind:'slab',company:'PSA',value:'10',certificate_verified:false,evidence:'seller_title_claim',review_required:true,review_reasons:['source_review_required'],special_label:null}));
- const v2=likelyMatches(slabs,{cardId:card.card_id,cardName:card.name,clock:r.now,sectionOf:()=>'review'});assert.equal(v2.groups.length,1);assert.equal(v2.groups[0].count,4);assert.match(v2.groups[0].gradeLabel,/^PSA 10/);
- // An unclear claim, by evidence or by reason, is left out.
- for(const grade of [{kind:'unknown',company:null,value:null,certificate_verified:false,evidence:'ambiguous_seller_title_claim',review_required:true,review_reasons:['ambiguous_grade_claim'],special_label:null},
-  {kind:'slab',company:'PSA',value:'10',certificate_verified:false,evidence:'seller_title_claim',review_required:true,review_reasons:['conflicting_grade_claims'],special_label:null}]){
-  const rows=[...ungraded.slice(0,3),asMarket(r.offers[3],9,grade)],v=likelyMatches(rows,{cardId:card.card_id,cardName:card.name,clock:r.now,sectionOf:()=>'review'});
-  assert.equal(v.byId.get('mercari:9').rank,null);assert.equal(v.groups.length,1);assert.equal(v.groups[0].count,3);}
+ const view=rows=>likelyMatches(rows,{cardId:card.card_id,cardName:card.name,clock:r.now,sectionOf:()=>'review'});
+ const titleSlab={kind:'slab',company:'PSA',value:'10',certificate_verified:false,evidence:'seller_title_claim',review_required:true,review_reasons:['source_review_required'],special_label:null};
+ const v1=view(r.offers.map((o,i)=>asMarket(o,i,titleSlab)));assert.deepEqual(v1.groups,[]);assert.ok([...v1.byId.values()].every(e=>e.rank===null&&e.lowest===false));
+ // The same on Shopify, where every grade is a title claim: four "PSA 10" titles, one of them a hope, form no line-up.
+ const shop=read([['Charizard ex 199/165 PSA 10',50000],['Charizard ex - 199/165 PSA 10',52000],['Charizard ex (199/165) PSA 10',51000],['Charizard ex 199/165 PSA 10 worthy',9000]]);
+ assert.equal(shop.byTitle('Charizard ex 199/165 PSA 10 worthy').grade.kind,'slab','fixture: the normalizer reads this hope as a slab');assert.deepEqual(shop.view().groups,[]);
+ // A structured grade field does form one, and a special label stays its own class.
+ const structured=label=>({kind:'slab',company:'BGS',value:'10',certificate_verified:false,evidence:'snkr_used_condition',review_required:false,review_reasons:[],special_label:label});
+ const rows=[...r.offers.slice(0,3).map((o,i)=>asMarket(o,i,structured(null))),asMarket({...r.offers[3],price_minor:900000},9,structured('black label'))],v2=view(rows);
+ assert.equal(v2.groups.length,1);assert.equal(v2.groups[0].count,3);assert.match(v2.groups[0].gradeLabel,/^BGS 10/);assert.equal(v2.byId.get('mercari:9').rank,null);
+ // Ungraded marketplace rows carry the backend's routine review flag and are still lined up; an unclear claim is not.
+ const ungraded={kind:'unknown',company:null,value:null,certificate_verified:false,evidence:'no_grade_claim',review_required:true,review_reasons:['grade_not_reported','source_review_required'],special_label:null};
+ const v3=view(r.offers.map((o,i)=>asMarket(o,i,ungraded)));assert.equal(v3.groups.length,1);assert.equal(v3.groups[0].count,4);assert.equal(v3.groups[0].gradeLabel,'No grade stated');
+ // Each unclear marker on its own removes the row: the evidence value, and each of the three review reasons.
+ for(const grade of [{...ungraded,evidence:'ambiguous_seller_title_claim',review_reasons:[]},{...ungraded,review_reasons:['ambiguous_grade_claim']},{...ungraded,review_reasons:['grade_claim_qualified']},{...ungraded,review_reasons:['conflicting_grade_claims']}]){
+  const v=view([...r.offers.slice(0,3).map((o,i)=>asMarket(o,i,ungraded)),asMarket(r.offers[3],9,grade)]);assert.equal(v.byId.get('mercari:9').rank,null,JSON.stringify(grade));assert.equal(v.groups[0].count,3);}
+ // The same for a structured slab that also carries a conflicting claim, beside three clean rows of its own class.
+ const conflicted=view([...r.offers.slice(0,3).map((o,i)=>asMarket(o,i,structured(null))),asMarket(r.offers[3],9,{...structured(null),review_required:true,review_reasons:['conflicting_grade_claims']})]);
+ assert.equal(conflicted.byId.get('mercari:9').rank,null);assert.equal(conflicted.groups[0].count,3);
+ // Both structured evidence kinds count: a structured seller claim forms a line-up as the SNKRDUNK condition field does.
+ const claim=view(r.offers.map((o,i)=>asMarket(o,i,{...structured(null),company:'PSA',evidence:'structured_seller_claim'})));assert.equal(claim.groups.length,1);assert.equal(claim.groups[0].count,4);assert.match(claim.groups[0].gradeLabel,/^PSA 10/);
 });
 test('a card whose own name is a warning word still gets a line-up',()=>{
  // Reviewer case: every "Custom Catcher" listing was accused and none ranked.
