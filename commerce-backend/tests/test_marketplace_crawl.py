@@ -290,6 +290,12 @@ class PublicMarketplaceCrawlTests(unittest.TestCase):
                 self.assertEqual((result["status"], result["message"]), ("blocked", "public_search_unavailable"))
                 self.assertTrue(result["discovery_error"])
                 self.assertEqual(result["listings"], [])
+        # Only the "no match" outcome is rewritten. A different block after an unreadable search keeps its own reason.
+        crawler, _ = self.crawler({SNKR_USED: "<html><form action='/login'><input type='password'></form></html>"}, snkr_seed_urls=[SNKR_USED])
+        other = crawler.search("snkrdunk", "Charizard 173/165")
+        self.assertTrue(other.get("discovery_error"))
+        self.assertEqual(other["status"], "blocked")
+        self.assertNotIn(other["message"], ("public_search_unavailable", "query_mapping_required"))
         # A search page that was read and whose only candidate is another card stays a genuine "no match".
         crawler, _ = self.crawler({search: f"<a href='{SNKR_USED}'>Recommended card</a>", SNKR_USED: snkr_flight_html()})
         result = crawler.search("snkrdunk", query)

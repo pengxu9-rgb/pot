@@ -170,6 +170,13 @@ test('a listing past the 60-second price window offers a live recheck of that va
   const recheck=stale.find(n=>n.type==='button'&&n.props.children==='Recheck price');assert.equal(recheck.length,1);assert.equal(recheck[0].props.disabled,false);
   recheck[0].props.onClick();assert.deepEqual(rechecked,[good.offers[0]]);assert.deepEqual(chosen,[]);assert.match(stale.html,/recheck price/);
  }finally{stale.dispose();}
+ // Sold and excluded rows never get the recheck action, stale or not.
+ const sold=fresh({id:'2',available:false}),bad={...fresh({id:'3'}).offers[0],grade:{kind:'slab',company:'PSA',value:'9',certificate_verified:false}};
+ const gated=board({...props,offers:[...good.offers,...sold.offers,bad],clock:later});
+ try{assert.equal(gated.find(n=>n.type==='button'&&n.props.children==='Recheck price').length,1);assert.equal(gated.find(n=>n.type==='button'&&n.props.children==='Buying options').length,2);assert.ok(gated.find(n=>n.type==='button'&&n.props.children==='Buying options').every(n=>n.props.disabled));}finally{gated.dispose();}
+ // A row whose check time cannot be read (client clock behind the observation) offers neither buying nor a detail read.
+ const skew=board({...props,clock:Date.parse(good.offers[0].observed_at)-5000});
+ try{const d=skew.find(n=>n.type==='button'&&/Check listing|Recheck price & photos/.test(String(n.props.children)));assert.equal(d.length,1);assert.equal(!!d[0].props.disabled,true);assert.equal(skew.find(n=>n.type==='button'&&n.props.children==='Recheck price').length,0);}finally{skew.dispose();}
  // Without a recheck handler the stale row keeps a disabled buying button rather than a dead-end action.
  const bare=board({...props,onShopifyDetail:undefined,clock:later});
  try{const b=bare.find(n=>n.type==='button'&&n.props.children==='Buying options');assert.equal(b.length,1);assert.equal(!!b[0].props.disabled,true);}finally{bare.dispose();}

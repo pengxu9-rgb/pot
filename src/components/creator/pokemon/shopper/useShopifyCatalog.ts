@@ -32,10 +32,16 @@ export default function useShopifyCatalog({enabled,transport=pokemonApi}:{enable
   if(!reason){anchor.current=null;blockHeight.current=0;markReleased(null);setReadState("never");}
   else{if(interrupted)setReadState("interrupted");if(rows)markReleased({count:rows,reason});}
  },[]); // eslint-disable-line react-hooks/exhaustive-deps
- const release=useCallback((reason:ShopifyRelease["reason"])=>reset(reason),[reset]);
+ // "Stop" during a one-row re-read ends that re-read and keeps the list; every other release clears it.
+ const release=useCallback((reason:ShopifyRelease["reason"])=>{if(reason==="stopped"&&running.current&&merging.current)abortRead();else reset(reason);},[reset]); // eslint-disable-line react-hooks/exhaustive-deps
  // Stops a single-row re-read without touching the list it was updating.
  function abortRead(){generation.current++;flight.current?.abort();flight.current=null;running.current=false;merging.current=false;setPending(false);setReadState("interrupted");}
- function expireNow(){const rows=rowsOnScreen();show(null);setNotice("");markReleased({count:rows,reason:"expired"});}
+ // Releasing the list also ends a row re-read that is still out: its answer has nowhere to go, and leaving it
+ // running would keep the panel busy and block a new read until it settled.
+ function expireNow(){
+  if(running.current&&merging.current){generation.current++;flight.current?.abort();flight.current=null;running.current=false;merging.current=false;setPending(false);setReadState("complete");}
+  const rows=rowsOnScreen();show(null);setNotice("");markReleased({count:rows,reason:"expired"});
+ }
  const pastDisplayWindow=()=>!!displayed.current&&!(Date.parse(displayed.current.checked_at)+DISPLAY_TTL>Date.now());
  async function check(card_id:string,query:string,offer?:Offer,productRead=false){
   if(!active.current)return;
@@ -72,7 +78,7 @@ export default function useShopifyCatalog({enabled,transport=pokemonApi}:{enable
     if(merge){
      // The list stays; only this recheck failed. Say so next to the rows rather than replacing them with an error.
      if((e as {name?:string})?.name==="AbortError")setReadState("interrupted");
-     else{setReadState("complete");setNotice("That listing could not be rechecked. Its earlier price is still shown; try again or refresh Shopify.");}
+     else if(displayed.current===prior){setReadState("complete");setNotice("That listing could not be rechecked. Its earlier price is still shown; try again, or use Refresh all for a new list.");}
      return;
     }
     if(inflight.current){const n=rowsOnScreen();inflight.current=0;markReleased({count:n,reason:"recheck"});}

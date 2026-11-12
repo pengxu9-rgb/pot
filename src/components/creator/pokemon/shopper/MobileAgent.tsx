@@ -86,10 +86,10 @@ export default function MobileAgent({browsingBeta=false,readOnlyOffers=false,rea
     if(row.state==="Results returned")return {text:count(row.listings),detail:row.message,tone:"ok"};
     if(row.state==="Partial result")return {text:`${count(row.listings)} · incomplete check`,detail:row.message,tone:"warn"};
     if(row.state==="No listing evidence")return {text:"No listings found in this check"};
-    // No listing could be tied to this card. The note is the backend's own reason, which does not claim a search
-    // ran when none did. A search page that could not be read keeps "Didn’t respond".
-    if(row.state==="No matching listings")return {text:"No matching listings",detail:row.message,note:row.message};
-    if(row.state==="No listings shown")return {text:"No listings shown",detail:row.message,note:row.message};
+    // No listing could be tied to this card. Neither note claims that a search ran, because for some sources none
+    // does; the backend's full reason stays in the tooltip. A search page that could not be read keeps "Didn’t respond".
+    if(row.state==="No matching listings")return {text:"No matching listings",detail:row.message,note:"No listing here could be matched to this card."};
+    if(row.state==="No listings shown")return {text:"No listings shown",detail:row.message,note:"The search page showed no listings. That does not prove none exist."};
     return {text:row.state==="Check unavailable"?"Didn’t respond":row.state,detail:row.message,tone:"warn"};
   }
   useEffect(()=>{if(a.sheet)dialog.current?.showModal();else dialog.current?.close();},[a.sheet]);

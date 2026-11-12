@@ -116,6 +116,30 @@ test('ties share a rank and the lowest label, duplicates are counted once, and a
  // Same input, same output and order.
  assert.deepEqual(JSON.stringify(read(live,{now:1e12}).view().groups),JSON.stringify(read(live,{now:1e12}).view().groups));
 });
+test('a two-grade or hedged grade title is not lined up as "no grade stated"',()=>{
+ // Reviewer case: "PSA 10 / PSA 9" at $300 beside three plain titles became "Lowest of 4".
+ const r=read([['Charizard ex 199/165 PSA 10 / PSA 9',30000],['Charizard ex 199/165',31000],['Charizard ex - 199/165',32000],['Charizard ex (199/165)',33000]]),v=r.view();
+ assert.equal(r.byTitle('Charizard ex 199/165 PSA 10 / PSA 9').grade.review_required,true,'fixture is an ambiguous grade claim');
+ assert.equal(r.entry(v,'Charizard ex 199/165 PSA 10 / PSA 9').rank,null);assert.equal(v.groups.length,1);assert.equal(v.groups[0].count,3);assert.equal(v.groups[0].minimum_minor,31000);
+});
+test('the low-price rule is strict at exactly 40% of the median, and a zero price is never ranked or a reference',()=>{
+ // Median of the clean rows is 30000; 12000 is exactly 40% and is not flagged, 11999 is.
+ const at=read([['Charizard ex 199/165',12000],['Charizard ex - 199/165',30000],['Charizard ex (199/165)',30000],['199/165 Charizard ex',30000],['Charizard ex 199/165 NM',30000]]),v=at.view();
+ assert.deepEqual(at.entry(v,'Charizard ex 199/165').cautions,[]);assert.equal(v.groups[0].count,5);assert.equal(v.groups[0].minimum_minor,12000);
+ const under=read([['Charizard ex 199/165',11999],['Charizard ex - 199/165',30000],['Charizard ex (199/165)',30000],['199/165 Charizard ex',30000],['Charizard ex 199/165 NM',30000]]),u=under.view();
+ assert.deepEqual(under.entry(u,'Charizard ex 199/165').cautions,['price far below the other listings']);assert.equal(u.groups[0].count,4);
+ const zero=read([['Charizard ex 199/165',0],['Charizard ex - 199/165',30000],['Charizard ex (199/165)',31000],['199/165 Charizard ex',32000]]),z=zero.view();
+ assert.equal(zero.entry(z,'Charizard ex 199/165').rank,null);assert.equal(z.groups[0].count,3);assert.equal(z.groups[0].minimum_minor,30000);
+});
+test('more ways of ruling damage out, and more ways of stating it',()=>{
+ for(const title of ['Charizard ex 199/165 no bends or creases','Charizard ex 199/165 no scratches, dents or creases','Charizard ex 199/165 free of scratches and dents','Charizard ex 199/165 scratch free',
+  'Charizard ex 199/165 damage-free','リザードンex 199/165 折れや傷はありません','リザードンex 199/165 折れ、傷なし','Charizard ex 199/165 (not the jumbo)','CGC 10 Charizard ex 199/165 Custom Label'])assert.deepEqual(wordingCautions(title,'Charizard ex'),[],title);
+ for(const [title,label] of [['リザードンex 199/165 キズあり','damage mentioned'],['リザードンex 199/165 傷有り','damage mentioned'],['Charizard ex 199/165 small bend','damage mentioned'],['Charizard ex 199/165 torn corner','damage mentioned'],
+  ['Charizard ex card lot','more than one card or a choice of cards'],['Charizard ex 199/165 3 copies','more than one card or a choice of cards'],['Charizard ex 199/165 Fan Made','not an original card'],['Charizard ex 199/165 homemade','not an original card'],
+  // Ruling one thing out does not excuse another stated in the same title.
+  ['Charizard ex 199/165 damaged, no creases','damage mentioned']])assert.ok(wordingCautions(title,'Charizard ex').includes(label),title);
+ const started=Date.now();wordingCautions('no '.repeat(600)+'creases or '.repeat(30),'Charizard ex');assert.ok(Date.now()-started<200);
+});
 test('a card whose own name is a warning word still gets a line-up',()=>{
  // Reviewer case: every "Custom Catcher" listing was accused and none ranked.
  const target={card_id:'en:SM8:171/214:normal',name:'Custom Catcher',language:'en',set_code:'SM8',collector_number:'171/214'};

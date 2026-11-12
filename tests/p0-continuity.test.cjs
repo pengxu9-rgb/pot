@@ -170,7 +170,7 @@ test('a failed or interrupted single-variant recheck leaves the list as it was',
  let n=0;const h=harness('shopper/useShopifyCatalog.ts',{props:{enabled:true,transport:async()=>{if(++n===1)return three();throw Error('Shopify did not complete this check.');}}});t.after(()=>h.dispose());await h.settle();
  await h.value.check(card.card_id,'PSA 10');await h.settle();const list=h.value.research;h.value.detail(list.offers[1]);await h.settle();
  assert.equal(h.value.research,list,'a failed recheck changes no row');assert.equal(h.value.released,null);assert.equal(h.value.pending,false);
- assert.match(h.value.notice,/could not be rechecked/);assert.equal(h.value.error,'');
+ assert.match(h.value.notice,/could not be rechecked/);assert.equal(h.value.error,'');assert.equal(h.value.readState,'complete','a failed recheck does not mark the whole Shopify read as failed');
  const hold=new Promise(()=>{});let m=0;const g=harness('shopper/useShopifyCatalog.ts',{props:{enabled:true,transport:async()=>++m===1?three():hold}});t.after(()=>g.dispose());await g.settle();
  await g.value.check(card.card_id,'PSA 10');await g.settle();const kept=g.value.research;void g.value.detail(kept.offers[1]);await g.settle();assert.equal(g.value.pending,true);g.hide();await g.settle();
  // Hiding aborts the recheck in flight and keeps the list; nothing is requested again on return.

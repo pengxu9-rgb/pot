@@ -5,7 +5,7 @@ const test=require('node:test'),assert=require('node:assert/strict'),fs=require(
 const samples=require('./commerceSamples.cjs'),contract=require('../src/lib/pokemon/commerceContract.cjs');
 const NO_MATCH='No matching listing could be established. Include the card number and set, or paste the exact product URL.';
 const NO_LINKS='The public search page did not expose listing links. This does not establish that no listings exist.';
-const UNREADABLE='The marketplace search page could not be read, so no listings were checked. Retry later.';
+const UNREADABLE='The marketplace search page could not be read, so this card could not be searched there. Retry later.';
 function research(platforms){
  const r=samples.research();r.forwarders=[];r.offers=[];
  r.source_readiness=['ebay_us','mercari','snkrdunk'].map(source=>({source,status:source==='ebay_us'?'not_configured':'enabled',method:source==='ebay_us'?'none':'crawl',listing_read_enabled:source!=='ebay_us',photo_display:source==='ebay_us'?'not_approved':'authorized_only',blocker:source==='ebay_us'?'source_access_required':null,message:'OFFLINE fixture readiness'}));
@@ -37,7 +37,7 @@ test('a source that could tie no listing to the card says so with the backend re
  const rows=strip(research([
   {source:'snkrdunk',status:'blocked',method:'crawl',duration_ms:700,reason_code:'query_mapping_required',message:NO_MATCH},
   {source:'mercari',status:'blocked',method:'crawl',duration_ms:900,reason_code:'public_search_has_no_listing_links',message:NO_LINKS}]));
- assert.equal(rows.SNKRDUNK,'No matching listings '+NO_MATCH);assert.equal(rows.Mercari,'No listings shown '+NO_LINKS);
+ assert.equal(rows.SNKRDUNK,'No matching listings No listing here could be matched to this card.');assert.equal(rows.Mercari,'No listings shown The search page showed no listings. That does not prove none exist.');
  for(const text of Object.values(rows)){assert.doesNotMatch(text,/Didn’t respond/);assert.doesNotMatch(text,/Searched/,'the note never claims a search ran');}
  const failed=strip(research([
   {source:'snkrdunk',status:'blocked',method:'crawl',duration_ms:700,reason_code:'public_search_unavailable',message:UNREADABLE},
