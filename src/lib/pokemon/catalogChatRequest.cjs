@@ -69,4 +69,7 @@ function catalogChatRequest(input) {
   return {question, segmented};
 }
 
-module.exports = {catalogChatRequest};
+// True when text carries a negation, a physical-copy qualifier or a market action: scope that a restart would drop.
+const hardQualifier = text => typeof text === 'string' && (IDENTITY_NEGATION.test(text.normalize('NFKC')) || COPY_OR_ACTION.test(text.normalize('NFKC')));
+
+module.exports = {catalogChatRequest, hardQualifier};

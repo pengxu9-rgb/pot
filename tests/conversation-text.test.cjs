@@ -118,3 +118,64 @@ test('process-interrupted pending correction is disclosed once during persisted 
   const restored=await h.makeChats().get(h.ctx,{id:empty.id});assert.equal(h.calls.length,0);assert.equal(restored.messages.length,2);assert.equal(restored.messages[0].text,'pikacu card');assert.equal(restored.messages[1].status,'failed');assert.match(restored.messages[1].text,/interpreted “pikacu” as “Pikachu”/);assert.equal(restored.target,null);
   assert.deepEqual((await h.makeChats().get(h.ctx,{id:empty.id})).messages,restored.messages);
 });
+
+// Production, 2026-11-12: "Charizard" (5 of 190 shown), then "Zzyzx 999/999", then "Charizard ex SV03.5 199/165" each
+// came back with the same five cards. The complete identity was sent to the catalog as a reply it could not apply.
+test('a complete card identity after a loose first question is a new question, not a reply',()=>{
+ const loose=goal=>({...results(),goal_question:goal,scope_filters:{},trace:[{action:'ask',clarification_needed:false}]});
+ const identity='Charizard ex SV03.5 199/165';
+ const first=conversationText(identity,loose('Charizard'),'Charizard');
+ assert.deepEqual(JSON.parse(JSON.stringify(first.action)),{type:'ask',question:'Charizard ex SV03.5 199/165'});assert.match(first.notice,/new catalog question/);
+ // The same after a reply the catalog could not use.
+ const stuck={...loose('Charizard'),status:'followup_clarification_needed',trace:[{action:'ask',clarification_needed:false},{action:'reply',clarification_needed:true}]};
+ assert.equal(conversationText(identity,stuck,'Zzyzx 999/999').action.type,'ask');
+ // Japanese compact form, and number-first order.
+ assert.deepEqual(JSON.parse(JSON.stringify(conversationText('リザードンex349/190SV4A',loose('リザードン'),'リザードン').action)),{type:'ask',question:'リザードンex SV4A 349/190'});
+ assert.equal(conversationText('Charizard ex 199/165 SV03.5',loose('Charizard'),'Charizard').action.type,'ask');
+});
+test('a restart never drops an established refinement or a qualifier stated in the first question',()=>{
+ const identity='Charizard ex SV03.5 199/165',base={...results(),trace:[{action:'ask',clarification_needed:false}]};
+ const reply=(result,previous,why)=>assert.deepEqual(JSON.parse(JSON.stringify(conversationText(identity,result,previous).action)),{type:'reply',text:identity},why);
+ // A refinement is in force.
+ reply({...base,goal_question:'Charizard',scope_filters:{language:'ja'}},'Japanese');
+ reply({...base,goal_question:'Charizard',scope_filters:{},discovery:{task:'character_cards',comparison:{}}},'Charizard');
+ // The first question carried a grade, a negation, a market action, a finish, a printing, a price or another language.
+ // The last message is neutral, so only the first question decides.
+ for(const goal of ['Charizard PSA 10','Charizard not English','Charizard seller listings','Charizard holo','Charizard 1st edition','Charizard 1st','Charizard shadowless','Charizard unlimited','Charizard under $50',
+  'Charizard under 5000 yen','Charizard below 100','sealed Charizard','Charizard promo','Charizard nonholo','Korean Charizard','Charizard ＄','Charizard 限定'])
+  reply({...base,goal_question:goal,scope_filters:{}},'thanks',goal);
+ // Text that is not a complete identity is still a reply for the catalog to interpret.
+ for(const text of ['Zzyzx 999/999','199/165','Japanese','the second one'])assert.equal(conversationText(text,{...base,goal_question:'Charizard',scope_filters:{}},'Charizard').action.type,'reply',text);
+});
+test('ordinary words in names and chat do not strand a collector on the first list',()=>{
+ // Second-review regressions: these first questions and typed messages are not qualifiers.
+ const identity='Charizard ex SV03.5 199/165',base={...results(),scope_filters:{},trace:[{action:'ask',clarification_needed:false}]};
+ for(const goal of ['Charizard','Mew under the truck','Raw Fury','First Partner Pack','Over the Rainbow','Mewtwo over Mew','Only One Pikachu','show me only Pikachu','Mint Pikachu','Under the sea Pikachu','Minty','Rawst Berry'])
+  assert.equal(conversationText(identity,{...base,goal_question:goal},'thanks').action.type,'ask',goal);
+ // A typed message the catalog could not use, or a button sentence, never holds a restart back; only the first question does.
+ for(const previous of ['the first one','first','PSA 10 only','no English','reverse holo','is it mint','promo?','Show another page of options.','Set en:BASE1:058/102:holo as my current catalog target.',undefined])
+  assert.equal(conversationText(identity,{...base,goal_question:'Charizard',status:'followup_clarification_needed',trace:[{action:'ask'},{action:'reply',clarification_needed:true}]},previous).action.type,'ask',String(previous));
+});
+test('nothing from a loose first question is carried into the new question, and the notice says so',()=>{
+ // A carried "Japanese" turned a card the catalog had under an English name into a silent no-match.
+ const base={...results(),scope_filters:{},trace:[{action:'ask',clarification_needed:false}]},turn=(text,goal)=>conversationText(text,{...base,goal_question:goal},goal);
+ for(const goal of ['Japanese Pikachu','non-Japanese Pikachu','Pikachu (Japanese)','日本語 ピカチュウ','Pikachu']){
+  const t=turn('Charizard ex SV4A 349/190',goal);assert.deepEqual(JSON.parse(JSON.stringify(t.action)),{type:'ask',question:'Charizard ex SV4A 349/190'},goal);
+  assert.match(t.notice,/Nothing from the earlier question in this chat was carried over; add a language to the card if you need one\.$/);}
+ // A language typed with the identity is the collector's own and is kept.
+ assert.equal(turn('English Charizard ex SV4A 349/190','Japanese Pikachu').action.question,'English Charizard ex SV4A 349/190');
+});
+test('"New question:" restarts from any state for every form a complete identity is understood in',()=>{
+ const filtered={...results(),goal_question:'Pikachu',scope_filters:{language:'ja'},trace:[{action:'ask'},{action:'reply'}]},qualified={...results(),goal_question:'Charizard holo',scope_filters:{},trace:[{action:'ask'}]};
+ const ask=(text,result)=>JSON.parse(JSON.stringify(conversationText(text,result,'zzz').action));
+ for(const result of [filtered,qualified]){
+  for(const [text,question] of [['New question: Charizard ex SV4A 349/190','Charizard ex SV4A 349/190'],['New question: Charizard ex 349/190 SV4A','Charizard ex SV4A 349/190'],
+   ['New question: リザードンex349/190SV4A','リザードンex SV4A 349/190'],['New question: Porygon2 SV2a 137/165','Porygon2 SV2A 137/165'],['New question: Charizard ex SV4A 349/190.','Charizard ex SV4A 349/190'],
+   ['“New question:” Charizard ex SV4A 349/190','Charizard ex SV4A 349/190'],['new question Charizard ex SV4A 349/190','Charizard ex SV4A 349/190'],['NEW QUESTION：Charizard ex SV4A 349/190','Charizard ex SV4A 349/190']])
+   assert.deepEqual(ask(text,result),{type:'ask',question},text);
+  // Not a complete identity, or one with a listing qualifier: still a reply, as before.
+  for(const text of ['New question: Zzyzx 999/999','New question: Charizard ex SV4A 349/190 PSA 10'])assert.equal(ask(text,result).type,'reply',text);
+ }
+ // The 200-character reply boundary still applies.
+ assert.equal(ask('New question: '+'Charizard '.repeat(19)+'ex SV4A 349/190',filtered).type,'reply');
+});

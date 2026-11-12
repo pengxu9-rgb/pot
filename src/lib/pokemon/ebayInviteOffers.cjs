@@ -98,26 +98,44 @@ function itemReference(item) {
 // This read-only panel cannot satisfy either condition.
 const publicPrice = item => item?.priceDisplayCondition === undefined || item.priceDisplayCondition === 'ALWAYS_SHOW';
 
+// Returns {candidate} or {reason}. The reason is a fixed word for the search diagnostic line; it never carries listing
+// text, a seller or a URL.
 function listingOffer(item, reference, observedAt) {
+  if (item === null) return { reason: 'detail_not_found' };
   const detail = itemReference(item);
-  if (detail?.itemId !== reference.itemId || !publicPrice(item) || !boundedText(item.title, 200) || !boundedText(item.seller?.userId, 2048) ||
-      item.categoryId !== singleCardCategory || item.listingMarketplaceId !== marketplace ||
-      (item.lotSize !== undefined && item.lotSize !== 1) || !Array.isArray(item.localizedAspects) ||
-      item.price?.currency !== 'USD' || typeof item.price.value !== 'string' ||
-      !Array.isArray(item.buyingOptions) || !item.buyingOptions.includes('FIXED_PRICE')) return null;
+  if (detail?.itemId !== reference.itemId) return { reason: 'detail_identity' };
+  if (!publicPrice(item)) return { reason: 'price_not_public' };
+  // eBay does not guarantee a trimmed title; a stray space is not a reason to hide a listing.
+  const title = typeof item.title === 'string' ? item.title.trim() : '';
+  if (!boundedText(title, 200)) return { reason: 'title' };
+  if (!boundedText(item.seller?.userId, 2048)) return { reason: 'seller_id' };
+  if (item.categoryId !== singleCardCategory) return { reason: 'category' };
+  if (item.listingMarketplaceId !== marketplace) return { reason: 'marketplace' };
+  // eBay defines a lot as two or more items sold together. A normal single listing is therefore not "lotSize 1":
+  // the field is absent, 0 or 1. Only a lot of two or more is excluded; anything that is not a whole number is too.
+  if (item.lotSize !== undefined && (!Number.isInteger(item.lotSize) || item.lotSize < 0 || item.lotSize > 1)) return { reason: 'lot' };
+  if (!Array.isArray(item.localizedAspects)) return { reason: 'aspects_missing' };
+  if (!record(item.price)) return { reason: 'price_format' };
+  if (item.price.currency !== 'USD') return { reason: 'currency' };
+  if (typeof item.price.value !== 'string') return { reason: 'price_format' };
+  if (!Array.isArray(item.buyingOptions) || !item.buyingOptions.includes('FIXED_PRICE')) return { reason: 'buying_option' };
   const games = item.localizedAspects.filter(aspect => aspect?.name === 'Game');
-  if (games.length !== 1 || games[0].value !== cardGame) return null;
-  if (item.itemEndDate !== undefined && (typeof item.itemEndDate !== 'string' || !(Date.parse(item.itemEndDate) > Date.parse(observedAt)))) return null;
+  if (games.length !== 1 || games[0].value !== cardGame) return { reason: 'game_aspect' };
+  if (item.itemEndDate !== undefined && (typeof item.itemEndDate !== 'string' || !(Date.parse(item.itemEndDate) > Date.parse(observedAt)))) return { reason: 'ended' };
   const amount = /^([0-9]{1,9})(?:\.([0-9]{1,2}))?$/.exec(item.price.value);
-  if (!amount) return null;
+  if (!amount) return { reason: 'price_format' };
   const priceMinor = Number(amount[1]) * 100 + Number((amount[2] || '').padEnd(2, '0'));
-  if (priceMinor < 1) return null;
-  const offer = { title: item.title, priceMinor, currency: 'USD', itemUrl: detail.itemUrl, observedAt };
+  if (priceMinor < 1) return { reason: 'price_zero' };
+  const offer = { title, priceMinor, currency: 'USD', itemUrl: detail.itemUrl, observedAt };
   if (boundedText(item.condition, 80)) offer.condition = item.condition;
-  return { seller: item.seller.userId, offer };
+  return { candidate: { seller: item.seller.userId, offer } };
 }
 
-function createEbayInviteOffers({ env = process.env, fetchImpl = fetch, now = Date.now, deletionGuard, reserveProviderCalls } = {}) {
+// One line per search, so an empty or failed search can be explained afterwards. Counts, fixed reason words, HTTP
+// statuses and timings only: never the query, a token, a seller, a title or a URL.
+const writeDiagnostic = line => { try { process.stdout.write(JSON.stringify(line) + '\n'); } catch { /* logging never fails a search */ } };
+
+function createEbayInviteOffers({ env = process.env, fetchImpl = fetch, now = Date.now, deletionGuard, reserveProviderCalls, log = writeDiagnostic } = {}) {
   const regular = typeof reserveProviderCalls === 'function' && regularEbaySearchPolicy(env) !== null;
   const config = regular ? { until: Infinity } : liveConfiguration(env, now());
   const clientId = regular ? env.POT_EBAY_SEARCH_CLIENT_ID : env.EBAY_CLIENT_ID;
@@ -136,6 +154,7 @@ function createEbayInviteOffers({ env = process.env, fetchImpl = fetch, now = Da
     if (!regular) remaining--;
     const response = await fetchImpl(api + path, { ...options, redirect: 'error', cache: 'no-store',
       signal: requestSignal });
+    if (scope.diagnostic) scope.diagnostic.http[scope.diagnostic.stage] = requestSignal.aborted ? 'aborted' : response.status;
     if (requestSignal.aborted || response.status !== 200) {
       if (response.body) await response.body.cancel().catch(() => {});
       if (!requestSignal.aborted && allowMissing && response.status === 404) return null;
@@ -152,12 +171,18 @@ function createEbayInviteOffers({ env = process.env, fetchImpl = fetch, now = Da
     if ((!regular && (inFlight || remaining < PROVIDER_CALLS_PER_SEARCH)) ||
         (signal !== undefined && (!(signal instanceof AbortSignal) || signal.aborted))) fail(unavailable);
     if (!regular) inFlight = true;
+    const started = now();
+    const diagnostic = { kind: 'ebay_invite_search', surface: regular ? 'regular' : 'preview', outcome: 'unavailable', stage: 'guard', http: {},
+      summaries: null, total: null, skipped: {}, details: 0, dropped: {}, candidates: 0, suppressed: 0, offers: 0 };
+    const count = (bucket, key) => { bucket[key] = (bucket[key] || 0) + 1; };
     try {
       guard ??= productionDeletionGuard(env);
       const deadline = Math.min(config.until, now() + maxOperationMs + (regular ? 8000 : 0));
-      const requestScope = { deadline, signal, remaining: PROVIDER_CALLS_PER_SEARCH };
+      const requestScope = { deadline, signal, remaining: PROVIDER_CALLS_PER_SEARCH, diagnostic };
       const before = await guard.begin(deadline, signal);
+      diagnostic.stage = 'reserve';
       if (regular) await reserveProviderCalls({ signal, principal });
+      diagnostic.stage = 'token';
       const basic = Buffer.from(`${clientId}:${clientSecret}`, 'utf8').toString('base64');
       const token = await request('/identity/v1/oauth2/token', {
         method: 'POST',
@@ -167,35 +192,55 @@ function createEbayInviteOffers({ env = process.env, fetchImpl = fetch, now = Da
       // eBay application tokens are opaque and can contain ^ and #.
       if (!boundedText(token?.access_token, 8192) || !/^[!-~]+$/.test(token.access_token)) fail(unavailable);
       const headers = { Authorization: `Bearer ${token.access_token}`, 'X-EBAY-C-MARKETPLACE-ID': marketplace, Accept: 'application/json' };
+      diagnostic.stage = 'search';
       const filters = new URLSearchParams({ q: query, limit: String(maxResults), category_ids: singleCardCategory,
         filter: 'buyingOptions:{FIXED_PRICE},deliveryCountry:US',
         aspect_filter: `categoryId:${singleCardCategory},Game:{${cardGame}}` });
       const summary = await request(`/buy/browse/v1/item_summary/search?${filters}`, { method: 'GET', headers }, requestScope, 131_072);
       const entries = summary?.itemSummaries ?? (summary?.total === 0 ? [] : null);
       if (!Array.isArray(entries) || entries.length > maxResults) fail(unavailable);
+      diagnostic.summaries = entries.length;
+      if (Number.isInteger(summary?.total)) diagnostic.total = summary.total;
+      diagnostic.stage = 'details';
       const candidates = [];
       const seen = new Set();
       const restricted = new Set(entries.filter(entry => !publicPrice(entry)).map(entry => itemReference(entry)?.itemId));
       for (const entry of entries) {
         const reference = itemReference(entry);
-        if (!reference || restricted.has(reference.itemId) || seen.has(reference.itemId)) continue;
+        if (!reference) {
+          // Say which rule refused the summary: a multi-variation id, a URL that is not a plain item link, or the rest.
+          count(diagnostic.skipped, !record(entry) || typeof entry.itemId !== 'string' ? 'summary_shape'
+            : !itemIdPattern.test(entry.itemId) ? (/^v1\|[0-9]{8,20}\|[0-9]{1,20}$/.test(entry.itemId) ? 'variation_item' : 'item_id_format')
+            : typeof entry.itemWebUrl !== 'string' || !listingUrlPattern.test(entry.itemWebUrl) ? 'item_url_format' : 'summary_identity');
+          continue;
+        }
+        if (restricted.has(reference.itemId)) { count(diagnostic.skipped, 'price_not_public'); continue; }
+        if (seen.has(reference.itemId)) { count(diagnostic.skipped, 'duplicate'); continue; }
         seen.add(reference.itemId);
         // Search seller.username has ambiguous semantics. Only a fresh, exact
         // detail response explicitly supplies the immutable deletion identity.
         const detail = await request(`/buy/browse/v1/item/${encodeURIComponent(reference.itemId)}?fieldgroups=ADDITIONAL_SELLER_DETAILS`,
           { method: 'GET', headers }, requestScope, 262_144, true);
-        const candidate = listingOffer(detail, reference, new Date(now()).toISOString());
-        if (candidate) candidates.push(candidate);
+        diagnostic.details++;
+        const verdict = listingOffer(detail, reference, new Date(now()).toISOString());
+        if (verdict.candidate) candidates.push(verdict.candidate);
+        else count(diagnostic.dropped, verdict.reason);
       }
       signal?.throwIfAborted();
+      diagnostic.candidates = candidates.length;
+      diagnostic.stage = 'suppression';
       const deleted = await guard.suppressed(before, candidates.map(candidate => candidate.seller), deadline, signal);
       if (signal?.aborted || now() >= deadline || !(deleted instanceof Set)) fail(unavailable);
-      return { offers: candidates.filter(candidate => !deleted.has(candidate.seller)).map(candidate => candidate.offer) };
+      const offers = candidates.filter(candidate => !deleted.has(candidate.seller)).map(candidate => candidate.offer);
+      Object.assign(diagnostic, { outcome: 'ok', stage: 'done', suppressed: candidates.length - offers.length, offers: offers.length });
+      return { offers };
     } catch (error) {
-      if (regular && error?.code === 'beta_usage_limit') throw error;
+      if (regular && error?.code === 'beta_usage_limit') { diagnostic.outcome = 'usage_limit'; throw error; }
       fail(unavailable);
     } finally {
       if (!regular) inFlight = false;
+      // A diagnostic can never change the result or the error of a search, whatever writer was injected.
+      try { log({ ...diagnostic, duration_ms: Math.max(0, now() - started) }); } catch { /* ignored */ }
     }
   }
 

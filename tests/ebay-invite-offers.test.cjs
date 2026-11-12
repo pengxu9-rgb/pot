@@ -53,7 +53,7 @@ function receipt(n) {
 function fixture({ entries = [summary(2), summary(1), summary(3)], detailReply = n => json(detail(n)),
   overrides, oauthReply = () => json({ access_token: syntheticToken }), searchReply,
   restoreEpoch = 1, gateMode = 'open', gateMissing = false, gateGeneration = '12', lookupHook, now = () => NOW,
-  reserveProviderCalls } = {}) {
+  reserveProviderCalls, log } = {}) {
   const db = firestoreMemory({ now, hook: lookupHook });
   db.put(CONTROL, { ...db.map.get(CONTROL).value, mode: 'open', restoreEpoch: 1 });
   let gate = gateMissing ? null : { generation: gateGeneration, value: { schema: 'pot.ebay-restore-gate.v2',
@@ -76,7 +76,7 @@ function fixture({ entries = [summary(2), summary(1), summary(3)], detailReply =
     assert.deepEqual([...url.searchParams], [['fieldgroups', 'ADDITIONAL_SELLER_DETAILS']]);
     return detailReply(Number(match[1].slice(-1)), options.signal);
   };
-  const provider = createEbayInviteOffers({ env: environment(overrides), fetchImpl, now, deletionGuard: guard, reserveProviderCalls });
+  const provider = createEbayInviteOffers({ env: environment(overrides), fetchImpl, now, deletionGuard: guard, reserveProviderCalls, ...(log ? { log } : {}) });
   return { provider, calls, db, queueReads, setGate: next => { gate = next; } };
 }
 
@@ -330,4 +330,102 @@ test('sanitizes upstream errors and enforces bounded query and payload shapes', 
     fixture({ detailReply: () => json({ body: 'sensitive-body' }, 429) })]) {
     await assert.rejects(h.provider.search(query), error => error.code === unavailable.code && error.message === unavailable.code);
   }
+});
+
+// Production, 2026-11-12: "Charizard ex 199/165 151" returned HTTP 200 with no offers and nothing in the logs.
+// eBay's spec defines a lot as two or more items, so an ordinary single listing is not "lotSize 1".
+async function captured(run) {
+  const lines = [], write = process.stdout.write;
+  process.stdout.write = (chunk, ...rest) => {
+    const text = String(chunk);
+    if (text.startsWith('{"kind":"ebay_invite_search"')) { lines.push(JSON.parse(text)); return true; }
+    return write.call(process.stdout, chunk, ...rest);
+  };
+  let result, error;
+  try { result = await run(); } catch (caught) { error = caught; } finally { process.stdout.write = write; }
+  return { result, error, lines };
+}
+
+test('an ordinary single listing is shown whether lotSize is absent, 0 or 1; only a real lot is withheld', async () => {
+  for (const lotSize of [undefined, 0, 1]) {
+    const h = fixture({ entries: [summary(1)], detailReply: n => json(detail(n, { lotSize })) });
+    assert.deepEqual((await h.provider.search(query)).offers.map(offer => offer.title), ['Synthetic card 1'], `lotSize ${lotSize}`);
+  }
+  for (const lotSize of [2, 3, 24, -1, 1.5, '1', null]) {
+    const h = fixture({ entries: [summary(1), summary(2)], detailReply: n => json(detail(n, n === 1 ? { lotSize } : {})) });
+    assert.deepEqual((await h.provider.search(query)).offers.map(offer => offer.title), ['Synthetic card 2'], `lotSize ${JSON.stringify(lotSize)}`);
+  }
+  // A title with stray whitespace is trimmed, not hidden.
+  const padded = fixture({ entries: [summary(1)], detailReply: n => json(detail(n, { title: ' Synthetic padded title  ' })) });
+  assert.deepEqual((await padded.provider.search(query)).offers.map(offer => offer.title), ['Synthetic padded title']);
+});
+
+test('every search writes one diagnostic line that explains an empty or failed result without listing data', async () => {
+  // Three summaries: one shown, one a lot, one in another category; plus a multi-variation summary that is never fetched.
+  const variation = { ...summary(4), itemId: `v1|${idFor(4)}|550000000001` };
+  const h = fixture({ entries: [summary(1), summary(2), variation],
+    detailReply: n => json(detail(n, n === 2 ? { lotSize: 4 } : {})), searchReply: undefined });
+  const ok = await captured(() => h.provider.search(query));
+  assert.equal(ok.error, undefined); assert.equal(ok.lines.length, 1);
+  const line = ok.lines[0];
+  assert.deepEqual({ outcome: line.outcome, stage: line.stage, summaries: line.summaries, details: line.details, candidates: line.candidates, offers: line.offers },
+    { outcome: 'ok', stage: 'done', summaries: 3, details: 2, candidates: 1, offers: 1 });
+  assert.deepEqual(line.dropped, { lot: 1 }); assert.deepEqual(line.skipped, { variation_item: 1 });
+  assert.deepEqual(line.http, { token: 200, search: 200, details: 200 }); assert.equal(typeof line.duration_ms, 'number');
+  // Each drop reason is named.
+  for (const [overrides, reason] of [[{ categoryId: '261328' }, 'category'], [{ listingMarketplaceId: 'EBAY_GB' }, 'marketplace'], [{ localizedAspects: undefined }, 'aspects_missing'],
+    [{ localizedAspects: [{ name: 'Game', value: 'Magic: The Gathering' }] }, 'game_aspect'], [{ price: { value: '5.00', currency: 'GBP' } }, 'currency'],
+    [{ buyingOptions: ['AUCTION'] }, 'buying_option'], [{ seller: { username: 'synthetic-shared-alias' } }, 'seller_id'], [{ itemEndDate: at(-1000) }, 'ended'],
+    [{ price: { value: '0', currency: 'USD' } }, 'price_zero'], [{ price: { value: '1.234', currency: 'USD' } }, 'price_format'], [{ price: '5.00' }, 'price_format'], [{ price: undefined }, 'price_format'], [{ title: '' }, 'title']]) {
+    const f = fixture({ entries: [summary(1)], detailReply: n => json(detail(n, overrides)) }), run = await captured(() => f.provider.search(query));
+    assert.deepEqual(run.result.offers, [], reason); assert.deepEqual(run.lines[0].dropped, { [reason]: 1 }, reason); assert.equal(run.lines[0].outcome, 'ok');
+  }
+  // A provider failure names its stage and status, and the caller still sees only the generic error.
+  for (const [options, stage, status] of [[{ oauthReply: () => json({}, 401) }, 'token', 401], [{ searchReply: () => json({}, 429) }, 'search', 429], [{ detailReply: () => json({}, 500) }, 'details', 500]]) {
+    const f = fixture({ entries: [summary(1)], ...options }), run = await captured(() => f.provider.search(query));
+    assert.equal(run.error?.code, 'ebay_invite_offers_unavailable', stage); assert.equal(run.lines.length, 1);
+    assert.equal(run.lines[0].outcome, 'unavailable'); assert.equal(run.lines[0].stage, stage); assert.equal(run.lines[0].http[stage], status);
+  }
+  // Nothing from the request or the listings is in any line: no query, token, credential, seller, title, item id or URL.
+  const all = [ok, ...(await Promise.all([1].map(async () => captured(() => fixture({ entries: [summary(1)] }).provider.search(query))))) ].flatMap(run => run.lines).map(l => JSON.stringify(l)).join('\n');
+  for (const secret of [query, 'Pikachu', syntheticToken, 'synthetic-app-secret', 'synthetic-app-id', sellerFor(1), 'synthetic-shared-alias', 'Synthetic card', idFor(1), 'ebay.com', 'https:', '/itm/'])
+    assert.equal(all.includes(secret), false, secret);
+  assert.deepEqual([...new Set(ok.lines.flatMap(l => Object.keys(l)))].sort(),
+    ['candidates', 'details', 'dropped', 'duration_ms', 'http', 'kind', 'offers', 'outcome', 'skipped', 'stage', 'summaries', 'suppressed', 'surface', 'total']);
+});
+
+test('the diagnostic line covers reservation, usage limits, missing details, duplicates and suppression, and never changes a result', async () => {
+  const regular = { ...permanentSearchEnv(), EBAY_CLIENT_ID: undefined, EBAY_CLIENT_SECRET: undefined }, principal = 'a'.repeat(64);
+  // A usage-limit refusal is named as such, at the reserve stage, with no provider call.
+  const limited = fixture({ overrides: regular, reserveProviderCalls: async () => { throw Object.assign(new Error('beta_usage_limit'), { code: 'beta_usage_limit' }); } });
+  const limit = await captured(() => limited.provider.search(query, { principal }));
+  assert.equal(limit.error?.code, 'beta_usage_limit'); assert.equal(limited.calls.length, 0);
+  assert.deepEqual({ outcome: limit.lines[0].outcome, stage: limit.lines[0].stage, http: limit.lines[0].http, surface: limit.lines[0].surface }, { outcome: 'usage_limit', stage: 'reserve', http: {}, surface: 'regular' });
+  // Any other reservation failure is an unavailable search at the reserve stage.
+  const broken = fixture({ overrides: regular, reserveProviderCalls: async () => { throw new Error('quota store down'); } }), failed = await captured(() => broken.provider.search(query, { principal }));
+  assert.equal(failed.error?.code, 'ebay_invite_offers_unavailable'); assert.deepEqual({ outcome: failed.lines[0].outcome, stage: failed.lines[0].stage }, { outcome: 'unavailable', stage: 'reserve' });
+  // A listing that is gone by the time its detail is read (404), a duplicate summary, and a seller removed by a deletion receipt.
+  const h = fixture({ entries: [summary(1), summary(1), summary(2)], detailReply: n => n === 2 ? json({}, 404) : json(detail(n)) });
+  const gone = await captured(() => h.provider.search(query));
+  assert.deepEqual(gone.result.offers.map(offer => offer.title), ['Synthetic card 1']);
+  assert.deepEqual({ skipped: gone.lines[0].skipped, dropped: gone.lines[0].dropped, details: gone.lines[0].details }, { skipped: { duplicate: 1 }, dropped: { detail_not_found: 1 }, details: 2 });
+  const d = fixture({ entries: [summary(1), summary(2)] }); await d.db.ledger.accept(receipt(1));
+  const removed = await captured(() => d.provider.search(query));
+  assert.deepEqual(removed.result.offers.map(offer => offer.title), ['Synthetic card 2']);
+  assert.deepEqual({ candidates: removed.lines[0].candidates, suppressed: removed.lines[0].suppressed, offers: removed.lines[0].offers }, { candidates: 2, suppressed: 1, offers: 1 });
+  // Failure lines carry no request or listing data either, even when the upstream error text contains it.
+  const leaky = fixture({ entries: [summary(1)], detailReply: () => { throw new Error(`boom ${query} ${syntheticToken} ${sellerFor(1)}`); } }), leak = await captured(() => leaky.provider.search(query));
+  assert.equal(leak.error?.code, 'ebay_invite_offers_unavailable');
+  const text = [limit, failed, gone, removed, leak].flatMap(run => run.lines).map(line => JSON.stringify(line)).join('\n');
+  for (const secret of [query, 'Pikachu', syntheticToken, 'synthetic-regular-client-secret', sellerFor(1), 'Synthetic card', idFor(1), 'boom', 'quota store down', 'ebay.com'])
+    assert.equal(text.includes(secret), false, secret);
+  // A writer that throws, whether the default stdout writer or an injected one, changes neither a result nor an error.
+  const write = process.stdout.write; let threw = 0;
+  process.stdout.write = (chunk, ...rest) => { if (String(chunk).startsWith('{"kind":"ebay_invite_search"')) { threw++; throw new Error('EPIPE'); } return write.call(process.stdout, chunk, ...rest); };
+  try { assert.equal((await fixture({ entries: [summary(1)] }).provider.search(query)).offers.length, 1); } finally { process.stdout.write = write; }
+  assert.equal(threw, 1);
+  const injected = fixture({ entries: [summary(1)], log: () => { throw new Error('log broke'); } });
+  assert.equal((await injected.provider.search(query)).offers.length, 1);
+  const injectedFailure = fixture({ entries: [summary(1)], searchReply: () => json({}, 500), log: () => { throw new Error('log broke'); } });
+  await assert.rejects(injectedFailure.provider.search(query), unavailable);
 });
