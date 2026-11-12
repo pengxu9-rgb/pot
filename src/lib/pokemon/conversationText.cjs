@@ -1,5 +1,5 @@
 'use strict';
-const {catalogChatRequest}=require('./catalogChatRequest.cjs');
+const {catalogChatRequest,hardQualifier}=require('./catalogChatRequest.cjs');
 
 // This is a bounded chat interpretation, not a catalog alias or fuzzy matcher.
 // Never rewrite identifiers/links, and retain the original text in the message.
@@ -73,7 +73,13 @@ function conversationText(text,result,previousUserText) {
     // The original goal is not the effective scope after a later refinement.
     // Keep those turns on normal clarification instead of reconstructing and
     // accidentally dropping language, finish, edition or comparison evidence.
-    if(!requested&&(!prior||refined||!unresolvedSafe))return {action:{type:'reply',text:value},notice:interpreted.notice};
+    // A complete card identity typed after a loose first question ("Charizard", then "Charizard ex SV03.5 199/165")
+    // is a new question. Sent as a reply, the catalog cannot apply it and repeats the first list, which reads as the
+    // chat ignoring the message. Nothing is lost by restarting there: no refinement has been established. Where one
+    // has, where a fully understood prior question has an unresolved chain, or where the first question or the last
+    // message carried a negation, grade or market qualifier that a restart would drop, the turn stays a reply as before.
+    const looseStart=!prior&&!hardQualifier(result.goal_question)&&!hardQualifier(previousUserText);
+    if(!requested&&(refined||(prior?!unresolvedSafe:!looseStart)))return {action:{type:'reply',text:value},notice:interpreted.notice};
     const language=/^(Japanese|English)\s/u.exec(previous?.question||'')?.[1]||/^(Japanese|English)\s/u.exec(prior?.question||'')?.[1];
     if(language&&!/^(?:Japanese|English)\s/u.test(question))question=language+' '+question;
     return {action:{type:'ask',question},notice:[interpreted.notice,separationNotice].filter(Boolean).join('\n\n')};

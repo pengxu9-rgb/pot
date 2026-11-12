@@ -118,3 +118,42 @@ test('process-interrupted pending correction is disclosed once during persisted 
   const restored=await h.makeChats().get(h.ctx,{id:empty.id});assert.equal(h.calls.length,0);assert.equal(restored.messages.length,2);assert.equal(restored.messages[0].text,'pikacu card');assert.equal(restored.messages[1].status,'failed');assert.match(restored.messages[1].text,/interpreted “pikacu” as “Pikachu”/);assert.equal(restored.target,null);
   assert.deepEqual((await h.makeChats().get(h.ctx,{id:empty.id})).messages,restored.messages);
 });
+
+// Production, 2026-11-12: "Charizard" (5 of 190 shown), then "Zzyzx 999/999", then "Charizard ex SV03.5 199/165" each
+// came back with the same five cards. The complete identity was sent to the catalog as a reply it could not apply.
+test('a complete card identity after a loose first question is a new question, not a reply',()=>{
+ const loose=goal=>({...results(),goal_question:goal,scope_filters:{},trace:[{action:'ask',clarification_needed:false}]});
+ const identity='Charizard ex SV03.5 199/165';
+ const first=conversationText(identity,loose('Charizard'),'Charizard');
+ assert.deepEqual(JSON.parse(JSON.stringify(first.action)),{type:'ask',question:'Charizard ex SV03.5 199/165'});assert.match(first.notice,/new catalog question/);
+ // The same after a reply the catalog could not use.
+ const stuck={...loose('Charizard'),status:'followup_clarification_needed',trace:[{action:'ask',clarification_needed:false},{action:'reply',clarification_needed:true}]};
+ assert.equal(conversationText(identity,stuck,'Zzyzx 999/999').action.type,'ask');
+ // Japanese compact form, and number-first order.
+ assert.deepEqual(JSON.parse(JSON.stringify(conversationText('リザードンex349/190SV4A',loose('リザードン'),'リザードン').action)),{type:'ask',question:'リザードンex SV4A 349/190'});
+ assert.equal(conversationText('Charizard ex 199/165 SV03.5',loose('Charizard'),'Charizard').action.type,'ask');
+});
+test('a restart never drops an established refinement or an earlier qualifier',()=>{
+ const identity='Charizard ex SV03.5 199/165',base={...results(),trace:[{action:'ask',clarification_needed:false}]};
+ const reply=(result,previous)=>assert.deepEqual(JSON.parse(JSON.stringify(conversationText(identity,result,previous).action)),{type:'reply',text:identity});
+ // A refinement is in force.
+ reply({...base,goal_question:'Charizard',scope_filters:{language:'ja'}},'Japanese');
+ reply({...base,goal_question:'Charizard',scope_filters:{},discovery:{task:'character_cards',comparison:{}}},'Charizard');
+ // The first question carried a grade, a negation or a market action.
+ for(const goal of ['Charizard PSA 10','Charizard not English','Charizard seller listings','Charizard holo'])reply({...base,goal_question:goal,scope_filters:{}},goal);
+ // The last message carried one, even though the first question was loose.
+ for(const previous of ['PSA 10 only','no English','reverse holo'])reply({...base,goal_question:'Charizard',scope_filters:{},status:'followup_clarification_needed',trace:[{action:'ask'},{action:'reply',clarification_needed:true}]},previous);
+ // Text that is not a complete identity is still a reply for the catalog to interpret.
+ for(const text of ['Zzyzx 999/999','199/165','Japanese','the second one'])assert.equal(conversationText(text,{...base,goal_question:'Charizard',scope_filters:{}},'Charizard').action.type,'reply',text);
+});
+test('the conversation leaves a loose first question when a complete identity is typed, and says so when a reply cannot be used',async()=>{
+ const h=harness();let c=await send(h,await h.chats.create(h.ctx,{}),'Pikachu cards');
+ const first=c.workspace.result.goal_question;
+ c=await send(h,c,'the shiny one please');
+ if(c.workspace.result.status==='followup_clarification_needed'){
+  const said=c.messages.at(-1).text;assert.match(said,/^I couldn’t use “the shiny one please” to narrow the current results, so they are unchanged\./);assert.match(said,/To look up a different card/);
+ }
+ c=await send(h,c,'Mew SV2A 151/165');
+ assert.equal(c.workspace.result.goal_question,'Mew SV2A 151/165');assert.notEqual(c.workspace.result.goal_question,first);
+ assert.match(c.messages.at(-1).text,/new catalog question/);assert.equal(c.messages.at(-2).text,'Mew SV2A 151/165','the typed text is kept as written');
+});

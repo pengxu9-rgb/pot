@@ -61,7 +61,11 @@ function assistantReply(workspace,action,now) {
   const comparisonNeedsRefresh=action?.type==='preferences'&&!!r?.discovery?.comparison;
   if(!r)text=workspace.next_step?.prompt||'No catalog result was confirmed. Restate your card request to continue.';
   else if(r.status==='catalog_target_selected')text='You’ve set '+r.selected_catalog_target.name+' as your current catalog target. Physical copy, price and availability remain unverified.';
-  else if(r?.status==='followup_clarification_needed')text=prompt;
+  // The catalog could not use the reply and returns the earlier results unchanged. Say that, name the text, and say
+  // how to look up a different card; the bare prompt beside the same cards read as the message being ignored.
+  else if(r?.status==='followup_clarification_needed')text=action?.type==='reply'&&typeof action.text==='string'
+    ?'I couldn’t use “'+action.text.slice(0,80)+'” to narrow the current results, so they are unchanged. '+(prompt||'')+' To look up a different card, type its name with the set code and number (for example “Pikachu SV2a 025/165”), or start a new chat.'
+    :prompt;
   else if(comparisonNeedsRefresh)text='I’ve updated your preferences. Your saved cards stay in place. '+(prompt||'Refresh the comparison before inspecting a side and setting a target again.');
   else if(r?.discovery?.comparison)text='Here are the recorded differences between these two cards. Open Details to inspect an exact record before deciding.';
   else if(r?.selection_blockers?.length)text=prompt;

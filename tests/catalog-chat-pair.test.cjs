@@ -81,7 +81,10 @@ test('an unresolved follow-up shows its clarification instead of announcing the 
   const h=harness();let c=await send(h,await h.chats.create(h.ctx,{}),'pikacu card');
   c=await send(h,c,'Recommend more cards');
   assert.equal(c.workspace.result.status,'followup_clarification_needed');
-  assert.equal(c.messages.at(-1).text,c.workspace.result.next_step.prompt);
+  // The reply says the text could not be used and that the results are unchanged, then gives the catalog's own prompt
+  // and a way to look up a different card.
+  const said=c.messages.at(-1).text;assert.ok(said.startsWith('I couldn’t use “Recommend more cards” to narrow the current results, so they are unchanged. '+c.workspace.result.next_step.prompt));
+  assert.match(said,/To look up a different card, type its name with the set code and number .* or start a new chat\.$/);
   assert.doesNotMatch(c.messages.at(-1).text,/Here are .*source-backed options/);
   assert.equal(c.workspace.result.target_intent,null);
 });
