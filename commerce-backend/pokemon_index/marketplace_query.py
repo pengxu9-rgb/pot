@@ -1,0 +1,119 @@
+"""Search wording for an English card on a Japanese marketplace.
+
+Mercari Japan and SNKRDUNK sellers write a card's Japanese name and its printed
+number, and say when a copy is the English version (英語版). The research query
+the app sends is the catalogue's English name plus its internal set code
+("Charizard ex SV03.5 199/165"), which those sites never match. For an English
+card this module supplies the wording those sellers use and a title rule that
+every listing must pass:
+
+- the title names the same Pokémon (Japanese or English name, whole word), and
+- the title says it is the English version and names no other language.
+
+The collector number is still checked by the crawler's own query match. The
+name table is the 1,025 species names from PokéAPI; a card name that is not a
+plain species with an optional mechanic suffix ("Dark Charizard", a Trainer)
+keeps its English name. Nothing here asserts that a listing is the chosen card:
+every row stays an unverified observation.
+"""
+from __future__ import annotations
+
+import json
+import re
+import unicodedata
+from dataclasses import dataclass
+from pathlib import Path
+
+from . import core
+
+JAPANESE_MARKETPLACES = ("mercari", "snkrdunk")
+_SUFFIX = re.compile(r"(?:[\s-]+(ex|EX|GX|V|VMAX|VSTAR))?")
+_GRADE = re.compile(r"PSA [0-9]{1,2}(?:\.[0-9])?")
+_KATAKANA = "゠-ヿ"
+_OTHER_LANGUAGES = tuple(pattern for language, pattern in core.LANGUAGE_RE.items() if language != "en")
+_ENGLISH = re.compile(core.LANGUAGE_RE["en"].pattern + r"|英語", re.I)
+
+
+def _nfkc(text):
+    return unicodedata.normalize("NFKC", text)
+
+
+def _load_species():
+    data = json.loads((Path(__file__).with_name("pokemon-species-names-en-ja-v1.json")).read_text(encoding="utf-8"))
+    if data.get("schema") != "pot.pokemon-species-names.en-ja.v1" or len(data.get("records", ())) != 1025:
+        raise ValueError("species name table differs from the reviewed file")
+    table = {}
+    for dex, english, japanese in data["records"]:
+        key = _nfkc(english).casefold()
+        if key in table:
+            raise ValueError("duplicate species name")
+        table[key] = (_nfkc(english), _nfkc(japanese))
+    return table
+
+
+SPECIES = _load_species()
+
+
+def _whole(name, title):
+    """`name` appears in `title` as a whole name: Mew is not Mewtwo, ミュウ is not ミュウツー, リザードン is not メガリザードン."""
+    if name.isascii():
+        pattern = r"(?<![a-z0-9])" + re.escape(name.casefold()) + r"(?![a-z0-9])"
+    else:
+        pattern = rf"(?<![{_KATAKANA}])" + re.escape(name.casefold()) + rf"(?![{_KATAKANA}])"
+    return re.search(pattern, title) is not None
+
+
+@dataclass(frozen=True)
+class TitleRule:
+    names: tuple[str, ...]
+
+    def matches(self, title):
+        if not isinstance(title, str):
+            return False
+        text = _nfkc(title).casefold()
+        if not any(_whole(name, text) for name in self.names):
+            return False
+        return _ENGLISH.search(text) is not None and not any(pattern.search(text) for pattern in _OTHER_LANGUAGES)
+
+
+@dataclass(frozen=True)
+class MarketplaceSearch:
+    query: str
+    rule: TitleRule
+
+
+def english_card_search(source, card_id, query):
+    """Return the search for an English card on a Japanese marketplace, or None to keep the request's query.
+
+    `query` must be the app's research query for this card: "<name> <set code> <number>" with an optional
+    "PSA <grade>". Anything else is left alone.
+    """
+    if source not in JAPANESE_MARKETPLACES or not isinstance(card_id, str) or not isinstance(query, str):
+        return None
+    parts = card_id.split(":")
+    if len(parts) != 4 or parts[0] != "en" or not all(parts):
+        return None
+    _, set_code, number, _variant = parts
+    text = _nfkc(query).strip()
+    marker = f" {set_code} {number}"
+    at = text.find(marker)
+    if at <= 0:
+        return None
+    name, rest = text[:at].strip(), text[at + len(marker):].strip()
+    if rest and not _GRADE.fullmatch(rest):
+        return None
+    match = re.fullmatch(r"(.+?)" + _SUFFIX.pattern, name)
+    species = SPECIES.get(match[1].casefold()) if match else None
+    if species:
+        english, japanese = species
+        search_name, names = japanese + (match[2] or ""), (japanese, english)
+    else:
+        search_name, names = name, (name,)
+    words = [search_name, number]
+    # Mercari matches every word anywhere in a listing, and its sellers mark English copies 英語版. SNKRDUNK
+    # searches product names, where that word is not reliably present; the title rule still requires it.
+    if source == "mercari":
+        words.append("英語版")
+    if rest:
+        words.append(rest)
+    return MarketplaceSearch(" ".join(words), TitleRule(names))
