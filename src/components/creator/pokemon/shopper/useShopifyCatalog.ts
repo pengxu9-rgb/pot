@@ -40,6 +40,8 @@ export default function useShopifyCatalog({enabled,transport=pokemonApi}:{enable
  // running would keep the panel busy and block a new read until it settled.
  function expireNow(){
   if(running.current&&merging.current){generation.current++;flight.current?.abort();flight.current=null;running.current=false;merging.current=false;setPending(false);setReadState("complete");}
+  // An earlier interrupted re-read is history once its list is gone: the status is "prices expired".
+  setReadState(state=>state==="interrupted"?"complete":state);
   const rows=rowsOnScreen();show(null);setNotice("");markReleased({count:rows,reason:"expired"});
  }
  const pastDisplayWindow=()=>!!displayed.current&&!(Date.parse(displayed.current.checked_at)+DISPLAY_TTL>Date.now());
@@ -78,7 +80,7 @@ export default function useShopifyCatalog({enabled,transport=pokemonApi}:{enable
     if(merge){
      // The list stays; only this recheck failed. Say so next to the rows rather than replacing them with an error.
      if((e as {name?:string})?.name==="AbortError")setReadState("interrupted");
-     else if(displayed.current===prior){setReadState("complete");setNotice("That listing could not be rechecked. Its earlier price is still shown; try again, or use Refresh all for a new list.");}
+     else{setReadState("complete");if(displayed.current===prior)setNotice("That listing could not be rechecked. Its earlier price is still shown; try again, or use Refresh all for a new list.");}
      return;
     }
     if(inflight.current){const n=rowsOnScreen();inflight.current=0;markReleased({count:n,reason:"recheck"});}

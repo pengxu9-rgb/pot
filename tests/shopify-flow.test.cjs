@@ -138,3 +138,22 @@ test('a recheck answer that arrives while the tab is hidden is not applied, and 
  g.value.release('stopped');await g.settle();assert.equal(g.value.research,kept);assert.equal(g.value.released,null);assert.equal(g.value.pending,false);assert.equal(g.value.readState,'interrupted');
  g.value.release('stopped');await g.settle();assert.equal(g.value.research,null);assert.deepEqual({...g.value.released},{count:2,reason:'stopped'});
 });
+test('only "Stop" during a one-row re-read keeps the list; stop during a full read and closing the panel still release',async t=>{
+ const two=()=>normalizeCatalog({products:[product(),product({id:'2',shop:'2'})]},card),hold=new Promise(()=>{});
+ // Stop during a full read: nothing is kept (there is nothing complete to keep) and the read is interrupted.
+ {let n=0,signal;const h=harness('shopper/useShopifyCatalog.ts',{props:{enabled:true,transport:async(_op,_p,s)=>{signal=s;return ++n===1?two():hold;}}});t.after(()=>h.dispose());await h.settle();
+  await h.value.check(card.card_id,'PSA 10');await h.settle();void h.value.check(card.card_id,'PSA 10');await h.settle();assert.equal(h.value.pending,true);assert.equal(h.value.research,null,'a full read releases the earlier list before IO');
+  h.value.release('stopped');await h.settle();assert.equal(signal.aborted,true);assert.equal(h.value.research,null);assert.equal(h.value.pending,false);assert.equal(h.value.readState,'interrupted');}
+ // Stop during a "find other stores" read: its placeholder is re-labelled as stopped, exactly as before this change.
+ {let n=0;const h=harness('shopper/useShopifyCatalog.ts',{props:{enabled:true,transport:async()=>++n===1?two():hold}});t.after(()=>h.dispose());await h.settle();
+  await h.value.check(card.card_id,'PSA 10');await h.settle();h.value.product(h.value.research.offers[0]);await h.settle();assert.equal(h.value.released.reason,'product');
+  h.value.release('stopped');await h.settle();assert.equal(h.value.research,null);assert.deepEqual({...h.value.released},{count:2,reason:'stopped'});assert.equal(h.value.pending,false);}
+ // Closing the panel during a one-row re-read clears the list, as closing always has.
+ {let n=0,signal;const h=harness('shopper/useShopifyCatalog.ts',{props:{enabled:true,transport:async(_op,_p,s)=>{signal=s;return ++n===1?two():hold;}}});t.after(()=>h.dispose());await h.settle();
+  await h.value.check(card.card_id,'PSA 10');await h.settle();h.value.detail(h.value.research.offers[0]);await h.settle();assert.equal(h.value.research.offers.length,2);
+  h.value.release('closed');await h.settle();assert.equal(signal.aborted,true);assert.equal(h.value.research,null);assert.deepEqual({...h.value.released},{count:2,reason:'closed'});assert.equal(h.value.pending,false);}
+ // After Stop during a re-read, the ten-minute release reads as expired prices, not as an interrupted check.
+ {let n=0;const h=harness('shopper/useShopifyCatalog.ts',{props:{enabled:true,transport:async()=>++n===1?two():hold}});t.after(()=>h.dispose());await h.settle();
+  await h.value.check(card.card_id,'PSA 10');await h.settle();h.value.detail(h.value.research.offers[0]);await h.settle();h.value.release('stopped');await h.settle();assert.equal(h.value.readState,'interrupted');assert.equal(h.value.research.offers.length,2);
+  h.expire();await h.settle();assert.equal(h.value.research,null);assert.equal(h.value.released.reason,'expired');assert.equal(h.value.readState,'complete');}
+});

@@ -18,21 +18,31 @@ const {isEbay}=require("./purchaseLink.cjs");
 const WORDING=[
   ["not an original card",/\b(?:pr[o0]x(?:y|ies)|custom(?:\s+made)?|hand\s?made|home\s?made|fan\s?made|replicas?|reprints?|fan\s?art|orica|fake|counterfeit|unofficial|novelty|metal\s+(?:gold\s+)?card|gold\s+metal)\b|オリカ|プロキシ|自作|レプリカ|非公式/iu],
   ["seller points to the photos or description",/\b(?:read|see|check)\s+(?:the\s+)?(?:first\s+|1st\s+)?(?:pics?|pictures?|photos?|images?|desc(?:ription)?)\b|\bas\s+(?:is|pictured|shown)\b|画像参照|説明文?必読|写真(?:を)?(?:ご)?確認/iu],
-  ["damage mentioned",/\b(?:damaged?|creased?|creases|bent|bends?|torn|dent(?:s|ed)?|scratch(?:es|ed)?|water\s?damage|heavily\s+played|heavy\s+play|poor\s+condition|dmg)\b|傷あり|傷有り?|キズあり|キズ有り?|折れ|凹み|ジャンク|難あり/iu],
-  ["more than one card or a choice of cards",/\b(?:lot\s+of|set\s+of\s+[2-9]\d*|[2-9]\d*\s*(?:card|cards)\s+lot|cards?\s+lot|[2-9]\d*\s+copies|bundle|bulk|playset|choose\s+your|pick\s+your|you\s+pick|x\s?[2-9]\d*(?!\s*\/)|[2-9]\d*\s?x)\b|[×✕]\s?[2-9]|まとめ売り|セット売り|\d+枚セット/iu],
+  ["damage mentioned",/\b(?:damaged?|creased?|creases|bent|bends?|torn|tears?|dent(?:s|ed)?|scratch(?:es|ed)?|water\s?damage|heavily\s+played|heavy\s+play|poor\s+condition|dmg)\b|傷あり|傷有り?|キズあり|キズ有り?|折れ|凹み|ジャンク|難あり/iu],
+  ["more than one card or a choice of cards",/\b(?:lot\s+of|set\s+of\s+[2-9]\d*|[2-9]\d*\s*(?:card|cards)\s+lot|cards?\s+lot|(?:[2-9]|[1-9]\d+)\s+copies|bundle|bulk|playset|choose\s+your|pick\s+your|you\s+pick|x\s?[2-9]\d*(?!\s*\/)|[2-9]\d*\s?x)\b|[×✕]\s?[2-9]|まとめ売り|セット売り|\d+枚セット/iu],
   ["not the card itself",/\b(?:empty\s+(?:slab|case)|(?:label|case|slab)\s+only|display\s+case|code\s+card|digital|jumbo|oversized|sticker|art\s+print|poster)\b|ケースのみ|空スラブ|ラベルのみ/iu],
 ];
-// A seller ruling a problem out is not a warning sign: "no bends or creases",
-// "free of scratches and dents", "scratch free", "(not the jumbo)", 折れや傷はありません.
-const RULED_OUT="(?:damages?|damaged|creases?|creased|bends?|bent|dents?|dented|scratch(?:es|ed)?|whitening|tears?|torn|prox(?:y|ies)|fakes?|reprints?|replicas?|custom|jumbo|oversized)";
+// A seller ruling a problem out is not a warning sign. This is deliberately
+// narrow, because wrongly ignoring a warning is worse than a spare caution:
+//  - damage nouns after a negator, continued only by or/and/nor (with commas
+//    inside such a list): "no bends or creases", "no scratches, dents or creases";
+//  - one condition word straight after a negator: "not damaged", "not creased";
+//  - "<damage noun> free" unless it is the start of "free shipping" and the like;
+//  - "not a proxy", "not the jumbo": one word, never a list.
+// Anything after a plain comma is a new statement: "no creases, bent corner",
+// "no damage, replica" and "NM, no creases, custom" all keep their caution.
+const DAMAGE_NOUN="(?:damages?|creases?|bends?|dents?|scratch(?:es)?|whitening|tears?)";
+const NEGATOR="(?:not?|non|never|without|free\\s+of|zero)\\s+(?:(?:a|an|any|the|visible|major|minor|obvious)\\s+)*";
 const NEGATED=new RegExp(
-  "\\b(?:not?|non|never|without|free\\s+of|zero)\\s+(?:(?:a|an|any|the|visible|major|minor|obvious)\\s+)*"+RULED_OUT+"(?:(?:\\s*,\\s*|\\s*\\/\\s*|\\s+(?:or|and|nor)\\s+)(?:(?:any|visible)\\s+)?"+RULED_OUT+"){0,5}\\b"+
-  "|\\b"+RULED_OUT+"[\\s-]free\\b"+
+  "\\b"+NEGATOR+DAMAGE_NOUN+"(?:(?:\\s*,\\s*"+DAMAGE_NOUN+"){0,4}\\s*,?\\s+(?:or|and|nor)\\s+"+DAMAGE_NOUN+")?\\b"+
+  "|\\b"+NEGATOR+"(?:damaged|creased|bent|dented|scratched|torn)\\b"+
+  "|\\b(?:damage|crease|scratch|dent|bend|tear)[\\s-]free\\b(?!\\s+(?:shipping|ship|delivery|postage|post|gift|returns?|top\\s?loader|sleeves?|p\\s?&\\s?p))"+
+  "|\\b(?:not|never)\\s+(?:a\\s+|an\\s+|the\\s+)?(?:prox(?:y|ies)|fake|reprint|replica|custom|jumbo|oversized)\\b"+
   "|(?:傷|キズ|折れ|凹み)(?:(?:や|、|・|と)(?:傷|キズ|折れ|凹み)){0,3}\\s?は?(?:なし|無し|ありません|無い)","giu");
 // Real card names that contain a warning word. The chosen card's own name is
 // removed as well, so a card that is not listed here is still not accused of
 // being a proxy, a lot or damaged by its own name.
-const NAME_COLLISIONS=/\b(?:custom\s+catcher|iron\s+bundle|bent\s+spoon|digital\s+(?:rain|hazard)|custom\s+label)\b|ジャンクアーム/giu;
+const NAME_COLLISIONS=/\b(?:custom\s+catcher|iron\s+bundle|bent\s+spoon|torn\s+world|digital\s+(?:rain|hazard)|custom\s+label)\b|ジャンクアーム/giu;
 const text=v=>typeof v==="string"?v.normalize("NFKC"):"";
 const escape=v=>v.replace(/[.*+?^${}()|[\]\\]/g,"\\$&");
 function wordingCautions(title,cardName){
@@ -55,6 +65,7 @@ function gradeLabel(key){
   const parts=key.split(":");
   return parts[0]==="raw"?`Raw · ${parts.slice(1).join(":")}`:`${parts[1]} ${parts[2]}${parts[3]?" · "+parts[3]:""} · seller claim`;
 }
+const AMBIGUOUS_GRADE=new Set(["ambiguous_grade_claim","conflicting_grade_claims","grade_claim_qualified"]);
 const channel=source=>source==="shopify"?"shopify":"marketplace";
 
 // sectionOf(offer) is the board's own section for the row. Only rows the board
@@ -74,8 +85,10 @@ function likelyMatches(offers,{cardId,cardName,clock=Date.now(),sectionOf}={}){
     const e=offerEvidence(offer,clock),identity=offer.identity_evidence;
     const numberMatched=Array.isArray(identity?.matched_fields)&&identity.matched_fields.includes("collector_number")&&
       (!Array.isArray(identity.conflicting_fields)||identity.conflicting_fields.length===0);
-    // A title with two grades, or a hedged one ("PSA 10?"), has no grade class to compare within.
-    const grade=offer.grade?.review_required===true?null:gradeClass(e);
+    // A title with two grades, or a qualified grade claim, has no grade class to compare within. `review_required`
+    // alone is not that signal: the marketplace backend sets it on every ungraded listing and on plain title claims.
+    const g=offer.grade||{},unclear=g.evidence==="ambiguous_seller_title_claim"||Array.isArray(g.review_reasons)&&g.review_reasons.some(r=>AMBIGUOUS_GRADE.has(r));
+    const grade=unclear?null:gradeClass(e);
     if(!numberMatched||!grade||!e.hasPrice||!(offer.price_minor>0)||e.availability!=="available"||typeof offer.currency!=="string")continue;
     const key=`${channel(offer.source)}|${offer.currency}|${grade}`;
     if(!groups.has(key))groups.set(key,{key,currency:offer.currency,grade,gradeLabel:gradeLabel(grade),offers:[]});

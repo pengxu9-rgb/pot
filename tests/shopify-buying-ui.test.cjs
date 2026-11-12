@@ -177,6 +177,9 @@ test('a listing past the 60-second price window offers a live recheck of that va
  // A row whose check time cannot be read (client clock behind the observation) offers neither buying nor a detail read.
  const skew=board({...props,clock:Date.parse(good.offers[0].observed_at)-5000});
  try{const d=skew.find(n=>n.type==='button'&&/Check listing|Recheck price & photos/.test(String(n.props.children)));assert.equal(d.length,1);assert.equal(!!d[0].props.disabled,true);assert.equal(skew.find(n=>n.type==='button'&&n.props.children==='Recheck price').length,0);}finally{skew.dispose();}
+ // While another action is running, every action on a stale row is disabled, including both recheck controls.
+ const busyBoard=board({...props,busy:true,clock:later});
+ try{const controls=busyBoard.find(n=>n.type==='button'&&/^(Recheck price|Recheck price & photos)$/.test(String(n.props.children)));assert.equal(controls.length,2);assert.ok(controls.every(n=>n.props.disabled===true));}finally{busyBoard.dispose();}
  // Without a recheck handler the stale row keeps a disabled buying button rather than a dead-end action.
  const bare=board({...props,onShopifyDetail:undefined,clock:later});
  try{const b=bare.find(n=>n.type==='button'&&n.props.children==='Buying options');assert.equal(b.length,1);assert.equal(!!b[0].props.disabled,true);}finally{bare.dispose();}

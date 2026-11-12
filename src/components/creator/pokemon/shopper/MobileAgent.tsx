@@ -89,7 +89,7 @@ export default function MobileAgent({browsingBeta=false,readOnlyOffers=false,rea
     // No listing could be tied to this card. Neither note claims that a search ran, because for some sources none
     // does; the backend's full reason stays in the tooltip. A search page that could not be read keeps "Didn’t respond".
     if(row.state==="No matching listings")return {text:"No matching listings",detail:row.message,note:"No listing here could be matched to this card."};
-    if(row.state==="No listings shown")return {text:"No listings shown",detail:row.message,note:"The search page showed no listings. That does not prove none exist."};
+    if(row.state==="No listings shown")return {text:"No listings shown",detail:row.message,note:"No listing could be read for this card here. That does not prove none exist."};
     return {text:row.state==="Check unavailable"?"Didn’t respond":row.state,detail:row.message,tone:"warn"};
   }
   useEffect(()=>{if(a.sheet)dialog.current?.showModal();else dialog.current?.close();},[a.sheet]);

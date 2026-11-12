@@ -140,6 +140,36 @@ test('more ways of ruling damage out, and more ways of stating it',()=>{
   ['Charizard ex 199/165 damaged, no creases','damage mentioned']])assert.ok(wordingCautions(title,'Charizard ex').includes(label),title);
  const started=Date.now();wordingCautions('no '.repeat(600)+'creases or '.repeat(30),'Charizard ex');assert.ok(Date.now()-started<200);
 });
+test('ruling something out never hides a different warning in the same title',()=>{
+ // Third-review regression: "Proxy Free Shipping" was read as "proxy-free" and ranked as the uncautioned lowest.
+ for(const [suffix,label] of [['Proxy Free Shipping','not an original card'],['Jumbo Free Shipping','not the card itself'],['Damaged Free Shipping','damage mentioned'],['bent free shipping','damage mentioned'],
+  ['fake free top loader','not an original card'],['custom free gift','not an original card'],['damage free shipping','damage mentioned'],
+  // A plain comma starts a new statement; and/or only continues a list of damage nouns.
+  ['no creases, bent corner','damage mentioned'],['no creases, damaged','damage mentioned'],['no creases and scratched back','damage mentioned'],['NM, no creases, custom','not an original card'],
+  ['no damage, replica','not an original card'],['no creases or scratches, proxy','not an original card'],['not the jumbo, creased','damage mentioned'],['small tear','damage mentioned'],
+  ['10 copies','more than one card or a choice of cards'],['12 copies','more than one card or a choice of cards']])
+  assert.ok(wordingCautions('Charizard ex 199/165 '+suffix,'Charizard ex').includes(label),suffix);
+ for(const suffix of ['no creases','not creased','without any visible whitening','no bends or creases','scratch free','damage-free','not a proxy, real card'])assert.deepEqual(wordingCautions('Charizard ex 199/165 '+suffix,'Charizard ex'),[],suffix);
+ assert.deepEqual(wordingCautions('Torn World 090/100','Torn World'),[]);assert.deepEqual(wordingCautions('Torn World 090/100'),[]);
+ // End to end: the proxy row is cautioned and is not the "lowest".
+ const r=read([['Charizard ex 199/165 Proxy Free Shipping',25000],['Charizard ex 199/165',31000],['Charizard ex - 199/165',32000],['Charizard ex (199/165)',33000]]),v=r.view(),proxy=r.entry(v,'Charizard ex 199/165 Proxy Free Shipping');
+ assert.deepEqual(proxy.cautions,['not an original card']);assert.equal(proxy.rank,null);assert.equal(v.groups[0].count,3);assert.equal(v.groups[0].minimum_minor,31000);
+ const started=Date.now();wordingCautions('no '.repeat(5000)+'creases, '.repeat(5000),'Charizard ex');wordingCautions('not a '.repeat(8000),'Charizard ex');assert.ok(Date.now()-started<300);
+});
+test('only an unclear grade claim removes a row; the marketplace backend\'s routine review flags do not',()=>{
+ // The crawler sets review_required with `grade_not_reported` on every ungraded listing and `source_review_required`
+ // on a plain title-claim slab. Neither is an unclear grade.
+ const r=read(live.slice(0,4)),asMarket=(o,i,grade)=>({...o,offer_id:'mercari:'+i,source:'mercari',native_id:'m'+i,url:'https://jp.mercari.com/item/m'+i,grade});
+ const ungraded=r.offers.map((o,i)=>asMarket(o,i,{kind:'unknown',company:null,value:null,certificate_verified:false,evidence:'no_grade_claim',review_required:true,review_reasons:['grade_not_reported'],special_label:null}));
+ const v1=likelyMatches(ungraded,{cardId:card.card_id,cardName:card.name,clock:r.now,sectionOf:()=>'review'});assert.equal(v1.groups.length,1);assert.equal(v1.groups[0].count,4);assert.equal(v1.groups[0].gradeLabel,'No grade stated');
+ const slabs=r.offers.map((o,i)=>asMarket(o,i,{kind:'slab',company:'PSA',value:'10',certificate_verified:false,evidence:'seller_title_claim',review_required:true,review_reasons:['source_review_required'],special_label:null}));
+ const v2=likelyMatches(slabs,{cardId:card.card_id,cardName:card.name,clock:r.now,sectionOf:()=>'review'});assert.equal(v2.groups.length,1);assert.equal(v2.groups[0].count,4);assert.match(v2.groups[0].gradeLabel,/^PSA 10/);
+ // An unclear claim, by evidence or by reason, is left out.
+ for(const grade of [{kind:'unknown',company:null,value:null,certificate_verified:false,evidence:'ambiguous_seller_title_claim',review_required:true,review_reasons:['ambiguous_grade_claim'],special_label:null},
+  {kind:'slab',company:'PSA',value:'10',certificate_verified:false,evidence:'seller_title_claim',review_required:true,review_reasons:['conflicting_grade_claims'],special_label:null}]){
+  const rows=[...ungraded.slice(0,3),asMarket(r.offers[3],9,grade)],v=likelyMatches(rows,{cardId:card.card_id,cardName:card.name,clock:r.now,sectionOf:()=>'review'});
+  assert.equal(v.byId.get('mercari:9').rank,null);assert.equal(v.groups.length,1);assert.equal(v.groups[0].count,3);}
+});
 test('a card whose own name is a warning word still gets a line-up',()=>{
  // Reviewer case: every "Custom Catcher" listing was accused and none ranked.
  const target={card_id:'en:SM8:171/214:normal',name:'Custom Catcher',language:'en',set_code:'SM8',collector_number:'171/214'};

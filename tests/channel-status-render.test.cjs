@@ -37,7 +37,7 @@ test('a source that could tie no listing to the card says so with the backend re
  const rows=strip(research([
   {source:'snkrdunk',status:'blocked',method:'crawl',duration_ms:700,reason_code:'query_mapping_required',message:NO_MATCH},
   {source:'mercari',status:'blocked',method:'crawl',duration_ms:900,reason_code:'public_search_has_no_listing_links',message:NO_LINKS}]));
- assert.equal(rows.SNKRDUNK,'No matching listings No listing here could be matched to this card.');assert.equal(rows.Mercari,'No listings shown The search page showed no listings. That does not prove none exist.');
+ assert.equal(rows.SNKRDUNK,'No matching listings No listing here could be matched to this card.');assert.equal(rows.Mercari,'No listings shown No listing could be read for this card here. That does not prove none exist.');
  for(const text of Object.values(rows)){assert.doesNotMatch(text,/Didn’t respond/);assert.doesNotMatch(text,/Searched/,'the note never claims a search ran');}
  const failed=strip(research([
   {source:'snkrdunk',status:'blocked',method:'crawl',duration_ms:700,reason_code:'public_search_unavailable',message:UNREADABLE},
