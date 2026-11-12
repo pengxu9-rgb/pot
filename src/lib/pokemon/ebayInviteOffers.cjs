@@ -101,7 +101,7 @@ const publicPrice = item => item?.priceDisplayCondition === undefined || item.pr
 // Returns {candidate} or {reason}. The reason is a fixed word for the search diagnostic line; it never carries listing
 // text, a seller or a URL.
 function listingOffer(item, reference, observedAt) {
-  if (item === null || item === undefined) return { reason: 'detail_not_found' };
+  if (item === null) return { reason: 'detail_not_found' };
   const detail = itemReference(item);
   if (detail?.itemId !== reference.itemId) return { reason: 'detail_identity' };
   if (!publicPrice(item)) return { reason: 'price_not_public' };
@@ -154,7 +154,7 @@ function createEbayInviteOffers({ env = process.env, fetchImpl = fetch, now = Da
     if (!regular) remaining--;
     const response = await fetchImpl(api + path, { ...options, redirect: 'error', cache: 'no-store',
       signal: requestSignal });
-    if (scope.diagnostic) scope.diagnostic.http[scope.diagnostic.stage] = requestSignal.aborted ? 'aborted' : Number.isInteger(response.status) ? response.status : 'invalid';
+    if (scope.diagnostic) scope.diagnostic.http[scope.diagnostic.stage] = requestSignal.aborted ? 'aborted' : response.status;
     if (requestSignal.aborted || response.status !== 200) {
       if (response.body) await response.body.cancel().catch(() => {});
       if (!requestSignal.aborted && allowMissing && response.status === 404) return null;

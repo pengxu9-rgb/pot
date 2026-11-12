@@ -96,12 +96,13 @@ test('a complete identity leaves a loose first question; where a filter is in fo
   c=await send(h,c,'Charizard ex SV4A 349/190');
   assert.equal(c.workspace.result.goal_question,'Charizard ex SV4A 349/190');assert.notDeepEqual(c.workspace.result.candidate_cards.map(card=>card.card_id),shown);
   assert.ok(c.workspace.result.candidate_cards.every(card=>/SV4A:349\/190/.test(card.card_id)));assert.match(c.messages.at(-1).text,/new catalog question/);
-  // A paging button between the two does not block the restart: its transcript sentence is not typed text.
-  const p=harness();let d=await send(p,await p.chats.create(p.ctx,{}),'Pikachu');
-  if(d.workspace.result.discovery?.coverage?.has_more||d.workspace.result.candidate_cards.length>=5){
-    try{d=await p.chats.action(p.ctx,{id:d.id,version:d.version,action:{type:'page',offset:5}});}catch{/* a short fixture list has no second page */}
-  }
-  d=await send(p,d,'Charizard ex SV4A 349/190');assert.equal(d.workspace.result.goal_question,'Charizard ex SV4A 349/190');
+  // A message the catalog could not use in between does not block it either.
+  const p=harness();let d=await send(p,await p.chats.create(p.ctx,{}),'Pikachu');d=await send(p,d,'the first one');
+  assert.equal(d.workspace.result.status,'followup_clarification_needed');
+  d=await send(p,d,'Charizard ex SV4A 349/190');assert.equal(d.workspace.result.goal_question,'Charizard ex SV4A 349/190');assert.ok(d.workspace.result.candidate_cards.length>0);
+  // A language named in a loose first question is not carried: the card is found, and the reply says nothing was carried.
+  const j=harness();let k=await send(j,await j.chats.create(j.ctx,{}),'Japanese Pikachu');k=await send(j,k,'Charizard ex SV4A 349/190');
+  assert.equal(k.workspace.result.goal_question,'Charizard ex SV4A 349/190');assert.ok(k.workspace.result.candidate_cards.length>0,'not a silent no-match');assert.match(k.messages.at(-1).text,/Nothing from the earlier question in this chat was carried over/);
   // With a language filter applied, a bare identity is deliberately kept as a reply. The message it produces names a
   // form that does restart, and that form works.
   const f=harness();let e=await send(f,await f.chats.create(f.ctx,{}),'Pikachu');e=await send(f,e,'Japanese');
@@ -109,7 +110,8 @@ test('a complete identity leaves a loose first question; where a filter is in fo
   e=await send(f,e,'Charizard ex SV4A 349/190');assert.equal(e.workspace.result.status,'followup_clarification_needed');assert.equal(e.workspace.result.goal_question,'Pikachu');
   const hint=e.messages.at(-1).text;assert.match(hint,/^I couldn’t use “Charizard ex SV4A 349\/190” to narrow the current results, so they are unchanged\./);
   const example=/type “(New question:)” followed by/.exec(hint)[1];
-  e=await send(f,e,example+' Charizard ex SV4A 349/190');assert.equal(e.workspace.result.goal_question,'Charizard ex SV4A 349/190');assert.notEqual(e.workspace.result.status,'followup_clarification_needed');
+  // The number-first form and the quoted form copied from the hint work as well.
+  let g=await send(f,e,'“New question:” Charizard ex 349/190 SV4A');assert.equal(g.workspace.result.goal_question,'Charizard ex SV4A 349/190');assert.notEqual(g.workspace.result.status,'followup_clarification_needed');assert.ok(g.workspace.result.candidate_cards.length>0);
 });
 test('a long unusable reply is quoted up to 80 characters without splitting a character',async()=>{
   const h=harness();let c=await send(h,await h.chats.create(h.ctx,{}),'pikacu card');

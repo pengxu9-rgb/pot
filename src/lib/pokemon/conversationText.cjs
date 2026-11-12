@@ -11,9 +11,11 @@ function normalize(text,maximum) {
   return {text:normalized,notice:original?`I interpreted “${original}” as “Pikachu” for this catalog query. Your original message is kept above.`:''};
 }
 
-// Words in a first question or a typed message that state a printing, condition, price or exclusion the catalog request
-// grammar does not model. A bare card identity typed after one of these stays a reply rather than a restart.
-const RESTART_GUARD=/\b(?:1st|first|unlimited|shadowless|edition|only|under|below|over|above|cheap\w*|mint|raw|sealed|promo|non[\s-]?holo|excluding|korean|chinese|german|french|italian|spanish|portuguese|indonesian|thai)\b|[$¥€£]|限定|のみ|以下|未開封/iu;
+// Wording in a first question that states a printing, a price or an exclusion the catalog request grammar does not
+// model. A bare card identity typed after such a question stays a reply rather than a restart. The list is narrow on
+// purpose: ordinary words such as "first", "only", "under" or "mint" appear in names and chat and must not strand a
+// collector on the first list. Prices need a number or a currency sign beside them.
+const RESTART_GUARD=/\b(?:1st|first\s+edition|edition|unlimited|shadowless|sealed|promo|non[\s-]?holo|excluding|korean|chinese|german|french|italian|spanish|portuguese|indonesian|thai)\b|\b(?:under|below|over|above|less\s+than|more\s+than)\s*[$¥€£]?\s*\d|[$¥€£]|限定|未開封/iu;
 
 function standaloneCardGoal(text) {
   // Physical-copy claims, choices and partial coordinate/variant replies stay
@@ -51,8 +53,13 @@ function conversationText(text,result,previousUserText) {
   // Keep the existing reply length boundary, including after correction. A new
   // question never provides an implicit way around the 200-character limit.
   const bounded=text.length<=200&&value.length<=200;
-  const explicit=/^(?:new\s+(?:collection\s+)?question)\s*(?:[:：]\s*|\s+)(.+)$/i.exec(value);
+  // The quotes are accepted because the hint shows the phrase in quotes and people copy it.
+  const explicit=/^[“"'‘]?(?:new\s+(?:collection\s+)?question)(?:\s*[:：]\s*[”"'’]?\s*|[”"'’]?\s+)(.+)$/i.exec(value);
   const question=explicit?.[1].trim();
+  // "New question:" followed by any complete card identity restarts from every state, in every form the bare
+  // identity is understood in: set-first, number-first, compact Japanese, a digit in the name, trailing punctuation.
+  const explicitRequest=explicit&&text.length<=200&&value.length<=200?catalogChatRequest(question):null;
+  if(explicitRequest)return {action:{type:'ask',question:explicitRequest.question},notice:interpreted.notice};
   const freshRequest=/^(?:please\s+)?(?:recommend|find|show(?:\s+me)?|search(?:\s+for)?)\s+/i.test(value);
   const restart=bounded&&((question&&standaloneCardGoal(question))||(!explicit&&(freshRequest||missingSubject(result))&&standaloneCardGoal(value)));
   if(restart)return {action:{type:'ask',question:question||value},notice:interpreted.notice};
@@ -80,17 +87,18 @@ function conversationText(text,result,previousUserText) {
     // A complete card identity typed after a loose first question ("Charizard", then "Charizard ex SV03.5 199/165")
     // is a new question. Sent as a reply, the catalog cannot apply it and repeats the first list, which reads as the
     // chat ignoring the message. Nothing is lost by restarting there: no refinement has been established. Where one
-    // has, where a fully understood prior question has an unresolved chain, or where the first question or the last
-    // message carried a negation, grade or market qualifier that a restart would drop, the turn stays a reply as before.
-    const guarded=text=>hardQualifier(text)||typeof text==='string'&&RESTART_GUARD.test(text.normalize('NFKC'));
-    const looseStart=!prior&&!guarded(result.goal_question)&&!guarded(previousUserText);
+    // has, where a fully understood prior question has an unresolved chain, or where the first question carried a
+    // negation, grade, market or printing qualifier that a restart would drop, the turn stays a reply as before.
+    // Only the first question is weighed. A later typed message that the catalog could not use established nothing,
+    // so it cannot hold a restart back; one that it did use shows up as a refinement above.
+    const goal=typeof result.goal_question==='string'?result.goal_question.normalize('NFKC'):'';
+    const looseStart=!prior&&!hardQualifier(goal)&&!RESTART_GUARD.test(goal);
     if(!requested&&(refined||(prior?!unresolvedSafe:!looseStart)))return {action:{type:'reply',text:value},notice:interpreted.notice};
-    // A language stated in a loose first question ("Japanese Pikachu") is not recorded as a scope filter by the
-    // catalog, so carry it here. Two different languages in that question are ambiguous and carry nothing.
-    const stated=[...new Set([...String(prior?'':result.goal_question||'').normalize('NFKC').matchAll(/\b(Japanese|English)\b|(日本語|日文|日版)|(英語|英文|英版)/giu)].map(m=>m[2]?'Japanese':m[3]?'English':m[1][0].toUpperCase()+m[1].slice(1).toLowerCase()))];
-    const language=/^(Japanese|English)\s/u.exec(previous?.question||'')?.[1]||/^(Japanese|English)\s/u.exec(prior?.question||'')?.[1]||(stated.length===1?stated[0]:undefined);
+    const language=/^(Japanese|English)\s/u.exec(previous?.question||'')?.[1]||/^(Japanese|English)\s/u.exec(prior?.question||'')?.[1];
     if(language&&!/^(?:Japanese|English)\s/u.test(question))question=language+' '+question;
-    return {action:{type:'ask',question},notice:[interpreted.notice,separationNotice].filter(Boolean).join('\n\n')};
+    // Nothing from a loose first question is carried, including a language it may have named. Say so.
+    const dropped=!prior?'Nothing from the earlier question in this chat was carried over; add a language to the card if you need one.':'';
+    return {action:{type:'ask',question},notice:[interpreted.notice,separationNotice,dropped].filter(Boolean).join('\n\n')};
   }
   return {action:{type:'reply',text:value},notice:interpreted.notice};
 }

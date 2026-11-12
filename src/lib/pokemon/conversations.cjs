@@ -85,9 +85,6 @@ function assistantReply(workspace,action,now) {
     comparison:copy(r?.discovery?.comparison||null),comparisonNeedsRefresh,coverage:copy(r?.discovery?.coverage||null),
     blockers:copy(r?.card_selection_blockers||{}),selectionAllowed:r?.selection_allowed===true};
 }
-// The fixed sentences below stand in for button presses in the transcript. They are not something the collector typed,
-// so they must not be read as carrying a qualifier ("another", a ":holo" card id) when a later message is routed.
-const ACTION_SENTENCE=/^(?:Set \S+ as my current catalog target\.|Compare \S+ and \S+\.|View details for \S+\.|(?:I like this option: |Dismiss this option: |Clear my feedback for )\S+\.|Update my collection preferences\.|Use this release: \S+\.|Show another page of options\.|Clear my current target\.|Apply the catalog records I say I own\.|Confirm the catalog identity of my supplied record\.|Update this collection conversation\.)$/u;
 function actionText(action) {
   if(action.type==='reply')return action.text;
   if(action.type==='ask')return action.question;
@@ -153,7 +150,7 @@ function createConversationService({workspace,authenticate,store,now=Date.now,re
     try {
       doc=await read(user,payload.id);if(doc.commercePending)fail('logical_turn_in_progress');if(doc.version!==payload.version)fail('chat_version_conflict');
       current=doc.workspaceId?await workspace.get(context,doc.workspaceId):null;
-      const interpreted=textMode?conversationText(payload.text.trim(),current?.result,[...doc.messages].reverse().find(message=>message.role==='user'&&!message.commerce&&!ACTION_SENTENCE.test(message.text))?.text):null;
+      const interpreted=textMode?conversationText(payload.text.trim(),current?.result,[...doc.messages].reverse().find(message=>message.role==='user'&&!message.commerce)?.text):null;
       const action=interpreted?interpreted.action:copy(payload.action);notice=interpreted?.notice||'';
       if(action.type==='reply'&&action.text.length>200)fail('chat_reply_too_long');
       const text=textMode?payload.text.trim():actionText(action);

@@ -376,7 +376,7 @@ test('every search writes one diagnostic line that explains an empty or failed r
   for (const [overrides, reason] of [[{ categoryId: '261328' }, 'category'], [{ listingMarketplaceId: 'EBAY_GB' }, 'marketplace'], [{ localizedAspects: undefined }, 'aspects_missing'],
     [{ localizedAspects: [{ name: 'Game', value: 'Magic: The Gathering' }] }, 'game_aspect'], [{ price: { value: '5.00', currency: 'GBP' } }, 'currency'],
     [{ buyingOptions: ['AUCTION'] }, 'buying_option'], [{ seller: { username: 'synthetic-shared-alias' } }, 'seller_id'], [{ itemEndDate: at(-1000) }, 'ended'],
-    [{ price: { value: '0', currency: 'USD' } }, 'price_zero'], [{ price: { value: '1.234', currency: 'USD' } }, 'price_format'], [{ title: '' }, 'title']]) {
+    [{ price: { value: '0', currency: 'USD' } }, 'price_zero'], [{ price: { value: '1.234', currency: 'USD' } }, 'price_format'], [{ price: '5.00' }, 'price_format'], [{ price: undefined }, 'price_format'], [{ title: '' }, 'title']]) {
     const f = fixture({ entries: [summary(1)], detailReply: n => json(detail(n, overrides)) }), run = await captured(() => f.provider.search(query));
     assert.deepEqual(run.result.offers, [], reason); assert.deepEqual(run.lines[0].dropped, { [reason]: 1 }, reason); assert.equal(run.lines[0].outcome, 'ok');
   }
