@@ -11,6 +11,10 @@ function normalize(text,maximum) {
   return {text:normalized,notice:original?`I interpreted “${original}” as “Pikachu” for this catalog query. Your original message is kept above.`:''};
 }
 
+// Words in a first question or a typed message that state a printing, condition, price or exclusion the catalog request
+// grammar does not model. A bare card identity typed after one of these stays a reply rather than a restart.
+const RESTART_GUARD=/\b(?:1st|first|unlimited|shadowless|edition|only|under|below|over|above|cheap\w*|mint|raw|sealed|promo|non[\s-]?holo|excluding|korean|chinese|german|french|italian|spanish|portuguese|indonesian|thai)\b|[$¥€£]|限定|のみ|以下|未開封/iu;
+
 function standaloneCardGoal(text) {
   // Physical-copy claims, choices and partial coordinate/variant replies stay
   // in the catalog's existing evidence and clarification handling.
@@ -78,9 +82,13 @@ function conversationText(text,result,previousUserText) {
     // chat ignoring the message. Nothing is lost by restarting there: no refinement has been established. Where one
     // has, where a fully understood prior question has an unresolved chain, or where the first question or the last
     // message carried a negation, grade or market qualifier that a restart would drop, the turn stays a reply as before.
-    const looseStart=!prior&&!hardQualifier(result.goal_question)&&!hardQualifier(previousUserText);
+    const guarded=text=>hardQualifier(text)||typeof text==='string'&&RESTART_GUARD.test(text.normalize('NFKC'));
+    const looseStart=!prior&&!guarded(result.goal_question)&&!guarded(previousUserText);
     if(!requested&&(refined||(prior?!unresolvedSafe:!looseStart)))return {action:{type:'reply',text:value},notice:interpreted.notice};
-    const language=/^(Japanese|English)\s/u.exec(previous?.question||'')?.[1]||/^(Japanese|English)\s/u.exec(prior?.question||'')?.[1];
+    // A language stated in a loose first question ("Japanese Pikachu") is not recorded as a scope filter by the
+    // catalog, so carry it here. Two different languages in that question are ambiguous and carry nothing.
+    const stated=[...new Set([...String(prior?'':result.goal_question||'').normalize('NFKC').matchAll(/\b(Japanese|English)\b|(日本語|日文|日版)|(英語|英文|英版)/giu)].map(m=>m[2]?'Japanese':m[3]?'English':m[1][0].toUpperCase()+m[1].slice(1).toLowerCase()))];
+    const language=/^(Japanese|English)\s/u.exec(previous?.question||'')?.[1]||/^(Japanese|English)\s/u.exec(prior?.question||'')?.[1]||(stated.length===1?stated[0]:undefined);
     if(language&&!/^(?:Japanese|English)\s/u.test(question))question=language+' '+question;
     return {action:{type:'ask',question},notice:[interpreted.notice,separationNotice].filter(Boolean).join('\n\n')};
   }

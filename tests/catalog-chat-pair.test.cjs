@@ -84,9 +84,38 @@ test('an unresolved follow-up shows its clarification instead of announcing the 
   // The reply says the text could not be used and that the results are unchanged, then gives the catalog's own prompt
   // and a way to look up a different card.
   const said=c.messages.at(-1).text;assert.ok(said.startsWith('I couldn’t use “Recommend more cards” to narrow the current results, so they are unchanged. '+c.workspace.result.next_step.prompt));
-  assert.match(said,/To look up a different card, type its name with the set code and number .* or start a new chat\.$/);
+  assert.match(said,/To look up a different card, type “New question:” followed by its name, set code and number \(for example “New question: Pikachu SV2a 025\/165”\), or start a new chat\.$/);
   assert.doesNotMatch(c.messages.at(-1).text,/Here are .*source-backed options/);
   assert.equal(c.workspace.result.target_intent,null);
+});
+// Against the real catalog replay. Production, 2026-11-12: after a loose first question, an exact card came back as
+// the same list.
+test('a complete identity leaves a loose first question; where a filter is in force the hint that is shown works',async()=>{
+  const h=harness();let c=await send(h,await h.chats.create(h.ctx,{}),'Pikachu');
+  const shown=c.workspace.result.candidate_cards.map(card=>card.card_id);
+  c=await send(h,c,'Charizard ex SV4A 349/190');
+  assert.equal(c.workspace.result.goal_question,'Charizard ex SV4A 349/190');assert.notDeepEqual(c.workspace.result.candidate_cards.map(card=>card.card_id),shown);
+  assert.ok(c.workspace.result.candidate_cards.every(card=>/SV4A:349\/190/.test(card.card_id)));assert.match(c.messages.at(-1).text,/new catalog question/);
+  // A paging button between the two does not block the restart: its transcript sentence is not typed text.
+  const p=harness();let d=await send(p,await p.chats.create(p.ctx,{}),'Pikachu');
+  if(d.workspace.result.discovery?.coverage?.has_more||d.workspace.result.candidate_cards.length>=5){
+    try{d=await p.chats.action(p.ctx,{id:d.id,version:d.version,action:{type:'page',offset:5}});}catch{/* a short fixture list has no second page */}
+  }
+  d=await send(p,d,'Charizard ex SV4A 349/190');assert.equal(d.workspace.result.goal_question,'Charizard ex SV4A 349/190');
+  // With a language filter applied, a bare identity is deliberately kept as a reply. The message it produces names a
+  // form that does restart, and that form works.
+  const f=harness();let e=await send(f,await f.chats.create(f.ctx,{}),'Pikachu');e=await send(f,e,'Japanese');
+  assert.deepEqual(e.workspace.result.scope_filters,{language:'ja'});
+  e=await send(f,e,'Charizard ex SV4A 349/190');assert.equal(e.workspace.result.status,'followup_clarification_needed');assert.equal(e.workspace.result.goal_question,'Pikachu');
+  const hint=e.messages.at(-1).text;assert.match(hint,/^I couldn’t use “Charizard ex SV4A 349\/190” to narrow the current results, so they are unchanged\./);
+  const example=/type “(New question:)” followed by/.exec(hint)[1];
+  e=await send(f,e,example+' Charizard ex SV4A 349/190');assert.equal(e.workspace.result.goal_question,'Charizard ex SV4A 349/190');assert.notEqual(e.workspace.result.status,'followup_clarification_needed');
+});
+test('a long unusable reply is quoted up to 80 characters without splitting a character',async()=>{
+  const h=harness();let c=await send(h,await h.chats.create(h.ctx,{}),'pikacu card');
+  const typed='q'.repeat(79)+'😀'+'z'.repeat(60);c=await send(h,c,typed);
+  assert.equal(c.workspace.result.status,'followup_clarification_needed');const said=c.messages.at(-1).text;
+  assert.ok(said.startsWith('I couldn’t use “'+'q'.repeat(79)+'😀” to narrow'),'quoted to the 80th character, emoji intact');assert.equal(said.includes('z'),false);assert.equal(/[\ud800-\udbff](?![\udc00-\udfff])/.test(said),false);
 });
 test('exact chat goals cannot regain wrong candidates through later preferences or scope changes',()=>{
   for(const question of ['Recommend English Pikachu ex SV4A 349/190','Recommend English Charizard V SV4A 349/190','Recommend English Potion SV4A 349/190','Recommend English Charizard mystery SV4A 349/190']){

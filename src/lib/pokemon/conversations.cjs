@@ -64,7 +64,10 @@ function assistantReply(workspace,action,now) {
   // The catalog could not use the reply and returns the earlier results unchanged. Say that, name the text, and say
   // how to look up a different card; the bare prompt beside the same cards read as the message being ignored.
   else if(r?.status==='followup_clarification_needed')text=action?.type==='reply'&&typeof action.text==='string'
-    ?'I couldn’t use “'+action.text.slice(0,80)+'” to narrow the current results, so they are unchanged. '+(prompt||'')+' To look up a different card, type its name with the set code and number (for example “Pikachu SV2a 025/165”), or start a new chat.'
+    // The hint uses the explicit "New question:" form because it restarts from every state, including one where a
+    // filter is in force and a bare card identity is deliberately kept as a reply.
+    ?['I couldn’t use “'+Array.from(action.text).slice(0,80).join('')+'” to narrow the current results, so they are unchanged.',prompt,
+      'To look up a different card, type “New question:” followed by its name, set code and number (for example “New question: Pikachu SV2a 025/165”), or start a new chat.'].filter(Boolean).join(' ')
     :prompt;
   else if(comparisonNeedsRefresh)text='I’ve updated your preferences. Your saved cards stay in place. '+(prompt||'Refresh the comparison before inspecting a side and setting a target again.');
   else if(r?.discovery?.comparison)text='Here are the recorded differences between these two cards. Open Details to inspect an exact record before deciding.';
@@ -82,6 +85,9 @@ function assistantReply(workspace,action,now) {
     comparison:copy(r?.discovery?.comparison||null),comparisonNeedsRefresh,coverage:copy(r?.discovery?.coverage||null),
     blockers:copy(r?.card_selection_blockers||{}),selectionAllowed:r?.selection_allowed===true};
 }
+// The fixed sentences below stand in for button presses in the transcript. They are not something the collector typed,
+// so they must not be read as carrying a qualifier ("another", a ":holo" card id) when a later message is routed.
+const ACTION_SENTENCE=/^(?:Set \S+ as my current catalog target\.|Compare \S+ and \S+\.|View details for \S+\.|(?:I like this option: |Dismiss this option: |Clear my feedback for )\S+\.|Update my collection preferences\.|Use this release: \S+\.|Show another page of options\.|Clear my current target\.|Apply the catalog records I say I own\.|Confirm the catalog identity of my supplied record\.|Update this collection conversation\.)$/u;
 function actionText(action) {
   if(action.type==='reply')return action.text;
   if(action.type==='ask')return action.question;
@@ -147,7 +153,7 @@ function createConversationService({workspace,authenticate,store,now=Date.now,re
     try {
       doc=await read(user,payload.id);if(doc.commercePending)fail('logical_turn_in_progress');if(doc.version!==payload.version)fail('chat_version_conflict');
       current=doc.workspaceId?await workspace.get(context,doc.workspaceId):null;
-      const interpreted=textMode?conversationText(payload.text.trim(),current?.result,[...doc.messages].reverse().find(message=>message.role==='user'&&!message.commerce)?.text):null;
+      const interpreted=textMode?conversationText(payload.text.trim(),current?.result,[...doc.messages].reverse().find(message=>message.role==='user'&&!message.commerce&&!ACTION_SENTENCE.test(message.text))?.text):null;
       const action=interpreted?interpreted.action:copy(payload.action);notice=interpreted?.notice||'';
       if(action.type==='reply'&&action.text.length>200)fail('chat_reply_too_long');
       const text=textMode?payload.text.trim():actionText(action);

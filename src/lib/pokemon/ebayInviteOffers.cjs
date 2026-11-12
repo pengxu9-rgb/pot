@@ -101,7 +101,7 @@ const publicPrice = item => item?.priceDisplayCondition === undefined || item.pr
 // Returns {candidate} or {reason}. The reason is a fixed word for the search diagnostic line; it never carries listing
 // text, a seller or a URL.
 function listingOffer(item, reference, observedAt) {
-  if (item === null) return { reason: 'detail_not_found' };
+  if (item === null || item === undefined) return { reason: 'detail_not_found' };
   const detail = itemReference(item);
   if (detail?.itemId !== reference.itemId) return { reason: 'detail_identity' };
   if (!publicPrice(item)) return { reason: 'price_not_public' };
@@ -115,7 +115,8 @@ function listingOffer(item, reference, observedAt) {
   // the field is absent, 0 or 1. Only a lot of two or more is excluded; anything that is not a whole number is too.
   if (item.lotSize !== undefined && (!Number.isInteger(item.lotSize) || item.lotSize < 0 || item.lotSize > 1)) return { reason: 'lot' };
   if (!Array.isArray(item.localizedAspects)) return { reason: 'aspects_missing' };
-  if (item.price?.currency !== 'USD') return { reason: 'currency' };
+  if (!record(item.price)) return { reason: 'price_format' };
+  if (item.price.currency !== 'USD') return { reason: 'currency' };
   if (typeof item.price.value !== 'string') return { reason: 'price_format' };
   if (!Array.isArray(item.buyingOptions) || !item.buyingOptions.includes('FIXED_PRICE')) return { reason: 'buying_option' };
   const games = item.localizedAspects.filter(aspect => aspect?.name === 'Game');
@@ -153,7 +154,7 @@ function createEbayInviteOffers({ env = process.env, fetchImpl = fetch, now = Da
     if (!regular) remaining--;
     const response = await fetchImpl(api + path, { ...options, redirect: 'error', cache: 'no-store',
       signal: requestSignal });
-    if (scope.diagnostic) scope.diagnostic.http[scope.diagnostic.stage] = requestSignal.aborted ? 'aborted' : response.status;
+    if (scope.diagnostic) scope.diagnostic.http[scope.diagnostic.stage] = requestSignal.aborted ? 'aborted' : Number.isInteger(response.status) ? response.status : 'invalid';
     if (requestSignal.aborted || response.status !== 200) {
       if (response.body) await response.body.cancel().catch(() => {});
       if (!requestSignal.aborted && allowMissing && response.status === 404) return null;
@@ -238,7 +239,8 @@ function createEbayInviteOffers({ env = process.env, fetchImpl = fetch, now = Da
       fail(unavailable);
     } finally {
       if (!regular) inFlight = false;
-      log({ ...diagnostic, duration_ms: Math.max(0, now() - started) });
+      // A diagnostic can never change the result or the error of a search, whatever writer was injected.
+      try { log({ ...diagnostic, duration_ms: Math.max(0, now() - started) }); } catch { /* ignored */ }
     }
   }
 

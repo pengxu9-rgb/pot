@@ -133,27 +133,44 @@ test('a complete card identity after a loose first question is a new question, n
  assert.deepEqual(JSON.parse(JSON.stringify(conversationText('リザードンex349/190SV4A',loose('リザードン'),'リザードン').action)),{type:'ask',question:'リザードンex SV4A 349/190'});
  assert.equal(conversationText('Charizard ex 199/165 SV03.5',loose('Charizard'),'Charizard').action.type,'ask');
 });
-test('a restart never drops an established refinement or an earlier qualifier',()=>{
+test('a restart never drops an established refinement, a qualifier in the first question, or one in the last typed message',()=>{
  const identity='Charizard ex SV03.5 199/165',base={...results(),trace:[{action:'ask',clarification_needed:false}]};
- const reply=(result,previous)=>assert.deepEqual(JSON.parse(JSON.stringify(conversationText(identity,result,previous).action)),{type:'reply',text:identity});
+ const reply=(result,previous,why)=>assert.deepEqual(JSON.parse(JSON.stringify(conversationText(identity,result,previous).action)),{type:'reply',text:identity},why);
  // A refinement is in force.
  reply({...base,goal_question:'Charizard',scope_filters:{language:'ja'}},'Japanese');
  reply({...base,goal_question:'Charizard',scope_filters:{},discovery:{task:'character_cards',comparison:{}}},'Charizard');
- // The first question carried a grade, a negation or a market action.
- for(const goal of ['Charizard PSA 10','Charizard not English','Charizard seller listings','Charizard holo'])reply({...base,goal_question:goal,scope_filters:{}},goal);
- // The last message carried one, even though the first question was loose.
- for(const previous of ['PSA 10 only','no English','reverse holo'])reply({...base,goal_question:'Charizard',scope_filters:{},status:'followup_clarification_needed',trace:[{action:'ask'},{action:'reply',clarification_needed:true}]},previous);
+ // The first question carried a grade, a negation, a market action, a finish, an edition, a price or a condition.
+ // The last message here is neutral, so only the first question decides.
+ for(const goal of ['Charizard PSA 10','Charizard not English','Charizard seller listings','Charizard holo','Charizard 1st edition','Charizard shadowless','Charizard unlimited','only Charizard','Charizard under $50','Charizard mint','Charizard raw','sealed Charizard','Charizard promo','Charizard nonholo','Korean Charizard'])
+  reply({...base,goal_question:goal,scope_filters:{}},'thanks',goal);
+ // The last typed message carried one, even though the first question was loose.
+ for(const previous of ['PSA 10 only','no English','reverse holo','1st edition','under 5000 yen only','mint'])reply({...base,goal_question:'Charizard',scope_filters:{},status:'followup_clarification_needed',trace:[{action:'ask'},{action:'reply',clarification_needed:true}]},previous,previous);
  // Text that is not a complete identity is still a reply for the catalog to interpret.
  for(const text of ['Zzyzx 999/999','199/165','Japanese','the second one'])assert.equal(conversationText(text,{...base,goal_question:'Charizard',scope_filters:{}},'Charizard').action.type,'reply',text);
+ // The explicit form restarts from any of those states.
+ for(const result of [{...base,goal_question:'Charizard',scope_filters:{language:'ja'}},{...base,goal_question:'Charizard holo',scope_filters:{}}])
+  assert.deepEqual(JSON.parse(JSON.stringify(conversationText('New question: '+identity,result,'zzz').action)),{type:'ask',question:identity});
 });
-test('the conversation leaves a loose first question when a complete identity is typed, and says so when a reply cannot be used',async()=>{
- const h=harness();let c=await send(h,await h.chats.create(h.ctx,{}),'Pikachu cards');
- const first=c.workspace.result.goal_question;
- c=await send(h,c,'the shiny one please');
- if(c.workspace.result.status==='followup_clarification_needed'){
-  const said=c.messages.at(-1).text;assert.match(said,/^I couldn’t use “the shiny one please” to narrow the current results, so they are unchanged\./);assert.match(said,/To look up a different card/);
+test('a language stated in a loose first question is carried into the new question',()=>{
+ const base={...results(),scope_filters:{},trace:[{action:'ask',clarification_needed:false}]},ask=(text,goal)=>conversationText(text,{...base,goal_question:goal},goal).action;
+ assert.equal(ask('Charizard ex SV4A 349/190','Japanese Pikachu').question,'Japanese Charizard ex SV4A 349/190');
+ assert.equal(ask('Charizard ex SV4A 349/190','Recommend English Pikachu cards').question,'English Charizard ex SV4A 349/190');
+ assert.equal(ask('Charizard ex SV4A 349/190','日本語 ピカチュウ').question,'Japanese Charizard ex SV4A 349/190');
+ // A language typed with the identity wins; none stated carries none.
+ assert.equal(ask('English Charizard ex SV4A 349/190','Japanese Pikachu').question,'English Charizard ex SV4A 349/190');
+ assert.equal(ask('Charizard ex SV4A 349/190','Pikachu').question,'Charizard ex SV4A 349/190');
+});
+test('button presses in the transcript are not read as typed qualifiers',async()=>{
+ // Their sentences contain words such as "another", "this" and ":holo" card ids. Only typed text can hold a restart back.
+ for(const action of [{type:'page',offset:0},{type:'feedback',card_id:A,reaction:'like'},{type:'preferences',preferences:{}}]){
+  const h=harness();let c=await send(h,await h.chats.create(h.ctx,{}),'Pikachu cards');
+  try{c=await h.chats.action(h.ctx,{id:c.id,version:c.version,action});}catch{continue;}
+  const pressed=c.messages.filter(m=>m.role==='user').at(-1).text;assert.notEqual(pressed,'Pikachu cards');
+  c=await send(h,c,'Mew SV2A 151/165');
+  assert.equal(c.workspace.result.goal_question,'Mew SV2A 151/165',pressed);assert.match(c.messages.at(-1).text,/new catalog question/);
  }
- c=await send(h,c,'Mew SV2A 151/165');
- assert.equal(c.workspace.result.goal_question,'Mew SV2A 151/165');assert.notEqual(c.workspace.result.goal_question,first);
- assert.match(c.messages.at(-1).text,/new catalog question/);assert.equal(c.messages.at(-2).text,'Mew SV2A 151/165','the typed text is kept as written');
+ // A typed qualifier before the button press still holds it back.
+ const h=harness();let c=await send(h,await h.chats.create(h.ctx,{}),'Pikachu cards');c=await send(h,c,'PSA 10 only');
+ try{c=await h.chats.action(h.ctx,{id:c.id,version:c.version,action:{type:'page',offset:0}});}catch{}
+ const before=c.workspace.result.goal_question;c=await send(h,c,'Mew SV2A 151/165');assert.equal(c.workspace.result.goal_question,before);
 });
