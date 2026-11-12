@@ -175,6 +175,42 @@ test('a graded line-up needs a structured grade; a grade read from a title never
  // Both structured evidence kinds count: a structured seller claim forms a line-up as the SNKRDUNK condition field does.
  const claim=view(r.offers.map((o,i)=>asMarket(o,i,{...structured(null),company:'PSA',evidence:'structured_seller_claim'})));assert.equal(claim.groups.length,1);assert.equal(claim.groups[0].count,4);assert.match(claim.groups[0].gradeLabel,/^PSA 10/);
 });
+test('the warning vocabulary covers the realistic words the fifth review found missing, without accusing ordinary titles',()=>{
+ const c='Charizard ex 199/165 ';
+ for(const [label,words] of [
+  ['not an original card',['hand-made','fan-made','home-made','customized','customised','reproduction','reprinted','re-print','fakes','bootleg','knockoff','not authentic','altered art','hand painted','偽物','コピー品']],
+  ['damage mentioned',['ripped','creasing','whitening','water stain','stained','scuffed','trimmed','miscut','folded','wrinkled','ink mark','damged','ダメージあり','破れあり','汚れあり','訳あり','白かけあり','スレあり','へこみあり','キズ','傷なし']],
+  ['more than one card or a choice of cards',['lot','LOT','x10','10x','4 cards','bundles','bundled','play set','4枚','mystery']],
+  ['not the card itself',['oversize','over-sized','ジャンボ','デジタル','コードカード','no card included','empty PSA 10 slab']],
+  ['seller points to the photos or description',['as-is','read below','see condition','READ!!','現状品']]])
+  for(const word of words)assert.ok(wordingCautions(c+word,'Charizard ex').includes(label),word);
+ for(const suffix of ['','NM','Near Mint','Holo Rare','SIR','Special Illustration Rare','Scarlet & Violet 151','English','Japanese','Lightly Played','HP 330','(199/165)','Pokemon TCG 2023','Mint','1st Edition','Reverse Holo','sv2a','Full Art','Tag Team GX','Lost Thunder','Paradox Rift','Slot 3'])
+  assert.deepEqual(wordingCautions(c+suffix,'Charizard ex'),[],JSON.stringify(suffix));
+ // The card-name strip takes the first whole-name match only.
+ assert.deepEqual(wordingCautions('Charizard ex proxy','prox'),['not an original card'],'a partial name erases nothing');
+ assert.deepEqual(wordingCautions('Charizard ex proxy','roxy'),['not an original card'],'nor does a name that is the tail of a warning word');
+ assert.deepEqual(wordingCautions('Jumbo 1/10 jumbo','Jumbo'),['not the card itself'],'a warning word equal to the whole name is caught on its second use');
+ assert.deepEqual(wordingCautions('Jumbo Snorlax 143/165 jumbo card','Jumbo Snorlax'),['not the card itself'],'the same word again is still a warning');
+ assert.deepEqual(wordingCautions('Mega Charizard X 2/12','Mega Charizard X'),[]);
+ // Nothing here is slow on a very long title, including a long digit run before 枚.
+ const started=Date.now();wordingCautions('1'.repeat(200000)+'枚','x');wordingCautions('x '.repeat(100000),'x');wordingCautions(' '.repeat(200000)+'lot','x');assert.ok(Date.now()-started<500);
+});
+test('a slab the parser does not recognise is not lined up with ungraded copies; raw rows form their own line-up',()=>{
+ // Fifth-review cases: "PSA-6" at $200 became the "lowest" ungraded copy, and four unrecognised slabs made the raw copies look like outliers.
+ const plain=[['Charizard ex 199/165',30000],['Charizard ex - 199/165',31000],['Charizard ex (199/165)',32000]];
+ for(const title of ['Charizard ex 199/165 PSA-6','Charizard ex 199/165 PSA GEM MT 10','Charizard ex 199/165 Gem Mint 10','Charizard ex 199/165 graded 10','Charizard ex 199/165 slabbed','Charizard ex 199/165 SGC 10',
+  'Charizard ex 199/165 TAG 10','Charizard ex 199/165 ACE 10','Charizard ex 199/165 Beckett 9.5','Charizard ex 199/165 P.S.A. 10','Charizard ex 199/165 CGC Pristine 10','Charizard ex 199/165 鑑定品','Charizard ex 199/165 PSA鑑定']){
+  const r=read([[title,20000],...plain]),v=r.view();assert.equal(r.entry(v,title).rank,null,title);assert.equal(v.groups[0].count,3,title);assert.equal(v.groups[0].minimum_minor,30000,title);}
+ const slabs=read([['Charizard ex 199/165 PSA GEM MT 10',85000],['Charizard ex - 199/165 PSA-10',90000],['Charizard ex (199/165) Gem Mint 10',95000],['199/165 Charizard ex slabbed',88000],['Charizard ex 199/165',30000],['Charizard ex 199/165 NM',31000]]),v=slabs.view();
+ assert.deepEqual(v.groups,[],'two raw copies are not a line-up, and no slab-only group is formed');assert.ok([...v.byId.values()].every(e=>e.cautions.length===0),'the raw copies are not called outliers');
+ // Words that merely look similar do not remove a row: "ungraded", 未鑑定, a TAG TEAM card name, "Ace Trainer".
+ for(const title of ['Charizard ex 199/165 ungraded','Charizard ex 199/165 未鑑定','Charizard ex 199/165 Tag Team GX','Charizard ex 199/165 Ace Trainer']){const r=read([[title,30500],...plain]),v2=r.view();assert.equal(v2.groups[0].count,4,title);}
+ // Structured raw rows line up in their own "Raw" class, apart from rows with no grade stated.
+ const r=read(live.slice(0,4)),raw=(o,i,condition)=>({...o,offer_id:'snkr:'+i,source:'snkrdunk',native_id:'s'+i,url:'https://snkrdunk.com/apparels/1/used/'+i,seller_condition:condition,
+  grade:{kind:'raw',company:null,value:null,certificate_verified:false,evidence:'structured_raw_claim',review_required:false,review_reasons:[],special_label:null}});
+ const mixed=likelyMatches([...r.offers.slice(0,3).map((o,i)=>raw(o,i,'A')),raw(r.offers[3],9,'B')],{cardId:card.card_id,cardName:card.name,clock:r.now,sectionOf:()=>'review'});
+ assert.equal(mixed.groups.length,1);assert.equal(mixed.groups[0].count,3);assert.match(mixed.groups[0].gradeLabel,/^Raw · a$/);assert.equal(mixed.byId.get('snkr:9').rank,null,'another condition is another class');
+});
 test('a card whose own name is a warning word still gets a line-up',()=>{
  // Reviewer case: every "Custom Catcher" listing was accused and none ranked.
  const target={card_id:'en:SM8:171/214:normal',name:'Custom Catcher',language:'en',set_code:'SM8',collector_number:'171/214'};

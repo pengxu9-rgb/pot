@@ -16,11 +16,11 @@ const {offerEvidence,listingObservations}=require("./offerEvidence.cjs");
 const {isEbay}=require("./purchaseLink.cjs");
 
 const WORDING=[
-  ["not an original card",/\b(?:pr[o0]x(?:y|ies)|custom(?:\s+made)?|hand\s?made|home\s?made|fan\s?made|replicas?|reprints?|fan\s?art|orica|fake|counterfeit|unofficial|novelty|metal\s+(?:gold\s+)?card|gold\s+metal)\b|オリカ|プロキシ|自作|レプリカ|非公式/iu],
-  ["seller points to the photos or description",/\b(?:read|see|check)\s+(?:the\s+)?(?:first\s+|1st\s+)?(?:pics?|pictures?|photos?|images?|desc(?:ription)?)\b|\bas\s+(?:is|pictured|shown)\b|画像参照|説明文?必読|写真(?:を)?(?:ご)?確認/iu],
-  ["damage mentioned",/\b(?:damaged?|creased?|creases|bent|bends?|torn|tears?|dent(?:s|ed)?|scratch(?:es|ed)?|water\s?damage|heavily\s+played|heavy\s+play|poor\s+condition|dmg)\b|傷|キズ|折れ|凹み|ジャンク|難あり/iu],
-  ["more than one card or a choice of cards",/\b(?:lot\s+of|set\s+of\s+[2-9]\d*|[2-9]\d*\s*(?:card|cards)\s+lot|cards?\s+lot|(?:[2-9]|[1-9]\d+)\s+copies|bundle|bulk|playset|choose\s+your|pick\s+your|you\s+pick|x\s?[2-9]\d*(?!\s*\/)|[2-9]\d*\s?x)\b|[×✕]\s?[2-9]|まとめ売り|セット売り|\d+枚セット/iu],
-  ["not the card itself",/\b(?:empty\s+(?:slab|case)|(?:label|case|slab)\s+only|display\s+case|code\s+card|digital|jumbo|oversized|sticker|art\s+print|poster)\b|ケースのみ|空スラブ|ラベルのみ/iu],
+  ["not an original card",/\b(?:pr[o0]x(?:y|ies)|custom(?:i[sz]ed)?(?:\s+made)?|hand[\s-]?(?:made|painted)|home[\s-]?made|fan[\s-]?made|replicas?|reproductions?|re-?print(?:s|ed)?|fan\s?art|altered(?:\s+art)?|orica|fakes?|counterfeits?|bootlegs?|knock[\s-]?offs?|not\s+authentic|unofficial|novelty|metal\s+(?:gold\s+)?card|gold\s+metal)\b|オリカ|プロキシ|自作|レプリカ|非公式|偽物|コピー/iu],
+  ["seller points to the photos or description",/\b(?:read|see|check)\s+(?:the\s+)?(?:first\s+|1st\s+)?(?:pics?|pictures?|photos?|images?|desc(?:ription)?|below|condition)\b|\bread\s*!|\bas[\s-](?:is|pictured|shown)\b|画像参照|説明文?必読|写真(?:を)?(?:ご)?確認|現状品/iu],
+  ["damage mentioned",/\b(?:damaged?|damged|creased?|creases|creasing|bent|bends?|torn|tears?|rips?|ripped|dent(?:s|ed)?|scratch(?:es|ed)?|scuff(?:s|ed)?|stain(?:s|ed)?|whitening|wrinkle[sd]?|folded|trimmed|miscut|ink\s+marks?|water\s?damage|heavily\s+played|heavy\s+play|poor\s+condition|dmg)\b|傷|キズ|折れ|凹み|へこみ|ダメージ|破れ|汚れ|スレ|白かけ|ジャンク|難あり|訳あり/iu],
+  ["more than one card or a choice of cards",/\b(?:lots?|set\s+of\s+[2-9]\d*|(?:[2-9]|[1-9]\d+)\s+(?:cards|copies)|bundle[sd]?|bulk|play\s?set|mystery|choose\s+your|pick\s+your|you\s+pick|x\s?(?:[2-9]|[1-9]\d+)(?!\s*\/)|(?:[2-9]|[1-9]\d+)\s?x)\b|[×✕]\s?[2-9]|まとめ売り|セット売り|(?<!\d)(?:[2-9]|[1-9]\d{1,2})枚/iu],
+  ["not the card itself",/\b(?:empty\s+(?:[\p{L}\p{N}]+\s+){0,3}(?:slab|case)|(?:label|case|slab)\s+only|display\s+case|no\s+card\s+included|code\s+card|digital|jumbo|over[\s-]?sized?|sticker|art\s+print|poster)\b|ケースのみ|空スラブ|ラベルのみ|ジャンボ|デジタル|コードカード/iu],
 ];
 // There is deliberately no "the seller ruled it out" exception. Three attempts
 // at reading phrases like "no creases" or "scratch free" each let a real warning
@@ -36,7 +36,9 @@ const escape=v=>v.replace(/[.*+?^${}()|[\]\\]/g,"\\$&");
 function wordingCautions(title,cardName){
   let t=text(title).replace(NAME_COLLISIONS," ");
   const name=text(cardName).trim();
-  if(name.length>=3)t=t.replace(new RegExp(escape(name).replace(/\s+/g,"\\s+"),"giu")," ");
+  // The first whole-name match only: a short or partial name must not erase part of a warning word, and a
+  // warning word that happens to equal the name is still caught when it appears a second time.
+  if(name.length>=3&&name.length<=200)t=t.replace(new RegExp("(?<![\\p{L}\\p{N}])"+escape(name).replace(/\s+/g,"\\s+")+"(?![\\p{L}\\p{N}])","iu")," ");
   return WORDING.filter(([,pattern])=>pattern.test(t)).map(([label])=>label);
 }
 
@@ -54,6 +56,7 @@ function gradeLabel(key){
   return parts[0]==="raw"?`Raw · ${parts.slice(1).join(":")}`:`${parts[1]} ${parts[2]}${parts[3]?" · "+parts[3]:""} · seller claim`;
 }
 const AMBIGUOUS_GRADE=new Set(["ambiguous_grade_claim","conflicting_grade_claims","grade_claim_qualified"]);
+const GRADING_WORDS=/\b(?:graded|slab(?:bed|s)?|gem\s*m(?:in)?t|pristine|psa|p\.s\.a|bgs|cgc|beckett|(?:sgc|tag|ace|ags|ars)\s*-?\s*\d)|(?<!未)鑑定|スラブ/iu;
 const STRUCTURED_GRADE=new Set(["snkr_used_condition","structured_seller_claim"]);
 const channel=source=>source==="shopify"?"shopify":"marketplace";
 
@@ -80,8 +83,11 @@ function likelyMatches(offers,{cardId,cardName,clock=Date.now(),sectionOf}={}){
     //    card ranked as the cheapest PSA 10 is the costliest mistake this view could make.
     //  - A row with an unclear or conflicting grade claim has no class at all.
     const g=offer.grade||{},unclear=g.evidence==="ambiguous_seller_title_claim"||Array.isArray(g.review_reasons)&&g.review_reasons.some(r=>AMBIGUOUS_GRADE.has(r));
+    //  - A row that is not read as graded but whose title uses grading words ("PSA-6", "Gem Mint 10", "slabbed",
+    //    鑑定品) is probably a slab the parser did not recognise. It is not lined up with ungraded copies.
     const titleSlab=e.gradeKind==="slab"&&!STRUCTURED_GRADE.has(g.evidence);
-    const grade=unclear||titleSlab?null:gradeClass(e);
+    const unparsedSlab=e.gradeKind!=="slab"&&GRADING_WORDS.test(text(offer.title));
+    const grade=unclear||titleSlab||unparsedSlab?null:gradeClass(e);
     if(!numberMatched||!grade||!e.hasPrice||!(offer.price_minor>0)||e.availability!=="available"||typeof offer.currency!=="string")continue;
     const key=`${channel(offer.source)}|${offer.currency}|${grade}`;
     if(!groups.has(key))groups.set(key,{key,currency:offer.currency,grade,gradeLabel:gradeLabel(grade),offers:[]});
