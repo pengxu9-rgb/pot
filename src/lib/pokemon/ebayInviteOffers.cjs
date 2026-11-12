@@ -6,13 +6,16 @@ const { createRuntimeDeletionLedger } = require('./ebayDeletionRuntime.cjs');
 const { boundedJSON, createGoogleObjectBackend } = require('./googleObjectBackend.cjs');
 const { parseLegacyOwnerHold } = require('./legacyOwnerHold.cjs');
 const { PROJECT, SERVICE, STATE_BUCKET } = require('./betaScope.cjs');
-const { approvedOAuth, regularEbaySearchPolicy, PROVIDER_CALLS_PER_SEARCH, QUEUE_BUCKET } = require('./ebaySearchConfig.cjs');
+const { approvedOAuth, regularEbaySearchPolicy, LISTINGS_PER_SEARCH, PROVIDER_CALLS_PER_SEARCH, QUEUE_BUCKET } = require('./ebaySearchConfig.cjs');
 
 const api = 'https://api.ebay.com';
 const marketplace = 'EBAY_US';
 const singleCardCategory = '183454';
 const cardGame = 'Pokémon TCG';
-const maxResults = 3;
+const maxResults = LISTINGS_PER_SEARCH;
+// Detail calls run a few at a time: ten in a row would take most of the time allowed for one search.
+const detailConcurrency = 5;
+const maxPreviewBudget = 4 * PROVIDER_CALLS_PER_SEARCH;
 const maxWindowMs = 90 * 60_000;
 const maxOperationMs = 18_000;
 const controlCharacters = /[\u0000-\u001f\u007f-\u009f]/u;
@@ -36,7 +39,8 @@ function liveConfiguration(env, startedAt) {
   const budget = env.POT_EBAY_INVITE_OFFERS_REQUEST_BUDGET;
   if (env.POT_EBAY_SEARCH_ENABLED === 'true' || env.POT_EBAY_INVITE_OFFERS_ENABLED !== 'true' || !approvedOAuth(env) ||
       !Number.isFinite(until) || ![canonical, canonical.replace('.000Z', 'Z')].includes(env.POT_EBAY_INVITE_OFFERS_READ_UNTIL) ||
-      until <= startedAt || until - startedAt > maxWindowMs || !/^(?:[5-9]|1[0-9]|20)$/.test(budget || '')) return null;
+      until <= startedAt || until - startedAt > maxWindowMs || !/^[1-9][0-9]?$/.test(budget || '') ||
+      Number(budget) < PROVIDER_CALLS_PER_SEARCH || Number(budget) > maxPreviewBudget) return null;
   return { until, budget: Number(budget) };
 }
 
@@ -154,7 +158,11 @@ function createEbayInviteOffers({ env = process.env, fetchImpl = fetch, now = Da
     if (!regular) remaining--;
     const response = await fetchImpl(api + path, { ...options, redirect: 'error', cache: 'no-store',
       signal: requestSignal });
-    if (scope.diagnostic) scope.diagnostic.http[scope.diagnostic.stage] = requestSignal.aborted ? 'aborted' : response.status;
+    if (scope.diagnostic) {
+      // Detail calls share one stage and overlap: a later 200 must not hide an earlier failure.
+      const seenStatus = scope.diagnostic.http[scope.diagnostic.stage];
+      if (seenStatus === undefined || seenStatus === 200) scope.diagnostic.http[scope.diagnostic.stage] = requestSignal.aborted ? 'aborted' : response.status;
+    }
     if (requestSignal.aborted || response.status !== 200) {
       if (response.body) await response.body.cancel().catch(() => {});
       if (!requestSignal.aborted && allowMissing && response.status === 404) return null;
@@ -196,7 +204,7 @@ function createEbayInviteOffers({ env = process.env, fetchImpl = fetch, now = Da
       const filters = new URLSearchParams({ q: query, limit: String(maxResults), category_ids: singleCardCategory,
         filter: 'buyingOptions:{FIXED_PRICE},deliveryCountry:US',
         aspect_filter: `categoryId:${singleCardCategory},Game:{${cardGame}}` });
-      const summary = await request(`/buy/browse/v1/item_summary/search?${filters}`, { method: 'GET', headers }, requestScope, 131_072);
+      const summary = await request(`/buy/browse/v1/item_summary/search?${filters}`, { method: 'GET', headers }, requestScope, 393_216);
       const entries = summary?.itemSummaries ?? (summary?.total === 0 ? [] : null);
       if (!Array.isArray(entries) || entries.length > maxResults) fail(unavailable);
       diagnostic.summaries = entries.length;
@@ -204,6 +212,7 @@ function createEbayInviteOffers({ env = process.env, fetchImpl = fetch, now = Da
       diagnostic.stage = 'details';
       const candidates = [];
       const seen = new Set();
+      const references = [];
       const restricted = new Set(entries.filter(entry => !publicPrice(entry)).map(entry => itemReference(entry)?.itemId));
       for (const entry of entries) {
         const reference = itemReference(entry);
@@ -217,14 +226,25 @@ function createEbayInviteOffers({ env = process.env, fetchImpl = fetch, now = Da
         if (restricted.has(reference.itemId)) { count(diagnostic.skipped, 'price_not_public'); continue; }
         if (seen.has(reference.itemId)) { count(diagnostic.skipped, 'duplicate'); continue; }
         seen.add(reference.itemId);
-        // Search seller.username has ambiguous semantics. Only a fresh, exact
-        // detail response explicitly supplies the immutable deletion identity.
-        const detail = await request(`/buy/browse/v1/item/${encodeURIComponent(reference.itemId)}?fieldgroups=ADDITIONAL_SELLER_DETAILS`,
-          { method: 'GET', headers }, requestScope, 262_144, true);
-        diagnostic.details++;
-        const verdict = listingOffer(detail, reference, new Date(now()).toISOString());
-        if (verdict.candidate) candidates.push(verdict.candidate);
-        else count(diagnostic.dropped, verdict.reason);
+        references.push(reference);
+      }
+      // Search seller.username has ambiguous semantics. Only a fresh, exact
+      // detail response explicitly supplies the immutable deletion identity.
+      // A failed detail call fails the whole search, as before; the batches after it are never sent.
+      for (let start = 0; start < references.length; start += detailConcurrency) {
+        const batch = references.slice(start, start + detailConcurrency);
+        const settled = await Promise.allSettled(batch.map(reference =>
+          request(`/buy/browse/v1/item/${encodeURIComponent(reference.itemId)}?fieldgroups=ADDITIONAL_SELLER_DETAILS`,
+            { method: 'GET', headers }, requestScope, 262_144, true)));
+        const failed = settled.find(result => result.status === 'rejected');
+        if (failed) throw failed.reason;
+        // Results are read in search order, so the listings keep eBay's ranking whatever order the replies arrived in.
+        settled.forEach((result, index) => {
+          diagnostic.details++;
+          const verdict = listingOffer(result.value, batch[index], new Date(now()).toISOString());
+          if (verdict.candidate) candidates.push(verdict.candidate);
+          else count(diagnostic.dropped, verdict.reason);
+        });
       }
       signal?.throwIfAborted();
       diagnostic.candidates = candidates.length;

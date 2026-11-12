@@ -200,7 +200,7 @@ test("the live proxy admits only the configured preview host and verifies IAP be
         async admit(account) { assert.equal(account, principal); quota++; },
         async admitEbay({ principal: account }) {
           assert.equal(account, principal);
-          assert.deepEqual(ebayPolicy, { minute: 10, day: 30 });
+          assert.deepEqual(ebayPolicy, { minute: 24, day: 72 });
           ebayQuota++;
         },
       }),
@@ -299,7 +299,7 @@ test("the live proxy admits only the configured preview host and verifies IAP be
   assert.deepEqual([quota, searched, ebayQuota], [1, 1, 0], "page GET must not reserve quota or search");
 
   const regularEnv = { ...appEnv, ...permanentSearchEnv() };
-  assert.deepEqual(regularEbaySearchPolicy(regularEnv), { minute: 10, day: 30 });
+  assert.deepEqual(regularEbaySearchPolicy(regularEnv), { minute: 24, day: 72 });
   const permanentApp = await start(regularEnv);
   const regular = { headers: { [SURFACE_HEADER]: "regular" } };
   assert.equal((await permanentApp(scope.APP_HOST, true, "GET")).res.status, 404);

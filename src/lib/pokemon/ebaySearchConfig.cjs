@@ -7,7 +7,11 @@ const { parseLegacyOwnerHold } = require("./legacyOwnerHold.cjs");
 const SURFACE_HEADER = "x-pot-ebay-search-surface";
 const PREVIEW_APP_HOST = "ebay-invite-preview---" + APP_HOST;
 const QUEUE_BUCKET = "pivota-prod-pot-ebay-deletion-388293626878";
-const PROVIDER_CALLS_PER_SEARCH = 5;
+// One search shows at most this many listings. Every listing shown needs its own detail call (the search summary
+// does not carry the seller identity the deletion check needs), so a search costs one token call, one search call
+// and one detail call per listing. Both numbers move together.
+const LISTINGS_PER_SEARCH = 10;
+const PROVIDER_CALLS_PER_SEARCH = 2 + LISTINGS_PER_SEARCH;
 const enabled = env => env.POT_EBAY_SEARCH_ENABLED === "true";
 const off = value => value === undefined || value === "false";
 const bounded = (value, max) => typeof value === "string" && value.length > 0 &&
@@ -61,5 +65,5 @@ function gatewayEbaySearchSurface(headers, env, regularPolicy) {
 
 module.exports = {
   approvedOAuth, gatewayEbaySearchSurface, regularEbaySearchPolicy,
-  PREVIEW_APP_HOST, PROVIDER_CALLS_PER_SEARCH, QUEUE_BUCKET, SURFACE_HEADER,
+  LISTINGS_PER_SEARCH, PREVIEW_APP_HOST, PROVIDER_CALLS_PER_SEARCH, QUEUE_BUCKET, SURFACE_HEADER,
 };

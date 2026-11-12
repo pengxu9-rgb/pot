@@ -83,8 +83,8 @@ function fixture({ entries = [summary(2), summary(1), summary(3)], detailReply =
 test('stays disabled without explicit display approval, review reference, credentials, budget and short future window', async () => {
   for (const overrides of [{ POT_EBAY_INVITE_OFFERS_ENABLED: undefined }, { EBAY_PRODUCTION_APPROVED: 'false' },
     { EBAY_DISPLAY_APPROVED: undefined }, { EBAY_SOURCE_ACCESS_APPROVAL: 'invalid review' }, { EBAY_CLIENT_ID: '' },
-    { EBAY_CLIENT_SECRET: undefined }, { POT_EBAY_INVITE_OFFERS_REQUEST_BUDGET: '4' },
-    { POT_EBAY_INVITE_OFFERS_REQUEST_BUDGET: '21' }, { POT_EBAY_INVITE_OFFERS_READ_UNTIL: at(0) },
+    { EBAY_CLIENT_SECRET: undefined }, { POT_EBAY_INVITE_OFFERS_REQUEST_BUDGET: '11' },
+    { POT_EBAY_INVITE_OFFERS_REQUEST_BUDGET: '49' }, { POT_EBAY_INVITE_OFFERS_REQUEST_BUDGET: '012' }, { POT_EBAY_INVITE_OFFERS_READ_UNTIL: at(0) },
     { POT_EBAY_INVITE_OFFERS_READ_UNTIL: at(91 * 60_000) }, { POT_EBAY_INVITE_OFFERS_READ_UNTIL: '2030-03-17' }]) {
     const h = fixture({ overrides });
     await assert.rejects(h.provider.search(query), disabled);
@@ -103,7 +103,7 @@ test('queries only fixed US Browse endpoints, retains original order and publish
   assert.equal(token.options.method, 'POST');
   assert.equal(token.options.headers.Authorization, `Basic ${Buffer.from('synthetic-app-id:synthetic-app-secret').toString('base64')}`);
   assert.deepEqual([...token.options.body], [['grant_type', 'client_credentials'], ['scope', 'https://api.ebay.com/oauth/api_scope']]);
-  assert.deepEqual([...search.url.searchParams], [['q', query], ['limit', '3'], ['category_ids', '183454'],
+  assert.deepEqual([...search.url.searchParams], [['q', query], ['limit', '10'], ['category_ids', '183454'],
     ['filter', 'buyingOptions:{FIXED_PRICE},deliveryCountry:US'],
     ['aspect_filter', 'categoryId:183454,Game:{Pokémon TCG}']]);
   for (const entry of [search, ...details]) {
@@ -270,8 +270,10 @@ test('disconnect interrupts an active vendor fetch and prevents the remaining de
   const client = new AbortController();
   let entered;
   const started = new Promise(resolve => { entered = resolve; });
-  const h = fixture({ detailReply: (n, signal) => {
-    assert.equal(n, 2);
+  // Seven listings: the first five details are sent together, the last two only after those five have answered.
+  const requested = [];
+  const h = fixture({ entries: [1, 2, 3, 4, 5, 6, 7].map(summary), detailReply: (n, signal) => {
+    requested.push(n);
     entered(signal);
     return new Promise((resolve, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }));
   } });
@@ -281,7 +283,8 @@ test('disconnect interrupts an active vendor fetch and prevents the remaining de
   client.abort(new Error('synthetic disconnect'));
   await assert.rejects(request, unavailable);
   assert.equal(transportSignal.aborted, true);
-  assert.equal(h.calls.length, 3);
+  assert.deepEqual(requested, [1, 2, 3, 4, 5]);
+  assert.equal(h.calls.length, 7);
   assert.equal(h.queueReads.length, 1);
   assert.ok(!h.db.calls.some(({ action, body }) => action === 'batchGet' && body.documents.some(name => name.includes(IDENTITIES))));
 });
@@ -303,7 +306,7 @@ test('exhausted budget, active request and expired admission window cannot dispa
   let entered;
   const start = new Promise(resolve => { entered = resolve; });
   const wait = new Promise(resolve => { release = resolve; });
-  const h = fixture({ overrides: { POT_EBAY_INVITE_OFFERS_REQUEST_BUDGET: '5' }, now: () => clock,
+  const h = fixture({ overrides: { POT_EBAY_INVITE_OFFERS_REQUEST_BUDGET: '12' }, now: () => clock,
     oauthReply: async () => { entered(); await wait; return json({ access_token: syntheticToken }); } });
   const first = h.provider.search(query);
   await start;
@@ -326,7 +329,7 @@ test('sanitizes upstream errors and enforces bounded query and payload shapes', 
     fixture({ oauthReply: () => json({ access_token: 'synthetic\nvalue' }) }),
     fixture({ oauthReply: () => json({ access_token: 'synthetic value' }) }),
     fixture({ oauthReply: () => json({ access_token: 'x'.repeat(17_000) }) }),
-    fixture({ searchReply: () => json({ itemSummaries: [1, 2, 3, 4] }) }),
+    fixture({ searchReply: () => json({ itemSummaries: Array.from({ length: 11 }, (_, i) => i) }) }),
     fixture({ detailReply: () => json({ body: 'sensitive-body' }, 429) })]) {
     await assert.rejects(h.provider.search(query), error => error.code === unavailable.code && error.message === unavailable.code);
   }
@@ -428,4 +431,38 @@ test('the diagnostic line covers reservation, usage limits, missing details, dup
   assert.equal((await injected.provider.search(query)).offers.length, 1);
   const injectedFailure = fixture({ entries: [summary(1)], searchReply: () => json({}, 500), log: () => { throw new Error('log broke'); } });
   await assert.rejects(injectedFailure.provider.search(query), unavailable);
+});
+
+test('one search shows up to ten listings in eBay order with twelve provider calls, however the detail replies are timed', async () => {
+  // Ids 1-9 exist in the fixture; a tenth summary repeats one and is skipped as a duplicate, so nine details are read.
+  const order = [9, 1, 8, 2, 7, 3, 6, 4, 5];
+  let inFlight = 0, peak = 0;
+  const h = fixture({ entries: [...order, 9].map(summary), detailReply: async n => {
+    peak = Math.max(peak, ++inFlight);
+    // Later listings answer first, so arrival order is the reverse of search order inside each batch.
+    await new Promise(resolve => setTimeout(resolve, 10 - n));
+    inFlight--;
+    return json(detail(n));
+  } });
+  const run = await captured(() => h.provider.search(query));
+  assert.deepEqual(run.result.offers.map(offer => offer.title), order.map(n => `Synthetic card ${n}`));
+  assert.equal(h.calls.length, 11);
+  assert.equal(peak, 5, 'no more than five detail calls at once');
+  assert.deepEqual({ summaries: run.lines[0].summaries, details: run.lines[0].details, skipped: run.lines[0].skipped, offers: run.lines[0].offers },
+    { summaries: 10, details: 9, skipped: { duplicate: 1 }, offers: 9 });
+});
+
+test('a failed detail call fails the whole search, is named in the diagnostic line, and stops the later batch', async () => {
+  const requested = [];
+  // The failing reply arrives first; the 200s that follow it must not overwrite the recorded status.
+  const h = fixture({ entries: [1, 2, 3, 4, 5, 6, 7].map(summary), detailReply: async n => {
+    requested.push(n);
+    if (n === 2) return json({}, 429);
+    await new Promise(resolve => setTimeout(resolve, 5));
+    return json(detail(n));
+  } });
+  const run = await captured(() => h.provider.search(query));
+  assert.equal(run.error?.code, 'ebay_invite_offers_unavailable');
+  assert.deepEqual(requested, [1, 2, 3, 4, 5]);
+  assert.deepEqual({ stage: run.lines[0].stage, status: run.lines[0].http.details, outcome: run.lines[0].outcome }, { stage: 'details', status: 429, outcome: 'unavailable' });
 });
