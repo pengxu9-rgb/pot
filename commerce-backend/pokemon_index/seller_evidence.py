@@ -72,7 +72,10 @@ def validate_seller(value, source, listing_observed_at):
     """Validate a normalized seller DTO; unknown is null, never a made-up zero."""
     if value is None:
         return None
-    if not isinstance(value, dict) or set(value) != SELLER_KEYS:
+    source = "ebay_us" if source == "ebay" else source
+    if (not isinstance(value, dict) or set(value) - {"userId"} != SELLER_KEYS
+            or "userId" in value and (source not in {"ebay", "ebay_us"}
+                or not _text(value["userId"], 2048))):
         raise ValueError("invalid seller evidence fields")
     if (value["id"] is not None and not _text(value["id"], 128)
             or value["display_name"] is not None and not _text(value["display_name"], 160)
@@ -105,7 +108,9 @@ def validate_seller(value, source, listing_observed_at):
 
 def seller_identity(value):
     """Stable selection identity, excluding changing capture times and metrics."""
-    return None if value is None else {key: value[key] for key in ("id", "display_name", "url")}
+    if value is None:
+        return None
+    return {key: value[key] for key in ("id", "display_name", "url", "userId") if key in value}
 
 
 def _decimal(value):

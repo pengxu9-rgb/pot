@@ -4,7 +4,7 @@ const scope=require('../src/lib/pokemon/betaScope.cjs'),sidecar=(()=>{const fs=r
 const {comparisonChannels}=require('../src/lib/pokemon/comparisonChannels.cjs'),samples=require('./commerceSamples.cjs');
 function enabled(){return {K_SERVICE:scope.SERVICE,GOOGLE_CLOUD_PROJECT:scope.PROJECT,POKEMON_CREATOR_BETA_MODE:'true',POKEMON_CREATOR_GOOGLE_ONLY:'true',POKEMON_CREATOR_STATE_DRIVER:'gcs',POKEMON_CREATOR_STATE_BUCKET:scope.STATE_BUCKET,POKEMON_CREATOR_STATE_NAMESPACE:'beta-v1',POKEMON_CREATOR_IMAGE_DRIVER:'gcs',POKEMON_CREATOR_IMAGE_BUCKET:scope.IMAGE_BUCKET,POKEMON_CREATOR_IMAGE_NAMESPACE:'ui-20261013-full-ea57651c',POKEMON_CREATOR_CATALOG_URL:scope.CATALOG_URL,POKEMON_CREATOR_CATALOG_AUDIENCE:scope.CATALOG_AUDIENCE,...Object.fromEntries(['POKEMON_CREATOR_TEST_MODE','POKEMON_CREATOR_SYNTHETIC_DEMO','POKEMON_CREATOR_MANUAL_RESEARCH','POKEMON_PHYSICAL_FIXTURE_ENABLED','POKEMON_COMMERCE_FIXTURE','POKEMON_COMMERCE_BNS_ENABLED','POKEMON_COMMERCE_PSA_ENABLED','POKEMON_COMMERCE_BNS_URL_PREVIEW'].map(k=>[k,'false'])),POKEMON_COMMERCE_MANAGED_SIDECAR:'true',POKEMON_COMMERCE_CRAWL_ENABLED:'true',POKEMON_COMMERCE_BETA_CRAWL:'marketplaces_readonly_v1'};}
 test('multi-channel capability admits research only, fixed public sources and unchanged finite limits',()=>{
- const e=enabled(),beta=scope.betaScope(e),s=sidecar.configuration(e);assert.deepEqual(beta.researchSources,['snkrdunk','mercari','ebay']);
+ const e=enabled(),beta=scope.betaScope(e),s=sidecar.configuration(e);assert.deepEqual(beta.researchSources,['snkrdunk','mercari']);
  assert.deepEqual(s.args.filter((v,i)=>s.args[i-1]==='--source'),['snkrdunk','mercari']);assert.ok(s.args.includes('--research-only'));assert.equal(s.args.includes('--allow-live-ebay-browse'),false);assert.equal(s.args.includes('--browser-renderer'),false);
  assert.equal(s.args[s.args.indexOf('--source-request-budget')+1],'100');assert.equal(s.args[s.args.indexOf('--source-window-seconds')+1],'3600');
  assert.equal(s.args[s.args.indexOf('--crawl-timeout-seconds')+1],'4');assert.equal(s.args[s.args.indexOf('--crawl-max-seconds')+1],'12');
@@ -47,4 +47,18 @@ test('Shopify opt-in stays private and read-only without changing the existing c
  assert.equal(shopifyEnabled(e),false);assert.equal(shopifyEnabled({...e,POKEMON_SHOPIFY_CATALOG_ENABLED:'true'}),true);assert.deepEqual(scope.betaScope({...e,POKEMON_SHOPIFY_CATALOG_ENABLED:'true'}).researchSources,['snkrdunk']);
  for(const update of [{K_SERVICE:'creator-ui'},{POKEMON_CREATOR_BETA_MODE:'false'},{POKEMON_COMMERCE_BNS_ENABLED:'true'},{POKEMON_COMMERCE_PSA_ENABLED:'true'},{POKEMON_SHOPIFY_CATALOG_ENABLED:'yes'}])assert.throws(()=>shopifyEnabled({...e,POKEMON_SHOPIFY_CATALOG_ENABLED:'true',...update}));
  for(const op of ['select','handoff','recheck-handoff','psa','order','payment'])assert.equal(contract.publicReadOperationAllowed(op,{...e,POKEMON_SHOPIFY_CATALOG_ENABLED:'true'}),false);
+});
+test('a crawl that ran and found nothing is reported as an empty search, not as a source that failed to answer',()=>{
+ // Production record 2026-11-12: en SV03.5 199/165 returned both sources as "blocked" and the board said "Didn’t respond".
+ const r=research();r.offers=[];r.platforms=[{source:'mercari',status:'blocked',method:'crawl',duration_ms:900,reason_code:'public_search_has_no_listing_links',message:'OFFLINE no links'},{source:'snkrdunk',status:'blocked',method:'crawl',duration_ms:700,reason_code:'query_mapping_required',message:'OFFLINE no match'}];
+ contract.validateCommerceResponse('research',r);const v=comparisonChannels(r),row=s=>v.rows.find(x=>x.source===s);
+ assert.equal(v.invalid,false);assert.equal(row('snkrdunk').state,'No matching listings');assert.equal(row('mercari').state,'No listings shown');
+ assert.equal(row('mercari').reason_code,'public_search_has_no_listing_links');
+ // Neither is counted as a completed source: the answer is still not listing evidence.
+ assert.equal(v.completed,0);assert.equal(v.incomplete,2);assert.equal(row('snkrdunk').success,false);
+ // A real failure keeps its own state: a block without a known empty-search reason, a timeout, or a restricted read.
+ // `public_search_unavailable` is what the backend sends when the search page itself could not be read (HTTP 403, challenge page).
+ for(const p of [{status:'blocked',reason_code:'public_search_unavailable'},{status:'blocked',reason_code:'public_read_window_expired'},{status:'blocked'},{status:'unavailable',reason_code:'query_mapping_required'}]){
+  const f=research();f.offers=[];f.platforms=[{source:'mercari',method:'crawl',duration_ms:5,message:'OFFLINE',...p}];
+  const failed=comparisonChannels(f).rows.find(x=>x.source==='mercari');assert.equal(failed.state,'Check unavailable');assert.equal(failed.success,false);}
 });

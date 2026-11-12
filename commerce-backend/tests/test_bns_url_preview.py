@@ -196,7 +196,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
 const {handoffMatches}=require(path.join(process.argv[1],'creator/src/lib/pokemon/bnsChatState.cjs'));
 const p=JSON.parse(fs.readFileSync(0,'utf8'));
 const result={schema:'pokemon.agent-commerce.v1',mode:'on_demand_research',status:'quote_ready_for_review',
-quote:p.quote,product_url:p.offer.url,forwarder:{id:'buyship',label:'Buy & Ship'},
+quote:p.quote,offer:p.offer,checked_at:p.quote.buyship.quoted_at,product_url:p.offer.url,forwarder:{id:'buyship',label:'Buy & Ship'},
 purchasable:false,purchase_action:null,order_created:false,message:'Offline fixture quote only.'};
 const now=Date.parse(p.quote.buyship.quoted_at),expires=new Date(now+600000).toISOString();
 assert.equal(handoffMatches(result,p.offer,p.card,'buyship',{country:'HK'},undefined,expires,now),true);

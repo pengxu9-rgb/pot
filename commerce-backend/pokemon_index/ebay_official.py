@@ -7,8 +7,10 @@ from __future__ import annotations
 
 import base64
 import copy
+from collections import OrderedDict
 from datetime import datetime, timedelta, timezone
 import http.client
+import hashlib
 import json
 import re
 import threading
@@ -148,7 +150,8 @@ class BrowseClient:
     def __init__(self, client_id, client_secret, *, allow_network=False,
                  production_approved=False, display_approved=False, read_until=None,
                  request_budget=None, affiliate_campaign_id=None, affiliate_approved=False,
-                 affiliate_reference_id=None, transport=None, now=None, dispatch_budget=None):
+                 affiliate_reference_id=None, transport=None, now=None, dispatch_budget=None,
+                 deletion_guard=None, binding_clock=time.monotonic):
         if dispatch_budget is not None and not isinstance(dispatch_budget, DispatchBudget): raise OfficialEbayError("invalid_dispatch_budget")
         self.dispatch_budget = dispatch_budget
         self.source_authorized = None
@@ -156,6 +159,13 @@ class BrowseClient:
         self._now = now or (lambda: datetime.now(timezone.utc))
         self._transport = transport or _https_json
         self._lock = threading.RLock()
+        self._binding_lock = threading.RLock()
+        self.deletion_guard = deletion_guard
+        self._binding_clock = binding_clock
+        self._binding_last = None
+        self._deletion_bindings = OrderedDict()
+        if not callable(binding_clock):
+            raise OfficialEbayError("ebay_official_deletion_configuration")
         self._remaining = 0
         self._token = None
         self._token_until = None
@@ -179,6 +189,11 @@ class BrowseClient:
             raise OfficialEbayError("ebay_official_invalid_budget")
         self._remaining = request_budget
         self._monotonic_until = time.monotonic() + seconds
+        if self._transport is _https_json and deletion_guard is None:
+            raise OfficialEbayError("ebay_official_deletion_guard_required")
+        if deletion_guard is not None and not all(callable(getattr(deletion_guard, name, None))
+                for name in ("bind_browse", "snapshot", "check")):
+            raise OfficialEbayError("ebay_official_deletion_configuration")
         if affiliate_campaign_id is not None or affiliate_reference_id is not None or affiliate_approved:
             if (affiliate_approved is not True or not isinstance(affiliate_campaign_id, str)
                     or not CAMPAIGN.fullmatch(affiliate_campaign_id)
@@ -187,6 +202,93 @@ class BrowseClient:
                         or not OPAQUE_REFERENCE.fullmatch(affiliate_reference_id)))):
                 raise OfficialEbayError("ebay_official_epn_configuration_required")
             self._campaign, self._reference = affiliate_campaign_id, affiliate_reference_id
+
+    @staticmethod
+    def _capture_digest(row):
+        try:
+            raw = json.dumps(row, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
+            return hashlib.sha256(raw).hexdigest() if len(raw) <= MAX_BYTES else None
+        except (TypeError, ValueError, RecursionError, UnicodeError):
+            return None
+
+    def purge_expired(self):
+        """Drop bounded private receipt references, never a seller DTO field."""
+        import math
+        if not self._binding_lock.acquire(blocking=False):
+            raise OfficialEbayError("ebay_official_binding_cleanup_busy")
+        try:
+            now = self._binding_clock()
+            if (type(now) not in (int, float) or not math.isfinite(now)
+                    or self._binding_last is not None and now < self._binding_last):
+                count = len(self._deletion_bindings)
+                self._deletion_bindings.clear()
+                self._binding_last = None
+                return count
+            self._binding_last = now
+            expired = [name for name, (_binding, until) in self._deletion_bindings.items() if until <= now]
+            for name in expired:
+                del self._deletion_bindings[name]
+            return len(expired)
+        finally:
+            self._binding_lock.release()
+
+    def deletion_binding(self, row):
+        """Server-only lookup; modified, unknown and expired captures fail closed."""
+        if not self._binding_lock.acquire(blocking=False):
+            return None
+        try:
+            self.purge_expired()
+            record = self._deletion_bindings.get(self._capture_digest(row))
+            return record[0] if record is not None else None
+        finally:
+            self._binding_lock.release()
+
+    def sweep_deleted(self, view):
+        """Remove only positively matched account receipts from this instance."""
+        if not self._binding_lock.acquire(blocking=False):
+            raise OfficialEbayError("ebay_official_binding_cleanup_busy")
+        try:
+            self.purge_expired()
+            removed = unknown = 0
+            for name, (binding, _until) in list(self._deletion_bindings.items()):
+                decision = self.deletion_guard.check(view, binding)
+                if decision == "deleted":
+                    del self._deletion_bindings[name]
+                    removed += 1
+                elif decision != "allowed":
+                    unknown += 1
+            return {"removed": removed, "unknown": unknown}
+        finally:
+            self._binding_lock.release()
+
+    def _requires_immutable_user_id(self):
+        return getattr(self.deletion_guard, "requires_immutable_user_id", False) is True
+
+    def _remember_deletion_binding(self, item, row, *, user_id=None):
+        if self.deletion_guard is None:
+            return False
+        seller = item.get("seller") if isinstance(item, dict) else None
+        username = seller.get("username") if isinstance(seller, dict) else None
+        # Never trim, normalize or infer a username from a generic ID/name/URL.
+        if not isinstance(username, str) or row.get("seller_native_id") != username:
+            return False
+        if not self._binding_lock.acquire(blocking=False):
+            return False
+        try:
+            self.purge_expired()
+            digest = self._capture_digest(row)
+            if digest is None or self._binding_last is None or digest not in self._deletion_bindings and len(self._deletion_bindings) >= 2000:
+                return False  # Withhold new unknown evidence; do not evict live receipts.
+            # Only a caller-verified same-item detail supplies this optional
+            # immutable ID. Search summaries and generic seller IDs never do.
+            binding = (self.deletion_guard.bind_browse(username, row, user_id=user_id)
+                       if user_id is not None else self.deletion_guard.bind_browse(username, row))
+            if binding is None:
+                return False
+            self._deletion_bindings[digest] = (binding, self._binding_last + 600)
+            return True
+        finally:
+            self._binding_lock.release()
 
     def _check(self):
         if not self.enabled:
@@ -267,7 +369,7 @@ class BrowseClient:
                 headers["X-EBAY-C-ENDUSERCTX"] = context
             return headers
 
-    def _normalize(self, item, stamp, *, allow_unavailable=False):
+    def _normalize(self, item, stamp, *, allow_unavailable=False, proven_detail=False):
         try:
             if not isinstance(item, dict) or not REST_ID.fullmatch(item.get("itemId", "")):
                 raise ValueError()
@@ -283,6 +385,20 @@ class BrowseClient:
             row["grade_company"] = row["marketplace_quality"]["grade_company"]
             row["grade_value"] = row["marketplace_quality"]["grade_value"]
             row["scope"] = "listing"
+            # Browse 1.19.2 returns the immutable seller.userId only in item
+            # detail with ADDITIONAL_SELLER_DETAILS. Preserve legacy username
+            # identity fields and add a separately typed optional field.
+            seller = item.get("seller")
+            user_id = seller.get("userId") if proven_detail and isinstance(seller, dict) else None
+            from .seller_evidence import _text, seller_for_listing, validate_seller
+            user_id = user_id if _text(user_id, 2048) else None
+            if self._requires_immutable_user_id() and user_id is None:
+                raise ValueError()
+            if user_id is not None:
+                normalized_seller = seller_for_listing(row, "ebay_us", stamp)
+                if normalized_seller is None:
+                    raise ValueError()
+                row["seller"] = validate_seller({**normalized_seller, "userId": user_id}, "ebay_us", stamp)
             # Admit only explicit item aspects. Titles never supply printing truth.
             from .listing_evidence import extracted_listing_evidence
             names = {"Language": "language", "Set Code": "set_code", "Card Number": "collector_number",
@@ -303,6 +419,9 @@ class BrowseClient:
                         campaign_id=self._campaign)
                 except OfficialEbayError:
                     pass
+            remembered = self._remember_deletion_binding(item, row, user_id=user_id)
+            if self._requires_immutable_user_id() and not remembered:
+                raise ValueError()
             return row
         except (TypeError, ValueError, OverflowError):
             raise OfficialEbayError("ebay_official_unsupported_item") from None
@@ -325,7 +444,18 @@ class BrowseClient:
         rows = []
         for item in items:
             try:
-                rows.append(self._normalize(item, stamp))
+                if self._requires_immutable_user_id():
+                    # Detail dispatches consume the same token/request budget;
+                    # never expand it or fall back to a crawl/search-only row.
+                    if not REST_ID.fullmatch(item.get("itemId", "")):
+                        raise OfficialEbayError("ebay_official_invalid_item")
+                    legacy = _legacy(item["itemId"])
+                    row = self.detail(f"https://www.ebay.com/itm/{legacy}")
+                    if row["native_id"] != item["itemId"] or row["availability"] == "unavailable":
+                        raise OfficialEbayError("ebay_official_item_mismatch")
+                    rows.append(row)
+                else:
+                    rows.append(self._normalize(item, stamp))
             except OfficialEbayError:
                 continue
         return {"source": "ebay_us", "status": "researched" if rows else "no_results",
@@ -334,11 +464,11 @@ class BrowseClient:
     def detail(self, url):
         _, legacy = _item_url(url, canonical=True)
         payload = self._request("GET", "/buy/browse/v1/item/get_item_by_legacy_id?" +
-                                urlencode({"legacy_item_id": legacy}), headers=self._headers())
-        row = self._normalize(payload, self._check().isoformat(), allow_unavailable=True)
-        if _legacy(row["native_id"]) != legacy:
+                                urlencode({"legacy_item_id": legacy,
+                                    "fieldgroups": "ADDITIONAL_SELLER_DETAILS"}), headers=self._headers())
+        if payload.get("itemId") != f"v1|{legacy}|0":
             raise OfficialEbayError("ebay_official_item_mismatch")
-        return row
+        return self._normalize(payload, self._check().isoformat(), allow_unavailable=True, proven_detail=True)
 
 
 class EbayOfficialCrawler:
@@ -376,14 +506,24 @@ class EbayOfficialCrawler:
 
 
 def configure_official_ebay(fallback, env, *, allow_network=False, read_until=None,
-                            request_budget=None, transport=None, now=None, dispatch_budget=None):
+                            request_budget=None, transport=None, now=None, dispatch_budget=None,
+                            deletion_guard=None):
     """Default-off wiring. Merely having credentials never authorizes a request."""
     if allow_network is not True:
         return fallback
+    if deletion_guard is None:
+        from .ebay_deletion_guard import configure
+        try:
+            deletion_guard = configure(env, enabled=True)
+        except ValueError:
+            raise OfficialEbayError("ebay_official_deletion_guard_required") from None
+    if deletion_guard is None:
+        raise OfficialEbayError("ebay_official_deletion_guard_required")
     client = BrowseClient(env.get("EBAY_CLIENT_ID"), env.get("EBAY_CLIENT_SECRET"),
         allow_network=True, production_approved=env.get("EBAY_PRODUCTION_APPROVED") == "true",
         display_approved=env.get("EBAY_DISPLAY_APPROVED") == "true", read_until=read_until,
         request_budget=request_budget, affiliate_campaign_id=env.get("EBAY_EPN_CAMPAIGN_ID"),
         affiliate_approved=env.get("EBAY_EPN_APPROVED") == "true",
-        affiliate_reference_id=env.get("EBAY_EPN_REFERENCE_ID"), transport=transport, now=now, dispatch_budget=dispatch_budget)
+        affiliate_reference_id=env.get("EBAY_EPN_REFERENCE_ID"), transport=transport, now=now, dispatch_budget=dispatch_budget,
+        deletion_guard=deletion_guard)
     return EbayOfficialCrawler(fallback, client)

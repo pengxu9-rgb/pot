@@ -1,7 +1,9 @@
 """Synthetic offline tests: never authenticate, build, or call cloud services."""
 import copy
-from contextlib import nullcontext
+from contextlib import nullcontext, redirect_stderr, redirect_stdout
+import hashlib
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
@@ -188,6 +190,110 @@ class ReleaseTests(unittest.TestCase):
             cloud.services["pot-beta-app"]["spec"]["template"]["spec"]["containers"][0]["env"].append({"name": name, "value": value})
             with self.subTest(name=name), self.assertRaises(release.Refused):
                 release.create_plan(cloud, self.images, "3" * 64)
+
+    def guarded_maintenance(self):
+        name = "pot-beta-app"
+        tag = "potcheck-" + "b" * 16
+        self.cloud.stage(name, image(name, "4"), "pr-" + "b" * 16, tag)
+        self.cloud.mutations.clear()
+        template = self.cloud.services[name]["spec"]["template"]
+        env = {row["name"]: row for row in template["spec"]["containers"][0]["env"]}
+        manifest = json.dumps({"schema": "pot.legacy-owner-hold.v2", "project": release.PROJECT,
+                               "bucket": release.STATE_BUCKET, "namespace": "beta-v1",
+                               "openRestoreEpoch": 1, "pathHashes": ["1" * 64, "2" * 64]},
+                              separators=(",", ":"))
+        sha = hashlib.sha256(manifest.encode()).hexdigest()
+        literals = {**release.GUARD_ENV, release.HOLD_DIGEST: sha, release.HOLD_MANIFEST: manifest,
+                    "POKEMON_COMMERCE_BETA_CRAWL": "snkrdunk_readonly_v1",
+                    **{flag: "true" for flag in release.CRAWL_FLAGS}}
+        env.update({key: {"name": key, "value": value} for key, value in literals.items()})
+        env[release.GUARD_KEY] = {"name": release.GUARD_KEY, "valueFrom": {"secretKeyRef": {
+            "name": "pot-ebay-deletion-hash-key", "key": "1"}}}
+        template["spec"]["containers"][0]["env"] = list(env.values())
+        revision = template["metadata"]["name"]
+        self.cloud.revisions[revision] = revision_fixture(name, self.cloud.services[name])
+        return {"schema": release.MAINTENANCE_SCHEMA, "target": release.TARGET, "namespace": NAMESPACE,
+                "hold_sha256": sha, "tag": tag,
+                "app_snapshot_sha256": release.fingerprint(release.snapshot(self.cloud, name, NAMESPACE, sha)[1]),
+                "entry_snapshot_sha256": release.fingerprint(release.snapshot(self.cloud, "pot-beta", NAMESPACE)[1])}, revision, env
+
+    def test_guarded_candidate_only_has_read_only_maintenance_verification(self):
+        record, revision, _ = self.guarded_maintenance()
+        self.assertEqual({"app_revision": revision, "zero_traffic": True, "provider_browse_enabled": False},
+                         release.verify_ebay_maintenance(self.cloud, record))
+        with self.assertRaises(release.Refused):
+            release.create_plan(self.cloud, self.images, "3" * 64)
+        self.rejected_without_write("promote")
+
+    def test_maintenance_cli_binds_approved_record_bytes_before_cloud_read(self):
+        record, revision, _ = self.guarded_maintenance()
+        with tempfile.TemporaryDirectory() as directory, patch.object(release, "Gcloud", return_value=self.cloud):
+            path = Path(directory).resolve() / "maintenance.json"
+            raw = release.canonical(record)
+            path.write_bytes(raw)
+            path.chmod(0o600)
+            args = ["verify-ebay-maintenance", "--plan", str(path), "--approve-sha256", hashlib.sha256(raw).hexdigest()]
+            with redirect_stdout(io.StringIO()) as stdout:
+                self.assertEqual(0, release.main(args))
+            result = json.loads(stdout.getvalue())
+            self.assertEqual(result["app_revision"], revision)
+            self.assertTrue(result["read_only"])
+            path.write_bytes(raw + b"\n")
+            with patch.object(self.cloud, "service", side_effect=AssertionError("unexpected cloud read")), redirect_stderr(io.StringIO()):
+                self.assertEqual(2, release.main(args))
+            self.assertEqual([], self.cloud.mutations)
+
+    def test_maintenance_rechecks_routing_after_revision_health(self):
+        record, _, _ = self.guarded_maintenance()
+        get_revision = self.cloud.revision
+
+        def revision_with_race(name, revision):
+            data = self.cloud.services[name]
+            data["spec"]["traffic"][0]["revisionName"] = revision
+            self.cloud.reconcile(name)
+            return get_revision(name, revision)
+
+        with patch.object(self.cloud, "revision", side_effect=revision_with_race), self.assertRaises(release.Refused):
+            release.verify_ebay_maintenance(self.cloud, record)
+        self.assertEqual([], self.cloud.mutations)
+
+    def test_guarded_candidate_refuses_changed_pins_and_security_or_route_drift(self):
+        for mode in ("manifest", "secret-version", "secret-alias", "browse", "credential", "iap", "entry-policy", "app-policy",
+                     "revision-runtime", "maintenance", "weights"):
+            self.cloud = FakeCloud()
+            record, revision, env = self.guarded_maintenance()
+            if mode == "manifest":
+                env[release.HOLD_MANIFEST]["value"] += " "
+            elif mode == "secret-version":
+                env[release.GUARD_KEY]["valueFrom"]["secretKeyRef"]["key"] = "latest"
+            elif mode == "secret-alias":
+                template = self.cloud.services["pot-beta-app"]["spec"]["template"]
+                template["metadata"]["annotations"]["run.googleapis.com/secrets"] = (
+                    "pot-ebay-deletion-hash-key:projects/999999999999/secrets/different-key")
+            elif mode == "browse":
+                env["POKEMON_COMMERCE_EBAY_BROWSE_ENABLED"]["value"] = "true"
+            elif mode == "credential":
+                template = self.cloud.services["pot-beta-app"]["spec"]["template"]
+                template["spec"]["containers"][0]["env"].append({"name": "EBAY_CLIENT_ID", "value": "synthetic"})
+            elif mode == "iap":
+                self.cloud.services["pot-beta"]["metadata"]["annotations"]["run.googleapis.com/iap-enabled"] = "false"
+            elif mode in {"entry-policy", "app-policy"}:
+                name = "pot-beta" if mode == "entry-policy" else "pot-beta-app"
+                self.cloud.policies[name]["etag"] = "changed"
+            elif mode == "revision-runtime":
+                self.cloud.revisions[revision]["spec"]["timeoutSeconds"] = 31
+            elif mode == "maintenance":
+                env["POKEMON_CREATOR_STATE_MAINTENANCE"]["value"] = "false"
+            else:
+                data = self.cloud.services["pot-beta-app"]
+                data["spec"]["traffic"][0]["revisionName"] = revision
+                self.cloud.reconcile("pot-beta-app")
+                # Even a record with this new hash cannot verify active traffic.
+                record["app_snapshot_sha256"] = release.fingerprint(
+                    release.snapshot(self.cloud, "pot-beta-app", NAMESPACE, record["hold_sha256"])[1])
+            with self.subTest(mode=mode), self.assertRaises(release.Refused):
+                release.verify_ebay_maintenance(self.cloud, record)
+            self.assertEqual([], self.cloud.mutations)
 
     def test_security_and_project_drift_rejected_before_any_write(self):
         for mutation in (lambda c: c.policies["pot-beta-app"]["bindings"][0]["members"].append("allUsers"),

@@ -4,7 +4,7 @@ import {pokemonApi} from "../../pokemonClient";
 import type {Offer,Research,CommerceTransport} from "@/lib/pokemon/commerceTypes";
 import type {ShopifyRelease} from "./OfferEvidenceBoard";
 const {validateCommerceResponse}=require("@/lib/pokemon/commerceContract.cjs");
-const {TTL}=require("@/lib/pokemon/shopifyCatalog.cjs");
+const {DISPLAY_TTL}=require("@/lib/pokemon/shopifyCatalog.cjs");
 type ReadState="never"|"paused"|"reading"|"interrupted"|"complete"|"failed";
 const isHidden=()=>typeof document!=="undefined"&&document.visibilityState==="hidden";
 export default function useShopifyCatalog({enabled,transport=pokemonApi}:{enabled:boolean;transport?:CommerceTransport}){
@@ -16,6 +16,9 @@ export default function useShopifyCatalog({enabled,transport=pokemonApi}:{enable
  // Only scalar feedback, a row count and measured height survive a release.
  const blockHeight=useRef(0);
  const shown=useRef(0),inflight=useRef(0),releasedRef=useRef<ShopifyRelease|null>(null);
+ // True while a single-variant re-read is replacing one row of the list that stays on screen.
+ const merging=useRef(false);
+ const [tick,setTick]=useState(0);
  function show(value:Research|null){displayed.current=value;shown.current=value?.offers.length||0;setResearch(value);}
  function markReleased(value:ShopifyRelease|null){releasedRef.current=value;setReleased(value);}
  // A row under single-variant recheck still counts until its response settles.
@@ -29,35 +32,62 @@ export default function useShopifyCatalog({enabled,transport=pokemonApi}:{enable
   if(!reason){anchor.current=null;blockHeight.current=0;markReleased(null);setReadState("never");}
   else{if(interrupted)setReadState("interrupted");if(rows)markReleased({count:rows,reason});}
  },[]); // eslint-disable-line react-hooks/exhaustive-deps
- const release=useCallback((reason:ShopifyRelease["reason"])=>reset(reason),[reset]);
+ // "Stop" during a one-row re-read ends that re-read and keeps the list; every other release clears it.
+ const release=useCallback((reason:ShopifyRelease["reason"])=>{if(reason==="stopped"&&running.current&&merging.current)abortRead();else reset(reason);},[reset]); // eslint-disable-line react-hooks/exhaustive-deps
+ // Stops a single-row re-read without touching the list it was updating.
+ function abortRead(){generation.current++;flight.current?.abort();flight.current=null;running.current=false;merging.current=false;setPending(false);setReadState("interrupted");}
+ // Releasing the list also ends a row re-read that is still out: its answer has nowhere to go, and leaving it
+ // running would keep the panel busy and block a new read until it settled.
+ function expireNow(){
+  if(running.current&&merging.current){generation.current++;flight.current?.abort();flight.current=null;running.current=false;merging.current=false;setPending(false);setReadState("complete");}
+  // An earlier interrupted re-read is history once its list is gone: the status is "prices expired".
+  setReadState(state=>state==="interrupted"?"complete":state);
+  const rows=rowsOnScreen();show(null);setNotice("");markReleased({count:rows,reason:"expired"});
+ }
+ const pastDisplayWindow=()=>!!displayed.current&&!(Date.parse(displayed.current.checked_at)+DISPLAY_TTL>Date.now());
  async function check(card_id:string,query:string,offer?:Offer,productRead=false){
   if(!active.current)return;
-  if(isHidden()){reset("hidden");setHidden(true);setReadState(state=>state==="never"?"paused":state);return;}
+  // No read starts from a background tab. Rows already on screen stay until DISPLAY_TTL.
+  if(isHidden()){if(running.current&&merging.current)abortRead();else if(running.current||!displayed.current)reset("hidden");setHidden(true);setReadState(state=>state==="never"?"paused":state);return;}
   if(running.current)return;
   const oldOfferId=offer?.offer_id,selected=offer?.shopify_catalog?{product_id:offer.shopify_catalog.product_id,variant_id:offer.shopify_catalog.variant_id,merchant_id:offer.shopify_catalog.merchant_id}:undefined;
-  if(offer&&(!selected||offer.source!=="shopify"||offer.card_id!==card_id||!Number.isFinite(Date.parse(offer.fresh_until||""))||Date.parse(offer.fresh_until||"")<=Date.now()||!displayed.current?.offers.some(o=>o.offer_id===oldOfferId&&o.shopify_catalog?.product_id===selected.product_id&&o.shopify_catalog?.merchant_id===selected.merchant_id&&o.shopify_catalog?.variant_id===selected.variant_id)))return;
+  if(offer&&(!selected||offer.source!=="shopify"||offer.card_id!==card_id||!displayed.current?.offers.some(o=>o.offer_id===oldOfferId&&o.shopify_catalog?.product_id===selected.product_id&&o.shopify_catalog?.merchant_id===selected.merchant_id&&o.shopify_catalog?.variant_id===selected.variant_id)))return;
+  // "Find other stores" replaces the whole list, so it still needs a current row. A re-read of one exact variant may start from a stale row.
+  if(offer&&productRead&&!(Date.parse(offer.fresh_until||"")>Date.now()))return;
+  if(pastDisplayWindow()){expireNow();return;}
+  const merge=!!offer&&!productRead,prior=merge?displayed.current:null;
   const mine=++generation.current,c=new AbortController();flight.current=c;running.current=true;setPending(true);setReadState("reading");setError("");setNotice("");
-  // Release every earlier response before IO, including the prior detail.
-  const rows=rowsOnScreen();show(null);if(anchor.current?.card_id!==card_id)blockHeight.current=0;anchor.current={card_id,query};
-  if(productRead&&rows)markReleased({count:rows,reason:"product"});else if(offer&&rows>1)markReleased({count:rows-1,reason:"recheck"});inflight.current=!productRead&&offer&&rows?1:0;
+  // A full or product read releases every earlier response before IO. A single-variant re-read keeps the list on
+  // screen and replaces only that row when the fresh response arrives.
+  merging.current=merge;
+  const rows=rowsOnScreen();if(!merge)show(null);if(anchor.current?.card_id!==card_id)blockHeight.current=0;anchor.current={card_id,query};
+  if(productRead&&rows)markReleased({count:rows,reason:"product"});inflight.current=0;
   if(productRead)offer=undefined;
   try{
    const result=await transport<Research>("commerce/research",{card_id,query,platforms:["shopify"],...(selected?productRead?{shopify_product_request:{product_id:selected.product_id}}:{shopify_request:{product_id:selected.product_id,variant_id:selected.variant_id,merchant_id:selected.merchant_id}}:{})},c.signal);
    if(mine!==generation.current||c.signal.aborted||!active.current)return;
-   if(isHidden()){setHidden(true);reset("hidden");return;}
+   if(isHidden()){setHidden(true);if(merge)setReadState("interrupted");else reset("hidden");return;}
    validateCommerceResponse("research",result);
    if(result.mode!=="on_demand_research"||result.card_id!==card_id||result.offers.some(o=>o.source!=="shopify"))throw Error("The Shopify check did not match the current printing.");
    if(productRead&&selected&&result.offers.some(o=>o.shopify_catalog?.product_id!==selected.product_id))throw Error("The product check returned a different catalog product.");
    if(selected&&!productRead&&(result.offers.length!==1||['product_id','variant_id','merchant_id'].some(k=>(result.offers[0].shopify_catalog as any)?.[k]!==selected[k as keyof typeof selected])))throw Error("The response did not match the selected merchant and variant. Search again.");
-   if(mine===generation.current&&!c.signal.aborted&&active.current){inflight.current=0;show(result);setReadState("complete");if(!offer||productRead)markReleased(null);if(productRead){const stores=new Set(result.offers.map(o=>o.shopify_catalog!.merchant_id)),other=[...stores].filter(id=>id!==selected?.merchant_id).length;setNotice(`${stores.size} reported ${stores.size===1?"store":"stores"} returned; ${other} other ${other===1?"store":"stores"} in this response. Review each printing, grade, quantity and image source separately.`);}if(offer&&!productRead){const next=result.offers[0],changed=next.price_minor!==offer.price_minor||next.currency!==offer.currency||next.availability!==offer.availability||JSON.stringify(next.grade)!==JSON.stringify(offer.grade)||next.certificate_number_claim!==offer.certificate_number_claim||JSON.stringify(next.identity_evidence?.claims)!==JSON.stringify(offer.identity_evidence?.claims)||JSON.stringify(next.listing_photos?.map(p=>p.url))!==JSON.stringify(offer.listing_photos?.map(p=>p.url))||JSON.stringify(next.shopify_catalog)!==JSON.stringify(offer.shopify_catalog);setNotice(changed?"This variant’s price, availability or evidence changed. Review the fresh evidence.":"Exact merchant and variant rechecked. This is not a stock reservation or certificate verification.");}}
+   // The list a re-read belongs to may have been released while the request was out. Never bring it back.
+   if(merge&&displayed.current!==prior){setReadState("interrupted");return;}
+   if(mine===generation.current&&!c.signal.aborted&&active.current){inflight.current=0;show(merge?{...prior!,offers:prior!.offers.map(o=>o.offer_id===oldOfferId?result.offers[0]:o)}:result);setReadState("complete");if(!offer||productRead)markReleased(null);if(productRead){const stores=new Set(result.offers.map(o=>o.shopify_catalog!.merchant_id)),other=[...stores].filter(id=>id!==selected?.merchant_id).length;setNotice(`${stores.size} reported ${stores.size===1?"store":"stores"} returned; ${other} other ${other===1?"store":"stores"} in this response. Review each printing, grade, quantity and image source separately.`);}if(offer&&!productRead){const next=result.offers[0],changed=next.price_minor!==offer.price_minor||next.currency!==offer.currency||next.availability!==offer.availability||JSON.stringify(next.grade)!==JSON.stringify(offer.grade)||next.certificate_number_claim!==offer.certificate_number_claim||JSON.stringify(next.identity_evidence?.claims)!==JSON.stringify(offer.identity_evidence?.claims)||JSON.stringify(next.listing_photos?.map(p=>p.url))!==JSON.stringify(offer.listing_photos?.map(p=>p.url))||JSON.stringify(next.shopify_catalog)!==JSON.stringify(offer.shopify_catalog);setNotice(changed?"This variant’s price, availability or evidence changed. Review the fresh evidence.":"Exact merchant and variant rechecked. This is not a stock reservation or certificate verification.");}}
   }catch(e){
    if(mine===generation.current&&!c.signal.aborted){
-    if(isHidden()){setHidden(true);reset("hidden");return;}
+    if(isHidden()){setHidden(true);if(merge)setReadState("interrupted");else reset("hidden");return;}
+    if(merge){
+     // The list stays; only this recheck failed. Say so next to the rows rather than replacing them with an error.
+     if((e as {name?:string})?.name==="AbortError")setReadState("interrupted");
+     else{setReadState("complete");if(displayed.current===prior)setNotice("That listing could not be rechecked. Its earlier price is still shown; try again, or use Refresh all for a new list.");}
+     return;
+    }
     if(inflight.current){const n=rowsOnScreen();inflight.current=0;markReleased({count:n,reason:"recheck"});}
     if((e as {name?:string})?.name==="AbortError")setReadState("interrupted");
     else{setReadState("failed");setError(e instanceof Error?e.message:"Shopify did not complete this check.");}
    }
-  }finally{if(mine===generation.current){flight.current=null;inflight.current=0;running.current=false;setPending(false);}}
+  }finally{if(mine===generation.current){flight.current=null;inflight.current=0;running.current=false;merging.current=false;setPending(false);}}
  }
  function product(offer:Offer){const a=anchor.current;if(a&&!running.current&&offer.card_id===a.card_id)void check(a.card_id,a.query,offer,true);}
  function detail(offer:Offer){const a=anchor.current;if(a&&!running.current&&offer.card_id===a.card_id)void check(a.card_id,a.query,offer);}
@@ -65,11 +95,23 @@ export default function useShopifyCatalog({enabled,transport=pokemonApi}:{enable
  useEffect(()=>{if(!enabled)reset();},[enabled,reset]);
  useEffect(()=>{
   if(!research)return;
-  const timer=setTimeout(()=>{const rows=rowsOnScreen();show(null);setNotice("");markReleased({count:rows,reason:"expired"});},Math.max(0,Math.min(TTL,Date.parse(research.checked_at)+TTL-Date.now())));
+  const timer=setTimeout(expireNow,Math.max(0,Math.min(DISPLAY_TTL,Date.parse(research.checked_at)+DISPLAY_TTL-Date.now())));
   return()=>clearTimeout(timer);
- },[research]);
+ },[research]); // eslint-disable-line react-hooks/exhaustive-deps
+ // The board reads the clock when it renders. Render again when the next row leaves its 60-second price window,
+ // and then once a minute, so a stale row shows its age and "Recheck price" without waiting for an unrelated update.
  useEffect(()=>{
-  const visibility=()=>{const value=isHidden();setHidden(value);if(value)reset("hidden");};
+  if(!research)return;
+  const now=Date.now(),next=research.offers.map(o=>Date.parse(o.fresh_until||"")).filter(t=>Number.isFinite(t)&&t>now).sort((a,b)=>a-b)[0];
+  const timer=setTimeout(()=>setTick(n=>n+1),Math.max(250,Math.min(60000,next===undefined?60000:next-now+50)));
+  return()=>clearTimeout(timer);
+ },[research,tick]);
+ useEffect(()=>{
+  // Backgrounding stops a read in flight, blocks new ones and clears failure text. It does not clear a completed
+  // list the shopper is still working through, for example after opening a store listing in a new tab;
+  // DISPLAY_TTL still releases it.
+  // Browsers pause timers in a background or frozen tab, so the ten-minute window is checked again on return.
+  const visibility=()=>{const value=isHidden();setHidden(value);if(value){if(running.current&&merging.current)abortRead();else if(running.current||!displayed.current)reset("hidden");}else if(pastDisplayWindow())expireNow();};
   visibility();document.addEventListener("visibilitychange",visibility);
   // Reconcile the button after a window or page resumes. A visibility change
   // only clears merchant data; a new request still requires a shopper action.
@@ -81,5 +123,5 @@ export default function useShopifyCatalog({enabled,transport=pokemonApi}:{enable
    window.removeEventListener("pageshow",visibility);
   };
  },[reset]);
- return {research,released,pending,error,notice,readState,hidden,running,blockHeight,reset,release,check,detail,product};
+ return {research,released,pending,error,notice,readState,hidden,running,blockHeight,reset,release,check,detail,product,tick};
 }

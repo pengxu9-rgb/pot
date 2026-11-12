@@ -1,0 +1,499 @@
+{
+  "schema": "pot.ebay-deletion.approval.v1",
+  "date": "2026-11-04",
+  "timezone": "Asia/Shanghai",
+  "status": "DRAFT_NOT_APPROVED_NOT_DEPLOYED",
+  "project": "pivota-prod",
+  "project_number": "388293626878",
+  "region": "us-west1",
+  "route": {
+    "recommended": "dedicated Cloud Run run.app HTTPS URL",
+    "service": "pot-ebay-deletion-receiver",
+    "callback_path": "/api/ebay/marketplace-account-deletion",
+    "canonical_origin": null,
+    "origin_status": "must read status.url after authorized service creation; do not guess or subscribe yet",
+    "existing_pot_host_login_proxy_lb_iam_changed": false
+  },
+  "accounts_to_create": [],
+  "cloud_run_service": {
+    "name": "projects/pivota-prod/locations/us-west1/services/pot-ebay-deletion-receiver",
+    "serviceAccount": "sa-pot-ebay-receiver@pivota-prod.iam.gserviceaccount.com",
+    "cpu": "1",
+    "memory": "512Mi",
+    "minInstances": 0,
+    "maxInstances": 2,
+    "concurrency": 8,
+    "timeoutSeconds": 30,
+    "billing": "request-based",
+    "ingress": "all",
+    "public_invoker": {
+      "principal": "allUsers",
+      "role": "roles/run.invoker",
+      "resource": "this service only"
+    },
+    "image_digest": null,
+    "network_to_ebay_initially_enabled": false,
+    "exists": false,
+    "image_status": "CURRENT_CANDIDATE_IMAGE_CI_PENDING; no production image selected or deployed"
+  },
+  "cloud_run_job": {
+    "name": "projects/pivota-prod/locations/us-west1/jobs/pot-ebay-deletion-worker",
+    "serviceAccount": "sa-pot-ebay-worker@pivota-prod.iam.gserviceaccount.com",
+    "cpu": "1",
+    "memory": "512Mi",
+    "taskCount": 1,
+    "parallelism": 1,
+    "taskTimeoutSeconds": 240,
+    "maxRetries": 1,
+    "command": [
+      "node",
+      "cloud/ebay-deletion/service.cjs"
+    ],
+    "args": [
+      "--worker"
+    ],
+    "image_digest": null,
+    "exists": false,
+    "image_status": "CURRENT_CANDIDATE_IMAGE_CI_PENDING; no production image selected or deployed"
+  },
+  "scheduler": {
+    "name": "projects/pivota-prod/locations/us-west1/jobs/pot-ebay-deletion-worker-every-5m",
+    "schedule": "*/5 * * * *",
+    "timeZone": "Asia/Shanghai",
+    "create_only_after_approved_activation": true,
+    "httpMethod": "POST",
+    "uri": "https://run.googleapis.com/v2/projects/pivota-prod/locations/us-west1/jobs/pot-ebay-deletion-worker:run",
+    "body": "{}",
+    "auth": {
+      "type": "OAuth",
+      "serviceAccountEmail": "sa-pot-ebay-scheduler@pivota-prod.iam.gserviceaccount.com",
+      "scope": "https://www.googleapis.com/auth/cloud-platform"
+    },
+    "attemptDeadline": "30s",
+    "retryCount": 0,
+    "invoker_binding": {
+      "principal": "serviceAccount:sa-pot-ebay-scheduler@pivota-prod.iam.gserviceaccount.com",
+      "role": "roles/run.invoker",
+      "resource": "Cloud Run worker job only"
+    }
+  },
+  "queue_bucket": {
+    "name": "pivota-prod-pot-ebay-deletion-388293626878",
+    "exists": true,
+    "location": "US-WEST1",
+    "storageClass": "STANDARD",
+    "uniform_bucket_level_access": true,
+    "public_access_prevention": "enforced",
+    "versioning": false,
+    "softDeleteSeconds": 604800,
+    "lifecycle_rules": [],
+    "retention_lock": false,
+    "prefix": "ebay-deletion/v1/",
+    "initial_restore_gate": {
+      "object": "ebay-deletion/v1/control/restore-gate.json",
+      "value": {
+        "schema": "pot.ebay-restore-gate.v2",
+        "identityKeyId": "<derive-in-trusted-runtime-from-the-pinned-hmac-key-never-print-key-value>",
+        "mode": "closed"
+      },
+      "initialization_status": "REQUIRES_EXPLICIT_APPROVED_TRUSTED_ADMIN_BOOTSTRAP; no startup auto-initialization"
+    },
+    "purpose": "Existing auxiliary restore gate only for the Firestore runtime; authoritative receipts, identity indexes, jobs and progress use the named Firestore database.",
+    "legacy_history_policy": "Do not restore, delete or treat legacy GCS tasks/tombstones as authoritative Firestore history; any migration needs separate reviewed execution."
+  },
+  "existing_state_bucket": {
+    "name": "pivota-prod-pot-beta-state-388293626878",
+    "change_lifecycle": false,
+    "observed_lifecycle": "Delete objects at age 30 days",
+    "observed_soft_delete_seconds": 604800,
+    "data_scope": "beta-v1/owners/ known managed JSON paths only"
+  },
+  "custom_role_definitions": [
+    {
+      "name": "projects/pivota-prod/roles/potEbayObjectRead",
+      "includedPermissions": [
+        "storage.objects.get"
+      ],
+      "stage": "GA"
+    },
+    {
+      "name": "projects/pivota-prod/roles/potEbayObjectMutate",
+      "includedPermissions": [
+        "storage.objects.get",
+        "storage.objects.create",
+        "storage.objects.delete"
+      ],
+      "stage": "GA"
+    },
+    {
+      "name": "projects/pivota-prod/roles/potEbayObjectList",
+      "includedPermissions": [
+        "storage.objects.list"
+      ],
+      "stage": "GA"
+    },
+    {
+      "name": "projects/pivota-prod/roles/potEbayFirestoreRead",
+      "includedPermissions": [
+        "datastore.databases.get",
+        "datastore.entities.get"
+      ],
+      "stage": "GA"
+    },
+    {
+      "name": "projects/pivota-prod/roles/potEbayFirestoreReceive",
+      "includedPermissions": [
+        "datastore.databases.get",
+        "datastore.entities.get",
+        "datastore.entities.create",
+        "datastore.entities.update"
+      ],
+      "stage": "GA"
+    },
+    {
+      "name": "projects/pivota-prod/roles/potEbayFirestoreWork",
+      "includedPermissions": [
+        "datastore.databases.get",
+        "datastore.entities.get",
+        "datastore.entities.list",
+        "datastore.entities.create",
+        "datastore.entities.update"
+      ],
+      "stage": "GA"
+    }
+  ],
+  "bucket_iam_bindings_to_add": [
+    {
+      "principal": "serviceAccount:sa-pot-ebay-receiver@pivota-prod.iam.gserviceaccount.com",
+      "resource": "projects/_/buckets/pivota-prod-pot-ebay-deletion-388293626878",
+      "role": "projects/pivota-prod/roles/potEbayObjectRead",
+      "condition": {
+        "title": "pot_ebay_restore_gate_read",
+        "expression": "resource.name == 'projects/_/buckets/pivota-prod-pot-ebay-deletion-388293626878/objects/ebay-deletion/v1/control/restore-gate.json'"
+      }
+    },
+    {
+      "principal": "serviceAccount:sa-pot-ebay-worker@pivota-prod.iam.gserviceaccount.com",
+      "resource": "projects/_/buckets/pivota-prod-pot-ebay-deletion-388293626878",
+      "role": "projects/pivota-prod/roles/potEbayObjectRead",
+      "condition": {
+        "title": "pot_ebay_restore_gate_read",
+        "expression": "resource.name == 'projects/_/buckets/pivota-prod-pot-ebay-deletion-388293626878/objects/ebay-deletion/v1/control/restore-gate.json'"
+      }
+    },
+    {
+      "principal": "serviceAccount:sa-pot-beta-app@pivota-prod.iam.gserviceaccount.com",
+      "resource": "projects/_/buckets/pivota-prod-pot-ebay-deletion-388293626878",
+      "role": "projects/pivota-prod/roles/potEbayObjectRead",
+      "condition": {
+        "title": "pot_ebay_restore_gate_read",
+        "expression": "resource.name == 'projects/_/buckets/pivota-prod-pot-ebay-deletion-388293626878/objects/ebay-deletion/v1/control/restore-gate.json'"
+      }
+    },
+    {
+      "principal": "serviceAccount:sa-pot-ebay-worker@pivota-prod.iam.gserviceaccount.com",
+      "resource": "projects/_/buckets/pivota-prod-pot-beta-state-388293626878",
+      "role": "projects/pivota-prod/roles/potEbayObjectList",
+      "scope_note": "GCS list permission applies at bucket scope; code enforces beta-v1/owners/ and bounded pages. This does not create seller-level IAM isolation."
+    },
+    {
+      "principal": "serviceAccount:sa-pot-ebay-worker@pivota-prod.iam.gserviceaccount.com",
+      "resource": "projects/_/buckets/pivota-prod-pot-beta-state-388293626878",
+      "role": "projects/pivota-prod/roles/potEbayObjectMutate",
+      "condition": {
+        "title": "pot_ebay_scoped_objects",
+        "expression": "resource.name.startsWith('projects/_/buckets/pivota-prod-pot-beta-state-388293626878/objects/beta-v1/owners/')"
+      },
+      "scope_note": "Shared owners prefix includes other platforms and users. Typed immutable eBay identity, exact managed paths and generation CAS enforce deletion scope; production acceptance remains required."
+    }
+  ],
+  "secret_resources": [
+    {
+      "name": "projects/pivota-prod/secrets/pot-ebay-client-id",
+      "exists": true,
+      "enabled_numeric_versions": [
+        "1"
+      ],
+      "version_to_pin": "1",
+      "version_metadata": {
+        "name": "projects/388293626878/secrets/pot-ebay-client-id/versions/1",
+        "state": "ENABLED",
+        "createTime": "2026-11-03T13:12:06.102709Z"
+      },
+      "version_list_complete": true,
+      "payload_read": false
+    },
+    {
+      "name": "projects/pivota-prod/secrets/pot-ebay-client-secret",
+      "exists": true,
+      "enabled_numeric_versions": [
+        "1"
+      ],
+      "version_to_pin": "1",
+      "version_metadata": {
+        "name": "projects/388293626878/secrets/pot-ebay-client-secret/versions/1",
+        "state": "ENABLED",
+        "createTime": "2026-11-03T13:12:09.691612Z"
+      },
+      "version_list_complete": true,
+      "payload_read": false
+    },
+    {
+      "name": "projects/pivota-prod/secrets/pot-ebay-deletion-verification-token",
+      "exists": true,
+      "enabled_numeric_versions": [
+        "1"
+      ],
+      "version_to_pin": "1",
+      "version_metadata": {
+        "name": "projects/388293626878/secrets/pot-ebay-deletion-verification-token/versions/1",
+        "state": "ENABLED",
+        "createTime": "2026-11-03T13:12:13.832612Z"
+      },
+      "version_list_complete": true,
+      "payload_read": false
+    },
+    {
+      "name": "projects/pivota-prod/secrets/pot-ebay-deletion-hash-key",
+      "exists": true,
+      "enabled_numeric_versions": [
+        "1"
+      ],
+      "version_to_pin": "1",
+      "version_metadata": {
+        "name": "projects/388293626878/secrets/pot-ebay-deletion-hash-key/versions/1",
+        "state": "ENABLED",
+        "createTime": "2026-11-03T13:12:18.700672Z"
+      },
+      "version_list_complete": true,
+      "payload_read": false
+    }
+  ],
+  "secret_iam_bindings_to_add": [
+    {
+      "principal": "serviceAccount:sa-pot-ebay-receiver@pivota-prod.iam.gserviceaccount.com",
+      "role": "roles/secretmanager.secretAccessor",
+      "resource": "projects/pivota-prod/secrets/pot-ebay-client-id",
+      "version_scope_note": "Secret-level IAM; runtime reference must pin a verified numeric version, not latest."
+    },
+    {
+      "principal": "serviceAccount:sa-pot-ebay-receiver@pivota-prod.iam.gserviceaccount.com",
+      "role": "roles/secretmanager.secretAccessor",
+      "resource": "projects/pivota-prod/secrets/pot-ebay-client-secret",
+      "version_scope_note": "Secret-level IAM; runtime reference must pin a verified numeric version, not latest."
+    },
+    {
+      "principal": "serviceAccount:sa-pot-ebay-receiver@pivota-prod.iam.gserviceaccount.com",
+      "role": "roles/secretmanager.secretAccessor",
+      "resource": "projects/pivota-prod/secrets/pot-ebay-deletion-verification-token",
+      "version_scope_note": "Secret-level IAM; runtime reference must pin a verified numeric version, not latest."
+    },
+    {
+      "principal": "serviceAccount:sa-pot-ebay-receiver@pivota-prod.iam.gserviceaccount.com",
+      "role": "roles/secretmanager.secretAccessor",
+      "resource": "projects/pivota-prod/secrets/pot-ebay-deletion-hash-key",
+      "version_scope_note": "Secret-level IAM; runtime reference must pin a verified numeric version, not latest."
+    },
+    {
+      "principal": "serviceAccount:sa-pot-ebay-worker@pivota-prod.iam.gserviceaccount.com",
+      "role": "roles/secretmanager.secretAccessor",
+      "resource": "projects/pivota-prod/secrets/pot-ebay-deletion-hash-key",
+      "version_scope_note": "Secret-level IAM; runtime reference must pin a verified numeric version, not latest."
+    },
+    {
+      "principal": "serviceAccount:sa-pot-beta-app@pivota-prod.iam.gserviceaccount.com",
+      "role": "roles/secretmanager.secretAccessor",
+      "resource": "projects/pivota-prod/secrets/pot-ebay-deletion-hash-key",
+      "version_scope_note": "Secret-level IAM; runtime reference must pin a verified numeric version, not latest."
+    }
+  ],
+  "env": {
+    "receiver": {
+      "EBAY_NOTIFICATION_CLIENT_ID": "secret:pot-ebay-client-id:1",
+      "EBAY_NOTIFICATION_CLIENT_SECRET": "secret:pot-ebay-client-secret:1",
+      "EBAY_DELETION_VERIFICATION_TOKEN": "secret:pot-ebay-deletion-verification-token:1",
+      "EBAY_DELETION_HASH_KEY": "secret:pot-ebay-deletion-hash-key:1",
+      "EBAY_DELETION_QUEUE_BUCKET": "pivota-prod-pot-ebay-deletion-388293626878",
+      "EBAY_DELETION_ENDPOINT": "<read-status.url-after-create>/api/ebay/marketplace-account-deletion",
+      "EBAY_DELETION_PUBLIC_KEY_NETWORK_ENABLED": "false",
+      "EBAY_DELETION_AUTHORITY_DRIVER": "firestore",
+      "EBAY_DELETION_FIRESTORE_DATABASE": "projects/pivota-prod/databases/pot-ebay-deletion"
+    },
+    "worker": {
+      "EBAY_DELETION_HASH_KEY": "secret:pot-ebay-deletion-hash-key:1",
+      "EBAY_DELETION_QUEUE_BUCKET": "pivota-prod-pot-ebay-deletion-388293626878",
+      "EBAY_DELETION_STATE_BUCKET": "pivota-prod-pot-beta-state-388293626878",
+      "POKEMON_CREATOR_STATE_MAINTENANCE": "false",
+      "EBAY_DELETION_AUTHORITY_DRIVER": "firestore",
+      "EBAY_DELETION_FIRESTORE_DATABASE": "projects/pivota-prod/databases/pot-ebay-deletion"
+    },
+    "existing_app_guard": {
+      "EBAY_DELETION_STATE_GUARD_ENABLED": "true",
+      "EBAY_DELETION_HASH_KEY": "secret:pot-ebay-deletion-hash-key:1",
+      "EBAY_DELETION_QUEUE_BUCKET": "pivota-prod-pot-ebay-deletion-388293626878",
+      "POKEMON_CREATOR_STATE_MAINTENANCE": "false",
+      "EBAY_DELETION_AUTHORITY_DRIVER": "firestore",
+      "EBAY_DELETION_FIRESTORE_DATABASE": "projects/pivota-prod/databases/pot-ebay-deletion"
+    }
+  },
+  "artifact_registry": {
+    "existing_repository": "projects/pivota-prod/locations/us-west1/repositories/cloud-run-source-deploy",
+    "image_path": "us-west1-docker.pkg.dev/pivota-prod/cloud-run-source-deploy/pot-ebay-deletion",
+    "push_performed": false
+  },
+  "monitoring": {
+    "candidate_email": "developer@pivota-ai.com",
+    "email_confirmed": true,
+    "existing_candidate_channel_found": false,
+    "notification_channel_resource": null,
+    "proposed_channel_displayName": "pot-ebay-deletion-alerts",
+    "log_alert_displayName": "pot-ebay-deletion-failures",
+    "heartbeat_metric": "logging.googleapis.com/user/pot_ebay_deletion_worker_completed",
+    "heartbeat_absence_alert_displayName": "pot-ebay-deletion-worker-missing",
+    "heartbeat_absence_seconds": 900,
+    "notification_test_sent": false,
+    "email_confirmation_source": "User confirmed this mailbox can receive alerts; channel delivery has not been tested.",
+    "delivery_verified": false
+  },
+  "no_new_runtime_project_roles": [
+    "roles/editor",
+    "roles/owner",
+    "roles/storage.admin",
+    "roles/secretmanager.admin",
+    "roles/iam.serviceAccountTokenCreator"
+  ],
+  "no_extra_runtime_log_role": "stdout/stderr captured by Cloud Run; no direct Logging/Monitoring API writes by app",
+  "rollback": "Keep authoritative Firestore history/control, HMAC Secret version, auxiliary restore gate and guards; do not restore or delete authority history as part of a compute rollback. Revert only to a reviewed compatible image; no automatic gate opening.",
+  "blockers": [
+    "Current candidate image CI and container smoke acceptance pending; earlier image evidence does not attest this candidate",
+    "Named Firestore database creation, scoped custom roles/bindings and real transaction/database-condition acceptance not approved or executed",
+    "Explicit trusted admin identity/IAM/execution scope and closed bootstrap of both Firestore control and auxiliary GCS gate not approved or verified",
+    "Historical eBay lineage, opaque derivatives, other-process memory and owner mapping for all actual stores remain incomplete; awaiting_review is not deletion completion",
+    "Longest backup/restore horizon, authority retention and recovery procedure/drill not approved or verified",
+    "Confirmed mailbox has no verified notification channel delivery; scheduler/worker/health and production alert acceptance remain unrun",
+    "Public receiver allUsers policy eligibility and exact callback origin remain unverified; existing Pot login protection must remain intact",
+    "Real eBay OAuth/public-key/Browse interoperability and backend notification subscription/keyset access remain untested and separately require approval",
+    "Production deployment/IAM/Secret mounting/Scheduler/monitoring changes are not approved or executed by this draft"
+  ],
+  "metadata_observed_at_utc": "2026-11-03T22:32:48.342175+00:00",
+  "metadata_scope": "Read-only resource and version metadata; no Secret payload, business object, or log access. Existence does not establish effective IAM or a deployed receiver.",
+  "source_baseline": "18b80c5e2b6bb8373ba7241cb351d39f17c127d9",
+  "existing_service_accounts": [
+    {
+      "email": "sa-pot-ebay-receiver@pivota-prod.iam.gserviceaccount.com",
+      "exists": true,
+      "disabled": false,
+      "iam_changes_in_this_manifest_approved": false
+    },
+    {
+      "email": "sa-pot-ebay-worker@pivota-prod.iam.gserviceaccount.com",
+      "exists": true,
+      "disabled": false,
+      "iam_changes_in_this_manifest_approved": false
+    },
+    {
+      "email": "sa-pot-ebay-scheduler@pivota-prod.iam.gserviceaccount.com",
+      "exists": true,
+      "disabled": false,
+      "iam_changes_in_this_manifest_approved": false
+    }
+  ],
+  "firestore_database": {
+    "name": "projects/pivota-prod/databases/pot-ebay-deletion",
+    "exists": false,
+    "metadata_status": "Named database absent from complete metadata inventory; existing unrelated price-cache database is excluded.",
+    "create_status": "NOT_APPROVED_NOT_EXECUTED",
+    "method": "POST",
+    "uri": "https://firestore.googleapis.com/v1/projects/pivota-prod/databases?databaseId=pot-ebay-deletion",
+    "body": {
+      "name": "projects/pivota-prod/databases/pot-ebay-deletion",
+      "locationId": "us-west1",
+      "type": "FIRESTORE_NATIVE",
+      "concurrencyMode": "PESSIMISTIC",
+      "databaseEdition": "STANDARD",
+      "deleteProtectionState": "DELETE_PROTECTION_ENABLED",
+      "pointInTimeRecoveryEnablement": "POINT_IN_TIME_RECOVERY_DISABLED",
+      "appEngineIntegrationMode": "DISABLED"
+    },
+    "create_permission": "datastore.databases.create",
+    "no_api_enablement": true,
+    "no_documents_iam_indexes_or_backup_changes_in_empty_database_creation": true,
+    "control": {
+      "document": "potEbayDeletionControl/head",
+      "initial_mode": "closed",
+      "initialization_status": "REQUIRES_EXPLICIT_APPROVED_TRUSTED_ADMIN_BOOTSTRAP",
+      "no_startup_auto_initialization": true,
+      "identity_key_source": "pinned HMAC Secret version 1 inside approved trusted runtime only; never print the value"
+    },
+    "backup_and_restore_status": "BLOCKED_PENDING_APPROVED_RETENTION_AND_INDEPENDENT_AUTHORITY_RECOVERY_PROCEDURE; no backup schedule, restore or import approved",
+    "iam_source": "https://firebase.google.com/docs/firestore/security/iam",
+    "database_source": "https://firebase.google.com/docs/firestore/manage-databases"
+  },
+  "project_iam_bindings_to_add": [
+    {
+      "principal": "serviceAccount:sa-pot-beta-app@pivota-prod.iam.gserviceaccount.com",
+      "resource": "projects/pivota-prod",
+      "role": "projects/pivota-prod/roles/potEbayFirestoreRead",
+      "condition": {
+        "title": "pot_ebay_named_firestore_database",
+        "expression": "resource.name == 'projects/pivota-prod/databases/pot-ebay-deletion'"
+      },
+      "status": "DRAFT_NOT_APPROVED_NOT_APPLIED"
+    },
+    {
+      "principal": "serviceAccount:sa-pot-ebay-receiver@pivota-prod.iam.gserviceaccount.com",
+      "resource": "projects/pivota-prod",
+      "role": "projects/pivota-prod/roles/potEbayFirestoreReceive",
+      "condition": {
+        "title": "pot_ebay_named_firestore_database",
+        "expression": "resource.name == 'projects/pivota-prod/databases/pot-ebay-deletion'"
+      },
+      "status": "DRAFT_NOT_APPROVED_NOT_APPLIED"
+    },
+    {
+      "principal": "serviceAccount:sa-pot-ebay-worker@pivota-prod.iam.gserviceaccount.com",
+      "resource": "projects/pivota-prod",
+      "role": "projects/pivota-prod/roles/potEbayFirestoreWork",
+      "condition": {
+        "title": "pot_ebay_named_firestore_database",
+        "expression": "resource.name == 'projects/pivota-prod/databases/pot-ebay-deletion'"
+      },
+      "status": "DRAFT_NOT_APPROVED_NOT_APPLIED"
+    }
+  ],
+  "runtime_iam_limits": {
+    "firestore_permissions_excluded": [
+      "datastore.entities.delete",
+      "datastore.databases.create",
+      "datastore.databases.delete",
+      "datastore.backups.restoreDatabase",
+      "datastore.databases.import",
+      "datastore.databases.export"
+    ],
+    "no_firestore_admin_or_project_wide_datastore_role": true,
+    "condition_scope": "projects/pivota-prod/databases/pot-ebay-deletion",
+    "effective_permissions_status": "NOT_VERIFIED; proposed allow bindings do not audit inherited or cross-service authority",
+    "real_transaction_and_database_condition_acceptance": "BLOCKED_UNTIL_APPROVED_IAM_AND_REAL_FIRESTORE_ACCEPTANCE"
+  },
+  "explicit_admin_workflow": {
+    "status": "BLOCKED_NOT_APPROVED_NOT_DEPLOYED",
+    "entrypoint": [
+      "node",
+      "cloud/ebay-deletion/admin.cjs"
+    ],
+    "request_schema": "pot.ebay-deletion-admin-request.v1",
+    "implemented_locally": true,
+    "production_executed": false,
+    "identity": null,
+    "iam_bindings": [],
+    "required_execution_context": "Separate explicitly approved trusted runtime with pinned HMAC Secret version 1 mounted by the platform. No host payload reads or printing; no assistant Secret access.",
+    "required_actions": [
+      "Explicit closed-only create-if-absent bootstrap of Firestore control and auxiliary GCS gate",
+      "Proof-bound Firestore and generation-CAS GCS maintenance transitions; compensate only owned opening transitions and report partial/unknown outcomes when verification or compensation is unavailable",
+      "Explicit independently reviewed restore/replay and reopening; no startup auto-initialization"
+    ],
+    "privilege_scope": "Privileged separate workflow; identity, exact control/gate IAM and execution request require approval. No admin permission is granted by this draft.",
+    "runtime_accounts_must_not_initialize_or_change_restore_gate": true
+  },
+  "activation_status": "NOT_READY: keep eBay source/network disabled and Scheduler paused until image, IAM, explicit closed bootstrap, historical coverage and production acceptance are approved and verified."
+}

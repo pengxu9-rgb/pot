@@ -1,0 +1,136 @@
+{
+  "notification_channel": {
+    "type": "email",
+    "displayName": "pot-ebay-deletion-alerts",
+    "labels": {
+      "email_address": "developer@pivota-ai.com"
+    },
+    "enabled": true
+  },
+  "log_alert": {
+    "displayName": "pot-ebay-deletion-failures",
+    "combiner": "OR",
+    "enabled": false,
+    "conditions": [
+      {
+        "displayName": "receiver worker or eBay memory errors and review backlog",
+        "conditionMatchedLog": {
+          "filter": "(((resource.type=\"cloud_run_revision\" AND resource.labels.service_name=\"pot-ebay-deletion-receiver\") OR (resource.type=\"cloud_run_job\" AND resource.labels.job_name=\"pot-ebay-deletion-worker\")) AND (severity>=ERROR OR httpRequest.status>=500 OR jsonPayload.event=\"ebay_deletion_review_required\" OR jsonPayload.status=\"awaiting_review\")) OR (resource.type=\"cloud_run_revision\" AND resource.labels.service_name=\"pot-beta-app\" AND (jsonPayload.event=\"ebay_deletion_memory_sweep_failed\" OR jsonPayload.event=\"ebay_deletion_memory_review_required\" OR jsonPayload.event=\"ebay_deletion_memory_sweep_start_failed\" OR jsonPayload.event=\"ebay_deletion_memory_sweep_stop_timeout\") AND (severity>=ERROR OR jsonPayload.status=\"awaiting_review\"))"
+        }
+      }
+    ],
+    "alertStrategy": {
+      "notificationRateLimit": {
+        "period": "300s"
+      },
+      "autoClose": "1800s"
+    },
+    "notificationChannels": [
+      "<confirmed-channel-resource>"
+    ]
+  },
+  "heartbeat_log_metric": {
+    "name": "pot_ebay_deletion_worker_completed",
+    "filter": "resource.type=\"cloud_run_job\" AND resource.labels.job_name=\"pot-ebay-deletion-worker\" AND jsonPayload.event=\"ebay_deletion_worker_completed\"",
+    "metricDescriptor": {
+      "metricKind": "DELTA",
+      "valueType": "INT64",
+      "unit": "1"
+    }
+  },
+  "heartbeat_alert": {
+    "displayName": "pot-ebay-deletion-worker-missing",
+    "combiner": "OR",
+    "enabled": false,
+    "conditions": [
+      {
+        "displayName": "no successful scan heartbeat in 15 minutes",
+        "conditionAbsent": {
+          "filter": "resource.type=\"cloud_run_job\" AND resource.labels.job_name=\"pot-ebay-deletion-worker\" AND metric.type=\"logging.googleapis.com/user/pot_ebay_deletion_worker_completed\"",
+          "duration": "900s",
+          "aggregations": [
+            {
+              "alignmentPeriod": "60s",
+              "perSeriesAligner": "ALIGN_DELTA",
+              "crossSeriesReducer": "REDUCE_SUM"
+            }
+          ],
+          "trigger": {
+            "count": 1
+          }
+        }
+      }
+    ],
+    "notificationChannels": [
+      "<confirmed-channel-resource>"
+    ]
+  },
+  "worker_uptime_check": {
+    "displayName": "pot-ebay-deletion-worker-health",
+    "monitoredResource": {
+      "type": "uptime_url",
+      "labels": {
+        "project_id": "pivota-prod",
+        "host": "<actual-receiver-host>"
+      }
+    },
+    "httpCheck": {
+      "path": "/health/worker",
+      "port": 443,
+      "useSsl": true,
+      "validateSsl": true,
+      "requestMethod": "GET",
+      "serviceAgentAuthentication": {
+        "type": "OIDC_TOKEN"
+      },
+      "acceptedResponseStatusCodes": [
+        {"statusValue": 200}
+      ]
+    },
+    "period": "60s",
+    "timeout": "10s"
+  },
+  "worker_uptime_invoker_binding": {
+    "resource": "projects/pivota-prod/locations/us-west1/services/pot-ebay-deletion-receiver",
+    "principal": "serviceAccount:service-388293626878@gcp-sa-monitoring-notification.iam.gserviceaccount.com",
+    "role": "roles/run.servicesInvoker"
+  },
+  "worker_uptime_alert": {
+    "displayName": "pot-ebay-deletion-worker-unhealthy",
+    "combiner": "OR",
+    "enabled": false,
+    "conditions": [
+      {
+        "displayName": "worker never started or stale in at least two probes",
+        "conditionThreshold": {
+          "filter": "resource.type=\"uptime_url\" AND metric.type=\"monitoring.googleapis.com/uptime_check/check_passed\" AND metric.labels.check_id=\"<actual-uptime-check-id>\"",
+          "comparison": "COMPARISON_GT",
+          "thresholdValue": 1,
+          "duration": "60s",
+          "aggregations": [
+            {
+              "alignmentPeriod": "60s",
+              "perSeriesAligner": "ALIGN_NEXT_OLDER",
+              "crossSeriesReducer": "REDUCE_COUNT_FALSE"
+            }
+          ],
+          "trigger": {
+            "count": 1
+          }
+        }
+      }
+    ],
+    "notificationChannels": [
+      "<confirmed-channel-resource>"
+    ]
+  },
+  "memory_heartbeat_log_metric": {
+    "name": "pot_ebay_deletion_memory_completed",
+    "filter": "resource.type=\"cloud_run_revision\" AND resource.labels.service_name=\"pot-beta-app\" AND jsonPayload.event=\"ebay_deletion_memory_sweep_completed\"",
+    "metricDescriptor": {
+      "metricKind": "DELTA",
+      "valueType": "INT64",
+      "unit": "1"
+    }
+  }
+}

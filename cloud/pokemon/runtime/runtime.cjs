@@ -2,6 +2,7 @@
 const http = require("node:http"),
   path = require("node:path");
 const { spawn } = require("node:child_process");
+const { Readable } = require("node:stream");
 const {
   stateConfiguration,
 } = require("../creator/src/lib/pokemon/googleState.cjs");
@@ -9,6 +10,10 @@ const { staticAssetAllowed } = require("./asset-path.cjs");
 const { failProxyResponse } = require("./proxy-response.cjs");
 const { apiPattern } = require("./api-path.cjs");
 const { pagePathAllowed } = require("./page-path.cjs");
+const { INVITE_OFFERS_API, INVITE_OFFERS_PAGE, inviteOffersPageMode } = require("../creator/src/lib/pokemon/ebayInviteAccess.cjs");
+const { createInviteOffersHandler } = require("../creator/src/lib/pokemon/ebayInviteRoute.cjs");
+const { gatewayEbaySearchSurface, regularEbaySearchPolicy, PREVIEW_APP_HOST, SURFACE_HEADER } =
+  require("../creator/src/lib/pokemon/ebaySearchConfig.cjs");
 const {
   configuration: liveConfiguration,
 } = require("../creator/src/lib/pokemon/liveCatalog.cjs");
@@ -19,7 +24,23 @@ const configuration = stateConfiguration();
 const { betaScope, bindPrincipalHeaders, APP_HOST } = require("../creator/src/lib/pokemon/betaScope.cjs");
 const beta = betaScope(env);
 const verifyBeta = beta ? require("./beta-entry/access.cjs").createBetaVerifier() : null;
-const betaQuota = beta ? require("../creator/src/lib/pokemon/betaQuota.cjs").createBetaQuota({config:configuration,onFailure:details=>process.stderr.write(JSON.stringify({event:"pokemon_beta_quota_failure",...details})+"\n")}) : null;
+const ebayPolicy = beta ? regularEbaySearchPolicy(env) : null;
+const betaQuota = beta ? require("../creator/src/lib/pokemon/betaQuota.cjs").createBetaQuota({
+  config: configuration, ebayPolicy: ebayPolicy || undefined,
+  onFailure: details => process.stderr.write(JSON.stringify({event:"pokemon_beta_quota_failure",...details})+"\n"),
+}) : null;
+const inviteEnv = { ...env, POKEMON_CREATOR_DEMO_ENABLED: "true", POT_EBAY_SEARCH_ENABLED: String(!!ebayPolicy) };
+let inviteOffersProvider;
+const inviteOffers = createInviteOffersHandler({
+  env: inviteEnv,
+  search: beta ? (query, options) => {
+    const { createEbayInviteOffers } = require("../creator/src/lib/pokemon/ebayInviteOffers.cjs");
+    inviteOffersProvider ??= createEbayInviteOffers({
+      env, reserveProviderCalls: ebayPolicy ? options => betaQuota.admitEbay(options) : undefined,
+    });
+    return inviteOffersProvider.search(query, options);
+  } : undefined,
+});
 if (!configuration || (!local && (!env.K_SERVICE || configuration.mock)))
   throw new Error("durable_google_state_required");
 liveConfiguration(env);
@@ -43,9 +64,12 @@ const {
 } = require("../creator/src/lib/pokemon/cloudTestScope.cjs");
 if (!local && !cloudTestScope(env) && !beta)
   throw new Error("private_test_scope_required");
+const ebayInvitePreviewHost = beta && env.POT_EBAY_SEARCH_ENABLED !== "true" &&
+  env.POT_EBAY_INVITE_PREVIEW_HOST_ENABLED === "true" ? PREVIEW_APP_HOST : null;
 const allowedHost = (host) =>
   host === origin.host ||
   (beta && [APP_HOST,"pot-beta-app-gpx4jyrubq-uw.a.run.app"].includes(host)) ||
+  (ebayInvitePreviewHost !== null && host === ebayInvitePreviewHost) ||
   (!local && !beta &&
     typeof host === "string" &&
     !/\s/.test(host) &&
@@ -71,14 +95,40 @@ const creator = path.join(root, "creator"),
     POKEMON_PHYSICAL_FIXTURE_ENABLED: "false",
     NEXT_TELEMETRY_DISABLED: "1",
   };
-const commerce = require("./commerce-sidecar.cjs").start(root, env);
+delete nextEnv.POT_EBAY_INVITE_PREVIEW_HOST_ENABLED;
+const legacyHoldKeys = ["EBAY_DELETION_LEGACY_HOLD_MANIFEST", "EBAY_DELETION_LEGACY_HOLD_SHA256"];
+const browseKeys = beta?.readOnlyEbay ? ["POKEMON_COMMERCE_EBAY_BROWSE_ENABLED", "POKEMON_COMMERCE_EBAY_READ_UNTIL"] : [];
+const sidecarEnv = { ...env };
+delete sidecarEnv.POT_EBAY_INVITE_PREVIEW_HOST_ENABLED;
+if (env.POKEMON_COMMERCE_EBAY_BROWSE_ENABLED !== "true") {
+  for (const key of ["EBAY_CLIENT_ID", "EBAY_CLIENT_SECRET", "EBAY_PRODUCTION_APPROVED",
+    "EBAY_DISPLAY_APPROVED", "EBAY_SOURCE_ACCESS_APPROVAL"]) delete sidecarEnv[key];
+}
+for (const key of Object.keys(sidecarEnv))
+  if (key.startsWith("POT_EBAY_INVITE_OFFERS_") || key.startsWith("POT_EBAY_SEARCH_")) delete sidecarEnv[key];
+const commerce = require("./commerce-sidecar.cjs").start(root, sidecarEnv);
 if (commerce) Object.assign(nextEnv, commerce.env);
-// Only the read-only sidecar needs provider access. The Next proxy uses its
-// per-instance loopback token, not marketplace or PSA/BNS credentials.
+else if (beta?.readOnlyEbay) {
+  nextEnv.POKEMON_COMMERCE_EBAY_BROWSE_ENABLED = "false";
+  nextEnv.POKEMON_COMMERCE_MANAGED_SIDECAR = "false";
+}
+// The parent handles invite Browse. Next uses the sidecar's loopback token
+// for its existing provider paths and never receives provider credentials.
 for (const key of ["PSA_API_TOKEN", "BNS_PARTNER_BASE_URL", "BNS_PARTNER_CLIENT_ID", "BNS_PARTNER_CLIENT_SECRET", "POKEMON_COMMERCE_QUOTE_DB"])
   delete nextEnv[key];
 for (const key of Object.keys(nextEnv))
-  if (/^(?:EBAY_|POKEMON_COMMERCE_EBAY_)/.test(key)) delete nextEnv[key];
+  if (/^(?:EBAY_|POKEMON_COMMERCE_EBAY_)/.test(key)&&
+    !['EBAY_DELETION_STATE_GUARD_ENABLED','EBAY_DELETION_HASH_KEY','EBAY_DELETION_QUEUE_BUCKET','EBAY_DELETION_AUTHORITY_BUCKET','EBAY_DELETION_AUTHORITY_DRIVER','EBAY_DELETION_FIRESTORE_DATABASE',...legacyHoldKeys,...browseKeys].includes(key)) delete nextEnv[key];
+// The invite page requires an explicit legacy Browse opt-out, just like its
+// parent API. A sidecar fallback must not turn an ineligible setup into one.
+for (const key of Object.keys(nextEnv))
+  if (key.startsWith("POT_EBAY_SEARCH_")) delete nextEnv[key];
+nextEnv.POT_EBAY_SEARCH_ENABLED = String(!!ebayPolicy);
+if (beta && (env.POT_EBAY_INVITE_OFFERS_ENABLED === "true" || ebayPolicy)) {
+  if (env.POKEMON_COMMERCE_EBAY_BROWSE_ENABLED === "false")
+    nextEnv.POKEMON_COMMERCE_EBAY_BROWSE_ENABLED = "false";
+  else delete nextEnv.POT_EBAY_INVITE_OFFERS_ENABLED;
+}
 const child = spawn(
   process.execPath,
   env.POKEMON_NEXT_STANDALONE === "true"
@@ -136,6 +186,7 @@ function route(req) {
   }
   if (!allowedHost(req.headers.host)) return false;
   const pathname = url.pathname;
+  if ((pathname === INVITE_OFFERS_PAGE || pathname === INVITE_OFFERS_API) && req.url !== pathname) return false;
   if (apiPattern.test(pathname))
     return (
       req.method === "POST" &&
@@ -156,15 +207,16 @@ function route(req) {
       /^\/pivota-brand\/[a-zA-Z0-9/_.-]+$/.test(pathname))
   );
 }
-function proxy(req, res) {
+function proxy(req, res, searchSurface) {
   const headers = { ...req.headers, host: origin.host };
   for (const key of Object.keys(headers))
     if (
       key === "authorization" ||
       key.startsWith("x-forwarded-") ||
-      key === "forwarded"
+      key === "forwarded" || key === SURFACE_HEADER
     )
       delete headers[key];
+  if (searchSurface) headers[SURFACE_HEADER] = searchSurface;
   const upstream = http.request({
     hostname: "127.0.0.1",
     port: nextPort,
@@ -216,11 +268,42 @@ function proxy(req, res) {
   });
   req.pipe(upstream);
 }
+function inviteHeaders(req, searchSurface) {
+  const headers = new Headers(req.headers);
+  headers.set("host", origin.host);
+  headers.delete(SURFACE_HEADER);
+  if (searchSurface) headers.set(SURFACE_HEADER, searchSurface);
+  return headers;
+}
+async function sendInviteOffers(req, res, searchSurface) {
+  const stopped = new AbortController();
+  const disconnect = () => stopped.abort();
+  req.once("aborted", disconnect);
+  res.once("close", disconnect);
+  try {
+    const request = new Request(origin.origin + INVITE_OFFERS_API, {
+      method: "POST", headers: inviteHeaders(req, searchSurface), body: Readable.toWeb(req), duplex: "half", signal: stopped.signal,
+    });
+    const response = await inviteOffers(request);
+    const body = await response.text();
+    if (res.destroyed || stopped.signal.aborted) return;
+    res.writeHead(response.status, Object.fromEntries(response.headers));
+    res.end(body);
+  } catch {
+    if (res.destroyed || stopped.signal.aborted) return;
+    res.writeHead(503, {"Content-Type":"application/json","Cache-Control":"private, no-store"});
+    res.end(JSON.stringify({error:"ebay_invite_offers_unavailable"}));
+  } finally {
+    req.removeListener("aborted", disconnect);
+    res.removeListener("close", disconnect);
+  }
+}
 (async () => {
   const deadline = Date.now() + 25000;
   while (Date.now() < deadline && !stopping) {
     if (await ready()) {
       server = http.createServer(async (req, res) => {
+        let searchSurface = null;
         if (!allowedHost(req.headers.host)) {
           res.writeHead(404);
           res.end();
@@ -230,6 +313,7 @@ function proxy(req, res) {
           try {
             const principal=await verifyBeta(req.headers["x-pot-beta-iap"]);
             bindPrincipalHeaders(req.headers,principal);
+            searchSurface = gatewayEbaySearchSurface(req.headers, env, ebayPolicy);
           } catch {
             res.writeHead(401,{"Content-Type":"application/json","Cache-Control":"no-store"});
             res.end(JSON.stringify({error:"beta_sign_in_required"}));return;
@@ -256,13 +340,23 @@ function proxy(req, res) {
           res.end();
           return;
         }
-        if(beta&&req.method==="POST"){
+        if (req.url === INVITE_OFFERS_API || req.url === INVITE_OFFERS_PAGE) {
+          if (!inviteOffersPageMode(inviteHeaders(req, searchSurface), inviteEnv)) {
+            res.writeHead(404, { "Cache-Control": "no-store" });
+            res.end();
+            return;
+          }
+        }
+        if(beta&&req.method==="POST"&&!(req.url===INVITE_OFFERS_API&&searchSurface==="regular")){
           if(req.url==="/api/creator-agent/pokemon-collector/shopify-choice"&&!beta.shopifyBuying){
             res.writeHead(403,{"Content-Type":"application/json","Cache-Control":"no-store"});
             res.end(JSON.stringify({error:"shopify_buying_disabled"}));return;
           }
           if(req.url.startsWith("/api/creator-agent/pokemon-collector/commerce/")&&
-            !(beta.readOnlyCrawl&&["/api/creator-agent/pokemon-collector/commerce/research","/api/creator-agent/pokemon-collector/commerce/read-certificate"].includes(req.url))){
+            !(beta.readOnlyCrawl&&["/api/creator-agent/pokemon-collector/commerce/research","/api/creator-agent/pokemon-collector/commerce/read-certificate"].includes(req.url))&&
+            !(beta.manualMercariHandoff&&commerce&&["/api/creator-agent/pokemon-collector/commerce/select","/api/creator-agent/pokemon-collector/commerce/handoff"].includes(req.url))&&
+            !(beta.readOnlyEbay&&commerce&&Date.parse(env.POKEMON_COMMERCE_EBAY_READ_UNTIL)>Date.now()&&
+              req.url==="/api/creator-agent/pokemon-collector/commerce/research")){
             res.writeHead(503,{"Content-Type":"application/json","Cache-Control":"no-store"});
             res.end(JSON.stringify({error:"browsing_beta_only"}));return;
           }
@@ -273,7 +367,11 @@ function proxy(req, res) {
           finally{req.removeListener("aborted",disconnected);res.removeListener("close",disconnected);}
           if(req.aborted||res.destroyed)return;
         }
-        proxy(req, res);
+        if (req.method === "POST" && req.url === INVITE_OFFERS_API) {
+          await sendInviteOffers(req, res, searchSurface);
+          return;
+        }
+        proxy(req, res, searchSurface);
       });
       server.headersTimeout = 10000;
       server.requestTimeout = 57000;

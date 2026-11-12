@@ -110,17 +110,21 @@ test('a response settling before the hidden event cannot display results or reta
  }
 });
 
-test('hidden entry gates release completed merchant content before the visibility event, including stale UI callbacks',async t=>{
+test('hidden entry gates start no request and keep the completed list, including for stale UI callbacks',async t=>{
+ // 2026-11-12: a completed list is kept through a tab switch (released only by the ten-minute display window). The guards
+ // that remain: nothing is requested from a hidden tab, a read in flight is aborted, and returning does not retry.
  for(const entry of ['consumer','detail','product']){
   let calls=0;const h=harness('shopper/useShopifyCatalog.ts',{props:{enabled:true,transport:async()=>{calls++;return fresh();}}});
   t.after(()=>h.dispose());await h.settle();const render=consumer(),staleClick=render(snapshot(h.value)).readAgain.props.onClick;
   await h.value.check(card.card_id,'PSA 10');await h.settle();const offer=h.value.research.offers[0];
   h.hide({dispatch:false});
   if(entry==='consumer')staleClick();else h.value[entry](offer);
-  await h.settle();assert.equal(calls,1);assertDataFree(h.value);assert.equal(h.value.hidden,true);
-  assert.equal(h.value.readState,'complete');assert.equal(h.value.released.reason,'hidden');assert.equal(h.value.released.count,1);
-  const ui=render(snapshot(h.value));assert.match(ui.html,/Return to this tab to check Shopify/);assert.equal(ui.readAgain.props.disabled,true);
-  h.show();await h.settle();assert.equal(calls,1,'returning visible does not retry');
+  await h.settle();assert.equal(calls,1);assert.equal(h.value.hidden,true);
+  assert.equal(h.value.readState,'complete');assert.equal(h.value.released,null);assert.equal(h.value.research.offers.length,1);assert.equal(h.value.research.offers[0],offer,'the same row object stays; nothing was re-read');
+  const ui=render(snapshot(h.value));assert.match(ui.html,/Return to this tab to check Shopify/);assert.equal(ui.readAgain,undefined,'no refresh control is offered from a hidden tab that still shows its list');
+  h.show();await h.settle();assert.equal(calls,1,'returning visible does not retry');assert.equal(h.value.research.offers.length,1);
+  // The ten-minute display window still releases the kept list, hidden or not, with no request.
+  h.hide();await h.settle();h.expire();await h.settle();assertDataFree(h.value);assert.equal(h.value.released.reason,'expired');assert.equal(calls,1);
  }
 });
 
@@ -150,13 +154,13 @@ test('context reset clears the old printing attempt and a late old response cann
  props.enabled=true;h.render();await h.settle();assert.equal(h.value.readState,'never');
 });
 
-test('stale detail/product/read callbacks cannot start hidden IO or revive released merchant content',async t=>{
+test('stale detail/product/read callbacks cannot start hidden IO; the completed list stays and offers no hidden action',async t=>{
  let calls=0;const h=harness('shopper/useShopifyCatalog.ts',{props:{enabled:true,transport:async()=>{calls++;return fresh();}}});
  t.after(()=>h.dispose());await h.settle();await h.value.check(card.card_id,'PSA 10');await h.settle();
  const {detail,product,check}=h.value,offer=h.value.research.offers[0];h.hide();await h.settle();
- detail(offer);product(offer);await check(card.card_id,'PSA 10');await h.settle();assert.equal(calls,1);assertDataFree(h.value);
- assert.equal(h.value.released.count,1);assert.equal(h.value.released.reason,'hidden');
- let ui=consumer()(snapshot(h.value));assert.doesNotMatch(ui.html,/Synthetic seller|synthetic-cards|cdn\.shopify/);
+ detail(offer);product(offer);await check(card.card_id,'PSA 10');await h.settle();assert.equal(calls,1);
+ assert.equal(h.value.released,null);assert.equal(h.value.research.offers[0],offer);assert.equal(h.value.hidden,true);
+ let ui=consumer()(snapshot(h.value));assert.match(ui.html,/Return to this tab to check Shopify/);
  assert.equal(ui.board.props.onShopifyReadAgain,undefined,'released-row recovery cannot offer an enabled hidden action');
  h.show();await h.settle();assert.equal(calls,1);ui=consumer()(snapshot(h.value));assert.equal(typeof ui.board.props.onShopifyReadAgain,'function');
 });

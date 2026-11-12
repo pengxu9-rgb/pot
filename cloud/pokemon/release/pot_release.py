@@ -27,6 +27,7 @@ TARGET = "pot.pivota.cc"
 SERVICES = ("pot-beta-app", "pot-beta")
 REPOSITORY = f"{REGION}-docker.pkg.dev/{PROJECT}/cloud-run-source-deploy"
 SCHEMA = "pot-release-plan.v1"
+MAINTENANCE_SCHEMA = "pot-ebay-maintenance-verification.v1"
 LIFETIME = 7200
 BOOKKEEPING = {"run.googleapis.com/operation-id", "run.googleapis.com/urls",
                "run.googleapis.com/client-name", "run.googleapis.com/client-version",
@@ -42,6 +43,21 @@ ABSENT_FLAGS = ("POKEMON_CREATOR_STATE_ENDPOINT", "POKEMON_CREATOR_STATE_STARTED
                 "POKEMON_COMMERCE_PUBLIC_LISTING_URLS", "POKEMON_COMMERCE_PUBLIC_REQUEST_BUDGET", "POKEMON_COMMERCE_EBAY_BROWSE_URLS",
                 "POKEMON_COMMERCE_BROWSER_RENDERER", "POKEMON_COMMERCE_BROWSER_PROBE", "PSA_API_TOKEN", "BNS_PARTNER_BASE_URL",
                 "BNS_PARTNER_CLIENT_ID", "BNS_PARTNER_CLIENT_SECRET", "POKEMON_COMMERCE_QUOTE_DB")
+STATE_BUCKET = "pivota-prod-pot-beta-state-388293626878"
+GUARD_ENV = {
+    "EBAY_DELETION_STATE_GUARD_ENABLED": "true",
+    "EBAY_DELETION_QUEUE_BUCKET": "pivota-prod-pot-ebay-deletion-388293626878",
+    "EBAY_DELETION_AUTHORITY_DRIVER": "firestore",
+    "EBAY_DELETION_FIRESTORE_DATABASE": "projects/pivota-prod/databases/pot-ebay-deletion",
+    "POKEMON_CREATOR_STATE_MAINTENANCE": "true",
+    "POKEMON_COMMERCE_EBAY_BROWSE_ENABLED": "false",
+    "POKEMON_CREATOR_STATE_BUCKET": STATE_BUCKET,
+    "POKEMON_CREATOR_STATE_NAMESPACE": "beta-v1",
+}
+GUARD_KEY = "EBAY_DELETION_HASH_KEY"
+HOLD_MANIFEST = "EBAY_DELETION_LEGACY_HOLD_MANIFEST"
+HOLD_DIGEST = "EBAY_DELETION_LEGACY_HOLD_SHA256"
+CRAWL_FLAGS = {"POKEMON_COMMERCE_MANAGED_SIDECAR", "POKEMON_COMMERCE_CRAWL_ENABLED"}
 
 
 class Refused(Exception):
@@ -259,7 +275,34 @@ def nonpublic(policy):
                     for binding in policy.get("bindings", []) for member in binding.get("members", [])), "public IAM/IAP principal forbidden")
 
 
-def safety(service, data, namespace, iam, iap):
+def verify_guard_env(env, hold_sha):
+    def literal(name):
+        row = env.get(name, {})
+        require(set(row) == {"name", "value"}, "maintenance guard literal is missing or overridden")
+        return row["value"]
+
+    require(all(literal(key) == value for key, value in GUARD_ENV.items()), "maintenance guard scope mismatch")
+    require(env.get(GUARD_KEY) == {"name": GUARD_KEY, "valueFrom": {
+        "secretKeyRef": {"name": "pot-ebay-deletion-hash-key", "key": "1"}}}, "pinned guard key reference required")
+    raw = literal(HOLD_MANIFEST)
+    require(digest(hold_sha) and literal(HOLD_DIGEST) == hold_sha and isinstance(raw, str) and raw.isascii()
+            and len(raw) <= 16384 and hashlib.sha256(raw.encode()).hexdigest() == hold_sha,
+            "hold bytes differ from reviewed SHA-256")
+    try:
+        manifest = json.loads(raw, object_pairs_hook=unique_object)
+    except ValueError as exc:
+        raise Refused("invalid hold manifest") from exc
+    require(isinstance(manifest, dict), "invalid hold manifest")
+    epoch, paths = manifest.get("openRestoreEpoch"), manifest.get("pathHashes")
+    require(type(epoch) is int and 0 <= epoch <= 2**53 - 1 and isinstance(paths, list)
+            and 0 < len(paths) <= 200 and all(digest(path) for path in paths)
+            and paths == sorted(set(paths)), "invalid hold epoch or path hashes")
+    expected = {"schema": "pot.legacy-owner-hold.v2", "project": PROJECT, "bucket": STATE_BUCKET,
+                "namespace": "beta-v1", "openRestoreEpoch": epoch, "pathHashes": paths}
+    require(raw == json.dumps(expected, separators=(",", ":")), "hold manifest scope or format mismatch")
+
+
+def safety(service, data, namespace, iam, iap, hold_sha=None):
     metadata = data["metadata"]
     require(metadata["name"] == service and metadata["namespace"] == namespace, "service identity/project mismatch")
     require(metadata.get("labels", {}).get("cloud.googleapis.com/location") == REGION, "service region mismatch")
@@ -274,15 +317,29 @@ def safety(service, data, namespace, iam, iap):
     env_rows = spec["containers"][0].get("env", [])
     env = {item["name"]: item for item in env_rows}
     require(len(env) == len(env_rows), "duplicate runtime environment keys")
+    guard = hold_sha is not None
+    crawl = set()
+    if guard:
+        require(service == "pot-beta-app", "maintenance guard limited to Pot app")
+        require("run.googleapis.com/secrets" not in data["spec"]["template"].get("metadata", {}).get("annotations", {}),
+                "secret alias annotations forbidden in maintenance template")
+        verify_guard_env(env, hold_sha)
+        mode = env.get("POKEMON_COMMERCE_BETA_CRAWL")
+        if mode is not None:
+            require(set(mode) == {"name", "value"} and mode["value"] in ("snkrdunk_readonly_v1", "marketplaces_readonly_v1"),
+                    "maintenance crawl mode outside existing read-only scope")
+            crawl = CRAWL_FLAGS
     if service == "pot-beta-app":
         for name in ("POKEMON_CREATOR_BETA_MODE", "POKEMON_CREATOR_GOOGLE_ONLY"):
             require(env.get(name, {}).get("value") == "true", "private beta/Google-only runtime required")
         for name in OFF_FLAGS:
-            require(env.get(name, {}).get("value") == "false", "provider-off runtime required")
+            require(env.get(name, {}).get("value") == ("true" if name in crawl else "false"), "provider-off runtime required")
         require(not any(name in env for name in ABSENT_FLAGS), "beta endpoint/provider/secret override forbidden")
         require(env.get("GOOGLE_CLOUD_PROJECT", {}).get("value") == PROJECT
                 and all(env.get(name, {}).get("value") == "gcs" for name in ("POKEMON_CREATOR_STATE_DRIVER", "POKEMON_CREATOR_IMAGE_DRIVER")), "private beta storage/project runtime required")
     for name, value in env.items():
+        if guard and (name in GUARD_ENV or name in {GUARD_KEY, HOLD_MANIFEST, HOLD_DIGEST} or name in crawl):
+            continue
         require(not name.startswith(("EBAY_", "BNS_PARTNER_", "PSA_API_"))
                 and not (name.startswith("POKEMON_COMMERCE_EBAY_") and name != "POKEMON_COMMERCE_EBAY_BROWSE_ENABLED"), "provider credential/endpoint override forbidden")
         if (re.search(r"(?:CRAWL|BNS|PSA|EBAY|ORDER|PAYMENT).*ENABLED$", name)
@@ -296,11 +353,11 @@ def safety(service, data, namespace, iam, iap):
             "actual serving traffic/tags differ from desired traffic")
 
 
-def snapshot(cloud, service, namespace):
+def snapshot(cloud, service, namespace, hold_sha=None):
     data = cloud.service(service)
     iam = cloud.iam(service)
     iap = cloud.iap() if service == "pot-beta" else None
-    safety(service, data, namespace, iam, iap)
+    safety(service, data, namespace, iam, iap, hold_sha)
     status = data["status"]
     image = data["spec"]["template"]["spec"]["containers"][0]["image"]
     require(image_valid(service, image), "existing template must use exact private-service repository digest")
@@ -408,6 +465,35 @@ def healthy_revision(cloud, service, revision, image, namespace, template=None):
     return data
 
 
+def verify_ebay_maintenance(cloud, record):
+    """Check a separately staged, private maintenance app without a write path."""
+    require(isinstance(record, dict) and set(record) == {
+        "schema", "target", "namespace", "hold_sha256", "tag", "app_snapshot_sha256", "entry_snapshot_sha256",
+    } and record["schema"] == MAINTENANCE_SCHEMA and record["target"] == TARGET,
+            "invalid maintenance verification record")
+    require(all(digest(record[key]) for key in ("hold_sha256", "app_snapshot_sha256", "entry_snapshot_sha256"))
+            and isinstance(record["tag"], str) and re.fullmatch(r"potcheck-[0-9a-f]{16}", record["tag"]),
+            "invalid maintenance verification pins")
+    namespace = namespace_for(cloud)
+    require(namespace == record["namespace"], "project identity changed")
+    app = "pot-beta-app"
+    data, staged = snapshot(cloud, app, namespace, record["hold_sha256"])
+    entry_data, entry = snapshot(cloud, "pot-beta", namespace)
+    require(fingerprint(staged) == record["app_snapshot_sha256"] and fingerprint(entry) == record["entry_snapshot_sha256"],
+            "maintenance runtime, security or routing drift")
+    revision = staged["identity"]["latest_ready"]
+    require(staged["routes"]["tags"].get(record["tag"]) == revision and revision not in staged["routes"]["weights"],
+            "maintenance candidate must be tagged at zero traffic")
+    healthy_revision(cloud, app, revision, staged["identity"]["image"], namespace, data["spec"]["template"])
+    for service, prior_data, prior_snapshot, hold_sha in (
+        (app, data, staged, record["hold_sha256"]), ("pot-beta", entry_data, entry, None),
+    ):
+        current_data, current_snapshot = snapshot(cloud, service, namespace, hold_sha)
+        require(current_snapshot == prior_snapshot and all(current_data["metadata"].get(key) == prior_data["metadata"].get(key)
+                for key in ("uid", "generation")), "maintenance verification changed during readback")
+    return {"app_revision": revision, "zero_traffic": True, "provider_browse_enabled": False}
+
+
 def expected_routes(plan, service, promoted=False, cleaned=False):
     item = plan["services"][service]
     route = copy.deepcopy(item["baseline"]["routes"])
@@ -495,7 +581,8 @@ def _operate(cloud, plan, action):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", nargs="?", default="plan", choices=("plan", "validate", "preflight", "stage", "promote", "cleanup", "rollback"))
+    parser.add_argument("action", nargs="?", default="plan",
+                        choices=("plan", "validate", "preflight", "stage", "promote", "cleanup", "rollback", "verify-ebay-maintenance"))
     parser.add_argument("--plan", type=Path, required=True, help="private 0600 plan outside Git/build context; output for plan, input otherwise")
     parser.add_argument("--app-image")
     parser.add_argument("--entry-image")
@@ -515,6 +602,13 @@ def main(argv=None):
                               "notice": "External image qualification and genuine signed-in acceptance remain operator prerequisites."}))
         else:
             require(not any((args.app_image, args.entry_image, args.qualification)), "image inputs only allowed while creating a new plan")
+            if args.action == "verify-ebay-maintenance":
+                record, sha = private_read(args.plan)
+                require(digest(args.approve_sha256) and secrets.compare_digest(sha, args.approve_sha256),
+                        "record bytes differ from explicit approved SHA-256")
+                result = verify_ebay_maintenance(cloud, record)
+                print(json.dumps({"action": args.action, "plan_sha256": sha, "read_only": True, **result}))
+                return 0
             plan, sha = load_plan(args.plan, args.approve_sha256)
             states = {} if args.action == "validate" else operate(cloud, plan, args.action)
             print(json.dumps({"action": args.action, "plan_sha256": sha, "states": states, "read_only": args.action in {"validate", "preflight"}}))

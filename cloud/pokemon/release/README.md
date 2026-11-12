@@ -54,6 +54,22 @@ invited address, catalog data, or snapshot belongs in public examples.
 }
 ```
 
+## Verify an eBay maintenance candidate
+
+Use `verify-ebay-maintenance --plan <private-record> --approve-sha256 <sha>`
+after a separately approved staging operation. The `0600` record has schema
+`pot-ebay-maintenance-verification.v1` and contains `target`, `namespace`
+(the project number as a string), the exact `potcheck-<plan-id>` tag,
+`hold_sha256`, `app_snapshot_sha256` and `entry_snapshot_sha256`. Compute
+the two snapshot hashes with the release controller's `fingerprint` over the
+independently reviewed expected `snapshot` summaries, including actual routing
+and IAM/IAP fingerprints. Use the hold digest from the frozen manifest.
+
+This command only reads service, revision and policy metadata. A successful
+check does not establish a stateful signed-in test, old writer drain, or
+permission to open the deletion gate. The normal image-only mutating actions
+continue to reject this configuration.
+
 ## Operator sequence
 
 Use an owned private directory outside Git/build contexts for real plans,

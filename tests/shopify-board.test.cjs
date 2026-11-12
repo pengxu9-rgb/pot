@@ -30,5 +30,8 @@ test('actual mobile comparison keeps a later independent response fresh without 
   assert.equal(flow.clock,oldClock,'quote lifecycle clock must not be rewritten');return markup;
  }
  const current=render(1000);assert.doesNotMatch(current,/Freshness unreported/);assert.match(current,/<button type="button">Check listing &amp; photos<\/button>/);
- const expired=render(120000);assert.match(expired,/Price check expired/);assert.match(expired,/<button type="button" disabled="">Check listing &amp; photos<\/button>/);
+ // A listing past the 60-second price window stays on screen, says how old it is, and offers a live re-read of that
+ // one variant instead of buying options. It is no longer a dead row.
+ const expired=render(120000);assert.match(expired,/Checked [^<]*· recheck price/);assert.doesNotMatch(expired,/Price check expired/);
+ assert.match(expired,/<button type="button">Recheck price &amp; photos<\/button>/);
 });

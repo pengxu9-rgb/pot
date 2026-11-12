@@ -9,6 +9,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 from html.parser import HTMLParser
+from functools import wraps
 import hashlib
 import http.client
 import ipaddress
@@ -39,6 +40,20 @@ CURRENCY_EXPONENTS = {"JPY": 0, "KRW": 0, "USD": 2, "HKD": 2, "EUR": 2,
 
 class CrawlBlocked(ValueError):
     pass
+
+
+def _discard_page_cache(method):
+    @wraps(method)
+    def scoped(self, *args, **kwargs):
+        try:
+            return method(self, *args, **kwargs)
+        finally:
+            # Detail parsing may reuse a page within this one operation. Never
+            # retain its seller-bearing raw HTML while the crawler is idle,
+            # including when parsing, validation or transport fails.
+            self._html_cache.clear()
+            self._robots.clear()
+    return scoped
 
 
 def _source(value: str) -> str:
@@ -780,11 +795,13 @@ class Crawler:
                 "quality_review_required": needs_review, "exclusion_reasons": sorted(set(reasons)),
                 "purchase_action": None, "sold_sales_available": False}
 
+    @_discard_page_cache
     def detail(self, url):
         """Refresh one allowlisted public listing/catalog URL; no identity matching."""
         self._reset()
         return self._detail(url)
 
+    @_discard_page_cache
     def search(self, source, query, limit=5):
         """Discover public URLs and inspect a bounded number of their detail pages."""
         source = _source(source)
@@ -980,4 +997,9 @@ class Crawler:
                     else "public_search_has_no_listing_links")
         except (CrawlBlocked, OSError, TimeoutError) as exc:
             result["status"], result["message"] = "blocked", str(exc)[:160]
+        # A search page that could not be read is not an empty search. Without this,
+        # an HTTP 403 or a challenge page ended as "no matching listing".
+        if (result.get("discovery_error") and result["status"] == "blocked"
+                and result["message"] == "query_mapping_required"):
+            result["message"] = "public_search_unavailable"
         return result

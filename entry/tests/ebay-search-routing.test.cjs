@@ -1,0 +1,190 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { createHash } = require('node:crypto');
+const { readFileSync } = require('node:fs');
+const { EventEmitter, once } = require('node:events');
+const { Readable, Writable } = require('node:stream');
+const path = require('node:path');
+const { compileFunction } = require('node:vm');
+
+const candidateRoot = process.env.POT_EBAY_ENTRY_TEST_CLOUD || path.join(__dirname, '../cloud');
+const retainedRoot = process.env.POT_EBAY_ENTRY_TEST_RETAINED_ROOT || '/app/cloud';
+const stable = 'https://pot.pivota.cc';
+const regional = 'https://pot-beta-388293626878.us-west1.run.app';
+const previewEntry = 'https://ebay-invite-preview---pot-beta-388293626878.us-west1.run.app';
+const previewApp = 'https://ebay-invite-preview---pot-beta-app-388293626878.us-west1.run.app';
+const config = Object.freeze({ publicOrigin: stable, alternatePublicOrigins: [regional],
+  upstream: 'https://pot-beta-app-388293626878.us-west1.run.app',
+  upstreamAudience: 'https://pot-beta-app-gpx4jyrubq-uw.a.run.app', upstreamOrigin: 'http://127.0.0.1:9015' });
+const page = '/creator/pokemon-collector/ebay';
+const shopper = '/creator/pokemon-collector/shopper';
+const api = '/api/creator-agent/pokemon-collector/ebay-invite-offers';
+const existingApi = '/api/creator-agent/pokemon-collector/shopify-choice';
+const staticFile = '/_next/static/chunks/app/creator/pokemon-collector/ebay/page-abcdef.js';
+const header = 'x-pot-ebay-search-surface';
+const signed = 'synthetic-signed-assertion';
+
+function loadRetained(name, digest) {
+  const raw = readFileSync(path.resolve(retainedRoot, name));
+  assert.equal(createHash('sha256').update(raw).digest('hex'), digest);
+  return compileFunction(raw.toString('utf8'), ['require', 'module'], { filename: name });
+}
+
+const entryRuntime = compileFunction(readFileSync(path.resolve(candidateRoot, 'beta-entry/runtime.cjs'), 'utf8'),
+  ['require', 'process', 'fetch'], { filename: 'candidate-entry-runtime.cjs' });
+const loadPhoneAccess = loadRetained('phone-entry/access.cjs', 'a6796a822ade60d68126cb76f3b077729dda06462b28eb1bdb433b461df80627');
+const loadBetaAccess = loadRetained('beta-entry/access.cjs', '16072f06170728f6fe55652711b0b812ca5a988dd35cd53f15b844b352a76b54');
+const loadStatic = loadRetained('asset-path.cjs', '17b54f69bdb45b2aa57f0eb43bca03d88618ee8a14a89a4a306fef34bb6b805a');
+const noNetwork = () => assert.fail('Unexpected module or network access');
+
+function harness({ regular, preview, settings = config, service = 'pot-beta' } = {}) {
+  const forwarded = [];
+  const audienceRequests = [];
+  const staticPaths = { exports: {} };
+  loadStatic(noNetwork, staticPaths);
+  const phone = { exports: {} };
+  loadPhoneAccess(name => {
+    if (name === '../api-path.cjs' || name === '../page-path.cjs') return require(path.resolve(candidateRoot, name.slice(3)));
+    if (name === '../asset-path.cjs') return staticPaths.exports;
+    if (name === 'google-auth-library') return { OAuth2Client: class { constructor() { noNetwork(); } } };
+    return noNetwork();
+  }, phone);
+  const beta = { exports: {} };
+  loadBetaAccess(name => {
+    if (name === './config.json') return settings;
+    if (name === '../phone-entry/access.cjs') return phone.exports;
+    if (name === 'node:crypto') return { createHash };
+    return noNetwork();
+  }, beta);
+  let handle;
+  const modules = {
+    'node:http': { createServer(listener) { handle = listener; return { listen() {}, close() {} }; } },
+    'node:https': { request(options, respond) {
+      const transport = new EventEmitter();
+      transport.destroy = () => {};
+      transport.end = body => {
+        forwarded.push({ ...options, body: body.toString() });
+        const reply = Object.assign(Readable.from(['synthetic']), { statusCode: 200, headers: { 'content-type': 'text/html' } });
+        queueMicrotask(() => respond(reply));
+      };
+      return transport;
+    } },
+    '../asset-path.cjs': staticPaths.exports,
+    './access.cjs': { ...beta.exports, createBetaVerifier: () => async assertion => {
+      if (assertion !== signed) throw Error('fixture_assertion_rejected');
+    } },
+  };
+  const proc = { env: { K_SERVICE: service, GOOGLE_CLOUD_PROJECT: 'pivota-prod',
+    POT_EBAY_SEARCH_ENABLED: regular, POT_EBAY_INVITE_PREVIEW_HOST_ENABLED: preview }, on() {} };
+  entryRuntime(name => Object.hasOwn(modules, name) ? modules[name] : noNetwork(), proc, async request => {
+    assert.equal(request.host, 'metadata.google.internal');
+    const aud = request.searchParams.get('audience');
+    audienceRequests.push(aud);
+    const claims = Buffer.from(JSON.stringify({ aud, exp: Date.now() / 1000 + 600 })).toString('base64url');
+    return { ok: true, text: async () => 'synthetic.' + claims + '.signature' };
+  });
+
+  async function request(url, method = 'GET', { origin = stable, assertion = signed, ...overrides } = {}) {
+    const body = method === 'POST' ? '{"query":"Pikachu 025/165"}' : '';
+    const req = Object.assign(Readable.from([Buffer.from(body)]), { url, method, headers: {
+      host: new URL(origin).host, origin, 'x-goog-iap-jwt-assertion': assertion, 'x-collector-intent': 'decision',
+      'content-type': 'application/json', ...overrides,
+    } });
+    const response = new Writable({ write(_chunk, _encoding, callback) { callback(); } });
+    response.writeHead = status => { response.statusCode = status; };
+    const finished = once(response, 'finish');
+    await handle(req, response);
+    await finished;
+    return response.statusCode;
+  }
+  return { request, forwarded, audienceRequests };
+}
+
+test('absent, false and malformed regular flags keep eBay off and preserve ordinary routes', async () => {
+  for (const regular of [undefined, 'false', 'TRUE']) {
+    const entry = harness({ regular });
+    for (const origin of [stable, regional]) {
+      assert.equal(await entry.request(page, 'GET', { origin, [header]: 'regular' }), 404);
+      assert.equal(await entry.request(api, 'POST', { origin, [header]: 'regular' }), 404);
+      assert.equal(await entry.request(shopper, 'GET', { origin, [header]: 'regular' }), 200);
+      assert.equal(await entry.request(existingApi, 'POST', { origin, [header]: 'preview' }), 200);
+    }
+    for (const row of entry.forwarded) {
+      assert.equal(row.hostname, new URL(config.upstream).hostname);
+      assert.equal(row.headers[header], undefined);
+    }
+    assert.deepEqual(entry.audienceRequests, [config.upstreamAudience]);
+  }
+});
+
+test('regular eBay requests verify IAP and forward only a server-derived surface to the unchanged private app', async () => {
+  const entry = harness({ regular: 'true' });
+  assert.equal(await entry.request(page, 'GET', { assertion: '', [header]: 'regular' }), 401);
+  assert.equal(await entry.request(api, 'POST', { assertion: 'forged', [header]: 'regular' }), 401);
+  assert.equal(entry.forwarded.length, 0);
+  assert.equal(await entry.request(page, 'GET', { [header]: 'preview' }), 200);
+  assert.equal(await entry.request(api, 'POST', { [header]: ['preview', 'forged'], cookie: 'client-supplied',
+    'x-pot-beta-principal': 'client-supplied', authorization: 'client-supplied' }), 200);
+  assert.deepEqual(entry.audienceRequests, [config.upstreamAudience]);
+  for (const row of entry.forwarded) {
+    assert.equal(row.hostname, new URL(config.upstream).hostname);
+    assert.equal(row.headers.Host, new URL(config.upstream).host);
+    assert.equal(row.headers['X-Pot-Beta-Iap'], signed);
+    assert.equal(row.headers[header], 'regular');
+    assert.equal(row.headers.cookie, undefined);
+    assert.equal(row.headers['x-pot-beta-principal'], undefined);
+    assert.match(row.headers.Authorization, /^Bearer synthetic\./);
+  }
+  assert.equal(entry.forwarded[1].headers.Origin, config.upstreamOrigin);
+  assert.equal(entry.forwarded[1].headers['X-Collector-Intent'], 'decision');
+  assert.equal(entry.forwarded[1].body, '{"query":"Pikachu 025/165"}');
+});
+
+test('regular search requires canonical host, exact path and method, same Origin and JSON intent', async () => {
+  const entry = harness({ regular: 'true' });
+  for (const [url, method, options] of [
+    [page, 'GET', { origin: regional }], [api, 'POST', { origin: regional }],
+    [page, 'GET', { origin: previewEntry }], [page, 'GET', { host: 'pot.pivota.cc:443' }],
+    [api, 'POST', { origin: regional, host: new URL(stable).host }], [api, 'POST', { 'content-type': 'text/plain' }],
+    [api, 'POST', { 'x-collector-intent': 'unexpected' }], [api, 'GET'], [page, 'POST'], [page, 'HEAD'],
+    [page + '/', 'GET'], [page + '?foo=bar', 'GET'], [api + '?foo=bar', 'POST'], [api + '/extra', 'POST'],
+    [page.replace('/ebay', '/shopper/../ebay'), 'GET'], [api.replace('/ebay-invite-offers', '/extra/%2e%2e/ebay-invite-offers'), 'POST'],
+  ]) assert.equal(await entry.request(url, method, { ...options, [header]: 'regular' }), 404);
+  assert.deepEqual(entry.forwarded, []);
+  assert.deepEqual(entry.audienceRequests, []);
+});
+
+test('the regular shopper link has the marker only on the custom domain and no marker escapes to other routes', async () => {
+  const entry = harness({ regular: 'true' });
+  for (const url of ['/', shopper, shopper + '?decision=fixture']) assert.equal(await entry.request(url), 200);
+  for (const [url, method, origin] of [[shopper, 'GET', regional], [existingApi, 'POST', stable], [staticFile, 'GET', stable]])
+    assert.equal(await entry.request(url, method, { origin, [header]: 'regular' }), 200);
+  assert.equal(entry.forwarded[0].path, shopper);
+  assert.deepEqual(entry.forwarded.map(row => row.headers[header]), ['regular', 'regular', 'regular', undefined, undefined, undefined]);
+});
+
+test('verified exact tagged preview keeps its own upstream and cannot create a regular surface', async () => {
+  const entry = harness({ regular: 'true', preview: 'true' });
+  assert.equal(await entry.request(page, 'GET', { origin: previewEntry, assertion: '' }), 401);
+  assert.equal(await entry.request(page, 'GET', { origin: stable }), 404);
+  assert.equal(await entry.request(page, 'GET', { origin: 'https://other---pot-beta-388293626878.us-west1.run.app' }), 404);
+  assert.equal(await entry.request(shopper, 'GET', { origin: previewEntry }), 404);
+  assert.equal(await entry.request(page, 'GET', { origin: previewEntry, [header]: 'regular' }), 200);
+  assert.equal(await entry.request(api, 'POST', { origin: previewEntry, [header]: 'regular' }), 200);
+  assert.equal(await entry.request(staticFile, 'GET', { origin: previewEntry, [header]: 'regular' }), 200);
+  assert.ok(entry.forwarded.every(row => row.hostname === new URL(previewApp).hostname));
+  assert.deepEqual(entry.forwarded.map(row => row.headers[header]), ['preview', 'preview', undefined]);
+  assert.deepEqual(entry.audienceRequests, [config.upstreamAudience]);
+});
+
+test('unexpected upstream configuration withholds regular search without disabling ordinary Pot routes', async () => {
+  const entry = harness({ regular: 'true', settings: { ...config, upstream: config.upstreamAudience } });
+  assert.equal(await entry.request(page), 404);
+  assert.equal(await entry.request(shopper), 200);
+  assert.equal(entry.forwarded[0].headers[header], undefined);
+  assert.throws(() => harness({ preview: 'true', settings: { ...config, upstream: config.upstreamAudience } }),
+    /invalid_ebay_invite_preview_configuration/);
+  assert.throws(() => harness({ regular: 'true', service: 'pot-beta-app' }), /invalid_beta_configuration/);
+});

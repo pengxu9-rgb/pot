@@ -272,8 +272,35 @@ class PublicMarketplaceCrawlTests(unittest.TestCase):
     def test_snkr_unmapped_name_only_discovery_is_explicit(self):
         crawler, fetch = self.crawler()
         result = crawler.search("snkrdunk", "Charizard")
-        self.assertEqual(result["message"], "query_mapping_required")
+        # This fixture has no search page, so the search could not be read: that is reported as such,
+        # not as "no matching listing".
+        self.assertEqual(result["message"], "public_search_unavailable")
+        self.assertEqual(result["status"], "blocked")
         self.assertEqual(fetch.calls, ["https://snkrdunk.com/robots.txt", "https://snkrdunk.com/search?keywords=Charizard"])
+
+    def test_an_unreadable_search_page_is_not_reported_as_an_empty_search(self):
+        from urllib.parse import urlencode
+        query = "Charizard ex 199/165 SV03.5"
+        search = "https://snkrdunk.com/search?" + urlencode({"keywords": query})
+        for label, page in (("http 403", {"status": 403, "body": "<title>denied</title>"}),
+                            ("missing page", None)):
+            with self.subTest(label):
+                crawler, _ = self.crawler({search: page} if page else {})
+                result = crawler.search("snkrdunk", query)
+                self.assertEqual((result["status"], result["message"]), ("blocked", "public_search_unavailable"))
+                self.assertTrue(result["discovery_error"])
+                self.assertEqual(result["listings"], [])
+        # Only the "no match" outcome is rewritten. A different block after an unreadable search keeps its own reason.
+        crawler, _ = self.crawler({SNKR_USED: "<html><form action='/login'><input type='password'></form></html>"}, snkr_seed_urls=[SNKR_USED])
+        other = crawler.search("snkrdunk", "Charizard 173/165")
+        self.assertTrue(other.get("discovery_error"))
+        self.assertEqual(other["status"], "blocked")
+        self.assertNotIn(other["message"], ("public_search_unavailable", "query_mapping_required"))
+        # A search page that was read and whose only candidate is another card stays a genuine "no match".
+        crawler, _ = self.crawler({search: f"<a href='{SNKR_USED}'>Recommended card</a>", SNKR_USED: snkr_flight_html()})
+        result = crawler.search("snkrdunk", query)
+        self.assertEqual((result["status"], result["message"]), ("blocked", "query_mapping_required"))
+        self.assertNotIn("discovery_error", result)
 
     def test_snkr_product_floor_never_becomes_listing_ask(self):
         aggregate = {"@type": "AggregateOffer", "lowPrice": "8000", "highPrice": "12000",
@@ -315,7 +342,8 @@ class PublicMarketplaceCrawlTests(unittest.TestCase):
                       "Charizard 173/165", "Charizard SV2a 173/165", "Mysterymon 173/165"):
             crawler, _ = self.crawler({SNKR_USED: snkr_flight_html()}, snkr_seed_urls=[SNKR_USED])
             result = crawler.search("snkrdunk", query)
-            self.assertEqual(result["message"], "query_mapping_required", query)
+            # The seed cannot answer, and the unreadable search page (absent from this fixture) is named as the reason.
+            self.assertEqual(result["message"], "public_search_unavailable", query)
             self.assertEqual(result["listings"], [], query)
             self.assertEqual(result["candidates"], [], query)
 
@@ -344,7 +372,7 @@ class PublicMarketplaceCrawlTests(unittest.TestCase):
             with self.subTest(query=query):
                 crawler, _ = self.crawler({SNKR_USED: snkr_flight_html()}, snkr_seed_urls=[SNKR_USED])
                 result = crawler.search("snkrdunk", query)
-                self.assertEqual(result["message"], "query_mapping_required")
+                self.assertEqual(result["message"], "public_search_unavailable")
                 self.assertEqual(result["listings"], [])
         for title, expected in (("리자몽드래곤 173/165", 0), ("리자몽 173/165", 1)):
             crawler, _ = self.crawler({SNKR_USED: product_html(title=title)}, snkr_seed_urls=[SNKR_USED])
@@ -363,7 +391,7 @@ class PublicMarketplaceCrawlTests(unittest.TestCase):
                                   SNKR_USED: snkr_flight_html()}, snkr_sitemap_urls=[sitemap])
         result = crawler.search("snkrdunk", "Unknownmon 173/165")
         self.assertEqual(result["listings"], [])
-        self.assertEqual(result["message"], "query_mapping_required")
+        self.assertEqual(result["message"], "public_search_unavailable")
 
     def test_mewtwo_name_does_not_also_claim_mew(self):
         search = "https://jp.mercari.com/search?keyword=Mew+173%2F165"

@@ -25,13 +25,23 @@ test('two independent Google state instances cannot hold the same owner lease co
  await assert.rejects(other.run(owner,conversation,async()=>false),{code:'logical_turn_in_progress'});release();assert.equal(await active,true);
 });
 
-async function selectedDurable(){
- const b=backend(),durable=createDurableState({config:{namespace:'choice-tests',expiresAt:Infinity},backend:b}),store=durable.conversationStore;let reads=0;
+async function selectedDurable({guarded=false}={}){
+ const b=backend(),namespace=guarded?'beta-v1':'choice-tests';
+ let storeBackend=b;
+ if(guarded){
+  const {withDeletionGuard}=require('../src/lib/pokemon/ebayDeletionStore.cjs');
+  const {firestoreMemory}=require('./helpers/ebay-firestore-memory.cjs');
+  const {memory,gate,KEY}=require('./helpers/ebay-memory.cjs');
+  const queue=memory();
+  await gate(queue,'open');
+  storeBackend=withDeletionGuard(b,{queue,indexed:firestoreMemory({now:Date.now}).ledger,hashKey:KEY});
+ }
+ const durable=createDurableState({config:{namespace,expiresAt:Infinity},backend:storeBackend}),store=durable.conversationStore;let reads=0;
  await durable.run(owner,conversation,()=>store.put(owner,'chats',conversation,{id:conversation,version:1,expiresAt:Date.now()+86400000,pending:null,messages:[]}));
  const research=()=>normalizeCatalog({products:[product()]},card),service=createService({authenticate:async()=>({id:'owner-a'}),store,isEnabled:()=>true,
   transaction:(o,c,work,options)=>durable.run(o,c,work,options.signal,Date.now()+8000,false),getCard:async()=>({card}),readOffer:async()=>{reads++;return research();}});
  const offer=research().offers[0],chosen=await service.invoke({}, {action:'select',conversation_id:conversation,choice_id:null,version:0,card_id:card.card_id,product_id:offer.shopify_catalog.product_id,variant_id:offer.shopify_catalog.variant_id,merchant_id:offer.shopify_catalog.merchant_id,expected_fingerprint:await fingerprint(offer)});
- const choiceKey='choice-tests/owners/'+owner+'/shopify_choices/'+conversation+'.json',leaseKey='choice-tests/owners/'+owner+'/lease.json';
+ const choiceKey=namespace+'/owners/'+owner+'/shopify_choices/'+conversation+'.json',leaseKey=namespace+'/owners/'+owner+'/lease.json';
  return {b,durable,store,service,chosen,choiceKey,leaseKey,get reads(){return reads;}};
 }
 function assertEmptyTombstone(row,previousVersion){
@@ -39,13 +49,19 @@ function assertEmptyTombstone(row,previousVersion){
  for(const key of ['choice_id','card_id','product_id','variant_id','merchant_id','fingerprint','candidate_fingerprint','observed_at','selected_at','expires_at','operation_id','operation_expires_at'])assert.equal(row[key],null,key);
  assert.ok(Number.isFinite(row.expiresAt),'cleanup metadata is retained without choice authority');
 }
-test('expired working owner lease withdraws Shopify choices into newer empty tombstones before current or stale direct',async()=>{
- const f=await selectedDurable(),old=f.chosen.choice;
+async function assertExpiredLeaseWithdrawal(f){
+ const old=f.chosen.choice;
  await f.b.write(f.leaseKey,{id:'33333333-3333-4333-8333-333333333333',phase:'working',expiresAt:Date.now()-1,cancelled:false,conversationId:conversation,cancellable:true},'0');
  const current=await f.service.invoke({}, {action:'current',conversation_id:conversation});
  assert.equal(current.status,'empty');assert.equal(current.choice,null);assert.ok(current.version>old.version);assert.equal(f.reads,1,'recovery/current must make no provider read');
  assertEmptyTombstone(f.b.rows.get(f.choiceKey).value,old.version);
  await assert.rejects(f.service.invoke({}, {action:'direct',conversation_id:conversation,choice_id:old.choice_id,version:old.version}),{code:'shopify_choice_version_conflict'});assert.equal(f.reads,1);
+}
+test('expired working owner lease withdraws Shopify choices into newer empty tombstones before current or stale direct',async()=>{
+ await assertExpiredLeaseWithdrawal(await selectedDurable());
+});
+test('Firestore-backed deletion guard still withdraws stale Shopify checkout authority on expired owner lease',async()=>{
+ await assertExpiredLeaseWithdrawal(await selectedDurable({guarded:true}));
 });
 test('cancelled dirty work may compensate only with an exact monotonic empty Shopify withdrawal',async()=>{
  const f=await selectedDurable(),before=f.b.rows.get(f.choiceKey).value,controller=new AbortController();

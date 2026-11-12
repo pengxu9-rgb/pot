@@ -195,17 +195,26 @@ function validatePsaVerification(v) {
     v.comparison.status === "matched" && (!v.record_found || !v.comparison.matched_fields.length || v.comparison.mismatched_fields.length || v.comparison.missing_fields.length)) fail();
   return v;
 }
+const BETA_READ_ONLY_CRAWLS=["snkrdunk_readonly_v1","marketplaces_readonly_v1","mercari_manual_readonly_v1"];
+// Browser presentation helpers also import this contract. The server
+// validates the full betaScope at startup.
+function privateBeta(env) {
+  return env.K_SERVICE==="pot-beta-app"&&env.GOOGLE_CLOUD_PROJECT==="pivota-prod"&&
+    env.POKEMON_CREATOR_BETA_MODE==="true"&&env.POKEMON_CREATOR_GOOGLE_ONLY==="true"&&
+    ["POKEMON_COMMERCE_FIXTURE","POKEMON_COMMERCE_BNS_ENABLED","POKEMON_COMMERCE_PSA_ENABLED","POKEMON_COMMERCE_BNS_URL_PREVIEW"].every(k=>env[k]==="false");
+}
 function commerceConfiguration(env = process.env) {
   let u; try { u = new URL(env.POKEMON_COMMERCE_URL); } catch { fail("commerce_not_configured"); }
   const { cloudTestScope } = require("./cloudTestScope.cjs");
-  // This contract is also imported by browser presentation helpers. Keep its
-  // scope predicate pure; the server validates the full betaScope at startup.
-  const betaCrawl=env.K_SERVICE==="pot-beta-app"&&env.GOOGLE_CLOUD_PROJECT==="pivota-prod"&&
-    env.POKEMON_CREATOR_BETA_MODE==="true"&&env.POKEMON_CREATOR_GOOGLE_ONLY==="true"&&
-    ["snkrdunk_readonly_v1","marketplaces_readonly_v1"].includes(env.POKEMON_COMMERCE_BETA_CRAWL)&&env.POKEMON_COMMERCE_CRAWL_ENABLED==="true"&&
-    ["POKEMON_COMMERCE_FIXTURE","POKEMON_COMMERCE_BNS_ENABLED","POKEMON_COMMERCE_PSA_ENABLED","POKEMON_COMMERCE_BNS_URL_PREVIEW"].every(k=>env[k]==="false");
-  const managedLoopback = env.POKEMON_COMMERCE_MANAGED_SIDECAR === "true" && (cloudTestScope(env)||betaCrawl) && u.href === "http://127.0.0.1:8766/";
+  const beta=privateBeta(env);
+  const betaCrawl=beta&&BETA_READ_ONLY_CRAWLS.includes(env.POKEMON_COMMERCE_BETA_CRAWL)&&env.POKEMON_COMMERCE_CRAWL_ENABLED==="true";
+  const betaBrowse=env.POKEMON_CREATOR_BETA_MODE==="true"&&env.POKEMON_COMMERCE_EBAY_BROWSE_ENABLED==="true";
+  const approvedBrowse=beta&&betaBrowse&&env.POKEMON_COMMERCE_CRAWL_ENABLED==="false"&&
+    env.POKEMON_COMMERCE_BETA_CRAWL===undefined&&env.EBAY_DELETION_STATE_GUARD_ENABLED==="true"&&
+    env.POKEMON_CREATOR_STATE_MAINTENANCE==="false"&&Date.parse(env.POKEMON_COMMERCE_EBAY_READ_UNTIL)>Date.now();
+  const managedLoopback = env.POKEMON_COMMERCE_MANAGED_SIDECAR === "true" && (cloudTestScope(env)||betaCrawl||approvedBrowse) && u.href === "http://127.0.0.1:8766/";
   if (u.username || u.password || u.search || u.hash || u.pathname !== "/" ||
+    betaBrowse && !(approvedBrowse && managedLoopback) ||
     !(u.protocol === "https:" || managedLoopback || !env.K_SERVICE && u.protocol === "http:" && ["127.0.0.1", "[::1]"].includes(u.hostname)) ||
     !text(env.POKEMON_COMMERCE_TOKEN, 1024) || env.POKEMON_COMMERCE_TOKEN.length < 24 ||
     /[^\x21-\x7e]/.test(env.POKEMON_COMMERCE_TOKEN)) fail("commerce_not_configured");
@@ -223,7 +232,11 @@ function validateCommerceMode(mode, env = process.env) {
   return mode;
 }
 function publicReadOperationAllowed(operation,env=process.env){
-  if(env.POKEMON_COMMERCE_BETA_CRAWL!==undefined)return ["snkrdunk_readonly_v1","marketplaces_readonly_v1"].includes(env.POKEMON_COMMERCE_BETA_CRAWL)&&["research","read-certificate"].includes(operation);
+  if(env.POKEMON_CREATOR_BETA_MODE==="true"&&env.POKEMON_COMMERCE_EBAY_BROWSE_ENABLED==="true")return operation==="research";
+  if(env.POKEMON_COMMERCE_BETA_CRAWL==="mercari_manual_readonly_v1"&&["select","handoff"].includes(operation)){
+    return privateBeta(env)&&env.POKEMON_COMMERCE_CRAWL_ENABLED==="true"&&env.POKEMON_COMMERCE_MANAGED_SIDECAR==="true";
+  }
+  if(env.POKEMON_COMMERCE_BETA_CRAWL!==undefined)return BETA_READ_ONLY_CRAWLS.includes(env.POKEMON_COMMERCE_BETA_CRAWL)&&["research","read-certificate"].includes(operation);
   return !Object.hasOwn(env,"POKEMON_COMMERCE_PUBLIC_LISTING_URLS")||operation==="research";
 }
 module.exports = { validateCommerceRequest, validateCommerceResponse, commerceConfiguration, validateOffer, validatePsaVerification, validateCommerceMode, publicReadOperationAllowed };

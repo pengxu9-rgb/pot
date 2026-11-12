@@ -40,6 +40,7 @@ RESEARCH_MESSAGES = {
     "public_discovery_seed_required": "SNKRDUNK discovery needs configured public seed pages or an allowed sitemap; a product URL can be researched directly.",
     "query_mapping_required": "No matching listing could be established. Include the card number and set, or paste the exact product URL.",
     "public_search_query_discovery": "Candidates came from this query's public search page and their listing pages were checked. This is not an exhaustive market search or certificate verification.",
+    "public_search_unavailable": "The marketplace search page could not be read, so this card could not be searched there. Retry later.",
     "public_search_has_no_listing_links": "The public search page did not expose listing links. This does not establish that no listings exist.",
     "robots_disallowed": "The public page's robots policy blocks this research route.",
     "robots_unavailable": "The public page's robots policy could not be checked.",
@@ -352,16 +353,24 @@ class CommerceLoop:
     it re-fetches the URL retained from the selected server-owned research result.
     """
     def __init__(self, crawler, *, forwarders=None, psa_client=None, now=utcnow,
-                 freshness_seconds=300, selection_seconds=600, monotonic=time.monotonic, catalog_lookup=None, certificate_reader=None):
+                 freshness_seconds=300, selection_seconds=600, monotonic=time.monotonic, catalog_lookup=None,
+                 certificate_reader=None, deletion_guard=None, mercari_manual_handoff=False):
         if not 1 <= freshness_seconds <= 3600 or not 1 <= selection_seconds <= 3600:
             raise ValueError("invalid commerce state bounds")
         self.crawler, self.now = crawler, now
+        self.deletion_guard=deletion_guard if deletion_guard is not None else getattr(crawler,'deletion_guard',None)
+        if self.deletion_guard is not None and getattr(crawler,'deletion_guard',None) is not self.deletion_guard:
+            raise ValueError('commerce deletion guard differs from source')
         if catalog_lookup is not None and not callable(catalog_lookup):
             raise ValueError("catalog lookup must be a server-owned dependency")
         self.catalog_lookup = catalog_lookup
         self.monotonic = monotonic
         self.mode = "synthetic_fixture" if getattr(crawler, "mode", None) == "synthetic_fixture" else "on_demand_research"
         self.forwarders = dict(forwarders or {})
+        if type(mercari_manual_handoff) is not bool or (mercari_manual_handoff
+                and (self.forwarders or self.mode == "synthetic_fixture")):
+            raise ValueError("Mercari manual handoff requires research without a provider")
+        self.mercari_manual_handoff = mercari_manual_handoff
         if psa_client is None:
             from .psa_cert import PSACertClient
             psa_client = PSACertClient()
@@ -374,11 +383,19 @@ class CommerceLoop:
             raise ValueError("unsupported forwarder registry key")
         self.freshness_seconds, self.selection_seconds = freshness_seconds, selection_seconds
         self._offers, self._selections, self._lock = {}, {}, threading.RLock()
+        if self.deletion_guard is not None and callable(getattr(crawler,'observe_deletions',None)):
+            crawler.observe_deletions(self._sweep_records_only)
         # Crawler owns per-call page/robots budgets, so one instance must not be
         # used by two HTTP threads simultaneously.
         self._producer_lock = threading.Lock()
 
     def _produce(self, callback):
+        from .approved_sources import ApprovedSources
+        if type(self.crawler) is ApprovedSources:
+            # This adapter owns its bounded raw-fetch lock and commit checks.
+            # Its fresh deletion snapshots must run outside this legacy
+            # producer lock as well as outside state/source/cache locks.
+            return callback()
         if not self._producer_lock.acquire(timeout=0.1):
             raise CommerceError("research_busy", "Another research refresh is running. Retry shortly.", 503)
         try:
@@ -390,14 +407,81 @@ class CommerceLoop:
         return {"schema": SCHEMA, "mode": self.mode, "checked_at": self.now(),
                   "purchasable": False, "purchase_action": None, "order_created": False}
 
-    def _project_state_locked(self):
+    def _deletion_snapshot(self,offers,deadline=None):
+        if self.deletion_guard is None or not any(isinstance(o,dict) and o.get('source')=='ebay_us' for o in offers):
+            return None
+        try:
+            view=self.deletion_guard.snapshot(deadline=deadline)
+            self.sweep_ebay_deleted(view,include_client=False)
+            return view
+        except Exception:raise CommerceError('source_access_unavailable','eBay account-deletion state is unavailable.',503) from None
+
+    def _capture_receipt(self,raw):
+        from .approved_sources import ApprovedSources
+        return self.crawler.capture_receipt(raw) if type(self.crawler) is ApprovedSources else None
+
+    def _admit_receipt(self,offer,receipt,view):
+        if offer.get('source')!='ebay_us' or self.deletion_guard is None:return
+        decision=self.crawler.check_receipt(view,receipt)
+        if decision=='deleted':self.crawler.sweep_ebay_deleted(view)
+        if decision!='allowed':raise CommerceError('source_access_unavailable','This eBay account evidence cannot be used.',409)
+        try:self.crawler.project_retained(offer,receipt=receipt,snapshot=view)
+        except ValueError:raise CommerceError('source_access_unavailable','This retained listing cannot be used.',409) from None
+
+    def _preflight_record(self,owner,key,selection=False,deadline=None):
+        state=self._selections if selection else self._offers
+        with self._lock:
+            record=state.get(key)
+            offer=record['offer'] if record and record['owner']==owner else None
+            receipt=record.get('deletion_receipt') if offer is not None else None
+        view=self._deletion_snapshot([offer],deadline)
+        with self._lock:
+            if state.get(key) is not record:raise CommerceError('offer_changed','The retained listing changed.',409)
+            if offer is not None:self._admit_receipt(offer,receipt,view)
+        return record
+
+    def sweep_ebay_deleted(self,view,*,include_client=True):
+        """Apply an already-fresh background snapshot; never perform remote I/O."""
+        expired=self.purge_expired()
+        counts=self.crawler.sweep_ebay_deleted(view,include_client=include_client)
+        return {**expired,**counts,**self._sweep_records_only(view)}
+
+    def purge_expired(self):
+        """Independent local retention cleanup; it needs no shared authority."""
+        source=self.crawler.purge_expired() if callable(getattr(self.crawler,'purge_expired',None)) else 0
+        with self._lock:
+            before=len(self._offers)+len(self._selections)
+            self._purge(_time(self.now()))
+            expired=before-len(self._offers)-len(self._selections)
+        return {'local_listings_expired':source,'retained_expired':expired}
+
+    def _sweep_records_only(self,view):
+        removed=0;unknown=0
+        with self._lock:
+            for state in (self._offers,self._selections):
+                for key,record in list(state.items()):
+                    if record['offer'].get('source')!='ebay_us':continue
+                    decision=self.crawler.check_receipt(view,record.get('deletion_receipt'))
+                    if decision=='deleted':del state[key];removed+=1
+                    elif decision=='unknown':unknown+=1
+        return {'retained_removed':removed,'retained_unknown':unknown}
+
+    def _project_state_locked(self,deletion_view=None):
         """Project reusable state while both state and source authority are held."""
+        withheld=set()
         for state in (self._offers, self._selections):
             for key, record in list(state.items()):
                 original = record["offer"]
+                decision='local_only'
+                if original.get('source')=='ebay_us' and self.deletion_guard is not None:
+                    decision=(self.crawler.check_receipt(deletion_view,record.get('deletion_receipt')) if deletion_view is not None
+                        else 'local_only' if self.crawler.is_private_receipt(record.get('deletion_receipt')) else 'unknown')
+                    if decision=='deleted':del state[key];continue
+                    if decision=='unknown' and state is self._offers:withheld.add(key)
                 try:
-                    projected = self.crawler.project_retained(original)
+                    projected = self.crawler.project_retained(original,receipt=record.get('deletion_receipt'),local_only=True)
                 except ValueError:
+                    if decision=='unknown':continue
                     del state[key]
                     continue
                 record["offer"] = projected
@@ -409,9 +493,11 @@ class CommerceLoop:
                         record["fingerprint"] = _fingerprint(projected)
                     if not self.crawler.policies[projected["source"]]["partner_handoff_allowed"]:
                         record.pop("variant_choices", None)
+        return withheld
 
     def _publish(self, result, *, offer=None, selection=None, contextual_offer=None,
-                 partner_handoff=False, search_used=None, selection_binding=None):
+                 partner_handoff=False, search_used=None, selection_binding=None,offer_receipt=None,
+                 ebay_unavailable=False):
         """Commit one detached response snapshot after all readiness/provider waits.
 
         Read admission may end without revoking captured evidence. Source and
@@ -451,11 +537,21 @@ class CommerceLoop:
                 if blocker:
                     readiness.update(status="configured_offline", listing_read_enabled=False,
                                      blocker=blocker, message=MESSAGES[blocker])
+            try:
+                deletion_view = self._deletion_snapshot([offer, *result.get('offers', [])])
+            except CommerceError:
+                if (offer is not None or search_used is None
+                        or not any(row['source'] != 'ebay_us' for row in result['platforms'])):
+                    raise
+                # A failed snapshot cannot authorize an eBay response or prove
+                # any retained offer was deleted. Keep the other sources usable.
+                deletion_view, ebay_unavailable = None, True
+                result['offers'] = [row for row in result['offers'] if row['source'] != 'ebay_us']
             with self._lock, self.crawler._revocation_lock:
                 result["checked_at"] = self.now()
                 instant = _time(result["checked_at"])
                 self._purge(instant)
-                self._project_state_locked()
+                withheld=self._project_state_locked(deletion_view)
                 # Apply current authority after every potentially blocking
                 # check, without a transport lock, dispatch or counter change.
                 for readiness in result["source_readiness"]:
@@ -472,6 +568,8 @@ class CommerceLoop:
                             method = self.crawler._method(source)
                         except ValueError:
                             blocker = "source_revoked" if revoked else "source_disabled" if mode == "disabled" else "source_adapter_unavailable"
+                    if source == 'ebay_us' and ebay_unavailable and blocker is None:
+                        blocker = 'source_adapter_unavailable'
                     enabled = blocker is None
                     readiness.update(status="enabled" if enabled else "configured_offline" if policy else "not_configured",
                         method=method, listing_read_enabled=enabled, blocker=blocker,
@@ -484,7 +582,7 @@ class CommerceLoop:
                                 message="Official eBay Browse is configured but disabled.")
                 if offer is not None:
                     try:
-                        projected = self.crawler.project_retained(offer)
+                        projected = self.crawler.project_retained(offer,receipt=offer_receipt,snapshot=deletion_view)
                         if partner_handoff and not self.crawler.policies[offer["source"]]["partner_handoff_allowed"]:
                             raise ValueError("partner handoff not approved")
                     except ValueError as exc:
@@ -522,26 +620,32 @@ class CommerceLoop:
                                 message=expired["message"])
                 if "offers" in result:
                     result["offers"] = [copy.deepcopy(self._offers[row["offer_id"]]["offer"])
-                        for row in result["offers"] if row["offer_id"] in self._offers]
+                        for row in result["offers"] if row["offer_id"] in self._offers and row['offer_id'] not in withheld]
+                    if self.mercari_manual_handoff:
+                        result["forwarders"] = self.capabilities(result["offers"])
                 for platform in result.get("platforms", []):
                     readiness = next(row for row in result["source_readiness"] if row["source"] == platform["source"])
-                    if readiness["blocker"] in {"source_revoked", "source_disabled", "source_adapter_unavailable", "source_access_required"}:
+                    if platform['source'] == 'ebay_us' and ebay_unavailable:
+                        platform.update(status='unavailable', reason_code=readiness['blocker'], message=readiness['message'])
+                    elif readiness["blocker"] in {"source_revoked", "source_disabled", "source_adapter_unavailable", "source_access_required"}:
                         platform.update(status="unavailable", message=readiness["message"])
                 if search_used is not None:
                     result["coverage"] = research_coverage(result["offers"], search_used=search_used)
                 if selection_binding is not None:
-                    self._require_handoff_selection(*selection, selection_binding, instant, project_authority=True)
+                    self._require_handoff_selection(*selection, selection_binding, instant, project_authority=True,deletion_view=deletion_view)
                 return copy.deepcopy(result)
         if search_used is not None:
             result["checked_at"] = self.now()
             result["coverage"] = research_coverage(result["offers"], search_used=search_used)
+            if self.mercari_manual_handoff:
+                result["forwarders"] = self.capabilities(result["offers"])
         if selection_binding is not None:
             with self._lock:
                 self._require_handoff_selection(*selection, selection_binding, _time(self.now()))
                 return copy.deepcopy(result)
         return result
 
-    def _require_handoff_selection(self, key, owner, binding, instant, *, project_authority=False):
+    def _require_handoff_selection(self, key, owner, binding, instant, *, project_authority=False,deletion_view=None):
         """Require the same retained selection while the state lock is held.
 
         Refresh/provider waits run without that lock. Neither a replacement
@@ -557,7 +661,7 @@ class CommerceLoop:
                 # _publish already projected current state under source
                 # authority. Apply that same photo-removal-only projection to
                 # the frozen original proof, never to a mutated baseline.
-                expected_fingerprint = _fingerprint(self.crawler.project_retained(binding["offer"]))
+                expected_fingerprint = _fingerprint(self.crawler.project_retained(binding["offer"],receipt=binding.get('deletion_receipt'),snapshot=deletion_view))
             unchanged = (current["card_id"] == binding["card_id"]
                 and current["expires"] == binding["expires"]
                 and current["fingerprint"] == expected_fingerprint
@@ -602,10 +706,28 @@ class CommerceLoop:
                 if state[key]["expires"] <= instant:
                     del state[key]
 
-    def capabilities(self):
+    def capabilities(self, offers=()):
+        if self.mercari_manual_handoff:
+            return ([{"id": "buyship", "label": "Buy & Ship",
+                      "quote_available": False, "manual_handoff_available": True}]
+                    if any(self._mercari_handoff_candidate(offer) for offer in offers) else [])
         return [{"id": key, "label": label, "quote_available": key in self.forwarders,
                  "manual_handoff_available": True}
                 for key, label in (("buyship", "Buy & Ship"), ("other", "Other forwarder"))]
+
+    @staticmethod
+    def _mercari_handoff_candidate(offer):
+        grade = offer["grade"]
+        plain_title_claim = (grade["kind"] == "slab" and grade["evidence"] == "seller_title_claim"
+                             and grade["review_reasons"] == ["source_review_required"])
+        return (offer["source"] == "mercari" and offer["scope"] == "listing"
+                and bool(re.fullmatch(r"m[0-9]+", offer["native_id"]))
+                and offer["url"] == "https://jp.mercari.com/item/" + offer["native_id"]
+                and offer["currency"] == "JPY" and type(offer["price_minor"]) is int
+                and offer["price_minor"] > 0 and offer["availability"] in {"available", "unknown"}
+                and (not grade["review_required"] or plain_title_claim)
+                and offer.get("identity_evidence", {}).get("status") != "conflict"
+                and offer.get("catalog_coordinate_match", {}).get("status") != "conflict")
 
     def _target(self, card_id):
         if self.catalog_lookup is None:
@@ -765,6 +887,7 @@ class CommerceLoop:
         return projected
 
     def research(self, owner, request):
+        from .approved_sources import ApprovedSources, EbayDeletionUnavailable
         from .marketplace_crawl import CrawlBlocked
         owner = self._owner(owner)
         _request(request, ("card_id", "query"), ("platforms", "product_urls"))
@@ -793,9 +916,9 @@ class CommerceLoop:
         from .marketplace_connections import marketplace_connections
         result["marketplace_connections"] = marketplace_connections(self.crawler)
         target = self._target(card_id)
+        ebay_unavailable = False
         for source in sources:
             channel_started, channel_method = self.monotonic(), None
-            from .approved_sources import ApprovedSources
             if type(self.crawler) is ApprovedSources:
                 from .source_readiness import source_readiness
                 ready = next(r for r in source_readiness(self.crawler) if r["source"] == source)
@@ -805,7 +928,6 @@ class CommerceLoop:
                     continue
                 channel_method = ready["method"]
             try:
-                from .approved_sources import ApprovedSources
                 chosen = [url for src, url in validated if src == source]
                 response = self._produce(lambda: (
                     {"status": "researched", "listings": [(self.crawler.onboard_url(url) if type(self.crawler) is ApprovedSources else self.crawler.detail(url)) for url in chosen]}
@@ -813,8 +935,11 @@ class CommerceLoop:
                 if not isinstance(response, dict) or not isinstance(response.get("listings", []), list) or len(response.get("listings", [])) > 20:
                     raise ValueError("invalid or oversized producer response")
                 instant = _time(self.now())
-                offers = _deduplicate_offers([self._offer(raw, source, instant, target)
-                    for raw in response.get("listings", [])])
+                produced=[];receipts={}
+                for raw in response.get('listings',[]):
+                    normalized=self._offer(raw,source,instant,target);produced.append(normalized)
+                    receipts[(normalized['native_id'],normalized['url'],normalized['observed_at'])]=self._capture_receipt(raw)
+                offers = _deduplicate_offers(produced)
                 with self._lock:
                     self._purge(instant)
                     if len(self._offers) + len(offers) > MAX_OFFERS:
@@ -822,7 +947,8 @@ class CommerceLoop:
                     for offer in offers:
                         offer["offer_id"] = secrets.token_urlsafe(24)
                         self._offers[offer["offer_id"]] = {"owner": owner, "card_id": card_id,
-                            "offer": copy.deepcopy(offer), "expires": _time(offer["fresh_until"])}
+                            "offer": copy.deepcopy(offer), "expires": _time(offer["fresh_until"]),
+                            'deletion_receipt':receipts[(offer['native_id'],offer['url'],offer['observed_at'])]}
                 result["offers"].extend(offers)
                 status = str(response.get("status", "researched"))
                 if status not in {"researched", "ok", "success", "synthetic_fixture", "blocked", "unavailable", "no_results", "partial"}:
@@ -849,6 +975,10 @@ class CommerceLoop:
                 if exc.status == 503:
                     raise
                 result["platforms"].append({"source": source, "status": "unavailable", "message": "The research route returned unsupported listing evidence."})
+            except EbayDeletionUnavailable:
+                ebay_unavailable = True
+                result['platforms'].append({'source': source, 'status': 'unavailable',
+                    'message': 'eBay account-deletion state is unavailable.'})
             except CrawlBlocked as exc:
                 reason = str(exc)
                 restricted_reason = reason in {"public_listing_url_not_authorized", "public_listing_redirect_not_allowed",
@@ -865,7 +995,7 @@ class CommerceLoop:
             if channel_method is not None:
                 result["platforms"][-1].update(method=channel_method,
                     duration_ms=min(60000, max(0, int((self.monotonic()-channel_started)*1000))))
-        return self._publish(result, search_used=any(
+        return self._publish(result, ebay_unavailable=ebay_unavailable, search_used=any(
             not any(src == source for src, _ in validated) for source in sources))
 
     def select(self, owner, request):
@@ -873,10 +1003,12 @@ class CommerceLoop:
         _request(request, ("card_id", "offer_id", "expected_observed_at", "expected_price_minor", "currency"))
         if request["expected_price_minor"] is not None and type(request["expected_price_minor"]) is not int:
             raise CommerceError("invalid_request", "Expected price must be an integer or null.")
+        expected_record=self._preflight_record(owner,_text(request['offer_id'],'offer ID'))
         instant = _time(self.now())
         with self._lock:
             self._purge(instant)
             record = self._offers.get(_text(request["offer_id"], "offer ID"))
+            if record is not expected_record:raise CommerceError('offer_changed','The retained listing changed.',409)
             if not record or record["owner"] != owner:
                 raise CommerceError("offer_unavailable", "Research this listing again before selecting it.", 409)
             offer = record["offer"]
@@ -888,18 +1020,23 @@ class CommerceLoop:
                 raise CommerceError("offer_unavailable", "This listing is not available.", 409)
             if offer.get("identity_evidence", {}).get("status") == "conflict" or offer.get("catalog_coordinate_match", {}).get("status") == "conflict":
                 raise CommerceError("identity_conflict", "The listing's identity claims conflict. Review another listing.", 409)
-            if offer["grade"]["review_required"]:
+            manual_candidate = self.mercari_manual_handoff and self._mercari_handoff_candidate(offer)
+            if offer["grade"]["review_required"] and not manual_candidate:
                 raise CommerceError("grade_review_required", "Review the listing's grading evidence before selecting it.", 409)
+            if self.mercari_manual_handoff and not manual_candidate:
+                raise CommerceError("read_only_scope", "Choose a current Mercari listing with a JPY price for manual handoff.", 403)
             if sum(row["owner"] == owner for row in self._selections.values()) >= 20:
                 raise CommerceError("selection_capacity", "Too many active selections. Wait for an earlier selection to expire.", 429)
             if len(self._selections) >= MAX_OFFERS:
                 raise CommerceError("selection_capacity", "Selection capacity is temporarily full.", 503)
             key = secrets.token_urlsafe(32)
             expires = instant + timedelta(seconds=self.selection_seconds)
+            if manual_candidate:
+                expires = min(expires, _time(offer["fresh_until"]))
             self._selections[key] = {"owner": owner, "card_id": record["card_id"], "offer": copy.deepcopy(offer),
-                "fingerprint": _fingerprint(offer), "expires": expires, "busy": False}
+                "fingerprint": _fingerprint(offer), "expires": expires, "busy": False,'deletion_receipt':record.get('deletion_receipt')}
         result = self._base() | {"selection_id": key, "expires_at": expires.isoformat(), "offer": copy.deepcopy(offer)}
-        return self._publish(result, offer=offer, selection=(key, owner))
+        return self._publish(result, offer=offer, selection=(key, owner),offer_receipt=record.get('deletion_receipt'))
 
     def read_certificate(self, owner, request):
         owner = self._owner(owner)
@@ -916,15 +1053,18 @@ class CommerceLoop:
                 raise CommerceError('offer_changed', 'The listing observation changed. Research it again.', 409)
         def authorize(url):
             from .approved_sources import ApprovedSources
-            current = self.crawler.project_retained(offer) if type(self.crawler) is ApprovedSources else offer
+            view=self._deletion_snapshot([offer])
+            self._admit_receipt(offer,retained.get('deletion_receipt'),view)
+            current = self.crawler.project_retained(offer,receipt=retained.get('deletion_receipt'),snapshot=view) if type(self.crawler) is ApprovedSources else offer
             if not any(p['url'] == url for p in current.get('listing_photos', [])):
                 raise ValueError('photo display is not approved')
+        self._admit_receipt(offer,retained.get('deletion_receipt'),self._deletion_snapshot([offer]))
         evidence = self.certificate_reader.read(offer, authorize=authorize)
         with self._lock:
             self._purge(_time(self.now()))
             if self._offers.get(key) != retained:
                 raise CommerceError('offer_changed', 'The listing expired or changed during image reading.', 409)
-        result = self._publish(self._base() | {'offer':offer,'evidence':evidence},offer=offer,contextual_offer=(key,owner))
+        result = self._publish(self._base() | {'offer':offer,'evidence':evidence},offer=offer,contextual_offer=(key,owner),offer_receipt=retained.get('deletion_receipt'))
         # ApprovedSources publishes a detached snapshot. Redact that snapshot,
         # not the pre-publication object, against its final photo authority.
         evidence = result['evidence']
@@ -976,6 +1116,8 @@ class CommerceLoop:
                                 and selected['expires'] > _time(self.now())):
                             purchase_selection = (selection_key, copy.deepcopy(selected))
                             break
+        if retained is not None:
+            self._admit_receipt(retained['offer'],retained.get('deletion_receipt'),self._deletion_snapshot([retained['offer']]))
         verification = (self.psa_client.lookup(certificate, expected=expected, priority='purchase') if purchase_selection
                         else self.psa_client.lookup(certificate, expected=expected))
         if retained is not None:
@@ -993,7 +1135,7 @@ class CommerceLoop:
                     raise CommerceError('selection_expired', 'The selected purchase context expired during lookup.', 409)
         result = self._base() | {"verification": verification}
         return self._publish(result, offer=retained["offer"] if retained else None,
-                             contextual_offer=(key, owner) if retained else None)
+                             contextual_offer=(key, owner) if retained else None,offer_receipt=retained.get('deletion_receipt') if retained else None)
 
     def handoff(self, owner, request):
         # Reserve time for the proxy's 25s deadline. A slow marketplace refresh
@@ -1009,15 +1151,22 @@ class CommerceLoop:
                 or not isinstance(destination.get("country"), str) or not re.fullmatch(r"[A-Z]{2}", destination["country"])
                 or ("state" in destination and (not isinstance(destination["state"], str) or not re.fullmatch(r"[A-Za-z0-9 -]{1,32}", destination["state"])))):
             raise CommerceError("invalid_request", "Destination accepts a country code and optional state only.")
+        if self.mercari_manual_handoff and (forwarder != "buyship" or destination != {"country": "HK"}
+                or "variant_key" in request):
+            raise CommerceError("read_only_scope", "Manual Mercari handoff supports only Buy & Ship Hong Kong.", 403)
         key = _text(request["selection_id"], "selection ID")
-        provider = self.forwarders.get(forwarder)
+        expected_record=self._preflight_record(owner,key,selection=True,deadline=deadline)
+        provider = None if self.mercari_manual_handoff else self.forwarders.get(forwarder)
         url_preview = getattr(provider, "url_preview", False) is True
         variant = None
         with self._lock:
             self._purge(_time(self.now()))
             record = self._selections.get(key)
+            if record is not expected_record:raise CommerceError('selection_expired','The retained selection changed.',409)
             if not record or record["owner"] != owner:
                 raise CommerceError("selection_expired", "Select a freshly researched listing before handoff.", 409)
+            if self.mercari_manual_handoff and not self._mercari_handoff_candidate(record["offer"]):
+                raise CommerceError("read_only_scope", "Choose a current Mercari listing with a JPY price for manual handoff.", 403)
             self._source_allowed(record["offer"]["source"])
             from .approved_sources import ApprovedSources
             if type(self.crawler) is ApprovedSources:
@@ -1041,7 +1190,7 @@ class CommerceLoop:
             # Choice data is single-attempt context, never a reusable quote or
             # a browser-supplied reference/price. A fresh resolve rechecks it.
             binding = {"record": record, "card_id": record["card_id"], "offer": copy.deepcopy(record["offer"]),
-                       "fingerprint": record["fingerprint"], "expires": record["expires"]}
+                       "fingerprint": record["fingerprint"], "expires": record["expires"],'deletion_receipt':record.get('deletion_receipt')}
             self._require_handoff_selection(key, owner, binding, _time(self.now()))
             record.pop("variant_choices", None)
             record["busy"] = True
@@ -1049,6 +1198,7 @@ class CommerceLoop:
             try:
                 raw = self._produce(lambda: self.crawler.detail(binding["offer"]["url"]))
                 refreshed = self._offer(raw, binding["offer"]["source"], _time(self.now()), self._target(binding["card_id"]))
+                refreshed_receipt=self._capture_receipt(raw)
             except Exception as exc:
                 raise CommerceError("refresh_unavailable", "The selected product page could not be refreshed. No handoff was prepared.", 503) from exc
             with self._lock:
@@ -1074,6 +1224,7 @@ class CommerceLoop:
                              "The URL is ready for manual handoff. A priced, exact listing is not established, so no provider quote was requested."))
             elif provider is not None:
                 try:
+                    self._admit_receipt(refreshed,refreshed_receipt,self._deletion_snapshot([refreshed],deadline))
                     self._source_allowed(refreshed["source"], handoff=True)
                     if url_preview:
                         quote_offer = self._url_quote_offer(binding["card_id"], refreshed)
@@ -1130,7 +1281,7 @@ class CommerceLoop:
             if self.mode == "synthetic_fixture":
                 result["message"] = "Synthetic demonstration only. This example URL cannot be purchased or sent to a real forwarder."
             return self._publish(result, offer=refreshed, selection=(key, owner),
-                                 partner_handoff=provider is not None and not blocked_quote, selection_binding=binding)
+                                 partner_handoff=provider is not None and not blocked_quote, selection_binding=binding,offer_receipt=refreshed_receipt)
         finally:
             with self._lock:
                 record["busy"] = False

@@ -18,7 +18,7 @@ const ROOT="/creator/pokemon-collector/shopper";
 const BOOT_RETRY="beta_limit_unavailable",BOOT_ATTEMPTS=2,BOOT_BACKOFF_MS=1500;
 type Sheet="offers"|"compare"|"preferences"|"saved"|"history"|"handoff"|"psa"|"certificate-evidence"|null;
 export type CatalogDraft={text:string;cards:Card[];product_urls:string[];grade:string;catalogOnly?:boolean;total?:number};
-export default function useMobileAgent({browsingBeta=false,readOnlyOffers=false,readOnlySources=["snkrdunk"],shopifyEnabled=false}:{browsingBeta?:boolean;readOnlyOffers?:boolean;readOnlySources?:string[];shopifyEnabled?:boolean}={}){
+export default function useMobileAgent({browsingBeta=false,readOnlyOffers=false,readOnlySources=["snkrdunk"],shopifyEnabled=false,manualMercariHandoff=false}:{browsingBeta?:boolean;readOnlyOffers?:boolean;readOnlySources?:string[];shopifyEnabled?:boolean;manualMercariHandoff?:boolean}={}){
   const router=useRouter(),params=useSearchParams(),desired=params.get("conversation");
   const [transportPending,setTransportPending]=useState(false),[psaPending,setPsaPending]=useState(false),[ready,setReady]=useState(false),[error,setError]=useState(""),[pending,setPending]=useState(""),[thread,setThread]=useState<Conversation|null>(null),
     [history,setHistory]=useState<ConversationSummary[]>([]),[bookmarks,setBookmarks]=useState<Bookmark[]>([]),[bookmarkUnverified,setBookmarkUnverified]=useState(false),
@@ -27,7 +27,8 @@ export default function useMobileAgent({browsingBeta=false,readOnlyOffers=false,
   const generation=useRef(0),refreshRead=useRef(0),flight=useRef<AbortController|null>(null),running=useRef(false),loaded=useRef<string|null>(null),nativeGrade=useRef(""),researchUrlContext=useRef<{cardId:string;urls:string[]}|null>(null),threadRef=useRef(thread);threadRef.current=thread;
   const transportRunning=useRef(false);
   const transport=useConversationCommerce(thread,adopt,()=>setReady(false),busy=>{transportRunning.current=busy;setTransportPending(busy);});
-  const flow=useCommerceFlow({transport,canStart:()=>canAct()});
+  const ebayBrowseOnly=browsingBeta&&readOnlyOffers&&readOnlySources.length===1&&readOnlySources[0]==="ebay_us";
+  const flow=useCommerceFlow({transport:ebayBrowseOnly?api:transport,canStart:()=>canAct(),manualMercariHandoff});
   const shopify=useShopifyCatalog({enabled:shopifyEnabled});
   useEffect(()=>{if(sheet!=="compare")shopify.release("closed");},[sheet,shopify.release]);
   function hydrate(value:Conversation,syncGrade=false){
@@ -110,6 +111,7 @@ export default function useMobileAgent({browsingBeta=false,readOnlyOffers=false,
     finally{if(current())setPending("");}
   }
   async function stop(){
+    if(ebayBrowseOnly&&flow.pending==="research"){flow.stop();return;}
     shopify.release("stopped");
     transport.invalidate?.();
     if(sheet==='certificate-evidence'){setSheet(null);setCertificateEvidenceOffer(null);setPsaPending(false);}
@@ -176,7 +178,7 @@ export default function useMobileAgent({browsingBeta=false,readOnlyOffers=false,
   function openCertificateEvidence(offer:Offer){if(!canAct())return;setCertificateEvidenceOffer(offer);setSheet("certificate-evidence");}
   function useCertificateNumber(number:string){if(!certificateEvidenceOffer||readOnlyOffers)return;setCertificateOfferId(certificateEvidenceOffer.offer_id);setCertificate(number);setSheet("psa");}
   function openCertificate(offer:Offer){setCertificateOfferId(offer.offer_id);setCertificate(offer.certificate?.number_claim||offer.certificate_number_claim||"");setSheet("psa");}
-  async function prepareHandoff(){setError("");await flow.prepareHandoff();}
+  async function prepareHandoff(mercariOfferId?:string){setError("");await flow.prepareHandoff(mercariOfferId);}
   useEffect(()=>{if(flow.receipt)setSheet(current=>current==="compare"||current==="handoff"?"handoff":current);},[flow.receipt]);
   async function send(text:string){
     const value=text.trim();if(!value||!canAct())return;
@@ -186,7 +188,7 @@ export default function useMobileAgent({browsingBeta=false,readOnlyOffers=false,
     if(!intent){await agentTurn(value);return;}
     if(intent.kind==='catalog_request'){await agentTurn(value);return;}
     if(browsingBeta&&!readOnlyOffers){setSheet("offers");return;}
-    if(readOnlyOffers&&intent.kind!=="research"){setSheet("compare");setError("Read-only seller research: selection, BNS quotes, certificate lookups, orders and payments are disabled.");return;}
+    if(readOnlyOffers&&intent.kind!=="research"){setSheet("compare");setError(manualMercariHandoff&&(intent.kind==="handoff"||intent.kind==="select")?"Choose Check with Buy&Ship HK on the Mercari listing you want to review.":"BNS quotes, certificate lookups, orders and payments are disabled here.");return;}
     if(intent.kind==="research"){
       if(/^(?:refresh|refresh offers|check again)[.!]?$/i.test(value)&&card)await researchCard(card);else await findCatalog(value,intent.product_urls||[]);
     }else if(intent.kind==="select"){

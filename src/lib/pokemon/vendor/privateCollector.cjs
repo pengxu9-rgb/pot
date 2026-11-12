@@ -55,6 +55,7 @@ function createPrivateCollectorWorkspace({client, authenticate, store=createMemo
   if (!client || typeof client.advance!=='function' || typeof authenticate!=='function'
       || !Number.isSafeInteger(retentionMs) || retentionMs<60000 || retentionMs>30*86400000) fail('private_workspace_not_configured');
   const locks=new Map();
+  const putCatalog=(user,id,value)=>typeof store.putCatalog==='function'?store.putCatalog(user,id,value):store.put(user,id,value);
   function acquire(user,id,cancellable=true) {
     if(locks.has(user))fail('logical_turn_in_progress');
     let finish;const settled=new Promise(resolve=>{finish=resolve;});
@@ -95,9 +96,9 @@ function createPrivateCollectorWorkspace({client, authenticate, store=createMemo
   // acknowledgement. Multi-process storage still requires transactional CAS.
   async function commit(user,lock,record) {
     active(lock);lock.phase='writing';
-    await store.put(user,record.id,record);
+    await putCatalog(user,record.id,record);
     if(lock.controller.signal.aborted){
-      await store.put(user,record.id,withdraw(record));lock.phase='withdrawn';
+      await putCatalog(user,record.id,withdraw(record));lock.phase='withdrawn';
       fail('catalog_cancelled');
     }
     lock.phase='committed';return record;
@@ -112,7 +113,7 @@ function createPrivateCollectorWorkspace({client, authenticate, store=createMemo
       const confirmationWasInvalid=record.confirmationInvalidatedByFailure===true||
         (record.needsReconfirmation&&record.result?.status==='catalog_target_selected');
       record={...record,savedDecision:null,needsReconfirmation:true};
-      await store.put(user,record.id,record);active(lock);
+      await putCatalog(user,record.id,record);active(lock);
       const call=await client.advance({session:record.session,action,limit:record.limit,signal:lock.controller.signal});
       active(lock);
       const next={...record,version:record.version+1,session:call.session,result:call.result,next_step:call.next_step,
@@ -124,11 +125,11 @@ function createPrivateCollectorWorkspace({client, authenticate, store=createMemo
       return await commit(user,lock,next);
     } catch(error) {
       if(error.code==='catalog_cancelled'&&lock.phase!=='withdrawn'){
-        await store.put(user,record.id,withdraw(record));lock.phase='withdrawn';
+        await putCatalog(user,record.id,withdraw(record));lock.phase='withdrawn';
       }else if(lock.phase!=='withdrawn'&&lock.phase!=='committed'){
         // A failed commit must not make its tentative replay authoritative.
         // Restore the last accepted state and invalidate target confirmation.
-        await store.put(user,acceptedRecord.id,{...acceptedRecord,savedDecision:null,needsReconfirmation:true,confirmationInvalidatedByFailure:true});
+        await putCatalog(user,acceptedRecord.id,{...acceptedRecord,savedDecision:null,needsReconfirmation:true,confirmationInvalidatedByFailure:true});
       }
       throw error;
     } finally {signal?.removeEventListener('abort',abort);}
@@ -160,7 +161,7 @@ function createPrivateCollectorWorkspace({client, authenticate, store=createMemo
         return view(user,await operate(user,lock,record,payload.action,signal),lock);
       } catch(error) {
         if(record&&error.code==='catalog_cancelled'&&lock.phase!=='withdrawn'){
-          await store.put(user,record.id,withdraw(record));lock.phase='withdrawn';
+          await putCatalog(user,record.id,withdraw(record));lock.phase='withdrawn';
         }
         throw error;
       } finally {release(user,lock);}
@@ -199,7 +200,7 @@ function createPrivateCollectorWorkspace({client, authenticate, store=createMemo
         record.version++;return view(user,await commit(user,lock,record),lock);
       } catch(error) {
         if(record&&error.code==='catalog_cancelled'&&lock.phase!=='withdrawn'){
-          await store.put(user,record.id,withdraw(record));lock.phase='withdrawn';
+          await putCatalog(user,record.id,withdraw(record));lock.phase='withdrawn';
         }
         throw error;
       } finally {signal?.removeEventListener('abort',abort);release(user,lock);}

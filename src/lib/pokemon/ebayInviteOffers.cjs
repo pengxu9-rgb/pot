@@ -1,0 +1,205 @@
+'use strict';
+
+const { identityHash, identityKeyId } = require('./ebayDeletion.cjs');
+const { requireGate } = require('./ebayDeletionStore.cjs');
+const { createRuntimeDeletionLedger } = require('./ebayDeletionRuntime.cjs');
+const { boundedJSON, createGoogleObjectBackend } = require('./googleObjectBackend.cjs');
+const { parseLegacyOwnerHold } = require('./legacyOwnerHold.cjs');
+const { PROJECT, SERVICE, STATE_BUCKET } = require('./betaScope.cjs');
+const { approvedOAuth, regularEbaySearchPolicy, PROVIDER_CALLS_PER_SEARCH, QUEUE_BUCKET } = require('./ebaySearchConfig.cjs');
+
+const api = 'https://api.ebay.com';
+const marketplace = 'EBAY_US';
+const singleCardCategory = '183454';
+const cardGame = 'Pokémon TCG';
+const maxResults = 3;
+const maxWindowMs = 90 * 60_000;
+const maxOperationMs = 18_000;
+const controlCharacters = /[\u0000-\u001f\u007f-\u009f]/u;
+const itemIdPattern = /^v1\|([0-9]{8,20})\|0$/;
+const listingUrlPattern = /^https:\/\/(?:www\.)?ebay\.com\/itm\/(?:[A-Za-z0-9_-]+\/)?([0-9]{8,20})(?:\?[^#\\\s]*)?$/;
+const generationPattern = /^[1-9][0-9]{0,31}$/;
+const disabled = 'ebay_invite_offers_disabled';
+const invalidQuery = 'ebay_invite_offers_invalid_query';
+const unavailable = 'ebay_invite_offers_unavailable';
+
+const fail = code => { throw Object.assign(new Error(code), { code }); };
+const record = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+const boundedText = (value, max) => typeof value === 'string' && value.length > 0 &&
+  value.length <= max && value === value.trim() && !controlCharacters.test(value);
+const sameProof = (left, right) => record(left) && record(right) &&
+  Object.keys(left).length === Object.keys(right).length && Object.keys(left).every(key => left[key] === right[key]);
+
+function liveConfiguration(env, startedAt) {
+  const until = Date.parse(env.POT_EBAY_INVITE_OFFERS_READ_UNTIL);
+  const canonical = Number.isFinite(until) ? new Date(until).toISOString() : '';
+  const budget = env.POT_EBAY_INVITE_OFFERS_REQUEST_BUDGET;
+  if (env.POT_EBAY_SEARCH_ENABLED === 'true' || env.POT_EBAY_INVITE_OFFERS_ENABLED !== 'true' || !approvedOAuth(env) ||
+      !Number.isFinite(until) || ![canonical, canonical.replace('.000Z', 'Z')].includes(env.POT_EBAY_INVITE_OFFERS_READ_UNTIL) ||
+      until <= startedAt || until - startedAt > maxWindowMs || !/^(?:[5-9]|1[0-9]|20)$/.test(budget || '')) return null;
+  return { until, budget: Number(budget) };
+}
+
+function createEbayInviteDeletionGuard({ queue, ledger, hashKey, restoreEpoch }) {
+  const keyId = identityKeyId(hashKey);
+  async function readGate(deadline) {
+    const gate = await requireGate(queue, ['open'], deadline, hashKey);
+    if (typeof gate.generation !== 'string' || !generationPattern.test(gate.generation)) fail(unavailable);
+    return gate;
+  }
+  async function begin(deadline, signal) {
+    signal?.throwIfAborted();
+    const proof = await ledger.healthProof({ deadline });
+    if (proof.mode !== 'open' || proof.identityKeyId !== keyId || proof.restoreEpoch !== restoreEpoch) fail(unavailable);
+    signal?.throwIfAborted();
+    const gate = await readGate(deadline);
+    return { proof, generation: gate.generation };
+  }
+  async function suppressed(before, sellers, deadline, signal) {
+    signal?.throwIfAborted();
+    const byHash = new Map(sellers.map(seller => [identityHash(seller, hashKey, 'userId'), seller]));
+    const queries = [...byHash.keys()].map(hash => ({ kind: 'userId', hash }));
+    const view = await ledger.lookup(queries, { deadline });
+    if (!sameProof(view.proof, before.proof) || !Array.isArray(view.deleted) ||
+        view.deleted.some(entry => entry?.kind !== 'userId' || !byHash.has(entry.hash))) fail(unavailable);
+    signal?.throwIfAborted();
+    if ((await readGate(deadline)).generation !== before.generation) fail(unavailable);
+    signal?.throwIfAborted();
+    await ledger.assertControl(before.proof, { deadline });
+    return new Set(view.deleted.map(entry => byHash.get(entry.hash)));
+  }
+  return { begin, suppressed };
+}
+
+function productionDeletionGuard(env) {
+  if (env.K_SERVICE !== SERVICE || env.GOOGLE_CLOUD_PROJECT !== PROJECT ||
+      env.POKEMON_CREATOR_STATE_BUCKET !== STATE_BUCKET || env.POKEMON_CREATOR_STATE_NAMESPACE !== 'beta-v1' ||
+      env.POKEMON_CREATOR_STATE_MAINTENANCE !== 'false' || env.EBAY_DELETION_STATE_GUARD_ENABLED !== 'true' ||
+      env.EBAY_DELETION_QUEUE_BUCKET !== QUEUE_BUCKET) fail(unavailable);
+  const hold = parseLegacyOwnerHold(env.EBAY_DELETION_LEGACY_HOLD_MANIFEST, env.EBAY_DELETION_LEGACY_HOLD_SHA256,
+    { project: env.GOOGLE_CLOUD_PROJECT, bucket: env.POKEMON_CREATOR_STATE_BUCKET, namespace: env.POKEMON_CREATOR_STATE_NAMESPACE });
+  return createEbayInviteDeletionGuard({
+    queue: createGoogleObjectBackend({ bucket: QUEUE_BUCKET, ioMs: 3000 }),
+    ledger: createRuntimeDeletionLedger(env),
+    hashKey: env.EBAY_DELETION_HASH_KEY,
+    restoreEpoch: hold.openRestoreEpoch,
+  });
+}
+
+function itemReference(item) {
+  if (!record(item) || !boundedText(item.itemId, 40) || !boundedText(item.itemWebUrl, 2048)) return null;
+  const id = itemIdPattern.exec(item.itemId)?.[1];
+  const urlId = listingUrlPattern.exec(item.itemWebUrl)?.[1];
+  if (!id || id !== urlId || (item.legacyItemId !== undefined && item.legacyItemId !== id)) return null;
+  return { itemId: item.itemId, itemUrl: `https://www.ebay.com/itm/${id}` };
+}
+
+// Browse can restrict an item's advertised price to the cart or to requests.
+// This read-only panel cannot satisfy either condition.
+const publicPrice = item => item?.priceDisplayCondition === undefined || item.priceDisplayCondition === 'ALWAYS_SHOW';
+
+function listingOffer(item, reference, observedAt) {
+  const detail = itemReference(item);
+  if (detail?.itemId !== reference.itemId || !publicPrice(item) || !boundedText(item.title, 200) || !boundedText(item.seller?.userId, 2048) ||
+      item.categoryId !== singleCardCategory || item.listingMarketplaceId !== marketplace ||
+      (item.lotSize !== undefined && item.lotSize !== 1) || !Array.isArray(item.localizedAspects) ||
+      item.price?.currency !== 'USD' || typeof item.price.value !== 'string' ||
+      !Array.isArray(item.buyingOptions) || !item.buyingOptions.includes('FIXED_PRICE')) return null;
+  const games = item.localizedAspects.filter(aspect => aspect?.name === 'Game');
+  if (games.length !== 1 || games[0].value !== cardGame) return null;
+  if (item.itemEndDate !== undefined && (typeof item.itemEndDate !== 'string' || !(Date.parse(item.itemEndDate) > Date.parse(observedAt)))) return null;
+  const amount = /^([0-9]{1,9})(?:\.([0-9]{1,2}))?$/.exec(item.price.value);
+  if (!amount) return null;
+  const priceMinor = Number(amount[1]) * 100 + Number((amount[2] || '').padEnd(2, '0'));
+  if (priceMinor < 1) return null;
+  const offer = { title: item.title, priceMinor, currency: 'USD', itemUrl: detail.itemUrl, observedAt };
+  if (boundedText(item.condition, 80)) offer.condition = item.condition;
+  return { seller: item.seller.userId, offer };
+}
+
+function createEbayInviteOffers({ env = process.env, fetchImpl = fetch, now = Date.now, deletionGuard, reserveProviderCalls } = {}) {
+  const regular = typeof reserveProviderCalls === 'function' && regularEbaySearchPolicy(env) !== null;
+  const config = regular ? { until: Infinity } : liveConfiguration(env, now());
+  const clientId = regular ? env.POT_EBAY_SEARCH_CLIENT_ID : env.EBAY_CLIENT_ID;
+  const clientSecret = regular ? env.POT_EBAY_SEARCH_CLIENT_SECRET : env.EBAY_CLIENT_SECRET;
+  let remaining = config?.budget || 0;
+  let inFlight = false;
+  let guard = deletionGuard;
+
+  async function request(path, options, scope, maxBytes, allowMissing = false) {
+    const { deadline, signal } = scope;
+    const milliseconds = deadline - now();
+    if (scope.remaining <= 0 || (!regular && remaining <= 0) || milliseconds <= 0 || signal?.aborted) fail(unavailable);
+    const timeout = AbortSignal.timeout(Math.min(milliseconds, 4500));
+    const requestSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
+    scope.remaining--;
+    if (!regular) remaining--;
+    const response = await fetchImpl(api + path, { ...options, redirect: 'error', cache: 'no-store',
+      signal: requestSignal });
+    if (requestSignal.aborted || response.status !== 200) {
+      if (response.body) await response.body.cancel().catch(() => {});
+      if (!requestSignal.aborted && allowMissing && response.status === 404) return null;
+      fail(unavailable);
+    }
+    const data = await boundedJSON(response, maxBytes);
+    requestSignal.throwIfAborted();
+    return data;
+  }
+
+  async function search(query, { signal, principal } = {}) {
+    if (!config || now() >= config.until) fail(disabled);
+    if (typeof query !== 'string' || query.length < 2 || !boundedText(query, 120)) fail(invalidQuery);
+    if ((!regular && (inFlight || remaining < PROVIDER_CALLS_PER_SEARCH)) ||
+        (signal !== undefined && (!(signal instanceof AbortSignal) || signal.aborted))) fail(unavailable);
+    if (!regular) inFlight = true;
+    try {
+      guard ??= productionDeletionGuard(env);
+      const deadline = Math.min(config.until, now() + maxOperationMs + (regular ? 8000 : 0));
+      const requestScope = { deadline, signal, remaining: PROVIDER_CALLS_PER_SEARCH };
+      const before = await guard.begin(deadline, signal);
+      if (regular) await reserveProviderCalls({ signal, principal });
+      const basic = Buffer.from(`${clientId}:${clientSecret}`, 'utf8').toString('base64');
+      const token = await request('/identity/v1/oauth2/token', {
+        method: 'POST',
+        headers: { Authorization: `Basic ${basic}`, 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({ grant_type: 'client_credentials', scope: `${api}/oauth/api_scope` }),
+      }, requestScope, 16_384);
+      // eBay application tokens are opaque and can contain ^ and #.
+      if (!boundedText(token?.access_token, 8192) || !/^[!-~]+$/.test(token.access_token)) fail(unavailable);
+      const headers = { Authorization: `Bearer ${token.access_token}`, 'X-EBAY-C-MARKETPLACE-ID': marketplace, Accept: 'application/json' };
+      const filters = new URLSearchParams({ q: query, limit: String(maxResults), category_ids: singleCardCategory,
+        filter: 'buyingOptions:{FIXED_PRICE},deliveryCountry:US',
+        aspect_filter: `categoryId:${singleCardCategory},Game:{${cardGame}}` });
+      const summary = await request(`/buy/browse/v1/item_summary/search?${filters}`, { method: 'GET', headers }, requestScope, 131_072);
+      const entries = summary?.itemSummaries ?? (summary?.total === 0 ? [] : null);
+      if (!Array.isArray(entries) || entries.length > maxResults) fail(unavailable);
+      const candidates = [];
+      const seen = new Set();
+      const restricted = new Set(entries.filter(entry => !publicPrice(entry)).map(entry => itemReference(entry)?.itemId));
+      for (const entry of entries) {
+        const reference = itemReference(entry);
+        if (!reference || restricted.has(reference.itemId) || seen.has(reference.itemId)) continue;
+        seen.add(reference.itemId);
+        // Search seller.username has ambiguous semantics. Only a fresh, exact
+        // detail response explicitly supplies the immutable deletion identity.
+        const detail = await request(`/buy/browse/v1/item/${encodeURIComponent(reference.itemId)}?fieldgroups=ADDITIONAL_SELLER_DETAILS`,
+          { method: 'GET', headers }, requestScope, 262_144, true);
+        const candidate = listingOffer(detail, reference, new Date(now()).toISOString());
+        if (candidate) candidates.push(candidate);
+      }
+      signal?.throwIfAborted();
+      const deleted = await guard.suppressed(before, candidates.map(candidate => candidate.seller), deadline, signal);
+      if (signal?.aborted || now() >= deadline || !(deleted instanceof Set)) fail(unavailable);
+      return { offers: candidates.filter(candidate => !deleted.has(candidate.seller)).map(candidate => candidate.offer) };
+    } catch (error) {
+      if (regular && error?.code === 'beta_usage_limit') throw error;
+      fail(unavailable);
+    } finally {
+      if (!regular) inFlight = false;
+    }
+  }
+
+  return Object.freeze({ search });
+}
+
+module.exports = { createEbayInviteOffers, createEbayInviteDeletionGuard };
