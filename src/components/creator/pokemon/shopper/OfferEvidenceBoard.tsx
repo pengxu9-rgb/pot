@@ -56,7 +56,7 @@ function platformProductLabel(e:any){const p=e.platformProduct;return p?[`SNKRDU
 function certState(offer:Offer,record:PsaVerification|undefined,clock:number){
   return certificateRecordView(offer,record,clock);
 }
-export default function OfferEvidenceBoard({offers,cardId,selectedId="",busy=false,clock=Date.now(),onSelect,onCertificate,onReadCertificate,onMercariReview,onShopifyDetail,onShopifyProduct,onShopifyChoose,certificateResults={},research,mode,photoDisplayUrl=(url:string)=>url,controls,about,shopifyFirst=false,shopifyReleased=null,shopifyPending=false,onShopifyReadAgain,shopifyBlockHeight,onShopifyVisibleCountChange,shopifyReturnedCount,onShopifyReveal,requestedPsaGrade="",initialSection="all"}:{offers:Offer[];cardId:string;selectedId?:string;busy?:boolean;clock?:number;onSelect?:(offerId:string)=>void;onCertificate?:(offer:Offer)=>void;onReadCertificate?:(offer:Offer)=>void;onShopifyDetail?:(offer:Offer)=>void;onShopifyProduct?:(offer:Offer)=>void;onShopifyChoose?:(offer:Offer)=>void;onMercariReview?:(offerId:string)=>void;certificateResults?:Record<string,PsaVerification>;research?:Research;mode?:string;photoDisplayUrl?:(url:string)=>string;controls?:React.ReactNode;about?:React.ReactNode;shopifyFirst?:boolean;shopifyReleased?:ShopifyRelease|null;shopifyPending?:boolean;onShopifyReadAgain?:()=>void;shopifyBlockHeight?:{current:number};onShopifyVisibleCountChange?:(count:number)=>void;shopifyReturnedCount?:number;onShopifyReveal?:()=>void;requestedPsaGrade?:string;initialSection?:Section}){
+export default function OfferEvidenceBoard({offers,cardId,cardName,selectedId="",busy=false,clock=Date.now(),onSelect,onCertificate,onReadCertificate,onMercariReview,onShopifyDetail,onShopifyProduct,onShopifyChoose,certificateResults={},research,mode,photoDisplayUrl=(url:string)=>url,controls,about,shopifyFirst=false,shopifyReleased=null,shopifyPending=false,onShopifyReadAgain,shopifyBlockHeight,onShopifyVisibleCountChange,shopifyReturnedCount,onShopifyReveal,requestedPsaGrade="",initialSection="all"}:{offers:Offer[];cardId:string;cardName?:string;selectedId?:string;busy?:boolean;clock?:number;onSelect?:(offerId:string)=>void;onCertificate?:(offer:Offer)=>void;onReadCertificate?:(offer:Offer)=>void;onShopifyDetail?:(offer:Offer)=>void;onShopifyProduct?:(offer:Offer)=>void;onShopifyChoose?:(offer:Offer)=>void;onMercariReview?:(offerId:string)=>void;certificateResults?:Record<string,PsaVerification>;research?:Research;mode?:string;photoDisplayUrl?:(url:string)=>string;controls?:React.ReactNode;about?:React.ReactNode;shopifyFirst?:boolean;shopifyReleased?:ShopifyRelease|null;shopifyPending?:boolean;onShopifyReadAgain?:()=>void;shopifyBlockHeight?:{current:number};onShopifyVisibleCountChange?:(count:number)=>void;shopifyReturnedCount?:number;onShopifyReveal?:()=>void;requestedPsaGrade?:string;initialSection?:Section}){
   const [section,setSection]=useState<Section>(initialSection),[source,setSource]=useState("all"),[sort,setSort]=useState("source"),[pins,setPins]=useState<string[]>([]),[revealRequest,setRevealRequest]=useState(0);
   const targetOnScreen=useRef(cardId),revealShopify=useRef<{cardId:string;release:ShopifyRelease|null}|null>(null);
   useEffect(()=>{if(targetOnScreen.current!==cardId){targetOnScreen.current=cardId;revealShopify.current=null;setSection("all");setSource("all");setSort("source");setPins([]);}},[cardId]);
@@ -70,9 +70,9 @@ export default function OfferEvidenceBoard({offers,cardId,selectedId="",busy=fal
   groups.sort((a,b)=>sectionOrder.indexOf(statusOf(a.offers[0]))-sectionOrder.indexOf(statusOf(b.offers[0])));
   // Listings that only "need checking" get two view-time aids: a caution when the title or price is a warning sign, and a
   // price line-up of the rows that match this card's number in one currency and grade class. Both are labelled unverified.
-  const likely=likelyMatches(offers,{cardId,clock,sectionOf:statusOf}) as {byId:Map<string,{cautions:string[];rank:number|null;lowest:boolean;group:string|null}>;groups:{key:string;currency:string;gradeLabel:string;count:number;minimum_minor:number;maximum_minor:number;cautioned:number}[]};
+  const likely=likelyMatches(offers,{cardId,cardName,clock,sectionOf:statusOf}) as {byId:Map<string,{cautions:string[];rank:number|null;lowest:boolean;group:string|null}>;groups:{key:string;currency:string;gradeLabel:string;count:number;minimum_minor:number;maximum_minor:number;cautioned:number;offer_ids:string[]}[]};
+  const likelyRow=(id:string)=>offers.find(o=>o.offer_id===id);
   const likelySize=(key:string|null)=>likely.groups.find(g=>g.key===key)?.count||0;
-  if(sort==="price")for(const g of groups)g.offers=g.offers.map((o,i)=>({o,i,r:likely.byId.get(o.offer_id)?.rank??Infinity})).sort((a,b)=>a.r-b.r||a.i-b.i).map(row=>row.o);
   const pinCandidates=pins.map(id=>all.find(o=>o.offer_id===id&&!isEbay(o.source)&&statusOf(o)==="available")).filter((o):o is Offer=>!!o);
   const pinned=pinCandidates.reduce<Offer[]>((kept,o)=>kept.length<2&&allGroups.some(g=>g.priceComparable&&[...kept,o].every(v=>g.offers.some(row=>row.offer_id===v.offer_id)))?[...kept,o]:kept,[]),sources=[...new Set(all.map(o=>o.source==="ebay"?"ebay_us":o.source))];
   const selected=all.find(o=>o.offer_id===selectedId),selectionHidden=!!selected&&!visible.some(o=>o.offer_id===selectedId);
@@ -143,7 +143,7 @@ export default function OfferEvidenceBoard({offers,cardId,selectedId="",busy=fal
           <span>{offer.currency||"Unknown currency"} · item price</span>
           {stats&&stats.listingCount>1&&offer.price_minor===stats.minimum_minor&&!cert.blocked&&<span className={s.lowest}>Lowest in this sample</span>}
           {(()=>{const m=likely.byId.get(offer.offer_id);if(!m)return null;return <>
-            {m.rank!=null&&<span className={m.lowest?s.likelyLowest:s.muted}>{m.lowest?`Lowest of ${likelySize(m.group)} likely matches`:`#${m.rank} of ${likelySize(m.group)} likely matches`} · not verified</span>}
+            {m.rank!=null&&<span className={m.lowest?s.likelyLowest:s.muted}>{m.lowest?`Lowest of ${likelySize(m.group)} likely matches`:`#${m.rank} of ${likelySize(m.group)} likely matches by price`} · not verified</span>}
             {m.cautions.length>0&&<span className={s.caution} role="note">Check before buying: {m.cautions.join("; ")}</span>}
           </>;})()}
         </div>
@@ -211,7 +211,10 @@ export default function OfferEvidenceBoard({offers,cardId,selectedId="",busy=fal
     </div>}
     <section className={s.qualitySummary} aria-label="Comparison quality">
       <p><strong>{counts.available? `${counts.available} comparable`:"No comparable prices yet"}</strong>{counts.review>0&&` · ${counts.review} to check`}{counts.excluded>0&&` · ${counts.excluded} excluded`}{counts.sold>0&&` · ${counts.sold} sold or unavailable`}</p>
-      {likely.groups.map(g=><p key={g.key} className={s.likelySummary}><strong>Likely the same card, not verified:</strong> {g.count} listings ({g.gradeLabel}) from {money(g.minimum_minor,g.currency)} to {money(g.maximum_minor,g.currency)}.{g.cautioned>0&&` ${g.cautioned} left out with a warning.`} They match this card’s number; language, finish and edition are not confirmed. Sort by price to line them up.</p>)}
+      {likely.groups.map(g=><div key={g.key} className={s.likelySummary}>
+        <p><strong>Likely the same card, not verified:</strong> {g.count} listings ({g.gradeLabel}) from {money(g.minimum_minor,g.currency)} to {money(g.maximum_minor,g.currency)}.{g.cautioned>0&&` ${g.cautioned} left out with a warning.`} They match this card’s number; language, finish and edition are not confirmed.</p>
+        <ol aria-label={`Likely matches by price, ${g.gradeLabel}, ${g.currency}`}>{g.offer_ids.map(id=>{const o=likelyRow(id);return o?<li key={id}><strong>{money(o.price_minor,o.currency)}</strong> · {offerEvidence(o,clock).seller.label} <span className={s.muted}>#{o.native_id}</span></li>:null;})}</ol>
+      </div>)}
       {counts.review>0&&<p>Listings that need checking are shown without a price rank.</p>}
       {requestedPsaGrade&&<p>Looking for PSA {requestedPsaGrade} · seller claims shown separately</p>}
       {section==="available"&&counts.review>0&&<button type="button" onClick={()=>setSection("review")}>Show listings that need checking</button>}

@@ -40,6 +40,7 @@ RESEARCH_MESSAGES = {
     "public_discovery_seed_required": "SNKRDUNK discovery needs configured public seed pages or an allowed sitemap; a product URL can be researched directly.",
     "query_mapping_required": "No matching listing could be established. Include the card number and set, or paste the exact product URL.",
     "public_search_query_discovery": "Candidates came from this query's public search page and their listing pages were checked. This is not an exhaustive market search or certificate verification.",
+    "public_search_unavailable": "The marketplace search page could not be read, so no listings were checked. Retry later.",
     "public_search_has_no_listing_links": "The public search page did not expose listing links. This does not establish that no listings exist.",
     "robots_disallowed": "The public page's robots policy blocks this research route.",
     "robots_unavailable": "The public page's robots policy could not be checked.",

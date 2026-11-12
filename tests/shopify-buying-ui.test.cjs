@@ -175,20 +175,27 @@ test('a listing past the 60-second price window offers a live recheck of that va
  try{const b=bare.find(n=>n.type==='button'&&n.props.children==='Buying options');assert.equal(b.length,1);assert.equal(!!b[0].props.disabled,true);}finally{bare.dispose();}
 });
 
-test('the board lines up likely matches by price, labels them unverified and warns on a suspect listing',()=>{
+test('the board lists likely matches in price order, labels them unverified and warns on a suspect listing',()=>{
  const en={card_id:'en:SV03.5:199/165:holo',name:'Charizard ex',language:'en',set_code:'SV03.5',collector_number:'199/165'},now=Date.now();
  const rows=[['Charizard ex - 199/165',32500],['Charizard ex (199/165) [Scarlet & Violet 151]',23520],['199/165 Charizard EX - Pokemon TCG',41900],['Charizard ex 199/165 - NM READ FIRST PIC',1500]];
  const research=normalizeCatalog({products:rows.map(([title,amount],i)=>({id:'gid://shopify/p/synthetic'+i,title,description:{plain:''},media:[],variants:[{id:'gid://shopify/ProductVariant/'+(i+1),title,url:`https://synthetic-store-${i}.example.org/products/card?variant=${i+1}`,price:{amount,currency:'USD'},availability:{available:true},seller:{id:'gid://shopify/Shop/'+(i+1),name:'Synthetic store '+i,url:`https://synthetic-store-${i}.example.org`}}]}))},en,{now});
- const ui=board({offers:research.offers,cardId:en.card_id,research,clock:now,initialSection:'all',onShopifyChoose(){}});
+ const ui=board({offers:research.offers,cardId:en.card_id,cardName:en.name,research,clock:now,initialSection:'all',onShopifyChoose(){}});
  try{
   assert.match(ui.html,/Likely the same card, not verified:<\/strong> 3 listings \(No grade stated\) from \$235\.20 to \$419\.00\. 1 left out with a warning\./);
-  assert.match(ui.html,/Lowest of 3 likely matches · not verified/);assert.match(ui.html,/#3 of 3 likely matches · not verified/);
-  assert.match(ui.html,/Check before buying: seller points to the photos or description; price far below the other listings/);
-  // The exact-comparison claims stay off: nothing here is verified as the same printing.
-  assert.match(ui.html,/No comparable prices yet/);assert.doesNotMatch(ui.html,/Lowest in this sample/);
-  const order=()=>[...ui.html.matchAll(/\$(235\.20|325\.00|419\.00|15\.00)<\/strong>/g)].map(m=>m[1]);
-  assert.deepEqual(order(),['325.00','235.20','419.00','15.00']);
+  // The line-up itself is an ordered list in price order, whatever order the rows below are in.
+  const list=/<ol aria-label="Likely matches by price, No grade stated, USD">(.*?)<\/ol>/s.exec(ui.html);assert.ok(list);
+  assert.deepEqual([...list[1].matchAll(/<li><strong>\$([0-9.]+)<\/strong> · (Synthetic store \d)/g)].map(m=>m[1]+' '+m[2]),['235.20 Synthetic store 1','325.00 Synthetic store 0','419.00 Synthetic store 2']);
+  assert.doesNotMatch(list[1],/15\.00/,'the cautioned listing is not in the line-up');
+  assert.match(ui.html,/Lowest of 3 likely matches · not verified/);assert.match(ui.html,/#3 of 3 likely matches by price · not verified/);
+  assert.match(ui.html,/Check before buying: seller points to the photos or description/);
+  // The exact-comparison claims stay off, and no text promises a sort control.
+  assert.match(ui.html,/No comparable prices yet/);assert.doesNotMatch(ui.html,/Lowest in this sample/);assert.doesNotMatch(ui.html,/Sort by price/);
  }finally{ui.dispose();}
+ // The chosen card's own name is never a warning: "Custom Catcher" listings are lined up, not accused.
+ const cc={card_id:'en:SM8:171/214:normal',name:'Custom Catcher',language:'en',set_code:'SM8',collector_number:'171/214'};
+ const r2=normalizeCatalog({products:[300,350,400].map((amount,i)=>({id:'gid://shopify/p/cc'+i,title:'Custom Catcher 171/214',description:{plain:''},media:[],variants:[{id:'gid://shopify/ProductVariant/'+(i+11),title:'Custom Catcher 171/214',url:`https://synthetic-store-${i}.example.org/products/cc?variant=${i+11}`,price:{amount,currency:'USD'},availability:{available:true},seller:{id:'gid://shopify/Shop/'+(i+1),name:'Synthetic store '+i,url:`https://synthetic-store-${i}.example.org`}}]}))},cc,{now});
+ const ui2=board({offers:r2.offers,cardId:cc.card_id,cardName:cc.name,research:r2,clock:now,initialSection:'all',onShopifyChoose(){}});
+ try{assert.doesNotMatch(ui2.html,/Check before buying/);assert.match(ui2.html,/Lowest of 3 likely matches/);}finally{ui2.dispose();}
 });
 
 test('actual MobileAgent exposes the distinct review action in read-only mode only behind the flag',async t=>{

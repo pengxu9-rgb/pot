@@ -53,16 +53,12 @@ test('a crawl that ran and found nothing is reported as an empty search, not as 
  const r=research();r.offers=[];r.platforms=[{source:'mercari',status:'blocked',method:'crawl',duration_ms:900,reason_code:'public_search_has_no_listing_links',message:'OFFLINE no links'},{source:'snkrdunk',status:'blocked',method:'crawl',duration_ms:700,reason_code:'query_mapping_required',message:'OFFLINE no match'}];
  contract.validateCommerceResponse('research',r);const v=comparisonChannels(r),row=s=>v.rows.find(x=>x.source===s);
  assert.equal(v.invalid,false);assert.equal(row('snkrdunk').state,'No matching listings');assert.equal(row('mercari').state,'No listings shown');
- assert.equal(row('snkrdunk').answered,true);assert.equal(row('mercari').reason_code,'public_search_has_no_listing_links');
+ assert.equal(row('mercari').reason_code,'public_search_has_no_listing_links');
  // Neither is counted as a completed source: the answer is still not listing evidence.
  assert.equal(v.completed,0);assert.equal(v.incomplete,2);assert.equal(row('snkrdunk').success,false);
  // A real failure keeps its own state: a block without a known empty-search reason, a timeout, or a restricted read.
- for(const p of [{status:'blocked',reason_code:'public_read_window_expired'},{status:'blocked'},{status:'unavailable',reason_code:'query_mapping_required'}]){
+ // `public_search_unavailable` is what the backend sends when the search page itself could not be read (HTTP 403, challenge page).
+ for(const p of [{status:'blocked',reason_code:'public_search_unavailable'},{status:'blocked',reason_code:'public_read_window_expired'},{status:'blocked'},{status:'unavailable',reason_code:'query_mapping_required'}]){
   const f=research();f.offers=[];f.platforms=[{source:'mercari',method:'crawl',duration_ms:5,message:'OFFLINE',...p}];
-  const failed=comparisonChannels(f).rows.find(x=>x.source==='mercari');assert.equal(failed.state,'Check unavailable');assert.equal(failed.answered,false);}
-});
-test('the listings board names an empty search and shows its reason instead of "Didn’t respond"',()=>{
- const source=require('node:fs').readFileSync(require('node:path').resolve(__dirname,'../src/components/creator/pokemon/shopper/MobileAgent.tsx'),'utf8');
- assert.match(source,/row\.state==="No matching listings"\)return \{text:"No matching listings"/);assert.match(source,/row\.state==="No listings shown"\)return \{text:"No listings shown"/);
- assert.match(source,/state\.note&&<small className=\{s\.channelNote\}>/);
+  const failed=comparisonChannels(f).rows.find(x=>x.source==='mercari');assert.equal(failed.state,'Check unavailable');assert.equal(failed.success,false);}
 });

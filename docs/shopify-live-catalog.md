@@ -45,10 +45,23 @@ the unmodified merchant listing URL. There is no image download/proxy or rehost.
 
 Responses use `no-store`, are not written to chat, localStorage, a database or a
 search-result cache, and survive only in the currently displayed React view.
-The client purges them on60-second expiry, backgrounding, panel/context changes,
-unmount or disabling the feature. Late responses cannot restore a cleared view.
-An exact-variant detail read first releases the previous response and shows
-changed price/availability/grade warnings. Browser HTTP caching follows the
+Two clocks apply (owner decision, 2026-11-12). A read is current for buying
+actions for 60 seconds (`TTL`): the choice, checkout-link and Buy&Ship paths
+re-check that window in the browser and again on the server. A read list may
+stay on screen, marked stale after those 60 seconds, for 10 minutes
+(`DISPLAY_TTL`). The client releases it at that point, and on panel/context
+changes, unmount or disabling the feature. The window is checked again when the
+tab returns, because browsers pause timers in a background tab.
+
+Backgrounding no longer releases a completed list. It still aborts a read in
+flight, blocks new reads, and clears failure text; returning does not retry.
+Late responses cannot restore a cleared view.
+
+A stale row offers a re-read of that exact variant. That detail read replaces
+only its own row, keeps the rest of the list and its display window, and shows
+changed price/availability/grade warnings. A failed or substituted detail
+response replaces nothing. "Find other stores" still needs a current row and
+replaces the whole list. Browser HTTP caching follows the
 merchant CDN; this implementation does not claim to disable native browser cache.
 
 Tests use wholly synthetic protocol fixtures and block external networking.

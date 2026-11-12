@@ -71,7 +71,7 @@ test('the default comparison displays returned observations with zero-comparable
  assert.equal(screen.board.find(n=>n.type==='article').length,3);assert.match(html,/cdn\.shopify|Check listing/);
  assert.match(html,/Shopify stores · Needs checking/);assert.match(html,/Card version needs checking/);assert.match(html,/Certificate number missing/);assert.match(html,/No comparable prices yet<\/strong> · 3 to check/);
  assert.doesNotMatch(html,/Pin to compare|Lowest in this sample|Price range|aria-label="Select listing|>Buying options</);
- for(const text of ['How grades and certificate checks affect comparison','The card image is for reference','Quotes after you choose','Shopify prices and photos expire after 60 seconds'])assert.ok(html.indexOf(text)>about,text);
+ for(const text of ['How grades and certificate checks affect comparison','The card image is for reference','Quotes after you choose','Shopify prices are current for 60 seconds; listings stay on screen for 10 minutes'])assert.ok(html.indexOf(text)>about,text);
  assert.ok(html.indexOf('Channel status')<quality,'channel strip precedes quality verdict');
  assert.match(html,/Shopify stores<\/strong><span[^>]*><span[^>]*>3 listings/);assert.match(html,/3 Shopify listings/);
  assert.doesNotMatch(html,/Read-only seller observations|Compare item asks/);
@@ -116,12 +116,17 @@ test('expiry and closing release rows to a count, hiding keeps them; a fresh sea
  await h.value.check(card.card_id,'PSA 10');await h.settle();assert.equal(h.value.released,null,'a successful full read replaces the placeholder');
 });
 
-test('a single-variant recheck replaces one row and counts the released others',async t=>{
+test('a single-variant recheck replaces that one row and keeps the others on screen',async t=>{
  let n=0;const h=harness('shopper/useShopifyCatalog.ts',{props:{enabled:true,transport:async()=>++n===1?three():normalizeCatalog({products:[product({id:'2'})]},card)}});t.after(()=>h.dispose());await h.settle();
  await h.value.check(card.card_id,'PSA 10');await h.settle();const target=h.value.research.offers[1];
+ const before=h.value.research,others=[before.offers[0],before.offers[2]];
  h.value.detail(target);await h.settle();
- assert.equal(h.value.research.offers.length,1);assert.equal(h.value.research.offers[0].offer_id,target.offer_id);assert.deepEqual({...h.value.released},{count:2,reason:'recheck'});
- h.expire();await h.settle();assert.deepEqual({...h.value.released},{count:3,reason:'expired'},'expiry counts the rechecked row and the released others');
+ // 2026-11-12: rechecking one listing no longer throws the rest of the list away.
+ assert.equal(h.value.research.offers.length,3);assert.equal(h.value.released,null);assert.equal(n,2);
+ assert.equal(h.value.research.offers[0],others[0]);assert.equal(h.value.research.offers[2],others[1]);
+ assert.equal(h.value.research.offers[1].offer_id,target.offer_id);assert.notEqual(h.value.research.offers[1],target,'the rechecked row is the fresh response');
+ assert.equal(h.value.research.checked_at,before.checked_at,'a recheck does not restart the ten-minute display window');
+ h.expire();await h.settle();assert.deepEqual({...h.value.released},{count:3,reason:'expired'},'expiry releases the whole list');assert.equal(h.value.research,null);
 });
 
 function bootHarness(api,shopify=require('./helpers/disabledShopifyHook.cjs')){const flow={running:{current:false},grade:'',country:'HK',region:'',research:null,bindingKey:'',error:'',pending:'',rows:[],reset(){},setError(){},setGrade(v){this.grade=v;},setCountry(){},setRegion(){},clearStoppedError(){}};
@@ -161,13 +166,16 @@ test('closing the comparison releases Shopify rows to a placeholder instead of a
  assert.deepEqual(calls,['release:closed']);
 });
 
-test('a failed or interrupted single-variant recheck counts every released row',async t=>{
+test('a failed or interrupted single-variant recheck leaves the list as it was',async t=>{
  let n=0;const h=harness('shopper/useShopifyCatalog.ts',{props:{enabled:true,transport:async()=>{if(++n===1)return three();throw Error('Shopify did not complete this check.');}}});t.after(()=>h.dispose());await h.settle();
- await h.value.check(card.card_id,'PSA 10');await h.settle();h.value.detail(h.value.research.offers[1]);await h.settle();
- assert.deepEqual({...h.value.released},{count:3,reason:'recheck'});
+ await h.value.check(card.card_id,'PSA 10');await h.settle();const list=h.value.research;h.value.detail(list.offers[1]);await h.settle();
+ assert.equal(h.value.research,list,'a failed recheck changes no row');assert.equal(h.value.released,null);assert.equal(h.value.pending,false);
+ assert.match(h.value.notice,/could not be rechecked/);assert.equal(h.value.error,'');
  const hold=new Promise(()=>{});let m=0;const g=harness('shopper/useShopifyCatalog.ts',{props:{enabled:true,transport:async()=>++m===1?three():hold}});t.after(()=>g.dispose());await g.settle();
- await g.value.check(card.card_id,'PSA 10');await g.settle();void g.value.detail(g.value.research.offers[1]);await g.settle();g.hide();await g.settle();
- assert.deepEqual({...g.value.released},{count:3,reason:'hidden'});
+ await g.value.check(card.card_id,'PSA 10');await g.settle();const kept=g.value.research;void g.value.detail(kept.offers[1]);await g.settle();assert.equal(g.value.pending,true);g.hide();await g.settle();
+ // Hiding aborts the recheck in flight and keeps the list; nothing is requested again on return.
+ assert.equal(g.value.research,kept);assert.equal(g.value.released,null);assert.equal(g.value.pending,false);assert.equal(g.value.readState,'interrupted');
+ g.show();await g.settle();assert.equal(m,2);assert.equal(g.value.research,kept);
 });
 
 test('an expired zero-listing Shopify read keeps the empty-result messages visible',()=>{

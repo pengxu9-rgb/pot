@@ -997,4 +997,9 @@ class Crawler:
                     else "public_search_has_no_listing_links")
         except (CrawlBlocked, OSError, TimeoutError) as exc:
             result["status"], result["message"] = "blocked", str(exc)[:160]
+        # A search page that could not be read is not an empty search. Without this,
+        # an HTTP 403 or a challenge page ended as "no matching listing".
+        if (result.get("discovery_error") and result["status"] == "blocked"
+                and result["message"] == "query_mapping_required"):
+            result["message"] = "public_search_unavailable"
         return result
