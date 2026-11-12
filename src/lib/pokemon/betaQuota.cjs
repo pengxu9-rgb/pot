@@ -4,7 +4,7 @@ const {createStateRequestAdmission}=require("./stateRequestAdmission.cjs");
 const {createGoogleObjectBackend}=require("./googleObjectBackend.cjs");
 const fail=(code,retryAfter,reason)=>{throw Object.assign(Error(code),{code,retryAfter,reason});};
 const POLICIES=Object.freeze([{name:"account",minute:30,day:300},{name:"global",minute:60,day:600}]);
-const EBAY_REQUESTS_PER_SEARCH=5;
+const {PROVIDER_CALLS_PER_SEARCH:EBAY_REQUESTS_PER_SEARCH}=require("./ebaySearchConfig.cjs");
 function createBetaQuota({config,backend,now=Date.now,onFailure=()=>{},ebayPolicy}={}){
   if(config?.scope!=="beta"||!config.bucket||config.namespace!=="beta-v1")throw Error("invalid_beta_configuration");
   let ebayPolicies;

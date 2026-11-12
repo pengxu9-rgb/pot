@@ -11,8 +11,8 @@ const hold = manifestForPaths([
 function permanentSearchEnv() {
   return {
     POT_EBAY_SEARCH_ENABLED: "true",
-    POT_EBAY_SEARCH_API_LIMIT_PER_MINUTE: "10",
-    POT_EBAY_SEARCH_API_LIMIT_PER_DAY: "30",
+    POT_EBAY_SEARCH_API_LIMIT_PER_MINUTE: "24",
+    POT_EBAY_SEARCH_API_LIMIT_PER_DAY: "72",
     POT_EBAY_SEARCH_CLIENT_ID: "synthetic-regular-client-id",
     POT_EBAY_SEARCH_CLIENT_SECRET: "synthetic-regular-client-secret",
     POT_EBAY_INVITE_OFFERS_ENABLED: undefined,
