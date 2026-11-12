@@ -7,13 +7,18 @@ const APP_HOST="pot-beta-app-388293626878.us-west1.run.app";
 const CATALOG_URL="https://pokemon-commerce-index-beta-388293626878.us-west1.run.app";
 const CATALOG_AUDIENCE="https://pokemon-commerce-index-beta-gpx4jyrubq-uw.a.run.app";
 const COOKIE="pokemon_pot_beta_session", RETENTION_MS=30*86400000;
-function betaScope(env=process.env){
+function betaScope(env=process.env,now=Date.now()){
   if(env.POKEMON_CREATOR_BETA_MODE!=="true")return null;
-  const readOnlyCrawl=["snkrdunk_readonly_v1","marketplaces_readonly_v1"].includes(env.POKEMON_COMMERCE_BETA_CRAWL);
+  const manualMercariHandoff=env.POKEMON_COMMERCE_BETA_CRAWL==="mercari_manual_readonly_v1";
+  const readOnlyCrawl=manualMercariHandoff||["snkrdunk_readonly_v1","marketplaces_readonly_v1"].includes(env.POKEMON_COMMERCE_BETA_CRAWL);
+  const readOnlyEbay=env.POKEMON_COMMERCE_EBAY_BROWSE_ENABLED==="true";
+  const managed=readOnlyCrawl||readOnlyEbay;
+  if(readOnlyEbay&&(readOnlyCrawl||env.EBAY_DELETION_STATE_GUARD_ENABLED!=="true"||
+    !["true","false"].includes(env.POKEMON_CREATOR_STATE_MAINTENANCE)))throw Error("invalid_beta_configuration");
   if(env.POKEMON_SHOPIFY_CATALOG_ENABLED!==undefined&&!["true","false"].includes(env.POKEMON_SHOPIFY_CATALOG_ENABLED)||env.POKEMON_SHOPIFY_CATALOG_ENABLED==="true"&&!readOnlyCrawl)throw Error("invalid_beta_configuration");
   if(env.POKEMON_SHOPIFY_BUYING_ENABLED!==undefined&&!["true","false"].includes(env.POKEMON_SHOPIFY_BUYING_ENABLED)||env.POKEMON_SHOPIFY_BUYING_ENABLED==="true"&&(!readOnlyCrawl||env.POKEMON_SHOPIFY_CATALOG_ENABLED!=="true"))throw Error("invalid_beta_configuration");
   if(env.POKEMON_COMMERCE_BETA_CRAWL!==undefined&&!readOnlyCrawl)throw Error("invalid_beta_configuration");
-  const off=["POKEMON_CREATOR_TEST_MODE","POKEMON_CREATOR_SYNTHETIC_DEMO","POKEMON_CREATOR_MANUAL_RESEARCH","POKEMON_PHYSICAL_FIXTURE_ENABLED","POKEMON_COMMERCE_MANAGED_SIDECAR","POKEMON_COMMERCE_FIXTURE","POKEMON_COMMERCE_CRAWL_ENABLED","POKEMON_COMMERCE_BNS_ENABLED","POKEMON_COMMERCE_PSA_ENABLED","POKEMON_COMMERCE_BNS_URL_PREVIEW"];
+  const off=["POKEMON_CREATOR_TEST_MODE","POKEMON_CREATOR_SYNTHETIC_DEMO","POKEMON_CREATOR_MANUAL_RESEARCH","POKEMON_PHYSICAL_FIXTURE_ENABLED","POKEMON_COMMERCE_FIXTURE","POKEMON_COMMERCE_BNS_ENABLED","POKEMON_COMMERCE_PSA_ENABLED","POKEMON_COMMERCE_BNS_URL_PREVIEW"];
   const absent=["POKEMON_CREATOR_STATE_ENDPOINT","POKEMON_CREATOR_STATE_STARTED_AT","POKEMON_CREATOR_STATE_EXPIRES_AT","POKEMON_CREATOR_IMAGE_ENDPOINT","POKEMON_COMMERCE_URL","POKEMON_COMMERCE_TOKEN","POKEMON_COMMERCE_PUBLIC_LISTING_URLS","POKEMON_COMMERCE_PUBLIC_REQUEST_BUDGET","POKEMON_COMMERCE_EBAY_BROWSE_URLS","POKEMON_COMMERCE_BROWSER_RENDERER","POKEMON_COMMERCE_BROWSER_PROBE","PSA_API_TOKEN","BNS_PARTNER_BASE_URL","BNS_PARTNER_CLIENT_ID","BNS_PARTNER_CLIENT_SECRET","POKEMON_COMMERCE_QUOTE_DB"];
   if(env.K_SERVICE!==SERVICE||env.GOOGLE_CLOUD_PROJECT!==PROJECT||
     env.POKEMON_CREATOR_GOOGLE_ONLY!=="true"||env.POKEMON_CREATOR_STATE_DRIVER!=="gcs"||
@@ -21,13 +26,18 @@ function betaScope(env=process.env){
     env.POKEMON_CREATOR_IMAGE_DRIVER!=="gcs"||env.POKEMON_CREATOR_IMAGE_BUCKET!==IMAGE_BUCKET||
     env.POKEMON_CREATOR_IMAGE_NAMESPACE!=="ui-20261013-full-ea57651c"||
     env.POKEMON_CREATOR_CATALOG_URL!==CATALOG_URL||env.POKEMON_CREATOR_CATALOG_AUDIENCE!==CATALOG_AUDIENCE||
-    off.some(k=>env[k]!==((readOnlyCrawl&&["POKEMON_COMMERCE_MANAGED_SIDECAR","POKEMON_COMMERCE_CRAWL_ENABLED"].includes(k))?"true":"false"))||
-    absent.some(k=>Object.hasOwn(env,k)&&!(readOnlyCrawl&&["POKEMON_COMMERCE_URL","POKEMON_COMMERCE_TOKEN"].includes(k)))||
-    readOnlyCrawl&&((env.POKEMON_COMMERCE_URL!==undefined||env.POKEMON_COMMERCE_TOKEN!==undefined)&&
+    env.POKEMON_COMMERCE_MANAGED_SIDECAR!==String(managed)||
+    env.POKEMON_COMMERCE_CRAWL_ENABLED!==String(readOnlyCrawl)||off.some(k=>env[k]!=="false")||
+    absent.some(k=>Object.hasOwn(env,k)&&!(managed&&["POKEMON_COMMERCE_URL","POKEMON_COMMERCE_TOKEN"].includes(k)))||
+    managed&&((env.POKEMON_COMMERCE_URL!==undefined||env.POKEMON_COMMERCE_TOKEN!==undefined)&&
       (env.POKEMON_COMMERCE_URL!=="http://127.0.0.1:8766"||!/^[a-f0-9]{64}$/.test(env.POKEMON_COMMERCE_TOKEN||""))))
     throw Error("invalid_beta_configuration");
   return {project:PROJECT,service:SERVICE,bucket:STATE_BUCKET,namespace:"beta-v1",imageBucket:IMAGE_BUCKET,
-    imageNamespace:env.POKEMON_CREATOR_IMAGE_NAMESPACE,retentionMs:RETENTION_MS,readOnlyCrawl,shopifyBuying:env.POKEMON_SHOPIFY_BUYING_ENABLED==="true",researchSources:env.POKEMON_COMMERCE_BETA_CRAWL==="marketplaces_readonly_v1"?["snkrdunk","mercari","ebay"]:["snkrdunk"]};
+    imageNamespace:env.POKEMON_CREATOR_IMAGE_NAMESPACE,retentionMs:RETENTION_MS,readOnlyCrawl,readOnlyEbay,
+    ebayReadAvailable:readOnlyEbay&&env.POKEMON_CREATOR_STATE_MAINTENANCE==="false"&&
+      Date.parse(env.POKEMON_COMMERCE_EBAY_READ_UNTIL)>now,
+    shopifyBuying:env.POKEMON_SHOPIFY_BUYING_ENABLED==="true",manualMercariHandoff,
+    researchSources:readOnlyEbay?["ebay_us"]:(manualMercariHandoff||env.POKEMON_COMMERCE_BETA_CRAWL==="marketplaces_readonly_v1")?["snkrdunk","mercari"]:["snkrdunk"]};
 }
 function principalSession(principal){
   if(typeof principal!=="string"||!/^[a-f0-9]{64}$/.test(principal))throw Error("beta_account_required");

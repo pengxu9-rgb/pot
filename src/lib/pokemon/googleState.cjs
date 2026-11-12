@@ -5,6 +5,8 @@ const { cloudTestScope, TEST_BUCKET } = require("./cloudTestScope.cjs");
 const { createHash, randomUUID } = require("node:crypto");
 const { createGoogleObjectBackend } = require("./googleObjectBackend.cjs");
 const { betaScope, RETENTION_MS } = require("./betaScope.cjs");
+const { chatSummary } = require("./conversationNavigation.cjs");
+const { stripSeal } = require("./ebayStateProvenance.cjs");
 const fail = (code) => {
   throw Object.assign(new Error(code), { code });
 };
@@ -110,6 +112,24 @@ function createDurableState({
       onFailure: onStorageFailure,
       ...(config.mock ? { getToken: async () => null } : {}),
     });
+  const env=process.env;
+  const manifest=env.EBAY_DELETION_LEGACY_HOLD_MANIFEST,manifestSha=env.EBAY_DELETION_LEGACY_HOLD_SHA256;
+  const legacyHoldConfigured=manifest!==undefined||manifestSha!==undefined;
+  if(legacyHoldConfigured&&env.EBAY_DELETION_STATE_GUARD_ENABLED!=='true')fail('invalid_state_configuration');
+  if(env.EBAY_DELETION_STATE_GUARD_ENABLED==='true'){
+    if(config.scope!=='beta'||!env.EBAY_DELETION_HASH_KEY||env.EBAY_DELETION_HASH_KEY.length<32||
+      env.EBAY_DELETION_QUEUE_BUCKET!=='pivota-prod-pot-ebay-deletion-388293626878'||
+      !['true','false'].includes(env.POKEMON_CREATOR_STATE_MAINTENANCE))fail('invalid_state_configuration');
+    const hold=legacyHoldConfigured?require('./legacyOwnerHold.cjs').withLegacyOwnerHold(backend,manifest,manifestSha,{
+      project:env.GOOGLE_CLOUD_PROJECT,bucket:config.bucket,namespace:config.namespace,
+    }):null;
+    backend=require('./ebayDeletionStore.cjs').withDeletionGuard(hold?.backend??backend,{
+      queue:createGoogleObjectBackend({bucket:env.EBAY_DELETION_QUEUE_BUCKET,ioMs:8000}),
+      indexed:require('./ebayDeletionRuntime.cjs').createRuntimeDeletionLedger(env),
+      hashKey:env.EBAY_DELETION_HASH_KEY,now,maintenance:()=>env.POKEMON_CREATOR_STATE_MAINTENANCE==='true',
+      expectedRestoreEpoch:hold?.openRestoreEpoch,
+    });
+  }
   const scope = new AsyncLocalStorage(),
     active = new Map();
   const root = config.namespace + "/";
@@ -168,9 +188,11 @@ function createDurableState({
         fail("state_unavailable");
       if(record&&selected==="shopify_choices")require("./shopifyBuyingServer.cjs").validateStored(record.value,id);
       held.seen.set(key, record?.generation || "0");
-      return record?.value || null;
+      // The proof is storage-internal. Business services and public bookmark /
+      // personal DTOs never receive it; guarded writes verify the raw old row.
+      return record ? stripSeal(record.value) : null;
     }
-    async function write(owner, selected, id, value) {
+    async function write(owner, selected, id, value, provenanceHint) {
       const held = await fence();
       if (held.owner !== owner) fail("state_lease_lost");
       const choiceWithdrawal=held.cancelled&&selected==="shopify_choices"&&
@@ -195,8 +217,14 @@ function createDurableState({
         fail("state_storage_limit");
       const key = keyFor(owner, selected, id);
       if (!held.seen.has(key)) await read(owner, selected, id);
-      const copy = structuredClone(value);
-      if(selected==="shopify_choices")require("./shopifyBuyingServer.cjs").validateStored(copy,id);
+      // Match the JSON representation written by the real object backend,
+      // including omission of optional undefined fields, for guarded records.
+      // Shopify choices keep their existing strict validation before serialization.
+      const copy = selected === "shopify_choices"
+        ? structuredClone(value)
+        : JSON.parse(JSON.stringify(value));
+      if (selected === "shopify_choices")
+        require("./shopifyBuyingServer.cjs").validateStored(copy, id);
       if (Number.isFinite(copy.expiresAt))
         copy.expiresAt = Math.min(copy.expiresAt, config.expiresAt);
       held.dirty = true;
@@ -205,6 +233,7 @@ function createDurableState({
         copy,
         held.seen.get(key),
         held.deadline,
+        provenanceHint,
       );
       held.seen.set(key, generation);
     }
@@ -241,37 +270,103 @@ function createDurableState({
       held.seen.set(key, "0");
       held.dirty = true;
     }
+    async function listChatNavigation(owner) {
+      alive();
+      const held = scope.getStore();
+      if (!held || held.owner !== owner) fail("state_lease_lost");
+      const prefix = root + "owners/" + owner + "/chats/";
+      const keys = await backend.list(prefix, held.deadline), values = [];
+      if (keys.length > 50) fail("state_storage_limit");
+      for (const key of keys) {
+        const id = key.slice(prefix.length, -5);
+        if (key !== keyFor(owner, "chats", id)) fail("state_unavailable");
+        const summary = backend.readChatNavigation
+          ? await backend.readChatNavigation(key, held.deadline)
+          : chatSummary((await backend.read(key, held.deadline))?.value, id);
+        if (summary) values.push(summary);
+      }
+      // Deliberately do not set held.seen: a later mutation must read the full
+      // guarded document and obtain its own generation. Recovery uses raw list.
+      return values;
+    }
     return kind
       ? {
           get: (o, id) => read(o, kind, id),
           put: (o, id, v) => write(o, kind, id, v),
+          putCatalog: (o, id, v) => write(o, kind, id, v, {origin:"catalog",sources:["catalog"]}),
           list: (o) => list(o, kind),
           delete: (o, id) => remove(o, kind, id),
         }
-      : { get: read, put: write, list, delete: remove };
+      : {
+          get: read, put: write, list, delete: remove, listChatNavigation,
+          putCatalog: (o, selected, id, v) => {
+            if (selected !== "bookmarks") fail("invalid_chat_request");
+            return write(o, selected, id, v, {origin:"catalog",sources:["catalog"]});
+          },
+          putCatalogChat: (o, id, v) => write(o, "chats", id, v, {origin:"catalog",sources:["catalog"]}),
+          putCommerceChat: (o, id, v, origin) => write(o, "chats", id, v,
+            origin?.trusted === true ? {origin:"non-ebay-commerce",sources:origin.sources} : undefined),
+          putUserReported: (o, selected, id, v) => {
+            if (!["collection_items", "price_alerts"].includes(selected)) fail("invalid_personal_request");
+            return write(o, selected, id, v, {origin:"user-reported",sources:["user_reported"]});
+          },
+        };
   }
   const workspaceStore = store("workspaces"),
     conversationStore = store();
   async function withdraw(owner) {
-    // Recovery never deletes bookmarks or message history. All target authority is withdrawn.
-    for (const value of await workspaceStore.list(owner))
-      await workspaceStore.put(owner, value.id, {
-        ...value,
-        version: value.version + 1,
-        session: null,
-        result: null,
-        next_step: null,
-        savedDecision: null,
-        needsReconfirmation: true,
-        confirmationInvalidatedByFailure: true,
-      });
-    for (const value of await conversationStore.list(owner, "chats"))
-      await conversationStore.put(owner, "chats", value.id, {
-        ...value,
-        version: value.version + 1,
-        requiresReconfirmation: true,
-        commerceAnchor: null,
-      });
+    if (typeof backend.withdrawAuthority === "function") {
+      const checkedLease = async () => {
+        const held = await fence();
+        if (held.owner !== owner) fail("state_lease_lost");
+        return held;
+      };
+      const repairs = [];
+      for (const kind of ["workspaces", "chats"]) {
+        const held = await checkedLease();
+        const prefix = root + "owners/" + owner + "/" + kind + "/";
+        const keys = await backend.list(prefix, held.deadline);
+        await checkedLease();
+        if (!Array.isArray(keys)) fail("state_unavailable");
+        if (keys.length > 50) fail("state_storage_limit");
+        if (new Set(keys).size !== keys.length) fail("state_unavailable");
+        for (const key of keys) {
+          if (typeof key !== "string") fail("state_unavailable");
+          const id = key.slice(prefix.length, -5);
+          if (!uuid(id) || key !== keyFor(owner, kind, id))
+            fail("state_unavailable");
+          repairs.push(key);
+        }
+      }
+      for (const key of repairs) {
+        const held = await checkedLease();
+        held.dirty = true;
+        // The backend repairs or quarantines the latest row using CAS. It
+        // returns metadata only, never an unguarded body or a navigation DTO.
+        await backend.withdrawAuthority(key, held.deadline);
+        await checkedLease();
+      }
+    } else {
+      // Recovery never deletes bookmarks or message history. Withdraw authority.
+      for (const value of await workspaceStore.list(owner))
+        await workspaceStore.put(owner, value.id, {
+          ...value,
+          version: value.version + 1,
+          session: null,
+          result: null,
+          next_step: null,
+          savedDecision: null,
+          needsReconfirmation: true,
+          confirmationInvalidatedByFailure: true,
+        });
+      for (const value of await conversationStore.list(owner, "chats"))
+        await conversationStore.put(owner, "chats", value.id, {
+          ...value,
+          version: value.version + 1,
+          requiresReconfirmation: true,
+          commerceAnchor: null,
+        });
+    }
     for (const value of await conversationStore.list(owner, "shopify_choices"))
       await conversationStore.put(owner,"shopify_choices",value.id,
         require("./shopifyBuyingServer.cjs").withdrawReference(value));
@@ -345,12 +440,15 @@ function createDurableState({
     };
     signal?.addEventListener("abort", abort, { once: true });
     if (signal?.aborted) abort();
-    return scope.run(held, async () => {
-      let clean = false;
+    const execute = () => scope.run(held, async () => {
+      let clean = false,
+        initialRepair = false;
       try {
         if (old) {
           held.dirty = true;
+          initialRepair = true;
           await withdraw(owner);
+          initialRepair = false;
         }
         timer = setTimeout(
           abort,
@@ -387,6 +485,9 @@ function createDurableState({
         return result;
       } catch (error) {
         abort();
+        // A failed repair must leave its lease for a fresh recovery attempt.
+        // Retrying here could hide a CAS conflict or an unknown write outcome.
+        if (initialRepair) throw error;
         if (held.dirty) await withdraw(owner);
         clean = true;
         throw error;
@@ -409,6 +510,9 @@ function createDurableState({
         }
       }
     });
+    return typeof backend.withDeletionAccessScope === "function"
+      ? backend.withDeletionAccessScope(execute)
+      : execute();
   }
   async function cancel(session, id, deadline = Infinity) {
     alive();

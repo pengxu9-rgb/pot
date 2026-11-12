@@ -5,6 +5,7 @@ must already have been obtained through a separately authorized collection route
 """
 from __future__ import annotations
 
+from contextlib import nullcontext
 import hashlib
 import json
 from datetime import timedelta
@@ -126,9 +127,11 @@ def _ingest_observation(db, row, source, instant):
     return counts
 
 
-def import_capture(db, capture: dict, *, now: str | None = None) -> dict:
+def import_capture(db, capture: dict, *, now: str | None = None,
+                   deletion_key=None, deletion_resource=None) -> dict:
     """Commit observations, immutable receipts, claim evidence and coverage together."""
     from .marketplace_sources import normalize_capture
+    from . import ebay_deletion
 
     if db.in_transaction:
         raise ValueError("capture import requires a connection without an active transaction")
@@ -139,6 +142,9 @@ def import_capture(db, capture: dict, *, now: str | None = None) -> dict:
         raise ValueError("capture exceeds two-megabyte limit")
     batch = normalize_capture(capture)
     source = batch["source"]
+    if (source == ebay_deletion.SOURCE and (deletion_key is not None or deletion_resource is not None)
+            and not ebay_deletion.enabled(db)):
+        raise ebay_deletion.DeletionError("sql_deletion_not_initialized")
     fixture = source.endswith("_fixture")
     if now is not None and not fixture:
         raise ValueError("real marketplace captures must use the current clock")
@@ -152,8 +158,14 @@ def import_capture(db, capture: dict, *, now: str | None = None) -> dict:
             raise ValueError("capture outside permitted time window")
         _check_isolation(db, fixture)
         counts = {"imported": 0, "unresolved": 0, "duplicates": 0}
-        for row in batch["observations"]:
-            result = _ingest_observation(db, row, source, instant)
+        protected_ebay = source == ebay_deletion.SOURCE and ebay_deletion.enabled(db)
+        browse_items = (capture["payload"].get("itemSummaries", [])
+                        if capture["payload_schema"] == "ebay.browse.search.v1" else [capture["payload"]])
+        for index, row in enumerate(batch["observations"]):
+            admission = (ebay_deletion.browse_import(db, row, browse_items[index],
+                         key=deletion_key, resource=deletion_resource) if protected_ebay else nullcontext())
+            with admission:
+                result = _ingest_observation(db, row, source, instant)
             for field in counts:
                 counts[field] += result[field]
         for row in batch["observations"]:
@@ -172,6 +184,9 @@ def import_capture(db, capture: dict, *, now: str | None = None) -> dict:
         db.execute("INSERT OR IGNORE INTO marketplace_capture VALUES (?,?,?,?,?,?)",
                    (digest, source, observed.isoformat(), instant.isoformat(),
                     _encoded(batch["request"]), _encoded(batch["coverage"])))
+        if protected_ebay:
+            ebay_deletion.record_capture(db, digest, batch["observations"],
+                key=deletion_key, resource=deletion_resource)
         db.commit()
     except Exception:
         db.rollback()

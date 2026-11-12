@@ -11,14 +11,47 @@ import copy
 import hashlib
 import secrets
 import struct
+import re
+import unicodedata
 import zlib
 from datetime import datetime, timezone
+from functools import wraps
+from threading import RLock
+from urllib.parse import unquote, urlsplit
 
 MAX_BYTES = 2 * 1024 * 1024
 MAX_DIMENSION = 1024
 MAX_IMAGES = 64
 MAX_TOTAL_BYTES = 16 * 1024 * 1024
 PREFIX = '/api/creator/pokemon/seller-photo/'
+NON_EBAY_SOURCES = frozenset({'mercari', 'snkrdunk', 'shopify'})
+
+
+def _non_ebay_url(value):
+    try:
+        parsed = urlsplit(unicodedata.normalize('NFKC', value))
+        host = unquote(parsed.hostname or '').encode('idna').decode('ascii').lower().rstrip('.')
+        return (parsed.scheme == 'https' and bool(host) and not parsed.username and not parsed.password
+                and parsed.port in (None, 443)
+                and re.search(r'(^|\.)ebay(?:img|static|cdn|desc)?\.', host) is None)
+    except (TypeError, ValueError, UnicodeError):
+        return False
+
+
+def _non_ebay_offer(offer):
+    return (isinstance(offer, dict) and isinstance(offer.get('source'), str) and offer.get('source') in NON_EBAY_SOURCES
+            and _non_ebay_url(offer.get('url'))
+            and isinstance(offer.get('listing_photos', []), list)
+            and all(isinstance(photo, dict) and _non_ebay_url(photo.get('url'))
+                    and _non_ebay_url(photo.get('listing_url')) for photo in offer.get('listing_photos', [])))
+
+
+def _locked(method):
+    @wraps(method)
+    def call(self, *args, **kwargs):
+        with self._lock:
+            return method(self, *args, **kwargs)
+    return call
 
 
 def _time(value):
@@ -115,6 +148,7 @@ class SellerPhotoStore:
             raise ValueError("photo authorizer must be a server-owned callable")
         self._authorizer = authorizer
         self._records = {}
+        self._lock = RLock()
 
     def _approved(self, approval, binding):
         if self._authorizer is None:
@@ -124,7 +158,13 @@ class SellerPhotoStore:
         except Exception:
             return False
 
+    @_locked
     def put_authorized(self, owner, offer_id, offer, photo_index, data, approval, now):
+        self.purge_expired(now)
+        # This unused delivery adapter has no shared account-deletion guard.
+        # An image-display grant is not authority to admit eBay data here.
+        if not _non_ebay_offer(offer):
+            raise ValueError('eBay or unknown photo source is not supported')
         photos = offer.get('listing_photos')
         if not isinstance(photos, list) or type(photo_index) is not int or not 0 <= photo_index < len(photos):
             raise ValueError('photo not bound to this listing')
@@ -169,7 +209,7 @@ class SellerPhotoStore:
 
     def _live(self, token, owner, offer_id, offer, now):
         record = self._records.get(token)
-        if (not record or record['expires_at'] <= _time(now) or _time(offer['fresh_until']) <= _time(now)
+        if (not _non_ebay_offer(offer) or not record or record['expires_at'] <= _time(now) or _time(offer['fresh_until']) <= _time(now)
                 or not _displayable_listing(offer)
                 or not offer.get('evidence_ref') or record['binding']['evidence_ref'] != offer['evidence_ref']
                 or _time(record['binding']['observed_at']) != _time(offer['observed_at'])
@@ -182,7 +222,9 @@ class SellerPhotoStore:
             return None
         return record
 
+    @_locked
     def manifest(self, owner, offer_id, offer, now):
+        self.purge_expired(now)
         rows = []
         for token in list(self._records):
             record = self._live(token, owner, offer_id, offer, now)
@@ -194,16 +236,35 @@ class SellerPhotoStore:
                          'evidence_ref':b['evidence_ref'], 'observed_at':offer['observed_at']})
         return {'state':'available', 'items':rows} if rows else {'state':'unavailable', 'reason': 'delivery_unavailable' if offer.get('listing_photos') else 'not_received'}
 
+    @_locked
     def get(self, token, owner, offer_id, offer, now):
+        self.purge_expired(now)
         record = self._live(token, owner, offer_id, offer, now)
         if not record:
             raise KeyError('photo unavailable')
         return bytes(record['bytes'])
 
-    def token_binding(self, token):
+    @_locked
+    def token_binding(self, token, now=None):
+        self.purge_expired(now or datetime.now(timezone.utc).isoformat())
         record = self._records.get(token)
         return copy.deepcopy(record['binding']) if record else None
 
+    @_locked
+    def purge_expired(self, now):
+        """Release expired/revoked bytes on access or explicit local cleanup."""
+        instant = _time(now)
+        removed = 0
+        for token, record in list(self._records.items()):
+            binding = record['binding']
+            if (record['expires_at'] <= instant or not self._approved(record['approval'], binding)
+                    or binding.get('source') not in NON_EBAY_SOURCES
+                    or not _non_ebay_url(binding.get('listing_url')) or not _non_ebay_url(binding.get('photo_url'))):
+                del self._records[token]
+                removed += 1
+        return removed
+
+    @_locked
     def revoke_grant(self, grant_id):
         for token, record in list(self._records.items()):
             if record['grant_id'] == grant_id:

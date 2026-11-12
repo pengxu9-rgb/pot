@@ -5,6 +5,7 @@ const { commerceConfiguration, validateCommerceRequest, validateCommerceResponse
 const history=require("@/lib/pokemon/commerceHistory.cjs");
 const {runCommerce}=require("@/lib/pokemon/commerceRun.cjs");
 const {manualResearchEnabled,syntheticEnabled}=require("@/lib/pokemon/syntheticDemo.cjs");
+const {betaScope,principalSession}=require("@/lib/pokemon/betaScope.cjs");
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 const json = (status: number, value: unknown) => NextResponse.json(value, { status,
@@ -18,6 +19,15 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ ope
     const service = demoRuntime(), session = req.cookies.get(demoCookieName())?.value || "";
     if (!(await validDemoSession(service.directory, session))) return json(403, { error: "collector_caller_denied" });
     if(!publicReadOperationAllowed(operation))return json(403,{error:"read_only_scope"});
+    const beta=betaScope();
+    const transientEbay=beta?.readOnlyEbay===true;
+    if(transientEbay){
+      if(operation!=="research")return json(403,{error:"read_only_scope"});
+      const principal=req.headers.get("x-pot-beta-principal");
+      if(!principal||!/^[a-f0-9]{64}$/.test(principal)||principalSession(principal)!==session)
+        return json(403,{error:"collector_caller_denied"});
+      if(!beta.ebayReadAvailable)return json(409,{error:"source_window_closed"});
+    }
     const reader = req.body?.getReader();
     if (!reader) return json(400, { error: "invalid_commerce_request" });
     const chunks: Uint8Array[] = []; let size = 0;
@@ -25,6 +35,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ ope
       if (size > 32768) { await reader.cancel(); return json(413, { error: "request_too_large" }); } chunks.push(r.value); }
     } finally { reader.releaseLock(); }
     let payload; try { payload = JSON.parse(Buffer.concat(chunks).toString("utf8")); } catch { return json(400, { error: "invalid_commerce_request" }); }
+    if(transientEbay&&(!Array.isArray(payload?.platforms)||payload.platforms.length!==1||
+      !["ebay","ebay_us"].includes(payload.platforms[0])))return json(403,{error:"read_only_scope"});
     if(operation==="research"&&Array.isArray(payload?.platforms)&&payload.platforms.includes("shopify")){
       // Catalog terms require query-time results. This read is intentionally
       // never passed to beginCommerce/finishCommerce or the durable chat store.
@@ -37,8 +49,12 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ ope
     const conversation=payload?.conversation;
     const localReadOnly=manualResearchEnabled()&&!conversation&&/^127\.0\.0\.1:[0-9]+$/.test(req.headers.get("host")||"");
     if(localReadOnly&&!["research","psa"].includes(operation))return json(403,{error:"collector_caller_denied"});
-    if(!localReadOnly)history.context(conversation);payload={...payload};delete payload.conversation;
+    if(!transientEbay){
+      if(!localReadOnly)history.context(conversation);
+      payload={...payload};delete payload.conversation;
+    }
     validateCommerceRequest(operation, payload);
+    if(transientEbay&&!history.catalogAnchor(payload.card_id))return json(400,{error:"invalid_commerce_request"});
     const invoke=async(reservation?:{event_id:string;started_at?:number})=>{
     const config = commerceConfiguration();
     const response = await fetch(config.url + "/commerce/" + operation, { method: "POST", redirect: "error", cache: "no-store",
@@ -62,9 +78,12 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ ope
     if (operation === "read-certificate" && (value.offer.offer_id!==payload.offer_id||value.offer.observed_at!==payload.expected_observed_at||value.offer.price_minor!==payload.expected_price_minor||value.offer.currency!==payload.currency)) throw Error("invalid_commerce_response");
     validateCommerceMode(value.mode);
     if(req.signal.aborted)throw Error("commerce_unavailable");
+    if(transientEbay&&!betaScope()?.ebayReadAvailable)throw Error("source_window_closed");
     return value;
     };
-    const value=localReadOnly?await invoke():await runCommerce({signal:req.signal,
+    // eBay research belongs to the authenticated session and guarded sidecar,
+    // without a durable pending marker or an offer in conversation history.
+    const value=localReadOnly||transientEbay?await invoke():await runCommerce({signal:req.signal,
       begin:()=>service.chats.beginCommerce({demoSession:session},{id:conversation.id,version:conversation.version,request_id:conversation.request_id,operation,request:payload},{signal:req.signal,deadline:Date.now()+8000}),
       finish:(reservation:{event_id:string},result:{response?:unknown;error?:string})=>service.chats.finishCommerce({demoSession:session},{id:conversation.id,event_id:reservation.event_id,operation,request:payload,...result},{signal:AbortSignal.timeout(8000),deadline:Date.now()+8000}),invoke});
     return json(200,value);

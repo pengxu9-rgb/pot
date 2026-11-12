@@ -55,6 +55,26 @@ function gradeClaim(title){
  const special=/\b(?:black label|pristine|perfect)\b/i.exec(title)?.[0]?.toLowerCase()||null;
  return {company:unique.length===1&&!qualified?found[0][0]:null,value:unique.length===1&&!qualified?found[0][1]:null,kind:unique.length===1&&!qualified?"slab":"unknown",certificate_verified:false,evidence:unique.length>1||qualified?"ambiguous_seller_title_claim":unique.length?"seller_title_claim":"no_grade_claim",review_required:unique.length>1||qualified,review_reasons:[...(unique.length>1?["ambiguous_grade_claim"]:[]),...(qualified?["grade_claim_qualified"]:[])],special_label:special};
 }
+const NON_CARD_TITLE=/\b(?:sneakers?|shoes?|footwear|sandals?|sliders|jeans|joggers?|trousers|pants|leggings|t\s*shirts?|tees?|hoodies?|sweatshirts?|plush(?:ies)?|action figures?|phone cases?|keychains?|posters?|card sleeves?|deck box(?:es)?|card binders?|play ?mats?|booster box(?:es)?|booster packs?|starter decks?)\b|スニーカー|サンダル|ジーンズ|ぬいぐるみ|プレイマット|カードスリーブ/iu;
+const POKEMON_CARD_TITLE=/\bpokemon\s+(?:(?:trading\s+)?cards?|tcg)\b|ポケモンカード|ポケカ|宝可梦卡|寶可夢卡/iu;
+const CARD_TITLE=/\b(?:trading cards?|single cards?)\b/i;
+const relevanceText=value=>typeof value==="string"?value.normalize("NFKC").toLowerCase().replace(/é/g,"e").replace(/[^\p{L}\p{N}]+/gu," ").trim():"";
+function relevantCardVariant(productTitle,variantTitle,card){
+ const parent=clean(productTitle,2000)||"",name=relevanceText(card.name),number=normalNumber(card.collector_number?.toUpperCase()||""),set=card.set_code?.toUpperCase();
+ if([parent,variantTitle].some(title=>NON_CARD_TITLE.test(relevanceText(title))))return false;
+ function evidence(title){
+  const normalized=relevanceText(title),claims=claimsFromTitle(title),pokemonCard=POKEMON_CARD_TITLE.test(normalized);
+  const nameContext=normalized.replace(POKEMON_CARD_TITLE," ");
+  const nameMatches=name&&` ${nameContext} `.includes(` ${name} `);
+  return {specific:pokemonCard||claims.set_code||claims.collector_number,
+   matches:Boolean(nameMatches&&(claims.collector_number||pokemonCard||CARD_TITLE.test(normalized)||gradeClaim(title).kind==="slab")||
+     number&&set&&claims.collector_number===number&&claims.set_code===set)};
+ }
+ // A condition-only label can inherit its product title. A variant with its
+ // own card description must match independently of the upstream cluster.
+ const variant=evidence(variantTitle);
+ return variant.matches||!variant.specific&&evidence(parent).matches;
+}
 function identity(card,claims,url,stamp,reference){
  const id=card.card_id,parts=id.split(":"),number=normalNumber(card.collector_number?.toUpperCase()||""),set=card.set_code?.toUpperCase(),target={language:card.language,set_code:/^[A-Z0-9][A-Z0-9._-]{0,39}$/.test(set||'')?set:null,collector_number:/^[A-Z]?[0-9]{1,4}[A-Z]?(?:\/[A-Z]?[0-9]{1,4}[A-Z]?)?$/.test(number)?number:null,finish:["normal","holo","reverse","reverse_masterball","reverse_pokeball","cosmos_holo","alternate_holo"].includes(parts[3])?parts[3]:null,edition:null,evidence_ref:"catalog:"+id};
  const matched=FIELDS.filter(k=>target[k]!=null&&claims[k]!=null&&target[k]===claims[k]),conflicts=FIELDS.filter(k=>target[k]!=null&&claims[k]!=null&&target[k]!==claims[k]),missing=FIELDS.filter(k=>!matched.includes(k)&&!conflicts.includes(k));
@@ -71,12 +91,15 @@ function normalizeCatalog(sc,card,{now=Date.now(),detail=null,product=null}={}){
   if(!productId(p.id)||!Array.isArray(p.variants)||p.variants.length>250)fail();
   for(const v of p.variants){
    if(detail&&v.id!==detail.variant_id)continue;
-   if(!variantId(v.id)||!merchantId(v.seller?.id)||!publicUrl(v.url)||!clean(v.title||p.title,2000))fail();
+   const title=clean(v.title||p.title,2000);
+   if(!variantId(v.id)||!title)fail();
+   if(!relevantCardVariant(p.title,title,card))continue;
+   if(!merchantId(v.seller?.id)||!publicUrl(v.url))fail();
    const sellerUrl=publicUrl(v.seller.url,{root:true}),listing=new URL(v.url),seller=sellerUrl?new URL(sellerUrl):null;
    if(!seller||listing.hostname.replace(/^www\./,"")!==seller.hostname.replace(/^www\./,""))fail();
    if(detail&&(p.id!==detail.product_id||v.seller.id!==detail.merchant_id))fail("shopify_listing_changed");
    if(seen.has(v.id))fail();seen.add(v.id);
-   const title=clean(v.title||p.title,2000),ref="shopify-catalog:"+v.id,claims=claimsFromTitle(title),proof=identity(card,claims,v.url,stamp,ref),grade=gradeClaim(title);
+   const ref="shopify-catalog:"+v.id,claims=claimsFromTitle(title),proof=identity(card,claims,v.url,stamp,ref),grade=gradeClaim(title);
    const description=typeof v.description?.plain==="string"?v.description.plain:typeof p.description?.plain==="string"?p.description.plain:"";
    const varies=/certific(?:ate|ation)\s+number.{0,120}(?:vary|differ)|(?:vary|differ).{0,80}certific(?:ate|ation)\s+number/is.test(description),stock=/stock\s+photo|representative\s+(?:photo|image)|sample\s+(?:photo|image)/i.test(description);
    const certOptions=(Array.isArray(v.options)?v.options:[]).filter(o=>/certif(?:icate|cate|ication)\s*(?:number|no\.?|#)/i.test(o.name||""));

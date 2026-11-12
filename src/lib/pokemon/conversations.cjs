@@ -1,6 +1,7 @@
 'use strict';
 const family = require('./sourceFamilyAdvisory.cjs');
 const commerceHistory=require('./commerceHistory.cjs');
+const {chatSummary}=require('./conversationNavigation.cjs');
 const {comparisonRecords}=require('./comparisonRecords.cjs');
 const {conversationText}=require('./conversationText.cjs');
 const fs=require('node:fs/promises');
@@ -100,6 +101,13 @@ const FAILURE_TEXT={catalog_cancelled:'The turn was interrupted. Your conversati
 
 function createConversationService({workspace,authenticate,store,now=Date.now,retentionMs=86400000,localFixtureGuard=false,admitPresentation}) {
   const locks=new Map();
+  const putCatalogChat=(user,doc)=>typeof store.putCatalogChat==='function'?store.putCatalogChat(user,doc.id,doc):store.put(user,'chats',doc.id,doc);
+  const putCommerceChat=(user,doc,sources=[])=>typeof store.putCommerceChat==='function'?store.putCommerceChat(user,doc.id,doc,{sources,trusted:true}):store.put(user,'chats',doc.id,doc);
+
+  async function navigation(user){
+    if(store.listChatNavigation)return store.listChatNavigation(user);
+    return (await store.list(user,'chats')).map(doc=>chatSummary(doc,doc.id));
+  }
   async function owner(context){let principal;try{principal=await authenticate(context);}catch{fail('collector_caller_denied');}if(!principal||typeof principal.id!=='string'||!principal.id.trim()||principal.id.length>200)fail('collector_caller_denied');return createHash('sha256').update(principal.id).digest('hex');}
   async function read(user,id,admit=true){if(!uuid(id))fail('chat_not_found');const doc=await store.get(user,'chats',id);if(!doc||doc.expiresAt<=now())fail('chat_not_found');if(admit)await family.admitStoredPresentation(doc,admitPresentation);return doc;}
   function lock(user,id,cancellable=false){if(locks.has(user))fail('logical_turn_in_progress');let finish;const settled=new Promise(r=>{finish=r;});const value={id,cancellable,controller:new AbortController(),finish,settled};locks.set(user,value);return value;}
@@ -116,11 +124,11 @@ function createConversationService({workspace,authenticate,store,now=Date.now,re
   async function create(context){
     const user=await owner(context),held=lock(user,null);
     try{
-      const records=await store.list(user,'chats');let count=0;
-      for(const r of records){if(r.expiresAt<=now())await store.delete(user,'chats',r.id);else count++;}
+      const records=await navigation(user);let count=0;
+      for(const r of records){if(r.unavailable)count++;else if(r.expiresAt<=now())await store.delete(user,'chats',r.id);else count++;}
       if(count>=50)fail('workspace_retention_limit');
       const time=now(),doc={id:randomUUID(),version:0,title:'New chat',createdAt:time,updatedAt:time,expiresAt:time+retentionMs,messages:[],workspaceId:null,pending:null,requiresReconfirmation:true};
-      await store.put(user,'chats',doc.id,doc);return view(await read(user,doc.id),null);
+      await putCatalogChat(user,doc);return view(await read(user,doc.id),null);
     }finally{release(user,held);}
   }
   async function operate(context,payload,{signal}={},textMode=false){
@@ -142,7 +150,7 @@ function createConversationService({workspace,authenticate,store,now=Date.now,re
       const time=now();doc={...doc,version:doc.version+1,updatedAt:time,title:doc.messages.length?doc.title:text.slice(0,100),requiresReconfirmation:true,pending:true,pendingTextNotice:notice||null,commerceAnchor:null,researchResume:null,
         messages:[...doc.messages,{id:randomUUID(),role:'user',status:'submitted',text,createdAt:time}]};
       // The pending marker survives a process interruption and never confers target authority.
-      await store.put(user,'chats',doc.id,doc);
+      await putCatalogChat(user,doc);
       if(held.controller.signal.aborted)fail('catalog_cancelled');
       if(!current){current=await workspace.start(context,{question:action.question,limit:5},{signal:held.controller.signal});doc.workspaceId=current.id;}
       else current=await workspace.advance(context,{id:current.id,version:current.version,action},{signal:held.controller.signal});
@@ -152,12 +160,12 @@ function createConversationService({workspace,authenticate,store,now=Date.now,re
       const reply=assistantReply(current,action,now());if(notice)reply.text=notice+'\n\n'+reply.text;
       doc={...doc,version:doc.version+1,updatedAt:now(),pending:null,pendingTextNotice:null,requiresReconfirmation:action.type!=='select'||current.needs_reconfirmation,
         messages:[...doc.messages,reply]};
-      await store.put(user,'chats',doc.id,doc);return view(await read(user,doc.id),current);
+      await putCatalogChat(user,doc);return view(await read(user,doc.id),current);
     } catch(error) {
       if(doc?.pending){
         doc={...doc,version:doc.version+1,updatedAt:now(),pending:null,pendingTextNotice:null,requiresReconfirmation:true,
           messages:[...doc.messages,{id:randomUUID(),role:'assistant',status:'failed',text:(notice?notice+'\n\n':'')+(FAILURE_TEXT[error.code]||'This turn could not finish. Your saved cards remain available. Review the current conversation before setting a target.'),createdAt:now(),cards:[],reasons:{},comparison:null}]};
-        await store.put(user,'chats',doc.id,doc);
+        await putCatalogChat(user,doc);
       }
       throw error;
     }finally{signal?.removeEventListener('abort',abort);release(user,held);}
@@ -167,8 +175,8 @@ function createConversationService({workspace,authenticate,store,now=Date.now,re
     if(locks.has(user)){const doc=await read(user,id),current=doc.workspaceId?await workspace.get(context,doc.workspaceId):null;return view(doc,current,true);}
     const held=lock(user,id);
     try{
-      let doc=await read(user,id);const recovered=commerceHistory.expire(doc,now());if(recovered!==doc){await store.put(user,'chats',id,recovered);doc=recovered;}
-      if(doc.pending){doc={...doc,version:doc.version+1,pending:null,pendingTextNotice:null,requiresReconfirmation:true,messages:[...doc.messages,{id:randomUUID(),role:'assistant',status:'failed',text:(doc.pendingTextNotice?doc.pendingTextNotice+'\n\n':'')+FAILURE_TEXT.catalog_cancelled,createdAt:now(),cards:[],reasons:{},comparison:null}]};await store.put(user,'chats',id,doc);doc=await read(user,id);}
+      let doc=await read(user,id);const recovered=commerceHistory.expire(doc,now());if(recovered!==doc){await putCommerceChat(user,recovered);doc=recovered;}
+      if(doc.pending){doc={...doc,version:doc.version+1,pending:null,pendingTextNotice:null,requiresReconfirmation:true,messages:[...doc.messages,{id:randomUUID(),role:'assistant',status:'failed',text:(doc.pendingTextNotice?doc.pendingTextNotice+'\n\n':'')+FAILURE_TEXT.catalog_cancelled,createdAt:now(),cards:[],reasons:{},comparison:null}]};await putCatalogChat(user,doc);doc=await read(user,id);}
       const current=doc.workspaceId?await workspace.get(context,doc.workspaceId):null;return view(doc,current,!!doc.commercePending);
     }finally{release(user,held);}
   }
@@ -182,7 +190,7 @@ function createConversationService({workspace,authenticate,store,now=Date.now,re
       const records=await bookmarks(context),existing=records.find(b=>b.card.card_id===card.card_id);if(existing)return existing;
       if(records.length>=100)fail('bookmark_limit');
       const savedAt=now(),record={id:randomUUID(),kind:'catalog_bookmark',card:copy(card),catalogRevision:message.catalogRevision,conversationId:doc.id,messageId:message.id,savedAt,expiresAt:savedAt+retentionMs,ownershipVerified:false,transactionReady:false};
-      await store.put(user,'bookmarks',record.id,record);return await readBookmark(context,record.id);
+      await (typeof store.putCatalog==='function'?store.putCatalog(user,'bookmarks',record.id,record):store.put(user,'bookmarks',record.id,record));return await readBookmark(context,record.id);
     }finally{release(user,held);}
   }
   async function readBookmark(context,id,admit=true){const user=await owner(context);if(!uuid(id))fail('bookmark_not_found');const record=await store.get(user,'bookmarks',id);if(!record||record.expiresAt<=now())fail('bookmark_not_found');if(admit)await family.admitStoredPresentation(record,admitPresentation);return record;}
@@ -190,12 +198,12 @@ function createConversationService({workspace,authenticate,store,now=Date.now,re
     async beginCommerce(context,payload){
       if(!exact(payload,['id','version','request_id','operation','request']))fail('invalid_commerce_request');
       const user=await owner(context),held=lock(user,payload.id);
-      try{const doc=await read(user,payload.id,false),next=commerceHistory.begin(doc,payload,now());await store.put(user,'chats',doc.id,next);return {event_id:next.commercePending.id,version:next.version,started_at:next.messages.find(m=>m.id===next.commercePending.id).createdAt};}finally{release(user,held);}
+      try{const doc=await read(user,payload.id,false),next=commerceHistory.begin(doc,payload,now());await putCommerceChat(user,next,commerceHistory.requestOriginSources(payload.operation,payload.request));return {event_id:next.commercePending.id,version:next.version,started_at:next.messages.find(m=>m.id===next.commercePending.id).createdAt};}finally{release(user,held);}
     },
     async finishCommerce(context,payload){
       if(!payload||!exact(payload,['id','event_id','operation','request',...(Object.hasOwn(payload,'error')?['error']:['response'])]))fail('invalid_commerce_request');
       const user=await owner(context),held=lock(user,payload.id);
-      try{const doc=await read(user,payload.id,false);let next,accepted=true;try{next=commerceHistory.finish(doc,payload,now());}catch(error){if(error.code!=='commerce_reservation_expired')throw error;next=commerceHistory.expire(doc,now());accepted=false;}await store.put(user,'chats',doc.id,next);return {event_id:payload.event_id,version:next.version,accepted};}finally{release(user,held);}
+      try{const doc=await read(user,payload.id,false);let next,accepted=true,sources=[];try{next=commerceHistory.finish(doc,payload,now());if(!Object.hasOwn(payload,'error'))sources=commerceHistory.responseOriginSources(payload.operation,payload.request,payload.response);}catch(error){if(error.code!=='commerce_reservation_expired')throw error;next=commerceHistory.expire(doc,now());accepted=false;}await putCommerceChat(user,next,sources);return {event_id:payload.event_id,version:next.version,accepted};}finally{release(user,held);}
     },
     async withLocalFixture(context,payload,callback){
       if(!localFixtureGuard||!exact(payload,['id'])||typeof callback!=='function')fail('invalid_chat_request');
@@ -210,12 +218,12 @@ function createConversationService({workspace,authenticate,store,now=Date.now,re
     async send(context,payload,options){return operate(context,payload,options,true);},
     async action(context,payload,options){return operate(context,payload,options,false);},
     async get(context,payload){if(!exact(payload,['id']))fail('invalid_chat_request');return get(context,payload.id);},
-    async list(context,payload){if(!exact(payload,[]))fail('invalid_chat_request');const user=await owner(context);return (await store.list(user,'chats')).filter(d=>d.expiresAt>now()&&d.messages.length).sort((a,b)=>b.updatedAt-a.updatedAt).map(d=>({id:d.id,title:d.title,updatedAt:d.updatedAt,expiresAt:d.expiresAt}));},
+    async list(context,payload){if(!exact(payload,[]))fail('invalid_chat_request');const user=await owner(context);return (await navigation(user)).filter(d=>d.unavailable||(d.expiresAt>now()&&d.hasMessages)).sort((a,b)=>b.updatedAt-a.updatedAt).map(d=>({id:d.id,title:d.title,updatedAt:d.updatedAt,expiresAt:d.expiresAt,...(d.unavailable?{unavailable:true}:{})}));},
     async cancel(context,payload){
       if(!exact(payload,['id']))fail('invalid_chat_request');const user=await owner(context),active=locks.get(user);
       if(active){await read(user,payload.id,false);if(active.id===payload.id&&active.cancellable){active.controller.abort();return {cancellation_requested:true};}return {cancellation_requested:false};}
       const held=lock(user,payload.id);
-      try{const doc=await read(user,payload.id,false);if(doc.commercePending){await store.put(user,'chats',doc.id,commerceHistory.cancel(doc,now()));return {cancellation_requested:true};}return {cancellation_requested:false};}finally{release(user,held);}
+      try{const doc=await read(user,payload.id,false);if(doc.commercePending){await putCommerceChat(user,commerceHistory.cancel(doc,now()));return {cancellation_requested:true};}return {cancellation_requested:false};}finally{release(user,held);}
     },
     async delete(context,payload){if(!exact(payload,['id']))fail('invalid_chat_request');const user=await owner(context);const active=locks.get(user);if(active?.id===payload.id){active.controller.abort();await active.settled;}const held=lock(user,payload.id);try{const doc=await read(user,payload.id,false);if(doc.workspaceId)await workspace.delete(context,doc.workspaceId);await store.delete(user,'chats',doc.id);return {deleted:true};}finally{release(user,held);}},
     async bookmarkList(context,payload){if(!exact(payload,[]))fail('invalid_chat_request');return bookmarks(context);},

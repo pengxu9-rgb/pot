@@ -1376,6 +1376,8 @@ def import_observations(db: sqlite3.Connection, rows: Iterable[dict[str, Any]], 
                         commit: bool = True) -> dict[str, int]:
     counts = {"imported": 0, "unresolved": 0}
     for row in rows:
+        from .ebay_deletion import guard_observation_import
+        guard_observation_import(db, row, commit=commit)
         _required(row, "source", "native_id", "title", "url", "observed_at", "status", "currency", "evidence_ref")
         _policy(db, row["source"])
         observed_at = parse_time(row["observed_at"]).isoformat()

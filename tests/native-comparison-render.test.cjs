@@ -28,12 +28,14 @@ test("the private shopper renders the pilot review from its existing research an
    checked_at:new Date(clock).toISOString(),offers:[exact],forwarders:[],
    source_readiness:readiness({source:"snkrdunk"}),
    platforms:[{source:"snkrdunk",status:"researched",method:"crawl",message:"Offline test."}]};
- const state={card,sheet:"compare",budget:10000,budgetCurrency:"JPY",
+ const state={card,sheet:"compare",budget:10000,budgetCurrency:"JPY",openCertificateEvidence(){},
    flow:{research,grade:"10",country:"HK",currency:"JPY",clock:clock-120000,bindingKey:""},
    shopify:{research:normalizeCatalog({products:[product()]},card,{now:clock})}};
  const props={readOnlyOffers:true,readOnlySources:["snkrdunk"],shopifyEnabled:true};
  const panel=html=>html.match(/<section[^>]+aria-label="Collecting decision"[\s\S]*?<\/section>/)?.[0]||"";
- const current=panel(renderMobile(null,state,true,props));
+ const html=renderMobile(null,state,true,props);
+ const current=panel(html);
+ assert.match(html,/Read number from listing photos/);
  assert.match(current,/Japanese · SV4A · 349\/190 · holo/);
  assert.match(current,/1 listing needs checking before comparison/);
  assert.match(current,/9,000 item ask/);
@@ -51,4 +53,30 @@ test("the private shopper renders the pilot review from its existing research an
  assert.doesNotMatch(recheck,/9,000 item ask/);
  const saved=panel(renderMobile(null,{...state,bookmarks:[{id:"saved",card}]},true,props));
  assert.match(saved,/<button[^>]+disabled=""[^>]*>Card saved to shortlist/);
+});
+
+test('eBay-only comparison shows the listing without decision, selection, or certificate controls',()=>{
+ const {card}=require('./shopifyCatalogSamples.cjs');
+ const {listing}=require('./comparisonQualitySamples.cjs');
+ const {readiness}=require('./sourceReadinessSamples.cjs');
+ const clock=Date.now(),observed_at=new Date(clock).toISOString();
+ const url='https://www.ebay.com/itm/123456789012';
+ const offer=listing('123456789012',{source:'ebay_us',offer_id:'ebay_us:123456789012',url,
+  currency:'USD',observed_at,fresh_until:new Date(clock+60000).toISOString()});
+ const research={schema:'pokemon.agent-commerce.v1',mode:'on_demand_research',card_id:card.card_id,
+  checked_at:observed_at,offers:[offer],forwarders:[],source_readiness:readiness({source:'ebay_us'}),
+  platforms:[{source:'ebay_us',status:'researched',method:'api',message:'Offline test.'}]};
+ const state={card,sheet:'compare',openCertificateEvidence(){},openCertificate(){},
+  flow:{research,grade:'10',country:'US',currency:'USD',clock:clock-120000,bindingKey:''}};
+ const html=renderMobile(null,state,true,{readOnlyOffers:true,readOnlySources:['ebay_us']});
+ assert.ok(html.includes(url),'The eBay listing is visible');
+ assert.doesNotMatch(html,/Collecting decision|Select listing|Select for review|Unavailable for selection|Read number from listing photos|Check certificate record|Look up a PSA certificate record/);
+});
+
+test('held conversations still render as unavailable without a resume control',()=>{
+ const html=renderMobile(null,{sheet:'history',history:[{id:'held',title:'Held conversation',unavailable:true}]},true);
+ const held=(html.match(/<button\b[^>]*>[\s\S]*?<\/button>/g)||[]).find(button=>button.includes("Held conversation"));
+ assert.ok(held);
+ assert.match(held,/<button[^>]+disabled=""[^>]*>/);
+ assert.match(held,/Please try again later/);
 });

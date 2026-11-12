@@ -961,7 +961,9 @@ export default function LiveCollector({
                 >
                   New conversation
                 </button>
-                {history.map((h) => (
+                {history.map((h) => h.unavailable ? (
+                  <span key={h.id} className={s.historyLink} aria-disabled="true">{h.title}</span>
+                ) : (
                   <Link
                     key={h.id}
                     className={s.historyLink}

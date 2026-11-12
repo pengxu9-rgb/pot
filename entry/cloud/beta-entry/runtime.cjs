@@ -1,0 +1,79 @@
+"use strict";
+const http=require("node:http"),https=require("node:https");
+const {createBetaVerifier,createBetaRouteGuard,config}=require("./access.cjs");
+if(process.env.K_SERVICE!=="pot-beta"||process.env.GOOGLE_CLOUD_PROJECT!=="pivota-prod")throw Error("invalid_beta_configuration");
+const SEARCH_PAGE="/creator/pokemon-collector/ebay";
+const SEARCH_API="/api/creator-agent/pokemon-collector/ebay-invite-offers";
+const SHOPPER="/creator/pokemon-collector/shopper";
+const SEARCH_SURFACE="x-pot-ebay-search-surface";
+const flag=process.env.POT_EBAY_INVITE_PREVIEW_HOST_ENABLED;
+if(flag!==undefined&&flag!=="false"&&flag!=="true")throw Error("invalid_ebay_invite_preview_configuration");
+const preview=flag==="true";
+const regularOrigin="https://pot.pivota.cc";
+const regularHost=new URL(regularOrigin).host;
+const regionalOrigin="https://pot-beta-388293626878.us-west1.run.app";
+const appOrigin="https://pot-beta-app-388293626878.us-west1.run.app";
+const retainedUpstream=config.publicOrigin===regularOrigin&&config.upstream===appOrigin&&
+ config.upstreamAudience==="https://pot-beta-app-gpx4jyrubq-uw.a.run.app"&&config.upstreamOrigin==="http://127.0.0.1:9015";
+const regularSearch=!preview&&retainedUpstream&&process.env.POT_EBAY_SEARCH_ENABLED==="true";
+if(preview&&(!retainedUpstream||
+ !Array.isArray(config.alternatePublicOrigins)||config.alternatePublicOrigins.length!==1||
+ config.alternatePublicOrigins[0]!==regionalOrigin))throw Error("invalid_ebay_invite_preview_configuration");
+const verify=createBetaVerifier();
+const routeAllowed=preview?createBetaRouteGuard({...config,
+ publicOrigin:"https://ebay-invite-preview---pot-beta-388293626878.us-west1.run.app",alternatePublicOrigins:[]}):createBetaRouteGuard();
+const upstream=new URL(preview?"https://ebay-invite-preview---pot-beta-app-388293626878.us-west1.run.app":config.upstream);
+const previewRoute=req=>{
+ if(req.method==="POST")return req.url===SEARCH_API;
+ if(req.method!=="GET")return false;
+ if(req.url===SEARCH_PAGE||req.url==="/health")return true;
+ return req.url.startsWith("/_next/static/")&&!req.url.includes("?")&&
+   require("../asset-path.cjs").staticAssetAllowed(req.url);
+};
+let token,until=0,inFlight;
+async function identity(){
+  if(token&&Date.now()<until)return token;
+  if(!inFlight)inFlight=(async()=>{
+    const u=new URL("http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/identity");u.searchParams.set("audience",config.upstreamAudience);
+    const response=await fetch(u,{headers:{"Metadata-Flavor":"Google"},signal:AbortSignal.timeout(5000),redirect:"error"});
+    if(!response.ok)throw Error("beta_unavailable");
+    const raw=await response.text(),parts=raw.split(".");if(parts.length!==3)throw Error("beta_unavailable");
+    const claims=JSON.parse(Buffer.from(parts[1],"base64url").toString());
+    if(claims.aud!==config.upstreamAudience||!Number.isFinite(claims.exp)||claims.exp*1000<Date.now()+120000)throw Error("beta_unavailable");
+    token=raw;until=claims.exp*1000-120000;return token;
+  })().finally(()=>{inFlight=null;});return inFlight;
+}
+function fail(res,status,error){if(res.headersSent){res.destroy();return;}res.writeHead(status,{"Content-Type":"application/json","Cache-Control":"no-store","X-Content-Type-Options":"nosniff"});res.end(JSON.stringify({error}));}
+const server=http.createServer(async(req,res)=>{
+  const assertion=req.headers["x-goog-iap-jwt-assertion"];
+  try{await verify(assertion);}catch{fail(res,401,"beta_sign_in_required");return;}
+  if(!routeAllowed(req)||(preview&&!previewRoute(req))){fail(res,404,"route_unavailable");return;}
+  const pathname=new URL(req.url,regularOrigin).pathname;
+  const searchRoute=pathname===SEARCH_PAGE||pathname===SEARCH_API;
+  const regular=regularSearch&&req.headers.host===regularHost;
+  const exactSearch=(req.method==="GET"&&req.url===SEARCH_PAGE)||(req.method==="POST"&&req.url===SEARCH_API);
+  if(searchRoute&&(!exactSearch||(!preview&&!regular))){fail(res,404,"route_unavailable");return;}
+  const shopper=req.method==="GET"&&(req.url==="/"||req.url===SHOPPER||req.url.startsWith(SHOPPER+"?"));
+  if(req.url==="/health"){res.writeHead(200,{"Content-Type":"application/json","Cache-Control":"no-store"});res.end(JSON.stringify({ok:true,mode:"invite_only_browsing_beta",orders_enabled:false,payments_enabled:false,marketplace_enabled:false,bns_enabled:false,psa_enabled:false}));return;}
+  if(Number(req.headers["content-length"]||0)>262144){fail(res,413,"request_too_large");return;}
+  const chunks=[];let size=0;
+  try{for await(const b of req){size+=b.length;if(size>262144){fail(res,413,"request_too_large");return;}chunks.push(b);}}catch{fail(res,400,"request_unavailable");return;}
+  let auth;try{auth=await identity();}catch{fail(res,503,"beta_unavailable");return;}
+  // No browser cookie, caller identity header or browser-supplied search surface crosses over.
+  // The app independently verifies this same signed IAP assertion.
+  const headers={Authorization:"Bearer "+auth,Host:upstream.host,"Accept-Encoding":"identity","X-Pot-Beta-Iap":assertion};
+  if(preview&&searchRoute)headers[SEARCH_SURFACE]="preview";
+  else if(regular&&(searchRoute||shopper))headers[SEARCH_SURFACE]="regular";
+  if(req.method==="POST")Object.assign(headers,{Origin:config.upstreamOrigin,"Content-Type":"application/json","X-Collector-Intent":"decision"});
+  const target=https.request({hostname:upstream.hostname,path:req.url==="/"?SHOPPER:req.url,method:req.method,headers},reply=>{
+    const output={"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff","Referrer-Policy":"same-origin","X-Frame-Options":"DENY"};
+    for(const key of ["content-type","content-encoding","content-length","vary","retry-after"])if(reply.headers[key])output[key]=reply.headers[key];
+    if(reply.headers.location){const value=reply.headers.location;if(value.startsWith("/")&&!value.startsWith("//"))output.Location=value;else{reply.resume();fail(res,502,"beta_unavailable");return;}}
+    res.writeHead(reply.statusCode,output);reply.pipe(res);reply.on("error",()=>fail(res,502,"beta_unavailable"));
+  });
+  const timer=setTimeout(()=>{target.destroy();fail(res,504,"beta_timeout");},55000);
+  res.once("close",()=>{clearTimeout(timer);if(!res.writableEnded)target.destroy();});
+  target.on("error",()=>{clearTimeout(timer);fail(res,502,"beta_unavailable");});target.end(Buffer.concat(chunks));
+});
+server.headersTimeout=10000;server.requestTimeout=60000;server.listen(Number(process.env.PORT||8080),"0.0.0.0",()=>process.stdout.write("pot_beta_entry_ready\n"));
+process.on("SIGTERM",()=>{server.close();setTimeout(()=>process.exit(0),1500).unref();});

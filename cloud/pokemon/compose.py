@@ -8,7 +8,7 @@ import subprocess
 import tarfile
 
 BUILD_FILES = {"package.json", "package-lock.json", "next.config.mjs", "next-env.d.ts",
-               "tsconfig.json", "postcss.config.js", "tailwind.config.ts", ".eslintrc.json"}
+               "tsconfig.json", "postcss.config.js", "tailwind.config.ts", "eslint.config.mjs"}
 RUNTIME = {"runtime.cjs", "commerce-sidecar.cjs", "catalog-artifact.cjs", "asset-path.cjs",
            "proxy-response.cjs", "api-path.cjs", "page-path.cjs"}
 
@@ -46,8 +46,14 @@ def context_files(frontend, backend):
             result["commerce-backend/" + name] = data
     required = ["creator/package-lock.json", "creator/src/lib/pokemon/purchaseLink.cjs",
                 "creator/src/lib/pokemon/commerceContract.cjs", "creator/src/lib/pokemon/cloudTestScope.cjs",
+                "creator/src/lib/pokemon/ebayNotificationFence.cjs",
+                "creator/src/lib/pokemon/ebayDeletionAuthority.cjs",
+                "creator/src/lib/pokemon/ebayFirestoreDeletion.cjs",
+                "creator/src/lib/pokemon/ebayDeletionRuntime.cjs",
                 "commerce-backend/pokemon_index/commerce_service.py",
-                "commerce-backend/pokemon_index/commerce_loop.py", "commerce-backend/pokemon_index/ebay_official.py"]
+                "commerce-backend/pokemon_index/commerce_loop.py", "commerce-backend/pokemon_index/ebay_official.py",
+                "commerce-backend/pokemon_index/ebay_deletion_guard.py",
+                "commerce-backend/pokemon_index/ebay_firestore_guard.py"]
     if any(name not in result for name in required):
         raise ValueError("reviewed frontend/backend runtime closure is incomplete")
     for name in result:

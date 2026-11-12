@@ -1,0 +1,333 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { createHash } = require('node:crypto');
+const { createEbayInviteOffers, createEbayInviteDeletionGuard } = require('../src/lib/pokemon/ebayInviteOffers.cjs');
+const { identityHash, identityKeyId, IDENTITY_SCHEMA } = require('../src/lib/pokemon/ebayDeletion.cjs');
+const { GATE } = require('../src/lib/pokemon/ebayDeletionStore.cjs');
+const { CONTROL, IDENTITIES } = require('../src/lib/pokemon/ebayFirestoreDeletion.cjs');
+const { firestoreMemory } = require('./helpers/ebay-firestore-memory.cjs');
+const { KEY } = require('./helpers/ebay-memory.cjs');
+const { permanentSearchEnv } = require('./helpers/ebay-permanent-search.cjs');
+
+const NOW = 1900000000000;
+const disabled = { code: 'ebay_invite_offers_disabled' };
+const unavailable = { code: 'ebay_invite_offers_unavailable' };
+const at = milliseconds => new Date(NOW + milliseconds).toISOString();
+const query = 'Pikachu 58/102 Pokémon';
+const syntheticToken = 'v^1.1#i^1#t^synthetic-only=';
+const idFor = n => String(120000000000 + n);
+const sellerFor = n => `synthetic-immutable-${n}`;
+const environment = overrides => ({
+  POT_EBAY_INVITE_OFFERS_ENABLED: 'true',
+  POT_EBAY_INVITE_OFFERS_READ_UNTIL: at(60_000),
+  POT_EBAY_INVITE_OFFERS_REQUEST_BUDGET: '20',
+  EBAY_PRODUCTION_APPROVED: 'true',
+  EBAY_DISPLAY_APPROVED: 'true',
+  EBAY_SOURCE_ACCESS_APPROVAL: 'synthetic-review',
+  EBAY_CLIENT_ID: 'synthetic-app-id',
+  EBAY_CLIENT_SECRET: 'synthetic-app-secret',
+  ...overrides,
+});
+const summary = n => ({
+  itemId: `v1|${idFor(n)}|0`, itemWebUrl: `https://www.ebay.com/itm/Original-Title/${idFor(n)}?campid=synthetic`,
+  legacyItemId: idFor(n), title: 'untrusted summary title', seller: { username: sellerFor(n) },
+});
+const detail = (n, overrides) => ({
+  ...summary(n), title: `Synthetic card ${n}`, condition: 'Graded', price: { value: `${n}.2`, currency: 'USD' },
+  buyingOptions: ['FIXED_PRICE'], itemEndDate: at(1000), seller: { userId: sellerFor(n), username: 'synthetic-shared-alias' },
+  categoryId: '183454', listingMarketplaceId: 'EBAY_US', localizedAspects: [{ name: 'Game', value: 'Pokémon TCG' }],
+  image: { imageUrl: 'https://synthetic.invalid/not-requested' }, ...overrides,
+});
+const json = (value, status = 200) => new Response(JSON.stringify(value), { status });
+
+function receipt(n) {
+  const identityHashes = { userId: identityHash(sellerFor(n), KEY, 'userId'),
+    username: identityHash('synthetic-shared-alias', KEY, 'username') };
+  return { id: createHash('sha256').update(`synthetic-invite-receipt-${n}`).digest('hex'),
+    identitySchema: IDENTITY_SCHEMA, identityKeyId: identityKeyId(KEY), identities: Object.values(identityHashes).sort(),
+    identityHashes, eventDate: at(0) };
+}
+
+function fixture({ entries = [summary(2), summary(1), summary(3)], detailReply = n => json(detail(n)),
+  overrides, oauthReply = () => json({ access_token: syntheticToken }), searchReply,
+  restoreEpoch = 1, gateMode = 'open', gateMissing = false, gateGeneration = '12', lookupHook, now = () => NOW,
+  reserveProviderCalls } = {}) {
+  const db = firestoreMemory({ now, hook: lookupHook });
+  db.put(CONTROL, { ...db.map.get(CONTROL).value, mode: 'open', restoreEpoch: 1 });
+  let gate = gateMissing ? null : { generation: gateGeneration, value: { schema: 'pot.ebay-restore-gate.v2',
+    identityKeyId: identityKeyId(KEY), mode: gateMode } };
+  const queueReads = [];
+  const queue = { read: async name => { assert.equal(name, GATE); queueReads.push(name); return gate; } };
+  const guard = createEbayInviteDeletionGuard({ queue, ledger: db.ledger, hashKey: KEY, restoreEpoch });
+  const calls = [];
+  const fetchImpl = async (address, options) => {
+    const url = new URL(address);
+    assert.equal(url.origin, 'https://api.ebay.com');
+    assert.equal(options.redirect, 'error');
+    assert.equal(options.cache, 'no-store');
+    assert.ok(options.signal instanceof AbortSignal);
+    calls.push({ url, options });
+    if (url.pathname === '/identity/v1/oauth2/token') return oauthReply(options.signal);
+    if (url.pathname === '/buy/browse/v1/item_summary/search') return searchReply?.(options.signal) ?? json({ itemSummaries: entries });
+    const match = /^\/buy\/browse\/v1\/item\/v1\|(12000000000[1-9])\|0$/.exec(decodeURIComponent(url.pathname));
+    assert.ok(match);
+    assert.deepEqual([...url.searchParams], [['fieldgroups', 'ADDITIONAL_SELLER_DETAILS']]);
+    return detailReply(Number(match[1].slice(-1)), options.signal);
+  };
+  const provider = createEbayInviteOffers({ env: environment(overrides), fetchImpl, now, deletionGuard: guard, reserveProviderCalls });
+  return { provider, calls, db, queueReads, setGate: next => { gate = next; } };
+}
+
+test('stays disabled without explicit display approval, review reference, credentials, budget and short future window', async () => {
+  for (const overrides of [{ POT_EBAY_INVITE_OFFERS_ENABLED: undefined }, { EBAY_PRODUCTION_APPROVED: 'false' },
+    { EBAY_DISPLAY_APPROVED: undefined }, { EBAY_SOURCE_ACCESS_APPROVAL: 'invalid review' }, { EBAY_CLIENT_ID: '' },
+    { EBAY_CLIENT_SECRET: undefined }, { POT_EBAY_INVITE_OFFERS_REQUEST_BUDGET: '4' },
+    { POT_EBAY_INVITE_OFFERS_REQUEST_BUDGET: '21' }, { POT_EBAY_INVITE_OFFERS_READ_UNTIL: at(0) },
+    { POT_EBAY_INVITE_OFFERS_READ_UNTIL: at(91 * 60_000) }, { POT_EBAY_INVITE_OFFERS_READ_UNTIL: '2030-03-17' }]) {
+    const h = fixture({ overrides });
+    await assert.rejects(h.provider.search(query), disabled);
+    assert.equal(h.calls.length, 0);
+    assert.equal(h.db.calls.length, 0);
+  }
+});
+
+test('queries only fixed US Browse endpoints, retains original order and publishes a minimal DTO', async () => {
+  const h = fixture();
+  const { offers } = await h.provider.search(query);
+  assert.deepEqual(offers, [2, 1, 3].map(n => ({ title: `Synthetic card ${n}`, priceMinor: n * 100 + 20,
+    currency: 'USD', itemUrl: `https://www.ebay.com/itm/${idFor(n)}`, observedAt: at(0), condition: 'Graded' })));
+  assert.equal(h.calls.length, 5);
+  const [token, search, ...details] = h.calls;
+  assert.equal(token.options.method, 'POST');
+  assert.equal(token.options.headers.Authorization, `Basic ${Buffer.from('synthetic-app-id:synthetic-app-secret').toString('base64')}`);
+  assert.deepEqual([...token.options.body], [['grant_type', 'client_credentials'], ['scope', 'https://api.ebay.com/oauth/api_scope']]);
+  assert.deepEqual([...search.url.searchParams], [['q', query], ['limit', '3'], ['category_ids', '183454'],
+    ['filter', 'buyingOptions:{FIXED_PRICE},deliveryCountry:US'],
+    ['aspect_filter', 'categoryId:183454,Game:{Pokémon TCG}']]);
+  for (const entry of [search, ...details]) {
+    assert.equal(entry.options.method, 'GET');
+    assert.deepEqual(entry.options.headers, { Authorization: `Bearer ${syntheticToken}`,
+      'X-EBAY-C-MARKETPLACE-ID': 'EBAY_US', Accept: 'application/json' });
+    assert.equal(entry.options.body, undefined);
+  }
+  assert.ok(h.db.calls.every(({ action }) => action !== 'commit'));
+});
+
+test('regular mode reserves durable capacity before provider calls and keeps seller deletion filtering', async () => {
+  let reservations = 0;
+  const principal = 'a'.repeat(64);
+  const h = fixture({
+    overrides: { ...permanentSearchEnv(), EBAY_CLIENT_ID: undefined, EBAY_CLIENT_SECRET: undefined },
+    reserveProviderCalls: async options => {
+      assert.equal(options.principal, principal);
+      assert.equal(h.calls.length, reservations * 5);
+      reservations++;
+    },
+  });
+  await h.db.ledger.accept(receipt(1));
+  for (let search = 0; search < 2; search++) {
+    assert.deepEqual((await h.provider.search(query, { principal })).offers.map(offer => offer.title),
+      ['Synthetic card 2', 'Synthetic card 3']);
+  }
+  assert.equal(reservations, 2);
+  assert.equal(h.calls.length, 10);
+  assert.equal(h.calls[0].options.headers.Authorization,
+    `Basic ${Buffer.from('synthetic-regular-client-id:synthetic-regular-client-secret').toString('base64')}`);
+});
+
+test('regular mode keeps eBay idle on deletion or quota failure and refuses incomplete configuration', async () => {
+  const overrides = permanentSearchEnv();
+  const denied = { code: 'beta_usage_limit', retryAfter: 30 };
+  const blocked = fixture({ overrides, gateMissing: true, reserveProviderCalls: () => assert.fail('quota reached before gate') });
+  const limited = fixture({ overrides, reserveProviderCalls: async () => { throw Object.assign(Error('limited'), denied); } });
+  const withoutQuota = fixture({ overrides });
+  const withoutCredentials = fixture({ overrides: { ...overrides, POT_EBAY_SEARCH_CLIENT_SECRET: undefined },
+    reserveProviderCalls: () => assert.fail('quota reached without credentials') });
+  await assert.rejects(blocked.provider.search(query), unavailable);
+  await assert.rejects(limited.provider.search(query), denied);
+  await assert.rejects(withoutQuota.provider.search(query), disabled);
+  await assert.rejects(withoutCredentials.provider.search(query), disabled);
+  for (const state of [blocked, limited, withoutQuota, withoutCredentials]) assert.equal(state.calls.length, 0);
+});
+
+test('holds back missing or ambiguous immutable seller IDs, even if search username resembles an ID', async () => {
+  const h = fixture({ detailReply: n => json(n === 3 ? detail(n) : detail(n, { seller: { username: sellerFor(n), id: sellerFor(n) } })) });
+  const { offers } = await h.provider.search(query);
+  assert.deepEqual(offers.map(offer => offer.title), ['Synthetic card 3']);
+});
+
+test('matches stable seller ID against the real ledger index and leaves another seller with the same alias', async () => {
+  const h = fixture();
+  await h.db.ledger.accept(receipt(1));
+  const baseline = h.db.calls.length;
+  const writes = h.db.calls.filter(({ action }) => action === 'commit').length;
+  const { offers } = await h.provider.search(query);
+  assert.deepEqual(offers.map(offer => offer.title), ['Synthetic card 2', 'Synthetic card 3']);
+  const indexRead = h.db.calls.slice(baseline).find(({ action, body }) => action === 'batchGet' && body.documents.some(name => name.includes(IDENTITIES)));
+  assert.equal(indexRead.body.documents.length, 3);
+  assert.ok(indexRead.body.documents.every(name => /\.userId\.[a-f0-9]{64}$/.test(name)));
+  assert.equal(h.db.calls.filter(({ action }) => action === 'commit').length, writes);
+});
+
+test('fails closed when the restore gate is missing, closed, unversioned or pinned to another epoch', async () => {
+  for (const changes of [{ gateMissing: true }, { gateMode: 'closed' }, { gateGeneration: '0' }, { restoreEpoch: 2 }]) {
+    const h = fixture(changes);
+    await assert.rejects(h.provider.search(query), unavailable);
+    assert.equal(h.calls.length, 0);
+  }
+  const provider = createEbayInviteOffers({ env: environment(), now: () => NOW, fetchImpl: () => assert.fail('vendor invoked') });
+  await assert.rejects(provider.search(query), unavailable);
+});
+
+test('withholds all results if a receipt commits during the index lookup or the restore gate changes', async () => {
+  let h;
+  let armed = true;
+  h = fixture({ lookupHook: async ({ phase, action, body }) => {
+    if (armed && phase === 'before' && action === 'batchGet' && body.documents.some(name => name.includes(IDENTITIES))) {
+      armed = false;
+      await h.db.ledger.accept(receipt(1));
+    }
+  } });
+  await assert.rejects(h.provider.search(query), unavailable);
+  assert.equal(h.db.map.get(CONTROL).value.epoch, 1);
+  assert.equal(h.calls.length, 5);
+
+  const changed = fixture({ detailReply: n => {
+    changed.setGate({ generation: '13', value: { schema: 'pot.ebay-restore-gate.v2', identityKeyId: identityKeyId(KEY), mode: 'open' } });
+    return json(detail(n));
+  } });
+  await assert.rejects(changed.provider.search(query), unavailable);
+});
+
+test('withholds foreign, unbound, redirect-like and variant destination URLs without requesting them', async () => {
+  for (const url of [`https://www.ebay.com.attacker.invalid/itm/${idFor(2)}`,
+    `https://www.ebay.com@attacker.invalid/itm/${idFor(2)}`, `https://www.ebay.com:443/itm/${idFor(2)}`,
+    `https://www.ebay.com/itm/${idFor(2)}#fragment`, `https://www.ebay.com/itm/%2E%2E/${idFor(2)}`,
+    `https://www.ebay.com/itm/../${idFor(2)}`, `https://www.ebay.com/itm/${idFor(1)}`]) {
+    const h = fixture({ entries: [{ ...summary(2), itemWebUrl: url }, summary(1)] });
+    assert.deepEqual((await h.provider.search(query)).offers.map(offer => offer.title), ['Synthetic card 1']);
+    assert.equal(h.calls.length, 3);
+  }
+  const h = fixture({ entries: [{ ...summary(2), itemId: `v1|${idFor(2)}|123` }, summary(1), summary(1)] });
+  assert.equal((await h.provider.search(query)).offers.length, 1);
+  assert.equal(h.calls.length, 3);
+});
+
+test('withholds stale, changed, unsupported and unavailable details without falling back to summaries', async () => {
+  for (const reply of [() => json({}, 404), () => json(detail(2)), n => json(detail(n, { itemEndDate: at(-1) })),
+    n => json(detail(n, { price: { value: '10.005', currency: 'USD' } })),
+    n => json(detail(n, { price: { value: '10.00', currency: 'EUR' } })),
+    n => json(detail(n, { buyingOptions: ['AUCTION'] }))]) {
+    const h = fixture({ entries: [summary(1)], detailReply: reply });
+    assert.deepEqual(await h.provider.search(query), { offers: [] });
+    assert.equal(h.calls.length, 3);
+  }
+});
+
+test('verifies Pokémon TCG, the US single-card leaf category and absence of lots in the exact detail', async () => {
+  for (const overrides of [{ categoryId: '261328' }, { categoryId: undefined }, { listingMarketplaceId: 'EBAY_GB' },
+    { listingMarketplaceId: undefined }, { lotSize: 3 }, { localizedAspects: undefined }, { localizedAspects: [] },
+    { localizedAspects: [{ name: 'Game', value: 'Magic: The Gathering' }] },
+    { localizedAspects: [{ name: 'Game', value: 'Pokémon TCG' }, { name: 'Game', value: 'Yu-Gi-Oh! TCG' }] }]) {
+    const h = fixture({ entries: [summary(1), summary(2)], detailReply: n => json(detail(n, n === 1 ? overrides : { lotSize: 1 })) });
+    assert.deepEqual((await h.provider.search(query)).offers.map(offer => offer.title), ['Synthetic card 2']);
+  }
+});
+
+test('never exposes a cart-only, request-only or unrecognized price restriction', async () => {
+  const h = fixture({ entries: [summary(1), { ...summary(2), priceDisplayCondition: 'ONLY_SHOW_ON_REQUEST' }, summary(3)],
+    detailReply: n => json(detail(n, { priceDisplayCondition: n === 1 ? 'ONLY_SHOW_WHEN_ADDED_IN_CART' : 'ALWAYS_SHOW' })) });
+  assert.deepEqual((await h.provider.search(query)).offers.map(offer => offer.title), ['Synthetic card 3']);
+  assert.equal(h.calls.length, 4);
+  const unknown = fixture({ entries: [summary(1)], detailReply: n => json(detail(n, { priceDisplayCondition: 'UNKNOWN' })) });
+  assert.deepEqual(await unknown.provider.search(query), { offers: [] });
+  const duplicate = fixture({ entries: [summary(1), { ...summary(1), priceDisplayCondition: 'ONLY_SHOW_ON_REQUEST' }] });
+  assert.deepEqual(await duplicate.provider.search(query), { offers: [] });
+  assert.equal(duplicate.calls.length, 2);
+});
+
+test('an aborted request skips all work, and abort during deletion preflight prevents vendor dispatch', async () => {
+  const early = new AbortController();
+  const h = fixture();
+  early.abort(new Error('synthetic disconnect'));
+  await assert.rejects(h.provider.search(query, { signal: early.signal }), unavailable);
+  assert.equal(h.db.calls.length, 0);
+  assert.equal(h.queueReads.length, 0);
+  assert.equal(h.calls.length, 0);
+
+  const preflight = new AbortController();
+  const inGuard = fixture({ lookupHook: async ({ action, phase }) => {
+    if (action === 'batchGet' && phase === 'before') preflight.abort(new Error('synthetic disconnect'));
+  } });
+  await assert.rejects(inGuard.provider.search(query, { signal: preflight.signal }), unavailable);
+  assert.equal(inGuard.queueReads.length, 0);
+  assert.equal(inGuard.calls.length, 0);
+});
+
+test('disconnect interrupts an active vendor fetch and prevents the remaining details and index read', async () => {
+  const client = new AbortController();
+  let entered;
+  const started = new Promise(resolve => { entered = resolve; });
+  const h = fixture({ detailReply: (n, signal) => {
+    assert.equal(n, 2);
+    entered(signal);
+    return new Promise((resolve, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }));
+  } });
+  const request = h.provider.search(query, { signal: client.signal });
+  const transportSignal = await started;
+  assert.equal(transportSignal.aborted, false);
+  client.abort(new Error('synthetic disconnect'));
+  await assert.rejects(request, unavailable);
+  assert.equal(transportSignal.aborted, true);
+  assert.equal(h.calls.length, 3);
+  assert.equal(h.queueReads.length, 1);
+  assert.ok(!h.db.calls.some(({ action, body }) => action === 'batchGet' && body.documents.some(name => name.includes(IDENTITIES))));
+});
+
+test('a completed mock transport that races disconnect cannot trigger the next vendor fetch', async () => {
+  const client = new AbortController();
+  const h = fixture({ searchReply: () => {
+    client.abort(new Error('synthetic disconnect'));
+    return json({ itemSummaries: [summary(1)] });
+  } });
+  await assert.rejects(h.provider.search(query, { signal: client.signal }), unavailable);
+  assert.equal(h.calls.length, 2);
+  assert.equal(h.queueReads.length, 1);
+});
+
+test('exhausted budget, active request and expired admission window cannot dispatch more calls', async () => {
+  let clock = NOW;
+  let release;
+  let entered;
+  const start = new Promise(resolve => { entered = resolve; });
+  const wait = new Promise(resolve => { release = resolve; });
+  const h = fixture({ overrides: { POT_EBAY_INVITE_OFFERS_REQUEST_BUDGET: '5' }, now: () => clock,
+    oauthReply: async () => { entered(); await wait; return json({ access_token: syntheticToken }); } });
+  const first = h.provider.search(query);
+  await start;
+  await assert.rejects(h.provider.search(query), unavailable);
+  release();
+  assert.equal((await first).offers.length, 3);
+  await assert.rejects(h.provider.search(query), unavailable);
+  clock += 60_000;
+  await assert.rejects(h.provider.search(query), disabled);
+  assert.equal(h.calls.length, 5);
+});
+
+test('sanitizes upstream errors and enforces bounded query and payload shapes', async () => {
+  const invalid = fixture();
+  for (const input of [null, {}, 'A', ' A ', 'E\nBay', 'a'.repeat(121)]) {
+    await assert.rejects(invalid.provider.search(input), { code: 'ebay_invite_offers_invalid_query' });
+  }
+  assert.equal(invalid.calls.length, 0);
+  for (const h of [fixture({ oauthReply: () => json({ body: 'sensitive-body' }, 403) }),
+    fixture({ oauthReply: () => json({ access_token: 'synthetic\nvalue' }) }),
+    fixture({ oauthReply: () => json({ access_token: 'synthetic value' }) }),
+    fixture({ oauthReply: () => json({ access_token: 'x'.repeat(17_000) }) }),
+    fixture({ searchReply: () => json({ itemSummaries: [1, 2, 3, 4] }) }),
+    fixture({ detailReply: () => json({ body: 'sensitive-body' }, 429) })]) {
+    await assert.rejects(h.provider.search(query), error => error.code === unavailable.code && error.message === unavailable.code);
+  }
+});

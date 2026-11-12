@@ -6,8 +6,9 @@ const { spawn } = require("node:child_process");
 const { isDeepStrictEqual } = require("node:util");
 const { cloudTestScope } = require("../creator/src/lib/pokemon/cloudTestScope.cjs");
 const { CATALOG_DIRECTORY, readReviewedCatalog } = require("./catalog-artifact.cjs");
+const RESTORE_EPOCH_ENV = "EBAY_DELETION_BROWSE_RESTORE_EPOCH";
 
-function officialEbayConfiguration(env, now) {
+function officialEbayConfiguration(env, now, beta) {
   const enabled = env.POKEMON_COMMERCE_EBAY_BROWSE_ENABLED;
   if (Object.hasOwn(env, "POKEMON_COMMERCE_EBAY_BROWSE_ENABLED") && !["true", "false"].includes(enabled))
     throw Error("invalid_official_ebay_configuration");
@@ -17,7 +18,7 @@ function officialEbayConfiguration(env, now) {
     return null;
   }
   if (env.POKEMON_COMMERCE_MANAGED_SIDECAR !== "true") throw Error("official_ebay_requires_managed_sidecar");
-  if (!cloudTestScope(env, now)) throw Error("private_commerce_scope_required");
+  if (!cloudTestScope(env, now) && !beta?.readOnlyEbay) throw Error("private_commerce_scope_required");
   if (["POKEMON_COMMERCE_FIXTURE", "POKEMON_COMMERCE_CRAWL_ENABLED", "POKEMON_COMMERCE_BNS_ENABLED", "POKEMON_COMMERCE_PSA_ENABLED"]
       .some(key => env[key] !== "false") ||
       ["POKEMON_COMMERCE_PUBLIC_LISTING_URLS", "POKEMON_COMMERCE_PUBLIC_REQUEST_BUDGET", "POKEMON_COMMERCE_EBAY_BROWSE_URLS",
@@ -42,20 +43,45 @@ function officialEbayConfiguration(env, now) {
   // a memory-only/no-store waiver cannot authorize this persistent path.
   if (env.EBAY_PERSISTENT_DATA_APPROVED !== "true")
     throw Error("official_ebay_persistence_not_approved");
+  if(env.EBAY_DELETION_COMPLIANCE_REVIEWED!=="true"||env.EBAY_DELETION_STATE_GUARD_ENABLED!=="true")
+    throw Error("official_ebay_deletion_not_reviewed");
+  if(typeof env.EBAY_DELETION_HASH_KEY!=="string"||Buffer.byteLength(env.EBAY_DELETION_HASH_KEY)<32||
+    Buffer.byteLength(env.EBAY_DELETION_HASH_KEY)>4096||typeof env.EBAY_DELETION_QUEUE_BUCKET!=="string"||
+    !/^[a-z0-9-]{3,63}$/.test(env.EBAY_DELETION_QUEUE_BUCKET)||
+    env.EBAY_DELETION_AUTHORITY_DRIVER!=='firestore'||
+    env.EBAY_DELETION_FIRESTORE_DATABASE!=='projects/pivota-prod/databases/pot-ebay-deletion')throw Error("official_ebay_deletion_guard_not_configured");
+  let restoreEpoch;
+  if (beta?.readOnlyEbay) {
+    if (env.EBAY_DELETION_QUEUE_BUCKET !== "pivota-prod-pot-ebay-deletion-388293626878" ||
+        Object.keys(env).some(key => key.startsWith("EBAY_EPN_"))) throw Error("invalid_beta_ebay_configuration");
+    const { parseLegacyOwnerHold } = require("../creator/src/lib/pokemon/legacyOwnerHold.cjs");
+    restoreEpoch = parseLegacyOwnerHold(env.EBAY_DELETION_LEGACY_HOLD_MANIFEST, env.EBAY_DELETION_LEGACY_HOLD_SHA256, beta).openRestoreEpoch;
+  }
+  const approval=env.EBAY_SOURCE_ACCESS_APPROVAL,photoApproval=env.EBAY_PHOTO_DISPLAY_APPROVAL;
+  if(typeof approval!=="string"||!/^[A-Za-z0-9._:-]{3,128}$/.test(approval)||
+    photoApproval!==undefined&&(typeof photoApproval!=="string"||!/^[A-Za-z0-9._:-]{3,128}$/.test(photoApproval)))
+    throw Error("official_ebay_source_approval_required");
   const until = env.POKEMON_COMMERCE_EBAY_READ_UNTIL, deadline = Date.parse(until);
   const canonical = Number.isFinite(deadline) ? new Date(deadline).toISOString() : "";
   if (typeof until !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/.test(until) ||
       ![canonical, canonical.replace(".000Z", "Z")].includes(until) ||
-      deadline <= now || deadline - now > 90 * 60000 || deadline > Date.parse(env.POKEMON_CREATOR_STATE_EXPIRES_AT))
+      deadline - now > 90 * 60000 ||
+      !beta?.readOnlyEbay && (deadline <= now || deadline > Date.parse(env.POKEMON_CREATOR_STATE_EXPIRES_AT)))
     throw Error("invalid_official_ebay_read_window");
   const budget = env.POKEMON_COMMERCE_EBAY_REQUEST_BUDGET;
   if (typeof budget !== "string" || !/^(?:[1-9]|1[0-9]|20)$/.test(budget))
     throw Error("invalid_official_ebay_request_budget");
-  return { until, budget };
+  // The beta app still starts normally after the read window. Leave time for
+  // Python startup so an expiring opt-in cannot bring down the app on restart.
+  if (beta?.readOnlyEbay && (!beta.ebayReadAvailable || deadline - now < 30000)) return null;
+  return { until, budget, approval, photoApproval, restoreEpoch, window: String(Math.min(3600, Math.ceil((deadline-now)/1000))) };
 }
 
 function configuration(env = process.env, { catalogPreflight = readReviewedCatalog, now = Date.now() } = {}) {
-  const officialEbay = officialEbayConfiguration(env, now);
+  if (Object.hasOwn(env, RESTORE_EPOCH_ENV)) throw Error("invalid_beta_ebay_configuration");
+  const beta = env.POKEMON_CREATOR_BETA_MODE === "true" && env.POKEMON_COMMERCE_MANAGED_SIDECAR === "true"
+    ? require("../creator/src/lib/pokemon/betaScope.cjs").betaScope(env, now) : null;
+  const officialEbay = officialEbayConfiguration(env, now, beta);
   const artifactConfigured = Object.hasOwn(env, "POKEMON_COMMERCE_CATALOG_ARTIFACT");
   const manifestConfigured = Object.hasOwn(env, "POKEMON_COMMERCE_CATALOG_MANIFEST_SHA256");
   if (Object.hasOwn(env, "POKEMON_COMMERCE_CATALOG_DB")) throw Error("managed_catalog_requires_reviewed_artifact");
@@ -63,8 +89,8 @@ function configuration(env = process.env, { catalogPreflight = readReviewedCatal
     if (artifactConfigured || manifestConfigured) throw Error("catalog_artifact_requires_managed_sidecar");
     return null;
   }
-  const beta=env.POKEMON_CREATOR_BETA_MODE==="true"?require("../creator/src/lib/pokemon/betaScope.cjs").betaScope(env):null;
-  if (!cloudTestScope(env, now)&&!beta?.readOnlyCrawl) throw Error("private_commerce_scope_required");
+  if (beta?.readOnlyEbay && !officialEbay) return null;
+  if (!cloudTestScope(env, now) && !beta?.readOnlyCrawl && !beta?.readOnlyEbay) throw Error("private_commerce_scope_required");
   const fixture = env.POKEMON_COMMERCE_FIXTURE === "true";
   if (artifactConfigured !== manifestConfigured || artifactConfigured &&
       (env.POKEMON_COMMERCE_CATALOG_ARTIFACT !== CATALOG_DIRECTORY ||
@@ -142,17 +168,27 @@ function configuration(env = process.env, { catalogPreflight = readReviewedCatal
     "--snkr-seed-url", "https://snkrdunk.com/apparels/103074/used/47052026",
     "--crawl-timeout-seconds", "4", "--crawl-max-seconds", "12",
     "--source-request-budget", "100", "--source-window-seconds", "3600", "--allow-certificate-ocr");
-  else if (beta?.readOnlyCrawl) args.push("--allow-live-crawl", "--source", "snkrdunk", "--research-only",
-    "--approved-source-routing", "--source-route", "snkrdunk=crawl_only",
-    "--source-access-approval", "snkrdunk=user-private-crawl-20261030",
-    "--source-photo-display", "snkrdunk=user-private-photos-20261030",
-    "--source-listing-url", "https://snkrdunk.com/apparels/162095/used/51736994",
-    "--source-request-budget", "12", "--source-window-seconds", "70", "--research-action-budget", "--allow-certificate-ocr");
+  else if (beta?.readOnlyCrawl) {
+    args.push("--allow-live-crawl", "--source", "snkrdunk", "--research-only",
+      "--approved-source-routing", "--source-route", "snkrdunk=crawl_only",
+      "--source-access-approval", "snkrdunk=user-private-crawl-20261030",
+      "--source-photo-display", "snkrdunk=user-private-photos-20261030",
+      "--source-listing-url", "https://snkrdunk.com/apparels/162095/used/51736994",
+      "--source-request-budget", "12", "--source-window-seconds", "70", "--research-action-budget", "--allow-certificate-ocr");
+    if (beta.manualMercariHandoff) args.push("--source", "mercari", "--source-route", "mercari=crawl_only",
+      "--source-access-approval", "mercari=user-private-mercari-20261112", "--mercari-manual-handoff");
+  }
   else if (crawl) args.push("--allow-live-crawl", "--browser-renderer", "--source", "mercari",
     "--source", "snkrdunk", "--source", "ebay_us");
   for (const url of browse) args.push("--ebay-browse-url", url);
-  if (officialEbay) args.push("--allow-live-ebay-browse", "--ebay-read-until", officialEbay.until,
-    "--ebay-request-budget", officialEbay.budget);
+  if (officialEbay){
+    args.push("--allow-live-ebay-browse", "--ebay-read-until", officialEbay.until,
+      "--ebay-request-budget", officialEbay.budget,"--research-only","--approved-source-routing",
+      "--source","ebay_us","--source-route","ebay_us=api_only",
+      "--source-access-approval","ebay_us="+officialEbay.approval,
+      "--source-request-budget",officialEbay.budget,"--source-window-seconds",officialEbay.window);
+    if(officialEbay.photoApproval!==undefined)args.push("--source-photo-display","ebay_us="+officialEbay.photoApproval);
+  }
   if (env.POKEMON_COMMERCE_PSA_ENABLED === "true") {
     if (!env.PSA_API_TOKEN) throw Error("psa_access_not_configured");
     args.push("--allow-live-psa");
@@ -178,15 +214,20 @@ function configuration(env = process.env, { catalogPreflight = readReviewedCatal
     args.push("--catalog-artifact", CATALOG_DIRECTORY, "--catalog-manifest-sha256", env.POKEMON_COMMERCE_CATALOG_MANIFEST_SHA256);
   }
   return { args, mode: fixture ? "synthetic_fixture" : "on_demand_research",
+    restoreEpoch: officialEbay?.restoreEpoch,
     ...(catalogReceipt ? { catalogReceipt } : {}),
     env: { POKEMON_COMMERCE_URL: "http://127.0.0.1:8766", POKEMON_COMMERCE_TOKEN: token } };
 }
 
-function start(root, env = process.env, { spawnChild = spawn, httpGet = http.get, catalogPreflight = readReviewedCatalog } = {}) {
-  const config = configuration(env, { catalogPreflight });
+function start(root, env = process.env, { spawnChild = spawn, httpGet = http.get, catalogPreflight = readReviewedCatalog, now = Date.now() } = {}) {
+  const config = configuration(env, { catalogPreflight, now });
   if (!config) return null;
+  const childEnv = { ...env, ...config.env, PYTHONDONTWRITEBYTECODE: "1", NODE_PATH: "/opt/browser/node_modules" };
+  for (const key of ["EBAY_DELETION_LEGACY_HOLD_MANIFEST", "EBAY_DELETION_LEGACY_HOLD_SHA256", "EBAY_DELETION_VERIFICATION_TOKEN"])
+    delete childEnv[key];
+  if (config.restoreEpoch !== undefined) childEnv[RESTORE_EPOCH_ENV] = String(config.restoreEpoch);
   const child = spawnChild("python3", config.args, { cwd: path.join(root, "commerce-backend"),
-    env: { ...env, ...config.env, PYTHONDONTWRITEBYTECODE: "1", NODE_PATH: "/opt/browser/node_modules" },
+    env: childEnv,
     stdio: ["ignore", "inherit", "inherit"] });
   const ready = () => new Promise(resolve => {
     const req = httpGet(config.env.POKEMON_COMMERCE_URL + "/commerce/health", {
