@@ -63,14 +63,14 @@ export default function MobileAgent({browsingBeta=false,readOnlyOffers=false,rea
   if(!primaryHere&&!shopifyHere){if(!shopifyReleased)arrival.current=null;}else if(arrival.current?.card!==a.card!.card_id)arrival.current={card:a.card!.card_id,first:shopifyHere&&!primaryHere?"shopify":"primary"};
   const requestedChannels:string[]=[...new Set<string>([...(readOnlyOffers?readOnlySources:["mercari","snkrdunk","ebay_us"]).map(v=>v==="ebay"?"ebay_us":v),...(shopifyEnabled?["shopify"]:[])])],channelRows:any[]=comparisonChannels(f.research)?.rows||[];
   function readShopifyAgain(){if(a.card&&canMutate&&!a.shopify.hidden)void a.shopify.check(a.card.card_id,require("@/lib/pokemon/commerceChat.cjs").cardResearchQuery(a.card,f.grade?`PSA ${f.grade}`:""));}
-  function channelState(source:string):{text:string;detail?:string;tone?:"ok"|"warn"}{
+  function channelState(source:string):{text:string;detail?:string;note?:string;tone?:"ok"|"warn"}{
     const row=channelRows.find(r=>r.source===source),seconds=row?.duration_ms!=null?` · ${(row.duration_ms/1000).toFixed(1)}s`:"",count=(n:number)=>`${n} ${n===1?"listing":"listings"}`;
     if(source==="shopify"){
       if(a.shopify.hidden)return {text:"Return to this tab to check Shopify.",tone:"warn"};
       if(a.shopify.pending)return {text:"Checking…"};
       if(liveShopify)return {
         text:count(returnedShopifyCount)+(visibleShopifyCount===returnedShopifyCount?"":` · ${visibleShopifyCount} shown`),
-        detail:`${returnedShopifyStores} ${returnedShopifyStores===1?"store":"stores"} reported${seconds}. Prices and photos expire after 60 seconds.`,
+        detail:`${returnedShopifyStores} ${returnedShopifyStores===1?"store":"stores"} reported${seconds}. Prices are current for 60 seconds. Listings stay on screen for 10 minutes; recheck a price before buying.`,
         tone:"ok",
       };
       if(a.shopify.error)return {text:"Couldn’t load listings",detail:a.shopify.error,tone:"warn"};
@@ -86,6 +86,9 @@ export default function MobileAgent({browsingBeta=false,readOnlyOffers=false,rea
     if(row.state==="Results returned")return {text:count(row.listings),detail:row.message,tone:"ok"};
     if(row.state==="Partial result")return {text:`${count(row.listings)} · incomplete check`,detail:row.message,tone:"warn"};
     if(row.state==="No listing evidence")return {text:"No listings found in this check"};
+    // The source answered but had nothing to read for this card. Say so, with the reason, instead of "Didn’t respond".
+    if(row.state==="No matching listings")return {text:"No matching listings",detail:row.message,note:"Searched, but no listing matched this card’s name and number."};
+    if(row.state==="No listings shown")return {text:"No listings shown",detail:row.message,note:"The search page listed nothing for this card. That does not prove none exist."};
     return {text:row.state==="Check unavailable"?"Didn’t respond":row.state,detail:row.message,tone:"warn"};
   }
   useEffect(()=>{if(a.sheet)dialog.current?.showModal();else dialog.current?.close();},[a.sheet]);
@@ -167,7 +170,7 @@ export default function MobileAgent({browsingBeta=false,readOnlyOffers=false,rea
         {a.sheet==="psa"&&priceOnly&&<div className={s.evidenceNotice} role="status"><strong>PSA lookup unavailable</strong><p>This check supports price research only. Seller grade claims have not been verified with PSA.</p><button className={s.secondary} onClick={()=>a.setSheet("compare")}>Back to listing review</button></div>}
         {a.sheet==="compare"&&shopifyBuyingEnabled&&<ShopifyBuyingPaths controller={shopifyChoice} disabled={!!a.pending||!a.ready}/>}
         {(a.sheet==="compare"||a.sheet==="handoff")&&a.card&&<><div className={s.compareIdentity}><div className={s.miniArtwork}>{syntheticResearch?<div className={s.noArtwork}>No artwork<span>Synthetic fixture</span></div>:<CatalogArtwork card={a.card}/>}</div><div><h3>{a.card.name}</h3><p>{a.card.collector_number} · {a.card.set_name||a.card.set_code}</p><span className={s.grade}>{a.card.language==="ja"?"Japanese":a.card.language==="en"?"English":a.card.language}</span></div></div>
-          {a.sheet==="compare"&&<section className={s.channelStrip} aria-label="Channel status"><ul aria-live="polite">{requestedChannels.map(source=>{const state=channelState(source);return <li key={source} className={state.tone==="ok"?s.channelOk:state.tone==="warn"?s.channelWarn:undefined}><strong>{sourceName(source)}</strong><span className={s.channelText}><span title={state.detail}>{state.text}</span>{source==="shopify"&&!a.shopify.pending&&!liveShopify&&<button className={s.secondary} disabled={busy||!canMutate||a.shopify.hidden} onClick={readShopifyAgain}>Refresh Shopify</button>}</span></li>;})}</ul><button className={s.channelRefresh} aria-label={busy?"Stop this check":"Refresh live offers"} disabled={!busy&&!canMutate} onClick={()=>busy?stopChecks():void a.researchCard(a.card!)}>{busy?<Square size={14}/>:<RefreshCw size={14}/>}{busy?"Stop this check":"Refresh all"}</button></section>}
+          {a.sheet==="compare"&&<section className={s.channelStrip} aria-label="Channel status"><ul aria-live="polite">{requestedChannels.map(source=>{const state=channelState(source);return <li key={source} className={state.tone==="ok"?s.channelOk:state.tone==="warn"?s.channelWarn:undefined}><strong>{sourceName(source)}</strong><span className={s.channelText}><span title={state.detail}>{state.text}</span>{state.note&&<small className={s.channelNote}>{state.note}</small>}{source==="shopify"&&!a.shopify.pending&&!liveShopify&&<button className={s.secondary} disabled={busy||!canMutate||a.shopify.hidden} onClick={readShopifyAgain}>Refresh Shopify</button>}</span></li>;})}</ul><button className={s.channelRefresh} aria-label={busy?"Stop this check":"Refresh live offers"} disabled={!busy&&!canMutate} onClick={()=>busy?stopChecks():void a.researchCard(a.card!)}>{busy?<Square size={14}/>:<RefreshCw size={14}/>}{busy?"Stop this check":"Refresh all"}</button></section>}
           {a.sheet==="compare"&&browsingBeta&&readOnlyOffers&&!ebayBrowseOnly&&a.ready&&!syntheticResearch&&<PrivateDecisionReview
             card={a.card} research={f.research} requestedSources={requestedChannels} clock={listingClock} grade={f.grade}
             budgetMinor={a.budget} currency={a.budgetCurrency} destination={f.country} busy={busy}

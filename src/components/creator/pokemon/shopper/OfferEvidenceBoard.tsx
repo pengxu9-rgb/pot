@@ -13,6 +13,7 @@ const {shopifyCoverage}=require("@/lib/pokemon/shopifyCoverage.cjs");
 const {comparisonQuality,comparisonAssessment,qualityOffers}=require("@/lib/pokemon/comparisonQuality.cjs");
 const {sellerSummaryView}=require("@/lib/pokemon/sellerEvidence.cjs");
 const {mercariManualOfferAllowed}=require("@/lib/pokemon/bnsChatState.cjs");
+const {likelyMatches}=require("@/lib/pokemon/likelyMatch.cjs");
 const coordinateLabel=(e:any)=>e.catalogCoordinates?.status==="coordinates_match"?"Set and card number match the catalog":e.catalogCoordinates?.status==="conflict"?"Set or card number conflicts with the catalog":"Set and card number not confirmed";
 const sourceName=(source:string)=>({shopify:"Shopify stores",snkrdunk:"SNKRDUNK",mercari:"Mercari",ebay_us:"eBay",ebay:"eBay"}[source]||source);
 const connectionLabel={not_configured:"Not connected",configured_offline:"Configured · live access off",enabled:"Connection enabled"};
@@ -67,6 +68,11 @@ export default function OfferEvidenceBoard({offers,cardId,selectedId="",busy=fal
   const sectionOrder=["available","review","excluded","sold"] as const;
   const groups=sectionOrder.flatMap(status=>isolatedGroups(visible.filter(o=>statusOf(o)===status),cardId,clock,{sort:status==="available"?sort:"source"})) as Group[];
   groups.sort((a,b)=>sectionOrder.indexOf(statusOf(a.offers[0]))-sectionOrder.indexOf(statusOf(b.offers[0])));
+  // Listings that only "need checking" get two view-time aids: a caution when the title or price is a warning sign, and a
+  // price line-up of the rows that match this card's number in one currency and grade class. Both are labelled unverified.
+  const likely=likelyMatches(offers,{cardId,clock,sectionOf:statusOf}) as {byId:Map<string,{cautions:string[];rank:number|null;lowest:boolean;group:string|null}>;groups:{key:string;currency:string;gradeLabel:string;count:number;minimum_minor:number;maximum_minor:number;cautioned:number}[]};
+  const likelySize=(key:string|null)=>likely.groups.find(g=>g.key===key)?.count||0;
+  if(sort==="price")for(const g of groups)g.offers=g.offers.map((o,i)=>({o,i,r:likely.byId.get(o.offer_id)?.rank??Infinity})).sort((a,b)=>a.r-b.r||a.i-b.i).map(row=>row.o);
   const pinCandidates=pins.map(id=>all.find(o=>o.offer_id===id&&!isEbay(o.source)&&statusOf(o)==="available")).filter((o):o is Offer=>!!o);
   const pinned=pinCandidates.reduce<Offer[]>((kept,o)=>kept.length<2&&allGroups.some(g=>g.priceComparable&&[...kept,o].every(v=>g.offers.some(row=>row.offer_id===v.offer_id)))?[...kept,o]:kept,[]),sources=[...new Set(all.map(o=>o.source==="ebay"?"ebay_us":o.source))];
   const selected=all.find(o=>o.offer_id===selectedId),selectionHidden=!!selected&&!visible.some(o=>o.offer_id===selectedId);
@@ -99,6 +105,10 @@ export default function OfferEvidenceBoard({offers,cardId,selectedId="",busy=fal
   function shopifyChoice(offer:Offer){
     if(offer.source!=="shopify"||!onShopifyChoose)return null;
     const e=offerEvidence(offer,clock),section=statusOf(offer),allowed=offer.card_id===cardId&&!!offer.shopify_catalog&&e.freshness==="current"&&offer.availability==="available"&&section!=="excluded"&&section!=="sold"&&sourceReadAllowed(research,"shopify");
+    // A listing older than the 60-second price window stays readable. Its next step is a
+    // live re-read of that one variant, after which buying options open as usual.
+    const stale=e.freshness==="expired"&&!!onShopifyDetail&&offer.card_id===cardId&&!!offer.shopify_catalog&&section!=="excluded"&&section!=="sold"&&sourceReadAllowed(research,"shopify");
+    if(stale)return <button type="button" disabled={busy} onClick={()=>{if(!busy)onShopifyDetail!(offer);}} className={s.choose}>Recheck price</button>;
     return <button type="button" disabled={busy||!allowed} onClick={()=>{if(!busy&&allowed)onShopifyChoose(offer);}} className={s.choose}>Buying options</button>;
   }
   function renderGroup(group:Group){
@@ -132,6 +142,10 @@ export default function OfferEvidenceBoard({offers,cardId,selectedId="",busy=fal
           <strong>{e.hasPrice?money(offer.price_minor,offer.currency):"Price unavailable"}</strong>
           <span>{offer.currency||"Unknown currency"} · item price</span>
           {stats&&stats.listingCount>1&&offer.price_minor===stats.minimum_minor&&!cert.blocked&&<span className={s.lowest}>Lowest in this sample</span>}
+          {(()=>{const m=likely.byId.get(offer.offer_id);if(!m)return null;return <>
+            {m.rank!=null&&<span className={m.lowest?s.likelyLowest:s.muted}>{m.lowest?`Lowest of ${likelySize(m.group)} likely matches`:`#${m.rank} of ${likelySize(m.group)} likely matches`} · not verified</span>}
+            {m.cautions.length>0&&<span className={s.caution} role="note">Check before buying: {m.cautions.join("; ")}</span>}
+          </>;})()}
         </div>
         <div className={s.evidenceCell}>
           <strong>{gradeClaim(e)}</strong>
@@ -141,7 +155,7 @@ export default function OfferEvidenceBoard({offers,cardId,selectedId="",busy=fal
         </div>
         <div className={s.stockCell}>
           <strong className={e.availability==="sold_out"?s.dangerText:undefined}>{stockLabel(e)}</strong>
-          <span title={when(offer.observed_at)}>{e.freshness==="current"?`Checked ${relativeTime(offer.observed_at,clock)}`:e.freshness==="expired"?"Price check expired":"Check time unknown"}</span>
+          <span title={when(offer.observed_at)}>{e.freshness==="current"?`Checked ${relativeTime(offer.observed_at,clock)}`:e.freshness==="expired"?(offer.source==="shopify"?`Checked ${relativeTime(offer.observed_at,clock)} · recheck price`:"Price check expired"):"Check time unknown"}</span>
         </div>
         <div className={s.actions}>
           {status==="available"&&!isEbay(offer.source)&&<button type="button" aria-pressed={isPinned} disabled={!isPinned&&!mayPin(offer)} onClick={()=>togglePin(offer.offer_id)}>{isPinned?"Unpin":"Pin to compare"}</button>}
@@ -157,7 +171,7 @@ export default function OfferEvidenceBoard({offers,cardId,selectedId="",busy=fal
           {printingLabel(e)&&<p>Catalog version {printingLabel(e)}</p>}
           {qualification.labels.length>0&&<div className={s.qualification}><strong>Why this price is not ranked</strong><ul>{qualification.labels.map((label:string)=><li key={label}>{label}</li>)}</ul><p>{group.comparisonNote}</p></div>}
           {offer.source==="shopify"&&(onShopifyProduct||onShopifyDetail)&&<div className={s.detailActions}>
-            {onShopifyDetail&&<button type="button" disabled={busy||e.freshness!=="current"} onClick={()=>onShopifyDetail(offer)}>Check listing &amp; photos</button>}
+            {onShopifyDetail&&<button type="button" disabled={busy||e.freshness==="unknown"} onClick={()=>onShopifyDetail(offer)}>{e.freshness==="expired"?"Recheck price & photos":"Check listing & photos"}</button>}
             {onShopifyProduct&&<button type="button" disabled={busy||e.freshness!=="current"} onClick={()=>onShopifyProduct(offer)}>Find other stores</button>}
           </div>}
           {photos.length>0?<div className={s.gallery}>{photos.map((photo:any,i:number)=><figure key={photo.url}><a href={offer.source==="shopify"?offer.url:photo.url} target="_blank" rel="noopener noreferrer"><img src={offer.source==="shopify"?photo.url:photoDisplayUrl(photo.url)} alt={`Listing ${offer.native_id} image ${i+1}; physical-copy connection unverified`} loading="lazy" referrerPolicy="no-referrer"/></a><figcaption>{offer.source==="shopify"?"Merchant image · copy unconfirmed":"Listing image"} {i+1} · {when(photo.observed_at)}</figcaption></figure>)}</div>:<p>{!photoAccess&&e.listingPhotos?.length?"Seller photos are hidden until their display permission is confirmed.":"No photos of this offered copy were extracted."} Catalog artwork is not physical-copy evidence.</p>}
@@ -197,6 +211,7 @@ export default function OfferEvidenceBoard({offers,cardId,selectedId="",busy=fal
     </div>}
     <section className={s.qualitySummary} aria-label="Comparison quality">
       <p><strong>{counts.available? `${counts.available} comparable`:"No comparable prices yet"}</strong>{counts.review>0&&` · ${counts.review} to check`}{counts.excluded>0&&` · ${counts.excluded} excluded`}{counts.sold>0&&` · ${counts.sold} sold or unavailable`}</p>
+      {likely.groups.map(g=><p key={g.key} className={s.likelySummary}><strong>Likely the same card, not verified:</strong> {g.count} listings ({g.gradeLabel}) from {money(g.minimum_minor,g.currency)} to {money(g.maximum_minor,g.currency)}.{g.cautioned>0&&` ${g.cautioned} left out with a warning.`} They match this card’s number; language, finish and edition are not confirmed. Sort by price to line them up.</p>)}
       {counts.review>0&&<p>Listings that need checking are shown without a price rank.</p>}
       {requestedPsaGrade&&<p>Looking for PSA {requestedPsaGrade} · seller claims shown separately</p>}
       {section==="available"&&counts.review>0&&<button type="button" onClick={()=>setSection("review")}>Show listings that need checking</button>}

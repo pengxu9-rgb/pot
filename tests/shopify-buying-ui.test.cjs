@@ -159,6 +159,38 @@ test('board review-choice callback is separate from legacy selection and rejects
  try{const buttons=ui.find(n=>n.type==='button'&&n.props.children==='Buying options');assert.equal(buttons.length,3);assert.equal(buttons.filter(n=>!n.props.disabled).length,1);for(const n of buttons)n.props.onClick();assert.deepEqual(chosen,[good.offers[0]]);assert.doesNotMatch(ui.html,/Select listing|Lowest in this sample/);}finally{ui.dispose();}
 });
 
+test('a listing past the 60-second price window offers a live recheck of that variant instead of buying options',()=>{
+ const good=fresh(),rechecked=[],chosen=[],later=Date.parse(good.offers[0].fresh_until)+90000;
+ const props={offers:good.offers,cardId:card.card_id,research:good,requestedPsaGrade:'10',initialSection:'all',onShopifyChoose:o=>chosen.push(o),onShopifyDetail:o=>rechecked.push(o)};
+ const now=board({...props,clock:Date.now()});
+ try{assert.equal(now.find(n=>n.type==='button'&&n.props.children==='Buying options'&&!n.props.disabled).length,1);assert.equal(now.find(n=>n.type==='button'&&n.props.children==='Recheck price').length,0);}finally{now.dispose();}
+ const stale=board({...props,clock:later});
+ try{
+  assert.equal(stale.find(n=>n.type==='button'&&n.props.children==='Buying options').length,0);
+  const recheck=stale.find(n=>n.type==='button'&&n.props.children==='Recheck price');assert.equal(recheck.length,1);assert.equal(recheck[0].props.disabled,false);
+  recheck[0].props.onClick();assert.deepEqual(rechecked,[good.offers[0]]);assert.deepEqual(chosen,[]);assert.match(stale.html,/recheck price/);
+ }finally{stale.dispose();}
+ // Without a recheck handler the stale row keeps a disabled buying button rather than a dead-end action.
+ const bare=board({...props,onShopifyDetail:undefined,clock:later});
+ try{const b=bare.find(n=>n.type==='button'&&n.props.children==='Buying options');assert.equal(b.length,1);assert.equal(!!b[0].props.disabled,true);}finally{bare.dispose();}
+});
+
+test('the board lines up likely matches by price, labels them unverified and warns on a suspect listing',()=>{
+ const en={card_id:'en:SV03.5:199/165:holo',name:'Charizard ex',language:'en',set_code:'SV03.5',collector_number:'199/165'},now=Date.now();
+ const rows=[['Charizard ex - 199/165',32500],['Charizard ex (199/165) [Scarlet & Violet 151]',23520],['199/165 Charizard EX - Pokemon TCG',41900],['Charizard ex 199/165 - NM READ FIRST PIC',1500]];
+ const research=normalizeCatalog({products:rows.map(([title,amount],i)=>({id:'gid://shopify/p/synthetic'+i,title,description:{plain:''},media:[],variants:[{id:'gid://shopify/ProductVariant/'+(i+1),title,url:`https://synthetic-store-${i}.example.org/products/card?variant=${i+1}`,price:{amount,currency:'USD'},availability:{available:true},seller:{id:'gid://shopify/Shop/'+(i+1),name:'Synthetic store '+i,url:`https://synthetic-store-${i}.example.org`}}]}))},en,{now});
+ const ui=board({offers:research.offers,cardId:en.card_id,research,clock:now,initialSection:'all',onShopifyChoose(){}});
+ try{
+  assert.match(ui.html,/Likely the same card, not verified:<\/strong> 3 listings \(No grade stated\) from \$235\.20 to \$419\.00\. 1 left out with a warning\./);
+  assert.match(ui.html,/Lowest of 3 likely matches · not verified/);assert.match(ui.html,/#3 of 3 likely matches · not verified/);
+  assert.match(ui.html,/Check before buying: seller points to the photos or description; price far below the other listings/);
+  // The exact-comparison claims stay off: nothing here is verified as the same printing.
+  assert.match(ui.html,/No comparable prices yet/);assert.doesNotMatch(ui.html,/Lowest in this sample/);
+  const order=()=>[...ui.html.matchAll(/\$(235\.20|325\.00|419\.00|15\.00)<\/strong>/g)].map(m=>m[1]);
+  assert.deepEqual(order(),['325.00','235.20','419.00','15.00']);
+ }finally{ui.dispose();}
+});
+
 test('actual MobileAgent exposes the distinct review action in read-only mode only behind the flag',async t=>{
  const offers=fresh().offers,calls=[],h=harness('shopper/useShopifyChoice.ts',{props:options(offers,async(_op,p)=>{calls.push(p);return p.action==='current'?empty():selected(offers[0]);})});t.after(()=>h.dispose());await h.settle();
  const emptyComponent=()=>null,Board=()=>null,Paths=()=>null;

@@ -105,8 +105,10 @@ test('a later channel is appended below rows already on screen',()=>{
  assert.equal(order(true),true);assert.equal(order(false),false);
 });
 
-test('expiry, hiding and closing release rows to a count; a fresh search clears it',async t=>{
- for(const [act,reason] of [['expire','expired'],['hide','hidden']]){const h=harness('shopper/useShopifyCatalog.ts',{props:{enabled:true,transport:async()=>three()}});t.after(()=>h.dispose());await h.settle();await h.value.check(card.card_id,'PSA 10');await h.settle();assert.equal(h.value.research.offers.length,3);
+test('expiry and closing release rows to a count, hiding keeps them; a fresh search clears a placeholder',async t=>{
+ {const h=harness('shopper/useShopifyCatalog.ts',{props:{enabled:true,transport:async()=>three()}});t.after(()=>h.dispose());await h.settle();await h.value.check(card.card_id,'PSA 10');await h.settle();
+  h.hide();await h.settle();assert.equal(h.value.research.offers.length,3,'a tab switch keeps a completed list');assert.equal(h.value.released,null);}
+ for(const [act,reason] of [['expire','expired']]){const h=harness('shopper/useShopifyCatalog.ts',{props:{enabled:true,transport:async()=>three()}});t.after(()=>h.dispose());await h.settle();await h.value.check(card.card_id,'PSA 10');await h.settle();assert.equal(h.value.research.offers.length,3);
   h[act]();await h.settle();assert.equal(h.value.research,null);assert.deepEqual({...h.value.released},{count:3,reason});assert.equal(h.value.error,'');
   h.value.reset();await h.settle();assert.equal(h.value.released,null);}
  const h=harness('shopper/useShopifyCatalog.ts',{props:{enabled:true,transport:async()=>three()}});t.after(()=>h.dispose());await h.settle();await h.value.check(card.card_id,'PSA 10');await h.settle();

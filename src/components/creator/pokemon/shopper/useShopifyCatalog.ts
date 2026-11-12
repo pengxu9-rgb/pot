@@ -4,7 +4,7 @@ import {pokemonApi} from "../../pokemonClient";
 import type {Offer,Research,CommerceTransport} from "@/lib/pokemon/commerceTypes";
 import type {ShopifyRelease} from "./OfferEvidenceBoard";
 const {validateCommerceResponse}=require("@/lib/pokemon/commerceContract.cjs");
-const {TTL}=require("@/lib/pokemon/shopifyCatalog.cjs");
+const {DISPLAY_TTL}=require("@/lib/pokemon/shopifyCatalog.cjs");
 type ReadState="never"|"paused"|"reading"|"interrupted"|"complete"|"failed";
 const isHidden=()=>typeof document!=="undefined"&&document.visibilityState==="hidden";
 export default function useShopifyCatalog({enabled,transport=pokemonApi}:{enabled:boolean;transport?:CommerceTransport}){
@@ -32,10 +32,11 @@ export default function useShopifyCatalog({enabled,transport=pokemonApi}:{enable
  const release=useCallback((reason:ShopifyRelease["reason"])=>reset(reason),[reset]);
  async function check(card_id:string,query:string,offer?:Offer,productRead=false){
   if(!active.current)return;
-  if(isHidden()){reset("hidden");setHidden(true);setReadState(state=>state==="never"?"paused":state);return;}
+  // No read starts from a background tab. Rows already on screen stay until DISPLAY_TTL.
+  if(isHidden()){if(running.current||!displayed.current)reset("hidden");setHidden(true);setReadState(state=>state==="never"?"paused":state);return;}
   if(running.current)return;
   const oldOfferId=offer?.offer_id,selected=offer?.shopify_catalog?{product_id:offer.shopify_catalog.product_id,variant_id:offer.shopify_catalog.variant_id,merchant_id:offer.shopify_catalog.merchant_id}:undefined;
-  if(offer&&(!selected||offer.source!=="shopify"||offer.card_id!==card_id||!Number.isFinite(Date.parse(offer.fresh_until||""))||Date.parse(offer.fresh_until||"")<=Date.now()||!displayed.current?.offers.some(o=>o.offer_id===oldOfferId&&o.shopify_catalog?.product_id===selected.product_id&&o.shopify_catalog?.merchant_id===selected.merchant_id&&o.shopify_catalog?.variant_id===selected.variant_id)))return;
+  if(offer&&(!selected||offer.source!=="shopify"||offer.card_id!==card_id||!displayed.current?.offers.some(o=>o.offer_id===oldOfferId&&o.shopify_catalog?.product_id===selected.product_id&&o.shopify_catalog?.merchant_id===selected.merchant_id&&o.shopify_catalog?.variant_id===selected.variant_id)))return;
   const mine=++generation.current,c=new AbortController();flight.current=c;running.current=true;setPending(true);setReadState("reading");setError("");setNotice("");
   // Release every earlier response before IO, including the prior detail.
   const rows=rowsOnScreen();show(null);if(anchor.current?.card_id!==card_id)blockHeight.current=0;anchor.current={card_id,query};
@@ -65,11 +66,14 @@ export default function useShopifyCatalog({enabled,transport=pokemonApi}:{enable
  useEffect(()=>{if(!enabled)reset();},[enabled,reset]);
  useEffect(()=>{
   if(!research)return;
-  const timer=setTimeout(()=>{const rows=rowsOnScreen();show(null);setNotice("");markReleased({count:rows,reason:"expired"});},Math.max(0,Math.min(TTL,Date.parse(research.checked_at)+TTL-Date.now())));
+  const timer=setTimeout(()=>{const rows=rowsOnScreen();show(null);setNotice("");markReleased({count:rows,reason:"expired"});},Math.max(0,Math.min(DISPLAY_TTL,Date.parse(research.checked_at)+DISPLAY_TTL-Date.now())));
   return()=>clearTimeout(timer);
  },[research]);
  useEffect(()=>{
-  const visibility=()=>{const value=isHidden();setHidden(value);if(value)reset("hidden");};
+  // Backgrounding stops a read in flight, blocks new ones and clears failure text. It does not clear a completed
+  // list the shopper is still working through, for example after opening a store listing in a new tab;
+  // DISPLAY_TTL still releases it.
+  const visibility=()=>{const value=isHidden();setHidden(value);if(value&&(running.current||!displayed.current))reset("hidden");};
   visibility();document.addEventListener("visibilitychange",visibility);
   // Reconcile the button after a window or page resumes. A visibility change
   // only clears merchant data; a new request still requires a shopper action.

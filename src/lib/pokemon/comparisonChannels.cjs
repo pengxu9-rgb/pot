@@ -4,6 +4,13 @@ const {listingObservations}=require('./offerEvidence.cjs');
 const SOURCES=['snkrdunk','mercari','ebay_us'];
 const label=s=>({snkrdunk:'SNKRDUNK',mercari:'Mercari',ebay_us:'eBay',shopify:'Shopify stores'}[s]);
 const id=s=>s==='ebay'?'ebay_us':s;
+// A crawl that ran but found nothing to read is not a source that failed to
+// answer. `query_mapping_required` means the search produced no listing that
+// matches the requested card; the `no_listing_links` codes mean the public
+// page showed no listing links, which does not establish that none exist.
+const NO_MATCH=new Set(['query_mapping_required']);
+const NO_LINKS=new Set(['public_search_has_no_listing_links','public_browse_has_no_matching_listing_links']);
+const emptyOutcome=p=>p?.status==='blocked'&&typeof p.reason_code==='string'?(NO_MATCH.has(p.reason_code)?'No matching listings':NO_LINKS.has(p.reason_code)?'No listings shown':null):null;
 function comparisonChannels(research){
  if(!research)return null;
  try{
@@ -20,8 +27,8 @@ function comparisonChannels(research){
    const requested=!!p,success=requested&&['ok','success','researched','no_results','synthetic_fixture'].includes(p.status);
    const method=p?.method&&['api','crawl','none'].includes(p.method)?p.method:null;
    return {source,label:label(source),requested,listings,method:method==='api'?'API':method==='crawl'?'Public crawl':method==='none'?'No request sent':'Method not reported',
-    state:!requested?'Not requested':p.status==='pending'?'Check in progress':p.status==='unavailable'?'Check unavailable':success?(listings?'Results returned':'No listing evidence'):p.status==='partial'?'Partial result':ready?.listing_read_enabled?'Check unavailable':'Not connected / blocked',
-    success,partial:p?.status==='partial',message:p?.message||'This channel was not requested in this check.',
+    state:!requested?'Not requested':p.status==='pending'?'Check in progress':p.status==='unavailable'?'Check unavailable':emptyOutcome(p)?emptyOutcome(p):success?(listings?'Results returned':'No listing evidence'):p.status==='partial'?'Partial result':ready?.listing_read_enabled?'Check unavailable':'Not connected / blocked',
+    success,partial:p?.status==='partial',answered:requested&&(success||p.status==='partial'||!!emptyOutcome(p)),reason_code:typeof p?.reason_code==='string'?p.reason_code:null,message:p?.message||'This channel was not requested in this check.',
     duration_ms:Number.isInteger(p?.duration_ms)&&p.duration_ms>=0&&p.duration_ms<=60000?p.duration_ms:null};
   });
   return {rows,requested:rows.filter(r=>r.requested).length,completed:rows.filter(r=>r.success).length,withListings:rows.filter(r=>r.listings>0).length,

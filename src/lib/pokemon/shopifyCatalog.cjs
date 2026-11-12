@@ -1,6 +1,10 @@
 "use strict";
 // Query-time merchant observations only. Never a catalog ingest, exact-copy
 // certificate assertion, transaction adapter or persistent search cache.
+// TTL is how long a read counts as current for buying actions. DISPLAY_TTL is how
+// long an already-read list may stay on screen, marked stale, before the browser
+// releases it. Neither is server storage: rows live only in the open view.
+const DISPLAY_TTL=600000;
 const SOURCE="shopify",TTL=60000,MAX_OFFERS=60,SCHEMA="pokemon.shopify-evidence.v1";
 const FIELDS=["language","set_code","collector_number","finish","edition"];
 const fail=(code="invalid_commerce_response")=>{throw Object.assign(Error(code),{code});};
@@ -135,4 +139,4 @@ function mergeResearch(base,shopify,cardId,{requestedSources=[],primaryPending=f
  return result;
 }
 const currencyForView=(value,currencies)=>value==='all'||currencies.includes(value)?value:'all';
-module.exports={SOURCE,TTL,MAX_OFFERS,publicUrl,merchantCheckoutUrl,variantId,productId,merchantId,shopifyRequest,normalizeCatalog,validateShopifyEvidence,mergeResearch,claimsFromTitle,gradeClaim,currencyForView};
+module.exports={SOURCE,TTL,DISPLAY_TTL,MAX_OFFERS,publicUrl,merchantCheckoutUrl,variantId,productId,merchantId,shopifyRequest,normalizeCatalog,validateShopifyEvidence,mergeResearch,claimsFromTitle,gradeClaim,currencyForView};

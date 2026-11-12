@@ -48,3 +48,21 @@ test('Shopify opt-in stays private and read-only without changing the existing c
  for(const update of [{K_SERVICE:'creator-ui'},{POKEMON_CREATOR_BETA_MODE:'false'},{POKEMON_COMMERCE_BNS_ENABLED:'true'},{POKEMON_COMMERCE_PSA_ENABLED:'true'},{POKEMON_SHOPIFY_CATALOG_ENABLED:'yes'}])assert.throws(()=>shopifyEnabled({...e,POKEMON_SHOPIFY_CATALOG_ENABLED:'true',...update}));
  for(const op of ['select','handoff','recheck-handoff','psa','order','payment'])assert.equal(contract.publicReadOperationAllowed(op,{...e,POKEMON_SHOPIFY_CATALOG_ENABLED:'true'}),false);
 });
+test('a crawl that ran and found nothing is reported as an empty search, not as a source that failed to answer',()=>{
+ // Production record 2026-11-12: en SV03.5 199/165 returned both sources as "blocked" and the board said "Didn’t respond".
+ const r=research();r.offers=[];r.platforms=[{source:'mercari',status:'blocked',method:'crawl',duration_ms:900,reason_code:'public_search_has_no_listing_links',message:'OFFLINE no links'},{source:'snkrdunk',status:'blocked',method:'crawl',duration_ms:700,reason_code:'query_mapping_required',message:'OFFLINE no match'}];
+ contract.validateCommerceResponse('research',r);const v=comparisonChannels(r),row=s=>v.rows.find(x=>x.source===s);
+ assert.equal(v.invalid,false);assert.equal(row('snkrdunk').state,'No matching listings');assert.equal(row('mercari').state,'No listings shown');
+ assert.equal(row('snkrdunk').answered,true);assert.equal(row('mercari').reason_code,'public_search_has_no_listing_links');
+ // Neither is counted as a completed source: the answer is still not listing evidence.
+ assert.equal(v.completed,0);assert.equal(v.incomplete,2);assert.equal(row('snkrdunk').success,false);
+ // A real failure keeps its own state: a block without a known empty-search reason, a timeout, or a restricted read.
+ for(const p of [{status:'blocked',reason_code:'public_read_window_expired'},{status:'blocked'},{status:'unavailable',reason_code:'query_mapping_required'}]){
+  const f=research();f.offers=[];f.platforms=[{source:'mercari',method:'crawl',duration_ms:5,message:'OFFLINE',...p}];
+  const failed=comparisonChannels(f).rows.find(x=>x.source==='mercari');assert.equal(failed.state,'Check unavailable');assert.equal(failed.answered,false);}
+});
+test('the listings board names an empty search and shows its reason instead of "Didn’t respond"',()=>{
+ const source=require('node:fs').readFileSync(require('node:path').resolve(__dirname,'../src/components/creator/pokemon/shopper/MobileAgent.tsx'),'utf8');
+ assert.match(source,/row\.state==="No matching listings"\)return \{text:"No matching listings"/);assert.match(source,/row\.state==="No listings shown"\)return \{text:"No listings shown"/);
+ assert.match(source,/state\.note&&<small className=\{s\.channelNote\}>/);
+});
