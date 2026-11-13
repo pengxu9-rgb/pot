@@ -1,5 +1,5 @@
 "use strict";
-const { commerceIntent, catalogQuery, cardResearchQuery, researchGradeFilter, asksPriceHistory } = require("./commerceChat.cjs");
+const { commerceIntent, catalogQuery, questionlessQuery, cardResearchQuery, researchGradeFilter, asksPriceHistory } = require("./commerceChat.cjs");
 function catalogSearchCommand(value){
   if(typeof value!=="string")return null;
   const text=value.normalize("NFKC").trim();
@@ -117,7 +117,8 @@ function previewScope({browsingBeta = false, readOnlyOffers = false, readOnlySou
 // shopper on "still settling" until a manual refresh (live persona test, 2026-11-13). Reads are quota-exempt and
 // never cancel anything. Returns the settled conversation, or null when it stayed busy, the page moved on, or a read
 // failed.
-async function settleConversation({ read, isCurrent, sleep, intervalMs = 1500, attempts = 30 }) {
+// 60 reads 1.5 s apart cover the 75 s a pending check may stay recorded (commerceHistory).
+async function settleConversation({ read, isCurrent, sleep, intervalMs = 1500, attempts = 60 }) {
   for (let attempt = 0; attempt < attempts; attempt++) {
     await sleep(intervalMs);
     if (!isCurrent()) return null;
@@ -128,15 +129,20 @@ async function settleConversation({ read, isCurrent, sleep, intervalMs = 1500, a
   }
   return null;
 }
-// A research question that names nothing beyond the card already on screen ("is 11100 yen a good price for the
-// 173/165?", "price history?") is about that card. Only exact identity words count: its collector number, set code,
-// language and name; anything else is a different request and goes to the catalog search.
-const PRICE_HISTORY_NOTE = "Pot doesn't record price history yet. These are the current seller listings for this card.";
+// A research question that names the card already on screen by its collector number and nothing else ("is 11100 yen
+// a good price for the 173/165?") is about that card. Every remaining word must be that card's own number, set code,
+// language or name; a bare "the other one", a name alone or any other word goes to the catalog search instead.
+const PRICE_HISTORY_NOTE = "Pot doesn't record price history yet. Current seller listings are the closest guide.";
 function refersToCard(query, card) {
   if (!card || typeof query !== "string") return false;
   const own = new Set([card.collector_number, card.set_code, card.language, ...String(card.name || "").split(/\s+/)]
     .filter(Boolean).map((t) => String(t).normalize("NFKC").toLowerCase()));
   const words = query.normalize("NFKC").toLowerCase().split(/\s+/).filter(Boolean);
-  return words.every((w) => own.has(w));
+  const number = String(card.collector_number || "").normalize("NFKC").toLowerCase();
+  return !!number && words.includes(number) && words.every((w) => own.has(w));
 }
-module.exports = { settleConversation, refersToCard, asksPriceHistory, PRICE_HISTORY_NOTE, WELCOME_RESEARCH, previewScope, researchResumeContext, researchShortcutCard, catalogSearchCommand, savedBudget, hasBudget, budgetFormDraft, budgetMinorFromDraft, nativePsaGrade, requestedResearchGrade, gradeForResearch, urlsForResearch, mutationReady, visibleOffers, money, selectionRequest, sameEvidence, commerceIntent, catalogQuery, cardResearchQuery };
+// When the conversation settles, only the "still settling" message goes; any other error stays for the shopper.
+function clearSettling(message) {
+  return typeof message === "string" && /still settling/.test(message) ? "" : message;
+}
+module.exports = { clearSettling, settleConversation, refersToCard, asksPriceHistory, questionlessQuery, PRICE_HISTORY_NOTE, WELCOME_RESEARCH, previewScope, researchResumeContext, researchShortcutCard, catalogSearchCommand, savedBudget, hasBudget, budgetFormDraft, budgetMinorFromDraft, nativePsaGrade, requestedResearchGrade, gradeForResearch, urlsForResearch, mutationReady, visibleOffers, money, selectionRequest, sameEvidence, commerceIntent, catalogQuery, cardResearchQuery };

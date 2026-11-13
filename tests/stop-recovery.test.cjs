@@ -160,3 +160,12 @@ test('a background settle that lands after New Chat changes nothing',async()=>{
   h.setStored(interrupted());await realWait(1700);await h.settle();
   assert.equal(h.value.thread,null);
 });
+test('a background settle clears only the settling message, not an unrelated error',async()=>{
+  const h=harness();await h.settle();await stopPending(h,{...conversation(),busy:true});
+  assert.match(h.value.error,/still settling/);
+  h.setStored(interrupted());await realWait(1700);await h.settle();assert.equal(h.value.error,'');
+  const other=harness({...conversation(),busy:true});await other.settle();
+  other.value.flow.setError('Selected listing expired');await other.settle();
+  other.setStored(interrupted());await realWait(1700);await other.settle();
+  assert.equal(other.value.thread.busy,false);assert.equal(other.value.error,'Selected listing expired');
+});

@@ -17,7 +17,7 @@ const ROOT="/creator/pokemon-collector/shopper";
 // the generic Retry-After (60 s) is not honoured: contention clears in seconds.
 const BOOT_RETRY="beta_limit_unavailable",BOOT_ATTEMPTS=2,BOOT_BACKOFF_MS=1500;
 type Sheet="offers"|"compare"|"preferences"|"saved"|"history"|"handoff"|"psa"|"certificate-evidence"|null;
-export type CatalogDraft={text:string;cards:Card[];product_urls:string[];grade:string;catalogOnly?:boolean;total?:number};
+export type CatalogDraft={text:string;cards:Card[];product_urls:string[];grade:string;catalogOnly?:boolean;total?:number;relaxed?:string};
 export default function useMobileAgent({browsingBeta=false,readOnlyOffers=false,readOnlySources=["snkrdunk"],shopifyEnabled=false,manualMercariHandoff=false}:{browsingBeta?:boolean;readOnlyOffers?:boolean;readOnlySources?:string[];shopifyEnabled?:boolean;manualMercariHandoff?:boolean}={}){
   const router=useRouter(),params=useSearchParams(),desired=params.get("conversation");
   const [transportPending,setTransportPending]=useState(false),[psaPending,setPsaPending]=useState(false),[ready,setReady]=useState(false),[error,setError]=useState(""),[pending,setPending]=useState(""),[thread,setThread]=useState<Conversation|null>(null),
@@ -48,7 +48,7 @@ export default function useMobileAgent({browsingBeta=false,readOnlyOffers=false,
     // Next's native-history wrapper keeps useSearchParams in sync without a fetch.
     if(desired!==value.id&&typeof window!=="undefined")window.history.replaceState(null,"",ROOT+"?conversation="+encodeURIComponent(value.id));
   }
-  function clearCurrent(){setRestoredResearchAnchor(false);setCertificateEvidenceOffer(null);shopify.reset();flow.reset();researchUrlContext.current=null;setCard(null);setDraft(null);setCertificate("");setCertificateOfferId("");setSheet(null);setCompareIds([]);}
+  function clearCurrent(){setNotice("");setRestoredResearchAnchor(false);setCertificateEvidenceOffer(null);shopify.reset();flow.reset();researchUrlContext.current=null;setCard(null);setDraft(null);setCertificate("");setCertificateOfferId("");setSheet(null);setCompareIds([]);}
   useEffect(()=>{
     if(desired&&loaded.current===desired)return;
     const c=new AbortController(),mine=++generation.current;flight.current?.abort();flight.current=c;running.current=true;
@@ -99,7 +99,7 @@ export default function useMobileAgent({browsingBeta=false,readOnlyOffers=false,
     void shared.settleConversation({read:()=>api<Conversation>("chat-get",{id:active.id}),isCurrent,
       sleep:(ms:number)=>new Promise(resolve=>setTimeout(resolve,ms))}).then((value:Conversation|null)=>{
       if(!value||!isCurrent())return;
-      adopt(value);setReady(true);setError("");flow.clearStoppedError();
+      adopt(value);setReady(true);setError(shared.clearSettling);flow.clearStoppedError();
     });
     return()=>{stopped=true;};
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -120,7 +120,7 @@ export default function useMobileAgent({browsingBeta=false,readOnlyOffers=false,
     // Recovery reads can finish out of order; only the latest may update readiness.
     const read=++refreshRead.current,current=()=>mine===generation.current&&threadRef.current?.id===active.id&&read===refreshRead.current;
     setPending("history");setError("");
-    try{const value=await api<Conversation>("chat-get",{id:active.id});if(current()){adopt(value);setReady(!value.busy);if(value.busy)setError("The previous check is still settling on the server. This chat updates when it finishes.");else flow.clearStoppedError();}}
+    try{const value=await api<Conversation>("chat-get",{id:active.id});if(current()){adopt(value);setReady(!value.busy);if(value.busy)setError("The previous check is still settling on the server. This chat updates when it finishes, or refresh it.");else flow.clearStoppedError();}}
     catch(e){if(current()){setReady(false);setError(e instanceof Error?e.message:"Reload the private session.");}}
     finally{if(current())setPending("");}
   }
@@ -133,7 +133,7 @@ export default function useMobileAgent({browsingBeta=false,readOnlyOffers=false,
     const current=()=>mine===generation.current&&threadRef.current?.id===active?.id;
     try{
       if(active){try{await api("chat-cancel",{id:active.id});}catch{/* A current read settles the result; provider work is never repeated. */}
-        const value=await api<Conversation>("chat-get",{id:active.id});if(current()){adopt(value);if(value.busy)throw Error("The previous check is still settling on the server. This chat updates when it finishes.");flow.clearStoppedError();setError("");setReady(true);}
+        const value=await api<Conversation>("chat-get",{id:active.id});if(current()){adopt(value);if(value.busy)throw Error("The previous check is still settling on the server. This chat updates when it finishes, or refresh it.");flow.clearStoppedError();setError("");setReady(true);}
       }else if(current()){flow.clearStoppedError();setError("");setReady(true);}
     }catch(e){if(current())setError(e instanceof Error?e.message:"Refresh this conversation before continuing.");}
     finally{if(current()){running.current=false;setPending("");}}
@@ -155,7 +155,13 @@ export default function useMobileAgent({browsingBeta=false,readOnlyOffers=false,
     if(!canAct())return;clearCurrent();const q=shared.catalogQuery(text.normalize("NFKC"));
     if(!q){setError("Name the catalog printing before checking a product URL.");return;}
     const grade=shared.requestedResearchGrade(text,threadRef.current?.workspace?.result?.preferences);flow.setGrade(grade);
-    await task("catalog",async(signal,current)=>{const result=await api<{cards:Card[]}>("catalog/search",{q,offset:0},signal);if(current())setDraft({text,cards:result.cards.slice(0,12),product_urls:urls,grade});});
+    await task("catalog",async(signal,current)=>{
+      let result=await api<{cards:Card[]}>("catalog/search",{q,offset:0},signal),relaxed="";
+      // Nothing matched every word: try once more without the question's own words, and say so beside the choices.
+      if(!result.cards.length&&current()){const q2=shared.questionlessQuery(text.normalize("NFKC"));
+        if(q2&&q2!==q){const second=await api<{cards:Card[]}>("catalog/search",{q:q2,offset:0},signal);if(second.cards.length){result=second;relaxed=q2;}}}
+      if(current())setDraft({text,cards:result.cards.slice(0,12),product_urls:urls,grade,...(relaxed?{relaxed}:{})});
+    });
   }
   async function searchCatalog(query:string){
     clearCurrent();
@@ -204,12 +210,12 @@ export default function useMobileAgent({browsingBeta=false,readOnlyOffers=false,
     if(browsingBeta&&!readOnlyOffers){setSheet("offers");return;}
     if(readOnlyOffers&&intent.kind!=="research"){setSheet("compare");setError(manualMercariHandoff&&(intent.kind==="handoff"||intent.kind==="select")?"Choose Check with Buy&Ship HK on the Mercari listing you want to review.":"BNS quotes, certificate lookups, orders and payments are disabled here.");return;}
     if(intent.kind==="research"){
-      const grade=shared.requestedResearchGrade(value,threadRef.current?.workspace?.result?.preferences);
-      const sameCard=!!card&&!intent.product_urls?.length&&(grade===""||grade==="10")&&shared.refersToCard(shared.catalogQuery(value.normalize("NFKC")),card);
+      // A question that names only the card on screen by its number checks that card, as Check again does. A grade
+      // request keeps its own path (PSA 10 rechecks the conversation first), and a URL is a new product to check.
+      const sameCard=!!card&&!intent.product_urls?.length&&!/\bPSA\s*\d/i.test(value.normalize("NFKC"))&&shared.refersToCard(shared.questionlessQuery(value.normalize("NFKC")),card);
       if(/^(?:refresh|refresh offers|check again)[.!]?$/i.test(value)&&card)await researchCard(card);
-      else if(sameCard&&card)await researchCard(card,undefined,grade==="10"?"10":undefined);
+      else if(sameCard&&card){await researchCard(card);if(shared.asksPriceHistory(value))setNotice(shared.PRICE_HISTORY_NOTE);}
       else await findCatalog(value,intent.product_urls||[]);
-      if(shared.asksPriceHistory(value))setNotice(shared.PRICE_HISTORY_NOTE);
     }else if(intent.kind==="select"){
       // Visible board filters and sorting are local presentation state. Never
       // interpret a numeric chat choice against a different source-order array.

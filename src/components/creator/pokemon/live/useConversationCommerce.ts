@@ -29,7 +29,7 @@ export default function useConversationCommerce(thread:Conversation|null,onConve
         if(!current())throw Error("The conversation changed. Refresh its current check.");
         if(value.id!==id||value.version<(latest.current?.version??0))throw Error("Refresh the current conversation before continuing.");
         latest.current=value;callbacks.current.onConversation(value);
-        if(value.busy)throw Error("The previous check is still settling. Refresh this conversation before continuing.");
+        if(value.busy)throw Error("The previous check is still settling on the server. This chat updates when it finishes, or refresh it.");
         needsSync.current=null;reconciled=true;
       }finally{clearTimeout(timer);}
     };
@@ -69,7 +69,7 @@ export default function useConversationCommerce(thread:Conversation|null,onConve
         if(current()){
           if(value.id!==id||value.version<(latest.current?.version??0))throw Error("Refresh the current conversation before continuing.");
           latest.current=value;callbacks.current.onConversation(value);
-          if(value.busy)throw Error("The check is still settling. Reload the current conversation before continuing.");
+          if(value.busy)throw Error("The check is still settling on the server. This chat updates when it finishes, or refresh it.");
           needsSync.current=null;
         }
       }catch(error){if(current())callbacks.current.onUnavailable();throw error;}
