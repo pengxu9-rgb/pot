@@ -16,6 +16,25 @@ const uuid = (value) =>
   /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(
     value,
   );
+// Runs read(item, index) for every item, at most `limit` at once, and returns the results in item order. After a
+// failure no further item starts; once the started ones settle, the failure of the earliest item is thrown, the same
+// error a one-at-a-time loop would have thrown.
+async function inOrder(items, read, limit = 8) {
+  const results = new Array(items.length), failures = [];
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (failures.length === 0 && next < items.length) {
+      const index = next++;
+      try {
+        results[index] = await read(items[index], index);
+      } catch (error) {
+        failures.push({ index, error });
+      }
+    }
+  }));
+  if (failures.length) throw failures.reduce((a, b) => (b.index < a.index ? b : a)).error;
+  return results;
+}
 const BUCKET = "pivota-staging-pokemon-creator-demo-184498324954";
 function stateConfiguration(env = process.env, now = Date.now()) {
   const beta=betaScope(env);
@@ -282,21 +301,27 @@ function createDurableState({
       const keys = await backend.list(prefix, held.deadline), values = [];
       if (held.readOnly) note(held, held.lists, prefix, [...keys].sort().join("\n"));
       if (keys.length > 50) fail("state_storage_limit");
-      for (const key of keys) {
+      // Every name is checked before any chat is read; a bad name fails the whole list, as before.
+      const ids = keys.map((key) => {
         const id = key.slice(prefix.length, -5);
         if (key !== keyFor(owner, "chats", id)) fail("state_unavailable");
-        let summary;
+        return id;
+      });
+      // Chats are independent reads (each about three storage calls), so read up to 8 at once (L5: 30 chats one
+      // after another took about a second). Order and failure stay as before: see inOrder. Cost: up to 8 whole chats
+      // in memory per list instead of 1 (a chat may be 2 MiB; stored chats were 13 KB median, 63 KB max on
+      // 2026-11-13, against 1 GiB per instance), and the guard's ledger lookups for those chats arrive together.
+      const summaries = await inOrder(keys, async (key, index) => {
         if (backend.readChatNavigation) {
           // The navigation DTO carries no generation: take it first, so a later change shows as a different one.
           if (held.readOnly) note(held, held.seen, key, (await backend.generation(key, held.deadline)) || "0");
-          summary = await backend.readChatNavigation(key, held.deadline);
-        } else {
-          const record = await backend.read(key, held.deadline);
-          if (held.readOnly) note(held, held.seen, key, record?.generation || "0");
-          summary = chatSummary(record?.value, id);
+          return backend.readChatNavigation(key, held.deadline);
         }
-        if (summary) values.push(summary);
-      }
+        const record = await backend.read(key, held.deadline);
+        if (held.readOnly) note(held, held.seen, key, record?.generation || "0");
+        return chatSummary(record?.value, ids[index]);
+      });
+      for (const summary of summaries) if (summary) values.push(summary);
       // Deliberately do not set held.seen under a lease: a later mutation must read the full
       // guarded document and obtain its own generation. Recovery uses raw list. A lease-free
       // read records it only to check its snapshot; it never writes.
