@@ -178,3 +178,28 @@ test('the production worker and replay code still cover held and unlisted restor
   for (const path of [name(1), name(9)]) assert.deepEqual((await h.state.read(path)).value.offers, mixed.offers.slice(1));
   assert.equal((await h.ledger.healthProof()).mode, 'replay');
 });
+
+test('chat navigation reads chats in parallel through the production hold, guard and Firestore ledger', async () => {
+  // L5 (2026-11-13): chats are read up to 8 at a time. Every one still passes the hold and the indexed guard.
+  const { offer } = require('./helpers/ebay-memory.cjs');
+  const h = await setup();
+  for (let n = 1; n <= 12; n++)
+    await h.state.write(name(n), { ...chat(n), title: 'Synthetic ' + n, offers: [offer('ebay_us', 'synthetic-seller-' + n)] }, '0');
+  const app = h.app(manifestForPaths([name(3)], 0)), store = app.conversationStore;
+  const read = h.state.read, seen = { now: 0, peak: 0 };
+  h.state.read = async (key, ...args) => {
+    seen.now++; seen.peak = Math.max(seen.peak, seen.now);
+    try { await new Promise(resolve => setImmediate(resolve)); return await read(key, ...args); } finally { seen.now--; }
+  };
+  h.state.operations.length = 0;
+  const rows = await app.runRead(owner, null, () => store.listChatNavigation(owner));
+  assert.deepEqual(rows.map(row => row.title), [1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12].map(n => 'Synthetic ' + n));
+  assert.ok(rows.every(row => !row.unavailable));
+  assert.ok(seen.peak > 1 && seen.peak <= 8, 'reads overlapped, at most 8 (peak ' + seen.peak + ')');
+  assert.deepEqual(h.state.operations.filter(([op]) => op === 'write' || op === 'remove'), [], 'lease-free: nothing written');
+  // Closed for restore: every chat that needs the ledger shows as unavailable, none with its title.
+  await h.mode('closed');
+  const closed = await app.run(owner, null, () => store.listChatNavigation(owner));
+  assert.equal(closed.length, 11);
+  assert.ok(closed.every(row => row.unavailable === true && row.title === 'Temporarily unavailable'));
+});

@@ -56,12 +56,23 @@ test('results keep storage order when later chats finish first',async()=>{
 test('a failure reports the earliest failing chat, and no chat starts after it is seen',async()=>{
  const early=Object.assign(Error('state_storage_limit'),{code:'state_storage_limit'});
  const late=Object.assign(Error('state_version_conflict'),{code:'state_version_conflict'});
- // Chat 3 fails slowly; chat 6 fails at once. A one-at-a-time loop would have reported chat 3.
- const {state,seen}=await seeded(30,{wait:n=>n===3?12:1,fault:n=>n===3?early:n===6?late:null});
+ // Chats 1-8 start together. Chat 6 fails first; chat 3 fails later; the rest are still reading when chat 6 fails,
+ // so no worker is free before the failure is recorded. A one-at-a-time loop would have reported chat 3.
+ const {state,seen}=await seeded(30,{wait:n=>n===6?1:n===3?12:20,fault:n=>n===3?early:n===6?late:null});
  const durable=durableFor(await guardFor(state));
  await assert.rejects(durable.run(owner,null,()=>durable.conversationStore.listChatNavigation(owner)),{code:'state_storage_limit'});
- assert.ok(seen.started.length<30,'the list stopped starting reads after the failure ('+seen.started.length+' started)');
+ assert.deepEqual(seen.started,[1,2,3,4,5,6,7,8],'only the first 8 started; none after the failure');
  assert.equal(seen.now,0,'every started read settled before the list failed');
+});
+
+test('a write landing while the chats are read in parallel sends the read to the locked path',async()=>{
+ const {state}=await seeded(20),durable=durableFor(await guardFor(state));
+ let once=true;const read=state.read;state.read=async(key,...args)=>{const value=await read(key,...args);
+  if(once&&key===stateKey('chats',owner,id(9))){once=false;const row=state.map.get(stateKey('chats',owner,id(2)));
+   await state.write(stateKey('chats',owner,id(2)),{...row.value,title:'changed'},row.generation);}
+  return value;};
+ const list=await durable.runRead(owner,null,()=>durable.conversationStore.listChatNavigation(owner));
+ assert.equal(list[1].title,'changed');assert.equal(leaseWrites(state),2,'the retry took and released the lease');
 });
 
 test('a malformed chat name fails the list before any chat is read',async()=>{
@@ -79,12 +90,14 @@ test('without the guard the chats are read in parallel too, and a chat removed m
  assert.equal(seen.peak,8);
 });
 
-test('a guard-unavailable chat keeps its place in the list',async()=>{
- const {state}=await seeded(5),guard=await guardFor(state);
- const navigation=guard.readChatNavigation;
- const backend={...guard,async readChatNavigation(name,deadline){
-  return name===stateKey('chats',owner,id(2))?{id:id(2),title:'Temporarily unavailable',updatedAt:0,expiresAt:0,unavailable:true}:navigation(name,deadline);}};
- const durable=durableFor(backend);
+test('a chat the guard cannot clear shows as unavailable in its place; other errors still fail the list',async()=>{
+ const blocked=()=>Object.assign(Error('state_unavailable'),{code:'state_unavailable',reason:'deletion_restore_blocked'});
+ let h=await seeded(12,{wait:n=>n===2?6:1,fault:n=>n===2?blocked():null});
+ let durable=durableFor(await guardFor(h.state));
  const list=await durable.run(owner,null,()=>durable.conversationStore.listChatNavigation(owner));
- assert.deepEqual(titles(list),['chat 1','Temporarily unavailable','chat 3','chat 4','chat 5']);
+ assert.deepEqual(titles(list),expected(12).map(t=>t==='chat 2'?'Temporarily unavailable':t));
+ // The same code without a deletion reason is not the guard's to excuse.
+ h=await seeded(12,{fault:n=>n===2?Object.assign(Error('state_unavailable'),{code:'state_unavailable'}):null});
+ durable=durableFor(await guardFor(h.state));
+ await assert.rejects(durable.run(owner,null,()=>durable.conversationStore.listChatNavigation(owner)),{code:'state_unavailable'});
 });

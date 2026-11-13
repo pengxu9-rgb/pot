@@ -308,7 +308,9 @@ function createDurableState({
         return id;
       });
       // Chats are independent reads (each about three storage calls), so read up to 8 at once (L5: 30 chats one
-      // after another took about a second). Order and failure stay as before: see inOrder.
+      // after another took about a second). Order and failure stay as before: see inOrder. Cost: up to 8 whole chats
+      // in memory per list instead of 1 (a chat may be 2 MiB; stored chats were 13 KB median, 63 KB max on
+      // 2026-11-13, against 1 GiB per instance), and the guard's ledger lookups for those chats arrive together.
       const summaries = await inOrder(keys, async (key, index) => {
         if (backend.readChatNavigation) {
           // The navigation DTO carries no generation: take it first, so a later change shows as a different one.
