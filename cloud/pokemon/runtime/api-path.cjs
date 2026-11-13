@@ -6,4 +6,13 @@ const apiPattern = new RegExp(
     operations +
     "|catalog/(?:search|card|status|market)|commerce/(?:research|select|handoff|recheck-handoff|psa|read-certificate))$",
 );
-module.exports = { apiPattern };
+// Read-only owner-state calls are not counted against the beta usage limit (L5). They make no
+// provider call, each still runs under the owner's state lease, and a page load fires several at
+// once: counting them queued every call a second apart on the account counter. Exact paths only.
+const QUOTA_EXEMPT = new Set(
+  ["bootstrap", "chat-list", "chat-get", "bookmark-list", "alert-list", "collection-list"].map(
+    (operation) => "/api/creator-agent/pokemon-collector/" + operation,
+  ),
+);
+const quotaExempt = (method, url) => method === "POST" && QUOTA_EXEMPT.has(url);
+module.exports = { apiPattern, quotaExempt, QUOTA_EXEMPT };
