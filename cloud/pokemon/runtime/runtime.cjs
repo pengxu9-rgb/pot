@@ -8,7 +8,7 @@ const {
 } = require("../creator/src/lib/pokemon/googleState.cjs");
 const { staticAssetAllowed } = require("./asset-path.cjs");
 const { failProxyResponse } = require("./proxy-response.cjs");
-const { apiPattern } = require("./api-path.cjs");
+const { apiPattern, quotaExempt } = require("./api-path.cjs");
 const { pagePathAllowed } = require("./page-path.cjs");
 const { INVITE_OFFERS_API, INVITE_OFFERS_PAGE, inviteOffersPageMode } = require("../creator/src/lib/pokemon/ebayInviteAccess.cjs");
 const { createInviteOffersHandler } = require("../creator/src/lib/pokemon/ebayInviteRoute.cjs");
@@ -360,12 +360,14 @@ async function sendInviteOffers(req, res, searchSurface) {
             res.writeHead(503,{"Content-Type":"application/json","Cache-Control":"no-store"});
             res.end(JSON.stringify({error:"browsing_beta_only"}));return;
           }
+          if(!quotaExempt(req.method,req.url)){
           const quotaStop=new AbortController(),disconnected=()=>quotaStop.abort();
           req.once("aborted",disconnected);res.once("close",disconnected);
           try{await betaQuota.admit(req.headers["x-pot-beta-principal"],{signal:quotaStop.signal});}
           catch(error){if(req.aborted||res.destroyed)return;const limited=error.code==="beta_usage_limit";res.writeHead(limited?429:503,{"Content-Type":"application/json","Cache-Control":"no-store","Retry-After":String(Number.isInteger(error.retryAfter)?Math.max(1,error.retryAfter):60)});res.end(JSON.stringify({error:limited?"beta_usage_limit":"beta_limit_unavailable"}));return;}
           finally{req.removeListener("aborted",disconnected);res.removeListener("close",disconnected);}
           if(req.aborted||res.destroyed)return;
+          }
         }
         if (req.method === "POST" && req.url === INVITE_OFFERS_API) {
           await sendInviteOffers(req, res, searchSurface);
