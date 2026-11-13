@@ -10,6 +10,7 @@ import s from "./Live.module.css";
 const {
   changePersonal,
   validatePersonalList,
+  recordMatches,
 } = require("@/lib/pokemon/personalChange.cjs");
 type Condition = {
   kind: "unspecified" | "raw" | "graded";
@@ -246,17 +247,18 @@ export function PersonalForm({
       payload,
       listOperation: kind + "-list",
       confirmed: (records: RecordValue[]) =>
-        records.some(
-          (r) =>
-            r.id === id &&
-            r.card_id === cardId &&
-            JSON.stringify(r.condition) ===
-              JSON.stringify(normalizedCondition) &&
-            (kind === "collection"
-              ? r.quantity === quantityNumber && r.notes === notes.trim()
-              : r.market === market &&
-                r.currency === currency &&
-                r.threshold_minor === thresholdMinor),
+        records.some((r) =>
+          recordMatches(r, {
+            kind,
+            id,
+            card_id: cardId,
+            condition: normalizedCondition,
+            quantity: quantityNumber,
+            notes: notes.trim(),
+            market,
+            currency,
+            threshold_minor: thresholdMinor,
+          }),
         ),
     });
     flight.current = false;
