@@ -66,6 +66,12 @@ function withLegacyOwnerHold(backend, manifestJson, expectedSha256, configuredSc
     async list(prefix, deadline) {
       return visible(await backend.list(prefix, deadline));
     },
+    // A held name reads as absent, so its generation is absent too. Offered only when the backend has it.
+    ...(typeof backend.generation === 'function' ? {
+      async generation(name, deadline) {
+        return isHeld(name) ? null : backend.generation(name, deadline);
+      },
+    } : {}),
     async listPage(prefix, cursor, deadline) {
       const page = await backend.listPage(prefix, cursor, deadline);
       return { ...page, names: visible(page.names) };

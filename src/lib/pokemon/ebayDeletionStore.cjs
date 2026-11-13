@@ -349,6 +349,8 @@ function withDeletionGuard(backend,{queue,authority,indexed,hashKey,maintenance=
     return contains(message);
   }
   return {...backend,read,
+    // Lease-free reads call this first: maintenance stops them as it stops a lease write.
+    ...(typeof backend.generation==='function'?{async generation(name,deadline){assertActive();return backend.generation(name,deadline);}}:{}),
     withDeletionAccessScope(operation){return accessScope.run({probe:null},operation);},
     async readChatNavigation(name,deadline){
       const match=managedPattern.exec(name);

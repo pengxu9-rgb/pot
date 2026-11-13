@@ -220,7 +220,8 @@ export function demoRuntime(): Runtime {
               !(await durable.validSession(ctx.demoSession, options.deadline))
             )
               throw new Error("collector_caller_denied");
-            return durable.run(
+            // List reads try the lease-free path first (L5); every other personal operation takes the lease.
+            return (["collectionList", "alertList"].includes(name) ? durable.runRead : durable.run)(
               durable.ownerFor(ctx.demoSession),
               null,
               (signal: AbortSignal) =>

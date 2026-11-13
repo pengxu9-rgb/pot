@@ -114,6 +114,12 @@ function createGoogleObjectBackend({bucket,endpoint='https://storage.googleapis.
       const value=await request(objectPath(key)+'?alt=media&generation='+metadata.generation,{phase:'media'});
       if(!value)fail('state_version_conflict');return {generation:metadata.generation,value};
     },deadline,'read');},
+    // Metadata only (no body): the current generation, or null when the object is absent. Used to check that a lease-free
+    // read saw a snapshot no write overlapped (googleState readers).
+    async generation(key,deadline){return transaction(async request=>{
+      const metadata=await request(objectPath(key)+'?fields=generation',{limit:4096,phase:'metadata'});if(!metadata)return null;
+      if(!/^\d+$/.test(metadata.generation))fail('state_unavailable');return metadata.generation;
+    },deadline,'read');},
     async write(key,value,generation,deadline){
       const body=JSON.stringify(value);if(Buffer.byteLength(body)>2097152)fail('state_storage_limit');
       return transaction(async request=>{
