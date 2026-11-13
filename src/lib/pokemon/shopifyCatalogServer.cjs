@@ -1,7 +1,19 @@
 "use strict";
 const {shopifyRequest,normalizeCatalog}=require('./shopifyCatalog.cjs');
 const ENDPOINT="https://catalog.shopify.com/api/ucp/mcp",PROFILE="https://ucp.pivota.cc/.well-known/ucp-agent";
-const fail=code=>{throw Object.assign(Error(code),{code});};
+const fail=(code,extra={})=>{throw Object.assign(Error(code),{code,...extra});};
+// Seconds from a Retry-After header (delta form only), bounded; anything else is unknown.
+function retryAfter(response){
+ const value=response.headers?.get?.('retry-after');
+ return typeof value==='string'&&/^[0-9]{1,6}$/.test(value.trim())?Math.min(3600,Math.max(1,Number(value.trim()))):null;
+}
+// One line per refused or failed catalog read: which tool, the HTTP status and Shopify's own wait, never bodies.
+function logRefusal(tool,response,started,now){
+ try{console.warn(JSON.stringify({kind:'shopify_catalog_read',tool,outcome:response.status===429?'rate_limited':'unavailable',
+  http:Number.isInteger(response.status)?response.status:null,retry_after_s:retryAfter(response),
+  rate_limit_headers:[...(response.headers?.keys?.()||[])].filter(k=>/ratelimit|rate-limit|retry/i.test(k)).sort().slice(0,8),
+  duration_ms:Math.max(0,now()-started)}));}catch{}
+}
 function enabled(env=process.env){
  if(env.POKEMON_SHOPIFY_CATALOG_ENABLED===undefined||env.POKEMON_SHOPIFY_CATALOG_ENABLED==="false")return false;
  if(env.POKEMON_SHOPIFY_CATALOG_ENABLED!=="true")fail('invalid_shopify_configuration');
@@ -10,7 +22,7 @@ function enabled(env=process.env){
  return true;
 }
 async function readJson(response,signal){
- if(response.status===429)fail('shopify_rate_limited');
+ if(response.status===429)fail('shopify_rate_limited',{retryAfter:retryAfter(response)});
  if(!response.ok)fail('shopify_unavailable');
  const reader=response.body?.getReader();if(!reader)fail('shopify_unavailable');
  let length=0;const parts=[];
@@ -18,7 +30,7 @@ async function readJson(response,signal){
  finally{reader.releaseLock();}
  try{return JSON.parse(Buffer.concat(parts).toString('utf8'));}catch{fail('invalid_commerce_response');}
 }
-async function query(p,{card,signal,fetchImpl=fetch,now=Date.now()}={}){
+async function query(p,{card,signal,fetchImpl=fetch,now=Date.now(),clock=Date.now}={}){
  shopifyRequest(p);
  if(card?.card_id!==p.card_id)fail('catalog_record_unavailable');
  const c=AbortSignal.any([...(signal?[signal]:[]),AbortSignal.timeout(20000)]);c.throwIfAborted();
@@ -28,7 +40,9 @@ async function query(p,{card,signal,fetchImpl=fetch,now=Date.now()}={}){
  if(!detail&&!product)catalog.filters={available:true,ships_to:{country:'US'}};
  // Documented keyless mode with our registered profile, not a sample profile,
  // token fallback, saved beauty catalog or merchant-URL fetch. One read only.
+ const started=clock(),tool=detail||product?'get_product':'search_catalog';
  const response=await fetchImpl(ENDPOINT,{method:'POST',redirect:'error',cache:'no-store',credentials:'omit',signal:c,headers:{'Content-Type':'application/json',Accept:'application/json'},body:JSON.stringify({jsonrpc:'2.0',method:'tools/call',id:1,params:{name:detail||product?'get_product':'search_catalog',arguments:{meta:{'ucp-agent':{profile:PROFILE}},catalog}}})});
+ if(!response.ok)logRefusal(tool,response,started,clock);
  const result=await readJson(response,c);c.throwIfAborted();
  if(result.error||result.result?.isError)fail('shopify_unavailable');
  let sc=result.result?.structuredContent;

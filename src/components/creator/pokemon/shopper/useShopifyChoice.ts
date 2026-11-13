@@ -8,6 +8,15 @@ const {fingerprint, validateResponse, validateBns} = require("@/lib/pokemon/shop
 const {comparisonAssessment} = require("@/lib/pokemon/comparisonQuality.cjs");
 const EMPTY: ShopifyChoiceResponse = {schema: "pokemon.shopify-choice.v1", status: "empty", version: 0, busy: false, choice: null};
 
+// Shopify's keyless catalog refusing a read is not a broken choice: say so, and say how long Shopify asked to wait.
+export function choiceError(failure: unknown) {
+  const {code, retryAfter} = (failure || {}) as {code?: unknown; retryAfter?: unknown};
+  if (code !== "shopify_rate_limited") return "This choice could not be checked. Reopen the saved choice or try again explicitly.";
+  const wait = Number.isSafeInteger(retryAfter) && (retryAfter as number) > 0 && (retryAfter as number) <= 3600 ? retryAfter as number : 0;
+  const when = !wait ? "in a minute" : wait < 90 ? `in about ${wait} seconds` : `in about ${Math.ceil(wait / 60)} minutes`;
+  return `Shopify is limiting listing checks right now. Your choice is saved; reopen it and check again ${when}.`;
+}
+
 export default function useShopifyChoice({enabled, conversationId, cardId, offers = [], requestedGrade = "", transport = pokemonApi}: {
   enabled: boolean;
   conversationId?: string;
@@ -64,8 +73,8 @@ export default function useShopifyChoice({enabled, conversationId, cardId, offer
         setHidden(true); release(); return;
       }
       show(value);
-    } catch {
-      if (mine === generation.current && !controller.signal.aborted) setError("This choice could not be checked. Reopen the saved choice or try again explicitly.");
+    } catch (failure) {
+      if (mine === generation.current && !controller.signal.aborted) setError(choiceError(failure));
     } finally {
       if (mine === generation.current) {running.current = ""; selecting.current = ""; setPending("");}
     }

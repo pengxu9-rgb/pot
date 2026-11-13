@@ -109,7 +109,10 @@ export async function pokemonApi<T>(
           ERRORS[value.error] ||
             "This request could not finish. Please try again.",
         );
-        Object.assign(error, { code: value.code || value.error });
+        Object.assign(error, {
+          code: value.code || value.error,
+          ...(Number.isSafeInteger(value.retry_after) && value.retry_after > 0 ? { retryAfter: value.retry_after } : {}),
+        });
         throw error;
       }
       return value as T;
