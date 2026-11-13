@@ -575,14 +575,16 @@ function createDurableState({
   // during the attempt (cancel, a Shopify choice) can change in-memory state the operation consulted, so it also
   // fails the check. Any write attempt, error, change, or overrun of half the budget runs the ordinary locked path,
   // which reruns the operation.
-  const runsStarted = new Map();
+  const runsStarted = new Map(), lockedReads = new Map();
   const note = (held, map, key, value) => {
     // Two reads of one name that disagree cannot both be part of one snapshot.
     if (map.has(key) && map.get(key) !== value) held.conflict = true;
     map.set(key, value);
   };
   async function readSnapshot(owner, operation, signal, deadline) {
-    if (typeof backend.generation !== "function" || active.has(owner)) return null;
+    if (typeof backend.generation !== "function") return null;
+    // An attempt that fails only because a locked run of this owner overlapped it says so: the read may retry once.
+    if (active.has(owner)) return { overlap: true };
     const key = leaseKey(owner), started = runsStarted.get(owner) || 0;
     const held = {
       id: null, owner, conversationId: null, controller: new AbortController(),
@@ -598,7 +600,7 @@ function createDurableState({
       if (!(await leaseAbsent())) return null;
       const value = await scope.run(held, () => operation(held.controller.signal));
       if (held.controller.signal.aborted || held.conflict) return null;
-      if (active.has(owner) || (runsStarted.get(owner) || 0) !== started) return null;
+      if (active.has(owner) || (runsStarted.get(owner) || 0) !== started) return { overlap: true };
       if (!(await leaseAbsent())) return null;
       const settled = now();
       const checks = [
@@ -624,14 +626,57 @@ function createDurableState({
   async function runRead(owner, conversationId, operation, signal, requestDeadline = Infinity, cancellable = true) {
     alive();
     const deadline = Math.min(now() + hardMs, config.expiresAt, requestDeadline);
-    if (deadline > now()) {
+    const lockFree = async () => {
+      if (deadline <= now()) return null;
       const attempt = () => readSnapshot(owner, operation, signal, deadline);
       const snapshot = await (typeof backend.withDeletionAccessScope === "function"
         ? backend.withDeletionAccessScope(attempt) : attempt());
-      if (snapshot) return snapshot.value;
-      if (signal?.aborted) fail("catalog_cancelled");
+      if (!Object.hasOwn(snapshot || {}, "value") && signal?.aborted) fail("catalog_cancelled");
+      return snapshot;
+    };
+    const has = (result) => !!result && Object.hasOwn(result, "value");
+    const first = await lockFree();
+    if (has(first)) return first.value;
+    // List reads can run together (stateRequestAdmission), so several may fall back at once: one read's locked run
+    // makes the others' snapshots fail. Their locked runs on this instance go one after another, so none fails
+    // "logical_turn_in_progress" on another, and a read whose attempt a locked run overlapped tries lease-free once
+    // more before taking the lease (that run was often the only reason it fell back). Locked operations that skip admission (cancel, Shopify
+    // choices, commerce begin/finish) still fail "logical_turn_in_progress" while one of these runs, as before.
+    const previous = lockedReads.get(owner);
+    const mine = (async () => {
+      if (previous) await waitTurn(previous, signal, deadline);
+      // An attempt that failed only because a locked run overlapped it tries once more, now that the reads ahead are
+      // done; any other failure goes straight to the lease.
+      if (first?.overlap) {
+        const retry = await lockFree();
+        if (has(retry)) return retry.value;
+      }
+      return run(owner, conversationId, operation, signal, requestDeadline, cancellable);
+    })();
+    // The next read waits for this one and for every read ahead of it, even when this one gives up early.
+    const tail = Promise.allSettled([previous, mine]).then(() => {});
+    lockedReads.set(owner, tail);
+    try {
+      return await mine;
+    } finally {
+      if (lockedReads.get(owner) === tail) lockedReads.delete(owner);
     }
-    return run(owner, conversationId, operation, signal, requestDeadline, cancellable);
+  }
+  // Waits for the reads ahead; a cancelled request or the request deadline ends the wait at once.
+  function waitTurn(previous, signal, deadline) {
+    return new Promise((resolve, reject) => {
+      const settle = (error) => {
+        clearTimeout(timer);
+        signal?.removeEventListener("abort", abort);
+        if (error) reject(Object.assign(new Error(error), { code: error }));
+        else resolve();
+      };
+      const abort = () => settle("catalog_cancelled");
+      const timer = setTimeout(() => settle("state_timeout"), Math.max(1, deadline - now()));
+      signal?.addEventListener("abort", abort, { once: true });
+      if (signal?.aborted) abort();
+      previous.then(() => settle());
+    });
   }
   async function cancel(session, id, deadline = Infinity) {
     alive();

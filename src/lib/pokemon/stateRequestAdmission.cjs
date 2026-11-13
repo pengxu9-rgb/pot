@@ -4,6 +4,11 @@ const fail = (code) => Object.assign(new Error(code), { code });
 
 // Coordinate complete owner-state operations, including lease cleanup. This
 // queues the original request once; it never replays a write or retains a result.
+// Jobs start in arrival order. A shared job (a list read that takes no in-memory lock and tries the lease-free path,
+// L5) runs alongside the shared jobs started with it; any other job runs alone. A shared job never starts ahead of
+// an earlier job that is still waiting, so a write is not held back by reads that arrive after it.
+// maxQueuedPerOwner bounds waiting jobs only; running shared jobs are bounded by the server's request concurrency.
+const SHARED_OPERATIONS = new Set(["chat-list", "bookmark-list", "collection-list", "alert-list"]);
 function createStateRequestAdmission({
   maxQueuedPerOwner = 8,
   maxOwners = 128,
@@ -24,29 +29,35 @@ function createStateRequestAdmission({
     job.signal?.removeEventListener("abort", job.abort);
   };
   function drain(owner, gate) {
-    if (gate.active) return;
-    const job = gate.queue.shift();
-    if (!job) {
-      owners.delete(owner);
-      return;
-    }
-    clear(job);
-    gate.active = true;
-    void (async () => {
-      try {
-        if (job.signal?.aborted) throw fail("catalog_cancelled");
-        if (job.deadline <= now()) throw fail("state_timeout");
-        job.resolve(await job.operation());
-      } catch (error) {
-        job.reject(error);
-      } finally {
-        gate.active = false;
-        drain(owner, gate);
+    for (;;) {
+      const job = gate.queue[0];
+      if (!job) {
+        if (!gate.active) owners.delete(owner);
+        return;
       }
-    })();
+      // An exclusive job waits for every running job; a shared job waits only for a running exclusive one.
+      if (gate.exclusive || (!job.shared && gate.active)) return;
+      gate.queue.shift();
+      clear(job);
+      gate.active++;
+      if (!job.shared) gate.exclusive = true;
+      void (async () => {
+        try {
+          if (job.signal?.aborted) throw fail("catalog_cancelled");
+          if (job.deadline <= now()) throw fail("state_timeout");
+          job.resolve(await job.operation());
+        } catch (error) {
+          job.reject(error);
+        } finally {
+          gate.active--;
+          if (!job.shared) gate.exclusive = false;
+          drain(owner, gate);
+        }
+      })();
+    }
   }
   return {
-    run(owner, operation, signal, deadline) {
+    run(owner, operation, signal, deadline, { shared = false } = {}) {
       if (
         !/^[a-f0-9]{64}$/.test(owner) ||
         typeof operation !== "function" ||
@@ -59,13 +70,13 @@ function createStateRequestAdmission({
       if (!gate) {
         if (owners.size >= maxOwners)
           return Promise.reject(fail("logical_turn_in_progress"));
-        gate = { active: false, queue: [] };
+        gate = { active: 0, exclusive: false, queue: [] };
         owners.set(owner, gate);
       }
       if (gate.queue.length >= maxQueuedPerOwner)
         return Promise.reject(fail("logical_turn_in_progress"));
       return new Promise((resolve, reject) => {
-        const job = { operation, signal, deadline, resolve, reject };
+        const job = { operation, signal, deadline, resolve, reject, shared: shared === true };
         const remove = (code) => {
           const index = gate.queue.indexOf(job);
           if (index < 0) return;
@@ -73,6 +84,8 @@ function createStateRequestAdmission({
           clear(job);
           reject(fail(code));
           if (!gate.active && !gate.queue.length) owners.delete(owner);
+          // A waiting exclusive job may have been the only thing holding shared jobs behind it.
+          else drain(owner, gate);
         };
         job.abort = () => remove("catalog_cancelled");
         job.timer = setTimeout(
@@ -87,9 +100,9 @@ function createStateRequestAdmission({
     },
   };
 }
-function withStateRequestAdmission(owner, operation, signal, deadline) {
+function withStateRequestAdmission(owner, operation, signal, deadline, options) {
   const admission =
     globalThis[key] || (globalThis[key] = createStateRequestAdmission());
-  return admission.run(owner, operation, signal, deadline);
+  return admission.run(owner, operation, signal, deadline, options);
 }
-module.exports = { createStateRequestAdmission, withStateRequestAdmission };
+module.exports = { createStateRequestAdmission, withStateRequestAdmission, SHARED_OPERATIONS };
