@@ -34,6 +34,28 @@ function catalogQuery(text) {
     .replace(/\bJapanese\b/gi,"ja").replace(/\bEnglish\b/gi,"en")
     .replace(/\s+/g, " ").trim().slice(0, 240);
 }
+// The words a shopper wraps around a card when asking about its price ("what's the price history", "has it gone up
+// lately?", "is 11100 yen a good deal?"). The catalog search needs every word to match, so they returned no card at
+// all (live persona test, 2026-11-13). This query is only a second try after the full one matched nothing: some of
+// these words also occur in card names (Team Up, Gust of Wind), and the full query keeps every one of them.
+const CONTRACTIONS = /\b(?:what|it|that|i|how|there|who|here)['’](?:s|m|re|ll|d|ve)\b/gi;
+const QUESTION_PHRASES = /\b(?:gone|go|going|went)\s+(?:up|down)(?:\s+or\s+(?:up|down))?\b|\b(?:price|prices|cost|value)\s+of\b|\bover\s+time\b|\bright\s+now\b|\bthese\s+days\b|\b(?:under|below|above|around|about|less\s+than|more\s+than)\s+(?=[¥$€£]|\d)/gi;
+const QUESTION_WORDS = /\b(?:hi|hey|hello|thanks|thank|ok|okay|so|is|it|its|are|was|were|has|have|had|do|does|did|this|that|which|what|whats|how|much|should|lately|recently|history|historical|trend|trends|trending|cost|costs|worth|good|fair|deal|deals|cheap|cheaper|cheapest|expensive|lowest|highest|budget|looking|tell|know|want|need)\b/gi;
+// An asking price or budget ("11100 yen", "¥30,000", "$300", "1万円").
+const AMOUNTS = /(?:[¥$€£]\s*\d[\d,]*(?:\.\d+)?|\b\d[\d,]*(?:\.\d+)?\s*(?:yen|jpy|usd|hkd|dollars?|bucks)\b|\d[\d,]*(?:\.\d+)?\s*(?:万円|万|円))/gi;
+function questionlessQuery(text) {
+  return catalogQuery(String(text).replace(CONTRACTIONS, " ").replace(QUESTION_PHRASES, " ").replace(AMOUNTS, " ")
+    // "the 173/165 one": the shopper's pointer at a printing already named by its number.
+    .replace(/(\d{1,3}\/[a-z0-9-]{1,32})\s+one\b/gi, "$1"))
+    .replace(QUESTION_WORDS, " ")
+    // Sentence punctuation only: "SV03.5", "Mr. Mime", "Mime Jr." and "173/165" keep their dot and slash.
+    .replace(/[?!,;"“”]+/g, " ").replace(/(\p{L}{3,}|\d)\.(?=\s|$)/gu, "$1")
+    .replace(/\s+/g, " ").trim().slice(0, 240);
+}
+// Pot records no price history; a question about one gets the current listings and a plain note saying so.
+function asksPriceHistory(text) {
+  return typeof text === "string" && /\b(?:price\s+history|history|historical|trends?|trending|over\s+time|(?:gone|go|going|went)\s+(?:up|down)|risen|fallen|price\s+changes?)\b/i.test(text.normalize("NFKC"));
+}
 function cardResearchQuery(card, text = "") {
   const grade = String(text).match(/\bPSA\s*(\d+(?:\.\d+)?)\b/i);
   return [card.name.replace(" · synthetic example", ""), card.set_code, card.collector_number, grade ? "PSA " + grade[1] : ""].filter(Boolean).join(" ").slice(0, 240);
@@ -45,4 +67,4 @@ function researchGradeFilter(query){
   if(!claims.length||claims.some(c=>c[1].toUpperCase()!=="PSA")||new Set(claims.map(c=>c[2])).size!==1)return "";
   const grade=claims[0][2];return /^\d{1,2}(?:\.\d)?$/.test(grade)&&Number(grade)>0&&Number(grade)<=10?grade:"";
 }
-module.exports = { commerceIntent, catalogQuery, cardResearchQuery, researchGradeFilter };
+module.exports = { commerceIntent, catalogQuery, questionlessQuery, cardResearchQuery, researchGradeFilter, asksPriceHistory };

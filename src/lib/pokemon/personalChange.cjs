@@ -45,6 +45,26 @@ function validatePersonalList(records, kind) {
   }
   return records;
 }
+// A saved record is confirmed field by field. Stored records come back in canonical form (keys sorted by the
+// provenance seal, ebayStateProvenance stripSeal), so comparing JSON text in the form's key order never matched (L-P1).
+const CONDITION_FIELDS = ["kind", "description", "grade_company", "grade"];
+function sameCondition(a, b) {
+  return !!a && !!b && CONDITION_FIELDS.every((k) => a[k] === b[k]);
+}
+function recordMatches(record, expected) {
+  if (
+    !record ||
+    record.id !== expected.id ||
+    record.card_id !== expected.card_id ||
+    !sameCondition(record.condition, expected.condition)
+  )
+    return false;
+  return expected.kind === "collection"
+    ? record.quantity === expected.quantity && record.notes === expected.notes
+    : record.market === expected.market &&
+        record.currency === expected.currency &&
+        record.threshold_minor === expected.threshold_minor;
+}
 async function changePersonal({
   api,
   operation,
@@ -87,4 +107,4 @@ async function changePersonal({
     };
   }
 }
-module.exports = { changePersonal, validatePersonalList };
+module.exports = { changePersonal, validatePersonalList, recordMatches, sameCondition };

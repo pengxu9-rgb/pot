@@ -47,7 +47,9 @@ function harness(initial=conversation()){
       if(id==='../live/useConversationCommerce')return load('live/useConversationCommerce.ts');
       if(id.startsWith('@/lib/'))return localRequire(path.resolve(__dirname,'../src/lib',id.slice('@/lib/'.length)));
       throw Error('Unexpected import: '+id);
-    },AbortController,Date,Set,Map,Error,crypto:require('node:crypto').webcrypto,setTimeout,clearTimeout});
+    // The hook's background settle re-reads a busy conversation on a timer; an unref'd timer lets the file end
+    // when a test is done (each test that needs it awaits real time itself).
+    },AbortController,Date,Set,Map,Error,crypto:require('node:crypto').webcrypto,setTimeout:(fn,ms)=>{const t=setTimeout(fn,ms);t.unref?.();return t;},clearTimeout});
     modules.set(filename,moduleValue.exports);return moduleValue.exports;
   }
   const useMobileAgent=load('shopper/useMobileAgent.ts').default;
@@ -129,4 +131,41 @@ test('Refresh waits for Stop recovery to finish instead of racing its canonical 
   stopRead.resolve({...conversation(),busy:true});await stopping;await sending;await h.settle();
   assert.equal(h.value.ready,false);assert.match(h.value.error,/still settling/);
   await h.value.refreshConversation();await h.settle();assert.equal(h.value.ready,true);assert.equal(h.value.error,'');assert.equal(h.value.thread.version,2);onlyExplicitTurn(h);
+});
+
+// Live persona test (2026-11-13): after Stop, or a reload mid-check, the page read the conversation once, found the
+// server still finishing the check, and stayed on "still settling" until a manual refresh. It now re-reads in the
+// background until the conversation settles.
+const realWait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+test('after Stop finds the check still finishing, the page settles by itself once the server records the result',async()=>{
+  const h=harness();await h.settle();await stopPending(h,{...conversation(),busy:true});
+  assert.equal(h.value.ready,false);assert.match(h.value.error,/still settling/);
+  const before=h.requests.filter(r=>r.operation==='chat-get').length;
+  h.setStored(interrupted());await realWait(1700);await h.settle();
+  assert.equal(h.value.ready,true);assert.equal(h.value.error,'');assert.equal(h.value.flow.error,'');assert.equal(h.value.thread.version,2);
+  assert.equal(h.requests.filter(r=>r.operation==='chat-get').length,before+1,'one background read');onlyExplicitTurn(h);
+});
+test('a page opened on a busy conversation settles by itself, and a conversation that stays busy is only re-read',async()=>{
+  const h=harness({...conversation(),busy:true});await h.settle();
+  assert.equal(h.value.thread.busy,true);
+  await realWait(1700);await h.settle();
+  assert.equal(h.value.thread.busy,true,'still busy: nothing adopted');assert.ok(h.requests.filter(r=>r.operation==='chat-get').length>=2);
+  assert.equal(h.requests.filter(r=>!['bootstrap','bookmark-list','chat-list','chat-get'].includes(r.operation)).length,0,'reads only');
+  h.setStored(interrupted());await realWait(1600);await h.settle();
+  assert.equal(h.value.thread.busy,false);assert.equal(h.value.thread.version,2);assert.equal(h.value.error,'');
+});
+test('a background settle that lands after New Chat changes nothing',async()=>{
+  const h=harness();await h.settle();await stopPending(h,{...conversation(),busy:true});
+  h.value.newChat();h.navigate(null);await h.settle();
+  h.setStored(interrupted());await realWait(1700);await h.settle();
+  assert.equal(h.value.thread,null);
+});
+test('a background settle clears only the settling message, not an unrelated error',async()=>{
+  const h=harness();await h.settle();await stopPending(h,{...conversation(),busy:true});
+  assert.match(h.value.error,/still settling/);
+  h.setStored(interrupted());await realWait(1700);await h.settle();assert.equal(h.value.error,'');
+  const other=harness({...conversation(),busy:true});await other.settle();
+  other.value.flow.setError('Selected listing expired');await other.settle();
+  other.setStored(interrupted());await realWait(1700);await other.settle();
+  assert.equal(other.value.thread.busy,false);assert.equal(other.value.error,'Selected listing expired');
 });

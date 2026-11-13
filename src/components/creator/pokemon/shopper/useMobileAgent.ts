@@ -17,13 +17,13 @@ const ROOT="/creator/pokemon-collector/shopper";
 // the generic Retry-After (60 s) is not honoured: contention clears in seconds.
 const BOOT_RETRY="beta_limit_unavailable",BOOT_ATTEMPTS=2,BOOT_BACKOFF_MS=1500;
 type Sheet="offers"|"compare"|"preferences"|"saved"|"history"|"handoff"|"psa"|"certificate-evidence"|null;
-export type CatalogDraft={text:string;cards:Card[];product_urls:string[];grade:string;catalogOnly?:boolean;total?:number};
+export type CatalogDraft={text:string;cards:Card[];product_urls:string[];grade:string;catalogOnly?:boolean;total?:number;relaxed?:string};
 export default function useMobileAgent({browsingBeta=false,readOnlyOffers=false,readOnlySources=["snkrdunk"],shopifyEnabled=false,manualMercariHandoff=false}:{browsingBeta?:boolean;readOnlyOffers?:boolean;readOnlySources?:string[];shopifyEnabled?:boolean;manualMercariHandoff?:boolean}={}){
   const router=useRouter(),params=useSearchParams(),desired=params.get("conversation");
   const [transportPending,setTransportPending]=useState(false),[psaPending,setPsaPending]=useState(false),[ready,setReady]=useState(false),[error,setError]=useState(""),[pending,setPending]=useState(""),[thread,setThread]=useState<Conversation|null>(null),
     [history,setHistory]=useState<ConversationSummary[]>([]),[bookmarks,setBookmarks]=useState<Bookmark[]>([]),[bookmarkUnverified,setBookmarkUnverified]=useState(false),
     [draft,setDraft]=useState<CatalogDraft|null>(null),[card,setCard]=useState<Card|null>(null),[sheet,setSheet]=useState<Sheet>(null),[restoredResearchAnchor,setRestoredResearchAnchor]=useState(false),[certificate,setCertificate]=useState(""),[certificateOfferId,setCertificateOfferId]=useState(""),
-    [certificateEvidenceOffer,setCertificateEvidenceOffer]=useState<Offer|null>(null),[budget,setBudget]=useState<number|null>(null),[boot,setBoot]=useState(0),[budgetCurrency,setBudgetCurrency]=useState<string|null>(null),[gradePreference,setGradePreference]=useState(""),[compareIds,setCompareIds]=useState<string[]>([]);
+    [certificateEvidenceOffer,setCertificateEvidenceOffer]=useState<Offer|null>(null),[budget,setBudget]=useState<number|null>(null),[boot,setBoot]=useState(0),[budgetCurrency,setBudgetCurrency]=useState<string|null>(null),[gradePreference,setGradePreference]=useState(""),[compareIds,setCompareIds]=useState<string[]>([]),[notice,setNotice]=useState("");
   const generation=useRef(0),refreshRead=useRef(0),flight=useRef<AbortController|null>(null),running=useRef(false),loaded=useRef<string|null>(null),nativeGrade=useRef(""),researchUrlContext=useRef<{cardId:string;urls:string[]}|null>(null),threadRef=useRef(thread);threadRef.current=thread;
   const transportRunning=useRef(false);
   const transport=useConversationCommerce(thread,adopt,()=>setReady(false),busy=>{transportRunning.current=busy;setTransportPending(busy);});
@@ -48,7 +48,7 @@ export default function useMobileAgent({browsingBeta=false,readOnlyOffers=false,
     // Next's native-history wrapper keeps useSearchParams in sync without a fetch.
     if(desired!==value.id&&typeof window!=="undefined")window.history.replaceState(null,"",ROOT+"?conversation="+encodeURIComponent(value.id));
   }
-  function clearCurrent(){setRestoredResearchAnchor(false);setCertificateEvidenceOffer(null);shopify.reset();flow.reset();researchUrlContext.current=null;setCard(null);setDraft(null);setCertificate("");setCertificateOfferId("");setSheet(null);setCompareIds([]);}
+  function clearCurrent(){setNotice("");setRestoredResearchAnchor(false);setCertificateEvidenceOffer(null);shopify.reset();flow.reset();researchUrlContext.current=null;setCard(null);setDraft(null);setCertificate("");setCertificateOfferId("");setSheet(null);setCompareIds([]);}
   useEffect(()=>{
     if(desired&&loaded.current===desired)return;
     const c=new AbortController(),mine=++generation.current;flight.current?.abort();flight.current=c;running.current=true;
@@ -90,6 +90,20 @@ export default function useMobileAgent({browsingBeta=false,readOnlyOffers=false,
   },[desired,boot]);
   useEffect(()=>()=>{generation.current++;flight.current?.abort();},[]);
   useEffect(()=>{setCertificate("");setCertificateOfferId("");if(sheet==="psa"||sheet==="certificate-evidence")setSheet(null);setCertificateEvidenceOffer(null);},[flow.bindingKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  // A busy conversation with nothing running here is a check still finishing on the server (after Stop, or after
+  // the page reloaded mid-check). Wait for it in the background and clear the stale "settling" state when it lands.
+  useEffect(()=>{
+    const active=thread;if(!active?.busy||pending||running.current||transportRunning.current)return;
+    const mine=generation.current;let stopped=false;
+    const isCurrent=()=>!stopped&&mine===generation.current&&threadRef.current?.id===active.id&&!running.current&&!transportRunning.current;
+    void shared.settleConversation({read:()=>api<Conversation>("chat-get",{id:active.id}),isCurrent,
+      sleep:(ms:number)=>new Promise(resolve=>setTimeout(resolve,ms))}).then((value:Conversation|null)=>{
+      if(!value||!isCurrent())return;
+      adopt(value);setReady(true);setError(shared.clearSettling);flow.clearStoppedError();
+    });
+    return()=>{stopped=true;};
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  },[thread?.id,thread?.busy,pending]);
   function canAct(){return shared.mutationReady({ready,pending:running.current||flow.running.current||shopify.running.current||psaPending||transportRunning.current,conversationBusy:threadRef.current?.busy,bookmarkUnverified});}
   async function task(kind:string,work:(signal:AbortSignal,current:()=>boolean)=>Promise<void>){
     if(!canAct())return;
@@ -106,7 +120,7 @@ export default function useMobileAgent({browsingBeta=false,readOnlyOffers=false,
     // Recovery reads can finish out of order; only the latest may update readiness.
     const read=++refreshRead.current,current=()=>mine===generation.current&&threadRef.current?.id===active.id&&read===refreshRead.current;
     setPending("history");setError("");
-    try{const value=await api<Conversation>("chat-get",{id:active.id});if(current()){adopt(value);setReady(!value.busy);if(value.busy)setError("The previous check is still settling. Refresh this conversation before continuing.");else flow.clearStoppedError();}}
+    try{const value=await api<Conversation>("chat-get",{id:active.id});if(current()){adopt(value);setReady(!value.busy);if(value.busy)setError("The previous check is still settling on the server. This chat updates when it finishes, or refresh it.");else flow.clearStoppedError();}}
     catch(e){if(current()){setReady(false);setError(e instanceof Error?e.message:"Reload the private session.");}}
     finally{if(current())setPending("");}
   }
@@ -119,7 +133,7 @@ export default function useMobileAgent({browsingBeta=false,readOnlyOffers=false,
     const current=()=>mine===generation.current&&threadRef.current?.id===active?.id;
     try{
       if(active){try{await api("chat-cancel",{id:active.id});}catch{/* A current read settles the result; provider work is never repeated. */}
-        const value=await api<Conversation>("chat-get",{id:active.id});if(current()){adopt(value);if(value.busy)throw Error("The previous check is still settling. Refresh this conversation before continuing.");flow.clearStoppedError();setError("");setReady(true);}
+        const value=await api<Conversation>("chat-get",{id:active.id});if(current()){adopt(value);if(value.busy)throw Error("The previous check is still settling on the server. This chat updates when it finishes, or refresh it.");flow.clearStoppedError();setError("");setReady(true);}
       }else if(current()){flow.clearStoppedError();setError("");setReady(true);}
     }catch(e){if(current())setError(e instanceof Error?e.message:"Refresh this conversation before continuing.");}
     finally{if(current()){running.current=false;setPending("");}}
@@ -141,7 +155,13 @@ export default function useMobileAgent({browsingBeta=false,readOnlyOffers=false,
     if(!canAct())return;clearCurrent();const q=shared.catalogQuery(text.normalize("NFKC"));
     if(!q){setError("Name the catalog printing before checking a product URL.");return;}
     const grade=shared.requestedResearchGrade(text,threadRef.current?.workspace?.result?.preferences);flow.setGrade(grade);
-    await task("catalog",async(signal,current)=>{const result=await api<{cards:Card[]}>("catalog/search",{q,offset:0},signal);if(current())setDraft({text,cards:result.cards.slice(0,12),product_urls:urls,grade});});
+    await task("catalog",async(signal,current)=>{
+      let result=await api<{cards:Card[]}>("catalog/search",{q,offset:0},signal),relaxed="";
+      // Nothing matched every word: try once more without the question's own words, and say so beside the choices.
+      if(!result.cards.length&&current()){const q2=shared.questionlessQuery(text.normalize("NFKC"));
+        if(q2&&q2!==q){const second=await api<{cards:Card[]}>("catalog/search",{q:q2,offset:0},signal);if(second.cards.length){result=second;relaxed=q2;}}}
+      if(current())setDraft({text,cards:result.cards.slice(0,12),product_urls:urls,grade,...(relaxed?{relaxed}:{})});
+    });
   }
   async function searchCatalog(query:string){
     clearCurrent();
@@ -181,7 +201,7 @@ export default function useMobileAgent({browsingBeta=false,readOnlyOffers=false,
   async function prepareHandoff(mercariOfferId?:string){setError("");await flow.prepareHandoff(mercariOfferId);}
   useEffect(()=>{if(flow.receipt)setSheet(current=>current==="compare"||current==="handoff"?"handoff":current);},[flow.receipt]);
   async function send(text:string){
-    const value=text.trim();if(!value||!canAct())return;
+    const value=text.trim();if(!value||!canAct())return;setNotice("");
     const lookup=browsingBeta?shared.catalogSearchCommand(value):null;
     if(lookup){if(lookup.error){setError(lookup.error);return;}await searchCatalog(lookup.query);return;}
     const intent=shared.commerceIntent(value);
@@ -190,7 +210,12 @@ export default function useMobileAgent({browsingBeta=false,readOnlyOffers=false,
     if(browsingBeta&&!readOnlyOffers){setSheet("offers");return;}
     if(readOnlyOffers&&intent.kind!=="research"){setSheet("compare");setError(manualMercariHandoff&&(intent.kind==="handoff"||intent.kind==="select")?"Choose Check with Buy&Ship HK on the Mercari listing you want to review.":"BNS quotes, certificate lookups, orders and payments are disabled here.");return;}
     if(intent.kind==="research"){
-      if(/^(?:refresh|refresh offers|check again)[.!]?$/i.test(value)&&card)await researchCard(card);else await findCatalog(value,intent.product_urls||[]);
+      // A question that names only the card on screen by its number checks that card, as Check again does. A grade
+      // request keeps its own path (PSA 10 rechecks the conversation first), and a URL is a new product to check.
+      const sameCard=!!card&&!intent.product_urls?.length&&!/\bPSA\s*\d/i.test(value.normalize("NFKC"))&&shared.refersToCard(shared.questionlessQuery(value.normalize("NFKC")),card);
+      if(/^(?:refresh|refresh offers|check again)[.!]?$/i.test(value)&&card)await researchCard(card);
+      else if(sameCard&&card){await researchCard(card);if(shared.asksPriceHistory(value))setNotice(shared.PRICE_HISTORY_NOTE);}
+      else await findCatalog(value,intent.product_urls||[]);
     }else if(intent.kind==="select"){
       // Visible board filters and sorting are local presentation state. Never
       // interpret a numeric chat choice against a different source-order array.
@@ -223,6 +248,6 @@ export default function useMobileAgent({browsingBeta=false,readOnlyOffers=false,
   const messages=thread?.messages||[],cards=[...new Map([...messages.flatMap(m=>m.cards||[]),...(draft?.cards||[]),...bookmarks.map(b=>b.card),...(card?[card]:[])].map(c=>[c.card_id,c])).values()].slice(0,100),
     latestCatalogMessage=[...messages].reverse().find(m=>m.role==="assistant"&&!m.commerce&&m.status==="accepted"),feedback=thread?.workspace?.collecting_feedback||{};
   const restoringConversation=!ready&&!!desired&&!thread;
-  return {ready,restoringConversation,error:error||flow.error,pending:pending||flow.pending||(shopify.pending?"shopify":"")||(transportPending?"commerce":"")||(psaPending?"psa":""),thread,history,bookmarks,bookmarkUnverified,messages,cards,draft,card,sheet,restoredResearchAnchor,certificate,certificateOfferId,openCertificate,certificateEvidenceOffer,openCertificateEvidence,useCertificateNumber,budget,budgetCurrency,gradePreference,compareIds,feedback,latestCatalogMessage,flow,shopify,
+  return {notice,ready,restoringConversation,error:error||flow.error,pending:pending||flow.pending||(shopify.pending?"shopify":"")||(transportPending?"commerce":"")||(psaPending?"psa":""),thread,history,bookmarks,bookmarkUnverified,messages,cards,draft,card,sheet,restoredResearchAnchor,certificate,certificateOfferId,openCertificate,certificateEvidenceOffer,openCertificateEvidence,useCertificateNumber,budget,budgetCurrency,gradePreference,compareIds,feedback,latestCatalogMessage,flow,shopify,
     transport,setPsaPending,setSheet,setError,setCertificate,send,researchCard,researchPsa10,historicalResearch,prepareHandoff,saveCard,updatePreferences,newChat,resume,toggleCompare,catalogAction,refreshConversation,stop};
 }
