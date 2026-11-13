@@ -90,6 +90,20 @@ export default function useMobileAgent({browsingBeta=false,readOnlyOffers=false,
   },[desired,boot]);
   useEffect(()=>()=>{generation.current++;flight.current?.abort();},[]);
   useEffect(()=>{setCertificate("");setCertificateOfferId("");if(sheet==="psa"||sheet==="certificate-evidence")setSheet(null);setCertificateEvidenceOffer(null);},[flow.bindingKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  // A busy conversation with nothing running here is a check still finishing on the server (after Stop, or after
+  // the page reloaded mid-check). Wait for it in the background and clear the stale "settling" state when it lands.
+  useEffect(()=>{
+    const active=thread;if(!active?.busy||pending||running.current||transportRunning.current)return;
+    const mine=generation.current;let stopped=false;
+    const isCurrent=()=>!stopped&&mine===generation.current&&threadRef.current?.id===active.id&&!running.current&&!transportRunning.current;
+    void shared.settleConversation({read:()=>api<Conversation>("chat-get",{id:active.id}),isCurrent,
+      sleep:(ms:number)=>new Promise(resolve=>setTimeout(resolve,ms))}).then((value:Conversation|null)=>{
+      if(!value||!isCurrent())return;
+      adopt(value);setReady(true);setError("");flow.clearStoppedError();
+    });
+    return()=>{stopped=true;};
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  },[thread?.id,thread?.busy,pending]);
   function canAct(){return shared.mutationReady({ready,pending:running.current||flow.running.current||shopify.running.current||psaPending||transportRunning.current,conversationBusy:threadRef.current?.busy,bookmarkUnverified});}
   async function task(kind:string,work:(signal:AbortSignal,current:()=>boolean)=>Promise<void>){
     if(!canAct())return;
@@ -106,7 +120,7 @@ export default function useMobileAgent({browsingBeta=false,readOnlyOffers=false,
     // Recovery reads can finish out of order; only the latest may update readiness.
     const read=++refreshRead.current,current=()=>mine===generation.current&&threadRef.current?.id===active.id&&read===refreshRead.current;
     setPending("history");setError("");
-    try{const value=await api<Conversation>("chat-get",{id:active.id});if(current()){adopt(value);setReady(!value.busy);if(value.busy)setError("The previous check is still settling. Refresh this conversation before continuing.");else flow.clearStoppedError();}}
+    try{const value=await api<Conversation>("chat-get",{id:active.id});if(current()){adopt(value);setReady(!value.busy);if(value.busy)setError("The previous check is still settling on the server. This chat updates when it finishes.");else flow.clearStoppedError();}}
     catch(e){if(current()){setReady(false);setError(e instanceof Error?e.message:"Reload the private session.");}}
     finally{if(current())setPending("");}
   }
@@ -119,7 +133,7 @@ export default function useMobileAgent({browsingBeta=false,readOnlyOffers=false,
     const current=()=>mine===generation.current&&threadRef.current?.id===active?.id;
     try{
       if(active){try{await api("chat-cancel",{id:active.id});}catch{/* A current read settles the result; provider work is never repeated. */}
-        const value=await api<Conversation>("chat-get",{id:active.id});if(current()){adopt(value);if(value.busy)throw Error("The previous check is still settling. Refresh this conversation before continuing.");flow.clearStoppedError();setError("");setReady(true);}
+        const value=await api<Conversation>("chat-get",{id:active.id});if(current()){adopt(value);if(value.busy)throw Error("The previous check is still settling on the server. This chat updates when it finishes.");flow.clearStoppedError();setError("");setReady(true);}
       }else if(current()){flow.clearStoppedError();setError("");setReady(true);}
     }catch(e){if(current())setError(e instanceof Error?e.message:"Refresh this conversation before continuing.");}
     finally{if(current()){running.current=false;setPending("");}}

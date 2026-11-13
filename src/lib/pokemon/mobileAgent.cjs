@@ -112,4 +112,20 @@ function previewScope({browsingBeta = false, readOnlyOffers = false, readOnlySou
   }
   return browsingBeta ? "Seller offers and BNS quotes off · Orders and payments disabled" : "Orders and payments disabled";
 }
-module.exports = { WELCOME_RESEARCH, previewScope, researchResumeContext, researchShortcutCard, catalogSearchCommand, savedBudget, hasBudget, budgetFormDraft, budgetMinorFromDraft, nativePsaGrade, requestedResearchGrade, gradeForResearch, urlsForResearch, mutationReady, visibleOffers, money, selectionRequest, sameEvidence, commerceIntent, catalogQuery, cardResearchQuery };
+// A check stopped or interrupted on the page keeps running on the server and leaves the conversation busy until it
+// records its result. Re-read the conversation until it settles, a bounded number of times, instead of leaving the
+// shopper on "still settling" until a manual refresh (live persona test, 2026-11-13). Reads are quota-exempt and
+// never cancel anything. Returns the settled conversation, or null when it stayed busy, the page moved on, or a read
+// failed.
+async function settleConversation({ read, isCurrent, sleep, intervalMs = 1500, attempts = 30 }) {
+  for (let attempt = 0; attempt < attempts; attempt++) {
+    await sleep(intervalMs);
+    if (!isCurrent()) return null;
+    let value;
+    try { value = await read(); } catch { return null; }
+    if (!isCurrent()) return null;
+    if (value && !value.busy) return value;
+  }
+  return null;
+}
+module.exports = { settleConversation, WELCOME_RESEARCH, previewScope, researchResumeContext, researchShortcutCard, catalogSearchCommand, savedBudget, hasBudget, budgetFormDraft, budgetMinorFromDraft, nativePsaGrade, requestedResearchGrade, gradeForResearch, urlsForResearch, mutationReady, visibleOffers, money, selectionRequest, sameEvidence, commerceIntent, catalogQuery, cardResearchQuery };
