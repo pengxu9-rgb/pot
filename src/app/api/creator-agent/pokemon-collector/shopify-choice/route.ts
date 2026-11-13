@@ -24,7 +24,10 @@ export async function POST(req:NextRequest){
   if(denied.includes(code))return json(403,{error:code});
   if(code==="invalid_shopify_choice_request")return json(400,{error:code});
   if(["shopify_choice_version_conflict","shopify_choice_busy","shopify_choice_expired","shopify_choice_identity_changed","shopify_choice_identity_conflict","shopify_choice_offer_unavailable","shopify_choice_evidence_expired","logical_turn_in_progress","chat_not_found","shopify_listing_changed","shopify_listing_unavailable","shopify_product_changed"].includes(code))return json(409,{error:code});
-  if(code==="shopify_rate_limited")return json(429,{error:code});
+  if(code==="shopify_rate_limited"){
+   const wait=(error as {retryAfter?:unknown})?.retryAfter,seconds=Number.isSafeInteger(wait)&&(wait as number)>=1&&(wait as number)<=3600?wait as number:null;
+   return NextResponse.json({error:code,retry_after:seconds},{status:429,headers:{"Cache-Control":"no-store","X-Content-Type-Options":"nosniff",...(seconds?{"Retry-After":String(seconds)}:{})}});
+  }
   // Never echo provider bodies, merchant data or storage details into history/errors.
   return json(503,{error:"shopify_choice_unavailable"});
  }
