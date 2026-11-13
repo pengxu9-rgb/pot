@@ -468,6 +468,13 @@ function createDurableState({
         const latest = await backend.read(key, held.deadline);
         if (!latest || latest.value.id !== held.id) fail("state_lease_lost");
         if (latest.value.cancelled) fail("catalog_cancelled");
+        // The committed mark only settles a race with cancel(). An operation that wrote nothing and that
+        // cancel() can never target (not cancellable, or no conversation to match) has no race to settle,
+        // and skipping the mark saves one paced write of the lease object (about a second, L5).
+        if (!held.dirty && (!cancellable || held.conversationId === null)) {
+          clean = true;
+          return result;
+        }
         // A remote cancellation either wins this CAS, or observes committed and returns false.
         try {
           held.generation = await backend.write(
