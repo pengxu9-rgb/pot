@@ -189,6 +189,61 @@ def _broad_character_order(db, rows: list) -> tuple[list, int]:
     return _set_browse_order(current) + _set_browse_order(other), len(current)
 
 
+# Reviewed rarity equivalence v1 (PENDING PENG REVIEW). One requested class
+# accepts exactly these official icon codes and provider/publisher labels.
+# Nothing else is inferred: a record with another or no rarity never matches,
+# and a no-match stays a no-match. Longer phrases are matched first so
+# "special illustration rare" never also reads as "illustration rare".
+RARITY_EQUIVALENCE = (
+    ('special_illustration_rare',
+     (r'special\s+illustration\s+rares?', r'special\s+art\s+rares?', 'sar', 'sir', 'スペシャルアートレア'),
+     frozenset({'sar', 'special illustration rare', 'special art rare'})),
+    ('illustration_rare',
+     (r'illustration\s+rares?', r'art\s+rares?', 'ar', 'ir', 'アートレア'),
+     frozenset({'ar', 'illustration rare', 'art rare'})),
+)
+ALTERNATE_ART = r'(?<![a-z0-9])alt(?:ernate|ernative)?[\s\-]*arts?(?![a-z0-9])'
+
+
+def _word_pattern(word):
+    if re.fullmatch(r"[a-z0-9\\s+?]+", word):
+        return r'(?<![a-z0-9])' + word + r'(?![a-z0-9])'
+    return word
+
+
+def requested_rarities(text: str) -> tuple[list[str], list[tuple[int, int]]]:
+    """Return the requested reviewed rarity classes and their text spans."""
+    chars = list(text)
+    found, spans = [], []
+    for key, words, _labels in RARITY_EQUIVALENCE:
+        current = ''.join(chars)
+        for word in words:
+            for m in re.finditer(_word_pattern(word), current):
+                spans.append((m.start(), m.end()))
+                chars[m.start():m.end()] = ' ' * (m.end() - m.start())
+                if key not in found:
+                    found.append(key)
+            current = ''.join(chars)
+    return found, sorted(spans)
+
+
+def _without_spans(text, spans):
+    chars = list(text)
+    for start, end in spans:
+        chars[start:end] = ' ' * (end - start)
+    return ''.join(chars)
+
+
+def _without_rarity_words(text):
+    return _without_spans(text, requested_rarities(text)[1])
+
+
+def _rarity_matches(db, row, key):
+    labels = dict((k, v) for k, _, v in RARITY_EQUIVALENCE)[key]
+    value = card_metadata.effective_rarity(db, row['card_id'], row['rarity'])
+    return value is not None and ' '.join(_norm(value).split()) in labels
+
+
 def _chronological_order_requested(text: str) -> bool:
     return bool(re.search(r'chronolog|release\s+order|date\s+order|oldest|newest|earliest|latest|'
                           r'\bby\s+(?:the\s+)?(?:release\s+)?date\b|'
@@ -207,9 +262,11 @@ def _finish_result(db, result: dict, rows: list, limit: int, offset: int, *, _ro
         if not rows:
             result.update(status='no_match',
                 next_question='No current catalog title in this scope has the requested '+suffix+' suffix. Explicitly relax the title or coordinate constraint to broaden the search.')
-    requested_artists=_artists(db,text)
-    artist_inquiry=bool(re.search(r'who (?:is|was) (?:credited as )?(?:the )?(?:illustrator|artist)|who (?:illustrated|drew)|which (?:artist|illustrator) (?:is|was)|イラストレーターは誰|誰.*(?:描|イラスト)',text))
-    if (requested_artists or (not artist_inquiry and re.search(r'\bartist\b|illustrat|イラストレーター|画師|绘师|插画师|\bby\s+(?!\d|set\b|number\b|date\b|release\s+date\b|the\s+(?:release\s+)?date\b)',text))):
+    # "Illustration rare" names a rarity, not an illustrator request.
+    artist_text=_without_rarity_words(text)
+    requested_artists=_artists(db,artist_text)
+    artist_inquiry=bool(re.search(r'who (?:is|was) (?:credited as )?(?:the )?(?:illustrator|artist)|who (?:illustrated|drew)|which (?:artist|illustrator) (?:is|was)|イラストレーターは誰|誰.*(?:描|イラスト)',artist_text))
+    if (requested_artists or (not artist_inquiry and re.search(r'\bartist\b|illustrat|イラストレーター|画師|绘师|插画师|\bby\s+(?!\d|set\b|number\b|date\b|release\s+date\b|the\s+(?:release\s+)?date\b)',artist_text))):
         artist_ids={r[0] for r in db.execute(f"SELECT card_id FROM {collector_runtime.facet_lookup_relation(db)} WHERE facet_type='illustrator' AND value=?",(requested_artists[0],))} if len(requested_artists)==1 else set()
         rows=[r for r in rows if r['card_id'] in artist_ids]
         if not rows:
@@ -231,6 +288,33 @@ def _finish_result(db, result: dict, rows: list, limit: int, offset: int, *, _ro
     exclusions=re.search(r'except|exclud|(?:does not|not|doesn.t) (?:yet )?include|omit|除外|未収録',text)
     if 'set_code' in explicit or (len(codes)==1 and not exclusions):
         rows=[r for r in rows if r['set_code'] in codes]
+    rarities,_=requested_rarities(text)
+    if rarities:
+        # A requested rarity is a hard qualifier over the reviewed equivalence.
+        result['requested_rarity']=dict(classes=rarities,
+            accepted_values=sorted(v for k,_,labels in RARITY_EQUIVALENCE if k in rarities for v in labels),
+            basis='reviewed_rarity_equivalence_v1_catalog_rarity_not_seller_copy_verified')
+        if len(rarities)!=1:
+            rows=[]
+            result.update(status='no_match',next_question='Choose one rarity: illustration rare (AR) or special illustration rare (SAR).')
+        else:
+            kept=[]
+            for r in rows:
+                collector_runtime.checkpoint()
+                try:
+                    if _rarity_matches(db,r,rarities[0]):kept.append(r)
+                except ValueError:
+                    # Conflicting rarity authorities cannot satisfy a hard qualifier.
+                    result['rarity_unresolved_records']=result.get('rarity_unresolved_records',0)+1
+            rows=kept
+            if not rows:
+                result.update(status='no_match',next_question='No catalog record in this scope has the requested rarity. Check the printed rarity mark and number, or remove the rarity to broaden the search.')
+    if re.search(ALTERNATE_ART,text):
+        # No catalog field records alternate art; report it, never guess it.
+        result['unsupported_requested_qualifiers']=['alternate_art']
+        if not ('collector_number' in explicit or result['task']=='exact_coordinates'):
+            result['unfulfilled_constraints'].append('alternate_art_not_catalogued')
+            if rows:result['next_question']='The catalog has no alternate-art field, so “alt art” was not used to filter or rank these cards. Reply with the printed number of the card you mean.'
     finish = None
     # A set-variant comparison needs all declared variants, not one ball filter.
     if result['task']=='artist_cards' and re.search(r'base.*reverse|all.*(?:variants|versions|prints)|unique.*prints',text):
@@ -276,7 +360,7 @@ def _finish_result(db, result: dict, rows: list, limit: int, offset: int, *, _ro
              and not (set(explicit) & {'set_code', 'collector_number', 'variant'})
              and not codes and not suffix and not requested_artists
              and not qualifiers and not unsupported_professors and finish is None
-             and not _chronological_order_requested(text))
+             and not rarities and not _chronological_order_requested(text))
     if broad:
         rows, current_images = _broad_character_order(db, rows)
         result['ranking'] = dict(scope='broad_character_discovery_only',
@@ -333,8 +417,21 @@ def _reviewed_release_aliases(db, languages):
     return collector_release_alias.aliases(db, languages) if rows is None else rows
 
 
-def _release_name_mentions(db, text: str, languages: list[str]) -> list[tuple]:
-    """Prefer full release titles over nested titles or code-shaped words."""
+def _numeric_release_context(text: str, term: str) -> bool:
+    """A numeric release title right after "from" is release context.
+
+    "from 151" names the release; "from 151 yen" or "from 151 to 200" does not.
+    """
+    return bool(re.search(r'(?<![a-z0-9])from\s+(?:the\s+)?' + re.escape(term)
+                          + r'(?![a-z0-9/])(?!\s*(?:yen|jpy|usd|dollars?|円|\$|to\b|-|~|〜))', text))
+
+
+def _release_name_mentions(db, text: str, languages: list[str], *, release_context: bool = False) -> list[tuple]:
+    """Prefer full release titles over nested titles or code-shaped words.
+
+    release_context=True is only for a reply to a release clarification, where
+    a bare numeric title ("151") is itself the answer.
+    """
     names = collector_runtime.snapshot_release_names(db, languages)
     if names is None:
         names = {(code, name) for language, code, name in _release_name_facts(db)
@@ -345,7 +442,8 @@ def _release_name_mentions(db, text: str, languages: list[str]) -> list[tuple]:
     for code,term in names:
         collector_runtime.checkpoint()
         if len(term)<3 or not _mentioned(text,term):continue
-        if term.isdigit() and not re.search(r'\bset\b|\bcards?\b|拡張|カード',text):continue
+        if (term.isdigit() and not release_context and not _numeric_release_context(text,term)
+                and not re.search(r'\bset\b|\bcards?\b|拡張|カード',text)):continue
         pattern=(r'(?<![a-z0-9/])'+re.escape(term)+r'(?![a-z0-9/])') if term.isdigit() else ((r'(?<![a-z0-9])'+re.escape(term)+r'(?![a-z0-9])') if re.fullmatch(r"[a-z0-9 '\-\.]+",term) else re.escape(term))
         for match in re.finditer(pattern,text):candidates.append((code,match.start(),match.end(),term))
     return sorted({m for m in candidates if not any(n[1]<=m[1] and n[2]>=m[2] and n[2]-n[1]>m[2]-m[1] for n in candidates)})
@@ -393,9 +491,66 @@ def _release_codes(db, text: str, languages: list[str]) -> set[str]:
         short=re.fullmatch(r'ポケモンカード(\d+)',row['alias'])
         if (short and row['language'] in languages and
                 re.search(r'(?<![a-z0-9/])'+re.escape(short[1])+r'(?![a-z0-9/])',text)
-                and re.search(r'japanese|日本語|日版|ポケモンカード',text)):
+                and (re.search(r'japanese|日本語|日版|ポケモンカード',text) or _numeric_release_context(text,short[1]))):
             codes.add(row['set_code'])
     return codes
+
+
+def numeric_release_shorthand(db, languages):
+    """(set_code, digits) for reviewed source titles like ポケモンカード151."""
+    out=set()
+    for row in db.execute("SELECT language,set_code,alias FROM catalog_vocabulary"):
+        short=re.fullmatch(r'ポケモンカード(\d+)',row['alias'])
+        if short and row['language'] in languages:out.add((row['set_code'],short[1]))
+    return out
+
+
+def release_spans(db, text: str, languages: list[str], code: str, *, release_context=False) -> list[tuple[int,int]]:
+    """Text spans that name the release `code` (title, reviewed alias or numeric shorthand).
+
+    A span that overlaps a character name is never returned: a name that also
+    spells a release stays a title constraint.
+    """
+    spans=[(s,e) for c,s,e,_ in _release_name_mentions(db,text,languages,release_context=release_context) if c==code]
+    for c,digits in numeric_release_shorthand(db,languages):
+        if c!=code:continue
+        for m in re.finditer(r'(?<![a-z0-9/])'+re.escape(digits)+r'(?![a-z0-9/])',text):
+            if release_context or _numeric_release_context(text,digits) or re.search(r'japanese|日本語|日版|ポケモンカード',text):
+                spans.append((m.start(),m.end()))
+    names=[(s,e) for _,s,e,_ in _character_mentions(db,text,maximal=False)]
+    return sorted({(s,e) for s,e in spans if not any(s<ne and ns<e for ns,ne in names)})
+
+
+_LEADING_FRAMES=(r'^(?:(?:hi|hey|hello)(?![a-z0-9])[\s!,.]*)?'
+                 r'(?:(?:i\s*(?:am|\'m|’m)\s+)?(?:looking|searching)\s+for|do\s+you\s+have|i\s+(?:want|need))\s+(?:(?:the|a|an|this|that)\s+)?',
+                 r'^(?:(?:hi|hey|hello)(?![a-z0-9])[\s!,.]*)?how\s+much\s+(?:is|are|would|does|do|for)\s+(?:(?:the|a|an|this|that|my)\s+)?',
+                 r'^(?:hi|hey|hello)(?![a-z0-9])[\s!,.]+')
+_TRAILING_FRAMES=(r'[\s,]*how\s+much\s+(?:does|do|would|will|is|are|can)\s+(?:it|they|this|that|one|these|those)(?![a-z0-9])[^0-9/]*$',
+                  r'[\s,]*(?:please|thanks|thank\s+you)[\s!.]*$')
+
+
+def identity_lookup_query(db, question: str, languages: list[str], code: str) -> str:
+    """Strict exact-path query from identity words only.
+
+    Removes only parts that other constraints already verify: mentions of the
+    resolved release (the set_code filter), reviewed rarity words (the rarity
+    qualifier), alternate-art words (reported unsupported), a "from/in/of"
+    directly before a removed release, bounded greeting/price question frames and
+    sentence punctuation. Every other word, including unknown ones, stays a
+    title constraint for catalog_search_internal.
+    """
+    text=_norm(question)
+    spans=[]
+    for start,end in release_spans(db,text,languages,code):
+        lead=re.search(r'(?<![a-z0-9])(?:from|in|of)\s+(?:the\s+)?$',text[:start])
+        spans.append((lead.start() if lead else start,end))
+    spans+=requested_rarities(text)[1]
+    spans+=[m.span() for m in re.finditer(ALTERNATE_ART,text)]
+    text=_without_spans(text,spans)
+    for pattern in _LEADING_FRAMES:text=re.sub(pattern,'',text.strip())
+    for pattern in _TRAILING_FRAMES:text=re.sub(pattern,'',text.strip())
+    text=re.sub(r'(?<=[a-z0-9぀-ヿ一-鿿])[,!?。！？、]+(?=\s|$)',' ',text)
+    return ' '.join(text.split())
 
 
 def _artists(db, text: str) -> list[str]:
@@ -571,7 +726,7 @@ def execute(db: sqlite3.Connection, question: str, *, limit: int = 50,
             or re.search(r"how (?:do|can|should) (?:i|we) (?:play|build|use)|how to (?:play|build)|\bcompetitive\b|\bgameplay\b|\bstrategy\b|\brules?\b|デッキ構築|使い方|遊び方|対戦|環境で|大会",text)):
         return dict(result, task="gameplay_evidence_needed", status="blocked",
                     next_question="Which game format and deck goal should be checked against a rules/card-text source?")
-    artists=_artists(db,text)
+    artists=_artists(db,_without_rarity_words(text))
     inventory=bool(re.search(r"check off|ones i (?:have|still)|what i (?:have|own)|my inventory|collected.*still need|missing (?:any|cards|some)|missing from|check my.*list|check.*linked|my current.*checklist|不足|持って|\bi (?:don['’]t|do not) already own\b",text))
     if inventory:
         result['unfulfilled_constraints'].append('owned_inventory')
@@ -695,9 +850,17 @@ def execute(db: sqlite3.Connection, question: str, *, limit: int = 50,
         # Use the SAME strict name/qualifier resolver as catalog search. Known
         # species are not the only identity words: Potion, unknown title words
         # and conflicting suffixes must not be silently discarded here.
-        lookup=core.catalog_search_internal(db,question,set_code=code,
-            language=languages[0] if len(languages)==1 else None,
+        lookup_args=dict(set_code=code,language=languages[0] if len(languages)==1 else None,
             variant=explicit.get('variant'),collector_number=number,question_intent=True,limit=100)
+        lookup=core.catalog_search_internal(db,question,**lookup_args)
+        if lookup['total']==0:
+            # The original prose found nothing. Retry once on its identity words
+            # only (release, rarity and question frames removed; every other
+            # word, including unknown ones, remains a title constraint).
+            identity=identity_lookup_query(db,question,languages,code)
+            if identity and _norm(identity)!=' '.join(_norm(question).split()):
+                lookup=core.catalog_search_internal(db,identity,**lookup_args)
+                result['identity_lookup_query']=identity
         allowed={card['card_id'] for card in lookup['cards']} if lookup['total']<=100 else set()
         rows=[r for r in rows if r['card_id'] in allowed]
         status = "target_candidate" if len(rows) == 1 else "printing_clarification_needed" if rows else "no_match"
@@ -705,7 +868,7 @@ def execute(db: sqlite3.Connection, question: str, *, limit: int = 50,
                   next_question="Confirm this catalog printing before evaluating a marketplace copy." if len(rows)==1 else
                   "Which language and physical finish do you mean?"), rows, limit, offset,_row_capture=_row_capture)
 
-    if artists or re.search(r"\bartist\b|illustrat|イラストレーター|画師|绘师|插画师", text):
+    if artists or re.search(r"\bartist\b|illustrat|イラストレーター|画師|绘师|插画师", _without_rarity_words(text)):
         if len(artists) != 1:
             return dict(result, task="artist_cards", next_question="Which illustrator's credited name do you mean?")
         marks = ",".join("?" for _ in languages)

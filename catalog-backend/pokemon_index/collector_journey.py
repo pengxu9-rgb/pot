@@ -84,6 +84,94 @@ def _reply_scope(db,text,languages):
     return None
 
 
+# Words a clarification answer may use around its scope parts. They add no
+# constraint. Anything outside these, the recognised parts and the goal's own
+# names makes the whole reply unusable (never a partial or guessed patch).
+_REPLY_FILLER=r'(?<![a-z0-9])(?:set\s+code|set\s+name|release\s+code|set|code|release|expansion|the|from|in|and|version|printed|number|card|cards|it\'?s|its|is|i\s+mean|please|one)(?![a-z0-9])'
+_REPLY_LANGUAGES=((r'japanese|日本語|日版|日文','ja'),(r'english|英語|英版|英文','en'))
+_REPLY_VARIANTS=((r'master\s*ball(?:\s+reverse)?|マスターボール|大师球','reverse_masterball'),
+    (r'pok[eé]\s*ball(?:\s+reverse)?|モンスターボール|精灵球','reverse_pokeball'),
+    (r'non[\s\-]?holo|ノンホロ','normal'),(r'holo(?:graphic)?|ホロ','holo'))
+
+
+def _ascii_bounded(pattern):
+    return r'(?<![a-z0-9])(?:'+pattern+r')(?![a-z0-9])'
+
+
+def _goal_parts(db,goal,filters):
+    """Scope the goal question (and refinements already made) fixes on its own."""
+    text=collector_discovery._norm(goal or '')
+    parts={}
+    languages=collector_discovery._languages(text)
+    if len(languages)==1 and re.search(r'japanese|\bjp\b|日本語|日文|日版|english|\ben\b|英語|英文|英版',text):
+        parts['language']=languages[0]
+    numbers={core.normalize_collector_number(n).upper() for n in re.findall(r'\b\d{1,3}/[a-z0-9\-]+\b',text)}
+    if len(numbers)==1:parts['collector_number']=next(iter(numbers))
+    codes=collector_discovery._release_codes(db,text,languages)
+    if len(codes)==1:parts['set_code']=next(iter(codes))
+    for pattern,value in _REPLY_VARIANTS:
+        if re.search(_ascii_bounded(pattern),text):parts['variant']=value;break
+    parts.update(filters)
+    return parts
+
+
+def _compound_reply(db,text,languages,goal,filters):
+    """Accept a reply built only from scope parts and the goal's own names.
+
+    Returns (patch, unrecognised_words). The patch holds only parts the goal
+    does not already fix; a part that contradicts the goal or an earlier
+    refinement, two different values for one part, or any unrecognised word
+    rejects the whole reply. A reply that adds nothing new is not a patch.
+    """
+    t=collector_discovery._norm(text)
+    claims=[]  # (start,end,key,value)
+    for pattern,value in _REPLY_LANGUAGES:
+        claims+=[(m.start(),m.end(),'language',value) for m in re.finditer(_ascii_bounded(pattern),t)]
+    stated=[v for _,_,k,v in claims if k=='language']
+    scope_languages=[stated[0]] if len(set(stated))==1 else ([filters['language']] if 'language' in filters else languages)
+    for pattern,value in _REPLY_VARIANTS:
+        claims+=[(m.start(),m.end(),'variant',value) for m in re.finditer(_ascii_bounded(pattern),t)]
+    claims+=[(m.start(),m.end(),'collector_number',m[0]) for m in
+             re.finditer(r'(?<![a-z0-9/])\d{1,3}/[a-z0-9\-]{1,32}(?![a-z0-9/])',t)]
+    codes={r[0] for r in collector_runtime.vocabulary(db,'release_codes',collector_runtime.VOCABULARY_SQL['release_codes'])}
+    for code in codes:
+        value=collector_discovery._norm(code)
+        claims+=[(m.start(),m.end(),'set_code',code) for m in
+                 re.finditer(r'(?<![a-z0-9])'+re.escape(value)+r'(?![a-z0-9]|[.\-][a-z0-9])',t)]
+    for code in {c for c,_,_,_ in collector_discovery._release_name_mentions(db,t,scope_languages,release_context=True)}|{
+            c for c,_ in collector_discovery.numeric_release_shorthand(db,scope_languages)}:
+        claims+=[(s,e,'set_code',code) for s,e in collector_discovery.release_spans(db,t,scope_languages,code,release_context=True)]
+    # The goal's own names and title suffixes may be repeated; they add nothing.
+    goal_text=collector_discovery._norm(goal or '')
+    goal_dex=set(collector_discovery._character_ids(db,goal_text))
+    names=[(s,e) for dex,s,e,_ in collector_discovery._character_mentions(db,t) if dex in goal_dex]
+    for suffix in ('ex','v','vmax','vstar','gx'):
+        if re.search(_ascii_bounded(suffix),goal_text):
+            names+=[m.span() for m in re.finditer(_ascii_bounded(suffix),t)]
+    goal_rarities,_=collector_discovery.requested_rarities(goal_text)
+    reply_rarities,rarity_spans=collector_discovery.requested_rarities(t)
+    if reply_rarities and set(reply_rarities)<=set(goal_rarities):names+=rarity_spans
+    # Longest claims win; overlapping shorter claims are dropped (a release
+    # code inside a release title counts once).
+    chosen=[]
+    for claim in sorted(claims,key=lambda c:(-(c[1]-c[0]),c[0])):
+        if not any(claim[0]<o[1] and o[0]<claim[1] for o in chosen):chosen.append(claim)
+    covered=[(s,e) for s,e,_,_ in chosen]+[(s,e) for s,e in names if not any(s<o[1] and o[0]<e for o in chosen)]
+    residual=collector_discovery._without_spans(t,covered)
+    residual=re.sub(_REPLY_FILLER,' ',residual)
+    unknown=[w for w in re.split(r'[\s,.;:!?、。！？&/\-—–()]+',residual) if w]
+    if unknown or not chosen:return None,unknown
+    parts={}
+    for _,_,key,value in chosen:
+        value=collector_discovery.validate_scope({key:value})[key]
+        if parts.get(key,value)!=value:return None,[]
+        parts[key]=value
+    fixed=_goal_parts(db,goal,filters)
+    if any(k in fixed and fixed[k]!=v for k,v in parts.items()):return None,[]
+    patch={k:v for k,v in parts.items() if k not in fixed}
+    return (patch or None),[]
+
+
 def _preferences(value,db=None):
     fields={'grade_company','grade_value','budget_minor','currency','destination','collecting'}
     if not isinstance(value,dict) or set(value)-fields:raise ValueError('unsupported preference fields')
@@ -357,6 +445,10 @@ def replay(db,request,*,revision=None):
         elif kind=='reply':
             text=_text(turn['text'],'reply',200)
             patch=_reply_scope(db,text,previous['scope']['languages'])
+            unknown_words=[]
+            if (patch is None and not recommendation_mode and active_comparison is None and focus_id is None
+                    and collector_discovery._norm(text).strip(' .。!！') not in {'yes','confirm','yes, that one','はい','确认','是'}):
+                patch,unknown_words=_compound_reply(db,text,previous['scope']['languages'],question,filters)
             if patch is not None:
                 refine(patch);unparsed=None
                 if recommendation_mode and previous['scope']['task']=='collection_preferences_needed' and 'set_code' in patch:
@@ -387,7 +479,11 @@ def replay(db,request,*,revision=None):
                     notes=preferences.get('collecting',{}).get('subjective_notes',[])
                     patch_preferences({'collecting':{'subjective_notes':list(dict.fromkeys(notes+[text]))[-10:]}})
                     unparsed=collector_recommendation.PROMPT
-            else:unparsed='Clarify the language, printed release code, number or source-declared finish, or start a new collection question.'
+            else:
+                unparsed='Clarify the language, printed release code, number or source-declared finish, or start a new collection question.'
+                if unknown_words:
+                    shown=' '.join(unknown_words[:4])[:60]
+                    unparsed='“'+shown+'” is not a language, release, number or finish this catalog recognises. '+unparsed
         elif kind=='inventory':
             owned=turn['owned_items']
             if not isinstance(owned,list) or len(owned)>collector_inventory.MAX_ITEMS:raise ValueError('inventory must contain at most 1000 items')
