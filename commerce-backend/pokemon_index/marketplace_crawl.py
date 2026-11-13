@@ -240,8 +240,16 @@ _CHARACTER_NAMES = (("Pikachu", "ピカチュウ"), ("Charizard", "リザード�
                     ("Gardevoir", "サーナイト"))
 
 
+# SNKRDUNK names a catalogue product "<name> <rarity> [<set code> <language>? <number>]". English 151 is set
+# code MEW, which is not the Pokémon Mew: "Charizard ex SIR [MEW EN 199/165]" names Charizard only. A code
+# is upper case or carries a digit (MEW, SV2a, s8b), so a seller's own "[Mew 151/165]" keeps its name.
+_BRACKET_SET_CODE = re.compile(
+    r"\[\s*(?:[A-Z0-9.-]{2,10}|[A-Za-z.-]*[0-9][A-Za-z0-9.-]*)(?:\s+(?:EN|JP|JA|KR|CN))?\s+"
+    r"(?=[A-Za-z]{0,4}[0-9]{1,4}\s*/\s*[A-Za-z]{0,4}[0-9]{1,4}\s*\])")
+
+
 def _named_characters(text):
-    text = unicodedata.normalize("NFKC", text).casefold()
+    text = _BRACKET_SET_CODE.sub("[", unicodedata.normalize("NFKC", text)).casefold()
     matches = []
     for canonical, localized in _CHARACTER_NAMES:
         for alias in (canonical.casefold(), localized):
@@ -272,7 +280,7 @@ def _seed_name_grounded(query, title):
 
 
 def _query_context(text):
-    text = unicodedata.normalize("NFKC", text).upper()
+    original, text = text, unicodedata.normalize("NFKC", text).upper()
     numbers = set()
     for match in _COLLECTOR_REF.finditer(text):
         def number(part):
@@ -286,7 +294,7 @@ def _query_context(text):
             if not re.match(r"^(?:PSA|BGS|CGC|ARS|PGC)[0-9]", match[1])}
     bare = set(re.findall(r"(?<![A-Z0-9])[0-9]{1,4}(?![A-Z0-9])", _SET_REF.sub(" ", stripped)))
     return {"numbers": numbers, "sets": sets, "bare_numbers": {str(int(n)) for n in bare},
-            "characters": _named_characters(text)}
+            "characters": _named_characters(original)}
 
 
 def _query_matches(query_context, title):

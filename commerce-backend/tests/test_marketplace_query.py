@@ -63,7 +63,8 @@ class TitleRuleTests(unittest.TestCase):
     def test_english_copies_that_name_the_card_pass(self):
         for title in ("【英語版】リザードンex SIR 199/165 151", "Charizard ex 199/165 English PSA10",
                       "ポケモンカード 英語 リザードン ex SIR", "リザードンex 199/165 英語版 by メルカリ",
-                      "ｃｈａｒｉｚａｒｄ ex 199/165 ＥＮＧＬＩＳＨ"):
+                      "ｃｈａｒｉｚａｒｄ ex 199/165 ＥＮＧＬＩＳＨ",
+                      'Charizard ex SIR [MEW EN 199/165](Scarlet & Violet "151")'):  # SNKRDUNK's English product name
             with self.subTest(title):
                 self.assertTrue(self.rule.matches(title))
 
@@ -73,7 +74,10 @@ class TitleRuleTests(unittest.TestCase):
                       "Charizard ex 199/165 Korean English",
                       "リザードン 英語版 中国語",
                       "メガリザードンX ex 英語版",                        # another Pokémon whose name contains this one
-                      "Charizardite English", "ヒトカゲ 英語版", "", None):
+                      "Charizardite English", "ヒトカゲ 英語版", "", None,
+                      "リザードンex SAR [SV2a 201/165]",                   # SNKRDUNK's Japanese product name
+                      "Charizard ex [MEW KR 199/165]", "Charizard ex EN 199/165",  # EN only counts inside the set bracket
+                      "Charizard ex SIR [MEW EN 199/165] 日本語版"):
             with self.subTest(title):
                 self.assertFalse(self.rule.matches(title))
 
