@@ -157,6 +157,8 @@ function createDurableState({
   async function fence() {
     const held = scope.getStore();
     if (!held) fail("state_lease_lost");
+    // A lease-free read holds no lease: any write makes it retry under one (readSnapshot).
+    if (held.readOnly) fail("state_read_only_write");
     alive();
     if (now() >= held.deadline) fail("state_timeout");
     const record = await backend.read(leaseKey(held.owner), held.deadline);
@@ -244,6 +246,7 @@ function createDurableState({
       const prefix = root + "owners/" + owner + "/" + selected + "/",
         keys = await backend.list(prefix, held.deadline),
         values = [];
+      if (held.readOnly) held.lists.set(prefix, [...keys]);
       if (
         keys.length >
         (["bookmarks", "collection_items", "price_alerts"].includes(selected)
@@ -276,17 +279,26 @@ function createDurableState({
       if (!held || held.owner !== owner) fail("state_lease_lost");
       const prefix = root + "owners/" + owner + "/chats/";
       const keys = await backend.list(prefix, held.deadline), values = [];
+      if (held.readOnly) held.lists.set(prefix, [...keys]);
       if (keys.length > 50) fail("state_storage_limit");
       for (const key of keys) {
         const id = key.slice(prefix.length, -5);
         if (key !== keyFor(owner, "chats", id)) fail("state_unavailable");
-        const summary = backend.readChatNavigation
-          ? await backend.readChatNavigation(key, held.deadline)
-          : chatSummary((await backend.read(key, held.deadline))?.value, id);
+        let summary;
+        if (backend.readChatNavigation) {
+          // The navigation DTO carries no generation: take it first, so a later change shows as a different one.
+          if (held.readOnly) held.seen.set(key, (await backend.generation(key, held.deadline)) || "0");
+          summary = await backend.readChatNavigation(key, held.deadline);
+        } else {
+          const record = await backend.read(key, held.deadline);
+          if (held.readOnly) held.seen.set(key, record?.generation || "0");
+          summary = chatSummary(record?.value, id);
+        }
         if (summary) values.push(summary);
       }
-      // Deliberately do not set held.seen: a later mutation must read the full
-      // guarded document and obtain its own generation. Recovery uses raw list.
+      // Deliberately do not set held.seen under a lease: a later mutation must read the full
+      // guarded document and obtain its own generation. Recovery uses raw list. A lease-free
+      // read records it only to check its snapshot; it never writes.
       return values;
     }
     return kind
@@ -521,6 +533,61 @@ function createDurableState({
       ? backend.withDeletionAccessScope(execute)
       : execute();
   }
+  // Lease-free read (L5). Taking the lease costs two paced writes of one object (about a second each). A read that
+  // writes nothing can instead check that no write overlapped it, by collecting twice:
+  //   1. the lease is absent; 2. run the operation, recording every listing and every object generation it saw;
+  //   3. the lease is still absent; 4. every listing and generation is unchanged.
+  // Cloud Storage generations are never reused, and reads and listings are strongly consistent. Every owner-data
+  // write happens while the lease exists, so a turn that was running at step 1 or 3 fails the check, and a turn
+  // that ran entirely between them changed a generation the operation saw, or touched nothing it read. Either way
+  // a passing check means the values were all current together when no turn was running. Any write attempt, any
+  // error or any change takes the ordinary locked path, which reruns the operation.
+  async function readSnapshot(owner, operation, signal, deadline) {
+    if (typeof backend.generation !== "function" || active.has(owner)) return null;
+    const key = leaseKey(owner);
+    if ((await backend.generation(key, deadline)) !== null) return null;
+    const held = {
+      id: null, owner, conversationId: null, controller: new AbortController(),
+      seen: new Map(), lists: new Map(), deadline, cancelled: false, readOnly: true,
+    };
+    const abort = () => held.controller.abort();
+    signal?.addEventListener("abort", abort, { once: true });
+    if (signal?.aborted) abort();
+    try {
+      const value = await scope.run(held, () => operation(held.controller.signal));
+      if (held.controller.signal.aborted) return null;
+      if ((await backend.generation(key, deadline)) !== null) return null;
+      const checks = [
+        ...[...held.lists].map(([prefix, names]) => async () => {
+          const now = await backend.list(prefix, deadline);
+          return now.length === names.length && [...now].sort().join("\n") === [...names].sort().join("\n");
+        }),
+        ...[...held.seen].map(([name, generation]) => async () =>
+          ((await backend.generation(name, deadline)) || "0") === generation),
+      ];
+      let next = 0, unchanged = true;
+      await Promise.all(Array.from({ length: Math.min(8, checks.length) }, async () => {
+        while (unchanged && next < checks.length) if (!(await checks[next++]())) unchanged = false;
+      }));
+      return unchanged ? { value } : null;
+    } catch {
+      return null;
+    } finally {
+      signal?.removeEventListener("abort", abort);
+    }
+  }
+  async function runRead(owner, conversationId, operation, signal, requestDeadline = Infinity, cancellable = true) {
+    alive();
+    const deadline = Math.min(now() + hardMs, config.expiresAt, requestDeadline);
+    if (deadline > now()) {
+      const attempt = () => readSnapshot(owner, operation, signal, deadline);
+      const snapshot = await (typeof backend.withDeletionAccessScope === "function"
+        ? backend.withDeletionAccessScope(attempt) : attempt());
+      if (snapshot) return snapshot.value;
+      if (signal?.aborted) fail("catalog_cancelled");
+    }
+    return run(owner, conversationId, operation, signal, requestDeadline, cancellable);
+  }
   async function cancel(session, id, deadline = Infinity) {
     alive();
     if (!uuid(id)) fail("invalid_chat_request");
@@ -586,6 +653,7 @@ function createDurableState({
     }
     return id;
   }
+  const READS = new Set(["list", "get", "bookmarkList"]);
   function wrap(chats) {
     return Object.fromEntries(
       Object.entries(chats).map(([name, fn]) => [
@@ -612,7 +680,7 @@ function createDurableState({
               ),
             );
           }
-          return run(
+          return (READS.has(name) ? runRead : run)(
             ownerFor(ctx.demoSession),
             payload?.id || payload?.conversation_id,
             (signal) => fn(ctx, payload, { signal }),
@@ -631,6 +699,7 @@ function createDurableState({
     createSession,
     wrap,
     run,
+    runRead,
     cancel,
     ownerFor,
   };

@@ -1,0 +1,129 @@
+'use strict';
+// L5 (2026-11-12): a read waited on two paced writes of the owner's lease object. Reads now try a lease-free snapshot: the lease
+// is absent before and after, and every listing and object generation the read saw is unchanged. Anything else, including a
+// write attempt, takes the ordinary locked path.
+const test=require('node:test'),assert=require('node:assert/strict');
+const {memory,gate,KEY,stateKey,owner,uuid}=require('./helpers/ebay-memory.cjs');
+const {createDurableState}=require('../src/lib/pokemon/googleState.cjs');
+const {createGoogleObjectBackend}=require('../src/lib/pokemon/googleObjectBackend.cjs');
+const {withLegacyOwnerHold,manifestForPaths}=require('../src/lib/pokemon/legacyOwnerHold.cjs');
+const {withDeletionGuard}=require('../src/lib/pokemon/ebayDeletionStore.cjs');
+const {STATE_BUCKET}=require('../src/lib/pokemon/betaScope.cjs');
+const NOW=1900000000000,leaseKey='beta-v1/owners/'+owner+'/lease.json';
+const SECOND='00000000-0000-4000-8000-000000000002';
+const config={scope:'beta',bucket:'synthetic-state',namespace:'beta-v1',expiresAt:NOW+86400000};
+
+// The in-memory backend plus the metadata-only generation read the GCS backend now offers.
+function versioned(){const state=memory();state.generation=async key=>{state.operations.push(['generation',key]);return state.map.get(key)?.generation||null;};return state;}
+const mutations=state=>state.operations.filter(([op])=>op==='write'||op==='remove');
+const leaseWrites=state=>state.operations.filter(([op,key])=>key===leaseKey&&(op==='write'||op==='remove')).length;
+async function seeded(state=versioned()){
+ await state.write(stateKey('bookmarks'),{id:uuid,version:1},'0');
+ await state.write(stateKey('bookmarks',owner,SECOND),{id:SECOND,version:1},'0');
+ state.operations.length=0;return state;
+}
+const durableFor=backend=>createDurableState({backend,now:()=>NOW,config});
+const versions=values=>values.map(v=>v.id+'@'+v.version).sort();
+
+test('a read with no lease returns its snapshot without writing anything',async()=>{
+ const state=await seeded(),durable=durableFor(state);
+ const value=await durable.runRead(owner,null,()=>durable.conversationStore.list(owner,'bookmarks'));
+ assert.deepEqual(versions(value),[uuid+'@1',SECOND+'@1']);
+ assert.deepEqual(mutations(state),[]);
+ // Lease checked before and after; each object it read checked again by generation.
+ assert.equal(state.operations.filter(([op,key])=>op==='generation'&&key===leaseKey).length,2);
+});
+
+test('a write between the read and the check takes the locked path and returns the newer value',async()=>{
+ const state=await seeded(),durable=durableFor(state);let once=true;
+ const read=state.read;state.read=async(key,...args)=>{const value=await read(key,...args);
+  if(once&&key===stateKey('bookmarks',owner,SECOND)){once=false;const row=state.map.get(stateKey('bookmarks'));await state.write(stateKey('bookmarks'),{id:uuid,version:2},row.generation);}
+  return value;};
+ const value=await durable.runRead(owner,null,()=>durable.conversationStore.list(owner,'bookmarks'));
+ assert.deepEqual(versions(value),[uuid+'@2',SECOND+'@1']);
+ assert.equal(leaseWrites(state),2,'the retry took and released the lease');
+});
+
+test('a record added to a listed prefix before the check takes the locked path',async()=>{
+ const state=await seeded(),durable=durableFor(state);let once=true;
+ const generation=state.generation;state.generation=async key=>{
+  if(once&&key===leaseKey&&state.operations.some(([op])=>op==='read')){once=false;await state.write(stateKey('bookmarks',owner,'00000000-0000-4000-8000-000000000003'),{id:'00000000-0000-4000-8000-000000000003',version:1},'0');}
+  return generation(key);};
+ const value=await durable.runRead(owner,null,()=>durable.conversationStore.list(owner,'bookmarks'));
+ assert.equal(value.length,3);assert.equal(leaseWrites(state),2);
+});
+
+test('a turn whose lease appears before the check is not overlooked',async()=>{
+ const state=await seeded(),durable=durableFor(state);let calls=0;
+ const generation=state.generation;state.generation=async key=>{
+  if(key===leaseKey&&++calls===2)await state.write(leaseKey,{id:SECOND,conversationId:null,phase:'working',expiresAt:NOW+60000,cancelled:false,cancellable:true},'0');
+  return generation(key);};
+ await assert.rejects(durable.runRead(owner,null,()=>durable.conversationStore.list(owner,'bookmarks')),{code:'logical_turn_in_progress'});
+});
+
+test('a live lease takes the locked path, which reports the turn in progress as before',async()=>{
+ const state=await seeded(),durable=durableFor(state);
+ await state.write(leaseKey,{id:SECOND,conversationId:null,phase:'working',expiresAt:NOW+60000,cancelled:false,cancellable:true},'0');
+ let ran=0;
+ await assert.rejects(durable.runRead(owner,null,async()=>{ran++;}),{code:'logical_turn_in_progress'});
+ assert.equal(ran,0);
+});
+
+test('a leftover expired lease takes the locked path, which repairs it before reading',async()=>{
+ const state=await seeded(),durable=durableFor(state);
+ await state.write(leaseKey,{id:SECOND,conversationId:null,phase:'working',expiresAt:NOW-1,cancelled:false,cancellable:true},'0');
+ const value=await durable.runRead(owner,null,()=>durable.conversationStore.list(owner,'bookmarks'));
+ assert.equal(value.length,2);assert.equal(await state.read(leaseKey),null);
+});
+
+test('an operation that writes is rerun under the lease, and its write lands once',async()=>{
+ const state=await seeded(),durable=durableFor(state);let runs=0;
+ await durable.runRead(owner,null,async()=>{runs++;const row=await durable.conversationStore.get(owner,'bookmarks',uuid);
+  await durable.conversationStore.put(owner,'bookmarks',uuid,{...row,version:row.version+1});});
+ assert.equal(runs,2);assert.equal((await state.read(stateKey('bookmarks'))).value.version,2);
+ assert.deepEqual(mutations(state).filter(([,key])=>key!==leaseKey).map(([op,key])=>op+' '+key),['write '+stateKey('bookmarks')]);
+});
+
+test('a backend without generation reads take the lease as before',async()=>{
+ const state=await seeded(memory()),durable=durableFor(state);
+ const value=await durable.runRead(owner,null,()=>durable.conversationStore.list(owner,'bookmarks'));
+ assert.equal(value.length,2);assert.equal(leaseWrites(state),2);
+});
+
+test('a cancelled request does not fall back to taking the lease',async()=>{
+ const state=await seeded(),durable=durableFor(state),controller=new AbortController();
+ await assert.rejects(durable.runRead(owner,null,async()=>{controller.abort();return 1;},controller.signal),{code:'catalog_cancelled'});
+ assert.equal(leaseWrites(state),0);
+});
+
+test('chat navigation through the deletion guard reads lease-free and notices a changed chat',async()=>{
+ const queue=memory();await gate(queue,'open');
+ const state=versioned(),guarded=withDeletionGuard(state,{queue,hashKey:KEY});
+ assert.equal(guarded.generation,state.generation,'the guard passes generation through');
+ const chat=(id,title)=>({id,version:1,title,createdAt:NOW,updatedAt:NOW,expiresAt:NOW+3600000,messages:[{id:uuid,role:'user',text:'synthetic'}]});
+ await state.write(stateKey('chats'),chat(uuid,'first'),'0');await state.write(stateKey('chats',owner,SECOND),chat(SECOND,'second'),'0');
+ const durable=durableFor(guarded);state.operations.length=0;
+ const first=await durable.runRead(owner,null,()=>durable.conversationStore.listChatNavigation(owner));
+ assert.equal(first.length,2);assert.equal(leaseWrites(state),0);
+ // The first chat is renamed after it was read and before the check (the guard read itself is untouched).
+ let once=true;const read=state.read;state.read=async(key,...args)=>{const value=await read(key,...args);
+  if(once&&key===stateKey('chats',owner,SECOND)){once=false;const row=state.map.get(stateKey('chats'));await state.write(stateKey('chats'),{...row.value,title:'renamed'},row.generation);}
+  return value;};
+ state.operations.length=0;
+ const second=await durable.runRead(owner,null,()=>durable.conversationStore.listChatNavigation(owner));
+ assert.equal(second.find(s=>s.id===uuid)?.title,'renamed');assert.equal(leaseWrites(state),2);
+});
+
+test('the GCS backend reads a generation from metadata only, and the legacy hold hides held names',async()=>{
+ const requests=[],objects=new Map([['beta-v1/owners/'+owner+'/chats/'+uuid+'.json','17'],['beta-v1/owners/'+owner+'/chats/'+SECOND+'.json','18']]);
+ const backend=createGoogleObjectBackend({bucket:STATE_BUCKET,getToken:async()=>null,fetchImpl:async url=>{
+  const u=new URL(url);requests.push(u.pathname+u.search);const name=decodeURIComponent(u.pathname.split('/o/')[1]||'');
+  return objects.has(name)?new Response(JSON.stringify({generation:objects.get(name)}),{status:200}):new Response('{}',{status:404});}});
+ assert.equal(await backend.generation('beta-v1/owners/'+owner+'/chats/'+uuid+'.json'),'17');
+ assert.equal(await backend.generation('beta-v1/owners/'+owner+'/lease.json'),null);
+ assert.ok(requests.every(r=>r.endsWith('?fields=generation')),'no body is fetched');
+ const held=stateKey('chats',owner,SECOND),manifest=manifestForPaths([held],0);
+ const hold=withLegacyOwnerHold(backend,manifest.json,manifest.sha256,{project:'pivota-prod',bucket:STATE_BUCKET,namespace:'beta-v1'});
+ assert.equal(await hold.backend.generation(held),null);
+ assert.equal(await hold.backend.generation(stateKey('chats')),'17');
+});
