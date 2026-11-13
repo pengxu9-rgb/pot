@@ -7,6 +7,7 @@ const fail = (code) => Object.assign(new Error(code), { code });
 // Jobs start in arrival order. A shared job (a list read that takes no in-memory lock and tries the lease-free path,
 // L5) runs alongside the shared jobs started with it; any other job runs alone. A shared job never starts ahead of
 // an earlier job that is still waiting, so a write is not held back by reads that arrive after it.
+// maxQueuedPerOwner bounds waiting jobs only; running shared jobs are bounded by the server's request concurrency.
 const SHARED_OPERATIONS = new Set(["chat-list", "bookmark-list", "collection-list", "alert-list"]);
 function createStateRequestAdmission({
   maxQueuedPerOwner = 8,

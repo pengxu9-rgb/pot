@@ -44,6 +44,24 @@ test('a write waits for running reads, and reads after a waiting write wait behi
  await finish('r3');await finish('r2');await Promise.all(done);
 });
 
+test('a write waits for every running read',async()=>{
+ const a=createStateRequestAdmission(),{log,job,finish}=jobs();
+ const done=[a.run(owner,job('r1'),null,FAR,{shared:true}),a.run(owner,job('r2'),null,FAR,{shared:true}),a.run(owner,job('w'),null,FAR)];
+ await tick();assert.deepEqual(log,['start r1','start r2']);
+ await finish('r1');assert.deepEqual(log.slice(2),['end r1']);
+ await finish('r2');assert.deepEqual(log.slice(3),['end r2','start w']);
+ await finish('w');await Promise.all(done);
+});
+
+test('a write that times out while waiting lets the reads behind it start',async()=>{
+ let clock=Date.now();const a=createStateRequestAdmission({now:()=>clock}),{log,job,finish}=jobs();
+ const r1=a.run(owner,job('r1'),null,clock+60000,{shared:true}),w=a.run(owner,job('w'),null,clock+20);
+ const r2=a.run(owner,job('r2'),null,clock+60000,{shared:true});
+ await assert.rejects(w,{code:'state_timeout'});await tick();
+ assert.deepEqual(log,['start r1','start r2']);
+ await finish('r1');await finish('r2');await Promise.all([r1,r2]);
+});
+
 test('a read waits for a running write',async()=>{
  const a=createStateRequestAdmission(),{log,job,finish}=jobs();
  const done=[a.run(owner,job('w'),null,FAR),a.run(owner,job('r'),null,FAR,{shared:true})];
@@ -81,10 +99,11 @@ test('only list reads that take no in-memory lock are shared',()=>{
 });
 
 // The real route, with only session, runtime and catalog substituted.
-function routeHarness(){
+function routeHarness({real=false,method=name=>async()=>({name})}={}){
  const seen=[];
- const pass={chats:new Proxy({},{get:(_t,name)=>async()=>({name})}),personal:new Proxy({},{get:(_t,name)=>async()=>({name})})};
+ const pass={chats:new Proxy({},{get:(_t,name)=>method(name)}),personal:new Proxy({},{get:(_t,name)=>method(name)})};
  const service={directory:'/synthetic-unused-directory',telemetry:{run:(_c,fn)=>fn()},...pass};
+ const admission=createStateRequestAdmission();
  const file=path.join(ROOT,'src/app/api/creator-agent/pokemon-collector/[operation]/route.ts');
  const compiled=ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
  const mod={exports:{}};
@@ -92,8 +111,8 @@ function routeHarness(){
   'next/server':{NextResponse:{json:(value,options)=>new Response(JSON.stringify(value),options)}},
   '@/lib/pokemon/demoRuntime':{demoCookieName:()=>'synthetic-cookie',requestAllowed:()=>true,validDemoSession:async()=>true,
    demoRuntime:()=>service,recordDemoEvent:async()=>{},createDemoSession:async()=>{throw Error('unexpected session creation');}},
-  '@/lib/pokemon/stateRequestAdmission.cjs':{SHARED_OPERATIONS,withStateRequestAdmission:async(_owner,operation,_signal,_deadline,options)=>{
-   seen.push(options?.shared===true);return operation();}},
+  '@/lib/pokemon/stateRequestAdmission.cjs':real?{SHARED_OPERATIONS,withStateRequestAdmission:(...args)=>admission.run(...args)}:
+   {SHARED_OPERATIONS,withStateRequestAdmission:async(_owner,operation,_signal,_deadline,options)=>{seen.push(options?.shared===true);return operation();}},
   '@/lib/pokemon/sourceFamilyAdvisory.cjs':{withFamilyOperation:fn=>fn()},
   '@/lib/pokemon/liveCatalog.cjs':{liveCatalog:()=>({validateFamilyPresentation:async value=>value})},
   '@/lib/pokemon/syntheticDemo.cjs':{syntheticEnabled:()=>false,manualResearchEnabled:()=>false,localEmptyList:()=>false},
@@ -114,6 +133,19 @@ test('the route marks exactly the shared list reads',async()=>{
  assert.deepEqual(h.seen.slice(0,5),[true,true,true,true,false]);
 });
 
+test('through the real route and queue, chat-list and bookmark-list overlap, and chat-get waits for them',async()=>{
+ const {log,job,finish}=jobs();
+ const h=routeHarness({real:true,method:name=>job(name)});
+ const responses=[h.post('chat-list'),h.post('bookmark-list'),h.post('chat-get')];
+ for(let i=0;i<10;i++)await tick();
+ assert.deepEqual(log,['start list','start bookmarkList']);
+ await finish('list');assert.deepEqual(log.slice(2),['end list']);
+ await finish('bookmarkList');for(let i=0;i<5;i++)await tick();
+ assert.deepEqual(log.slice(3),['end bookmarkList','start get']);
+ await finish('get');
+ for(const response of await Promise.all(responses))assert.equal(response.status,200);
+});
+
 test('two list reads falling back to the lock at once both succeed, one after the other',async()=>{
  // A backend without generation always takes the locked path; before, the second read failed "turn in progress".
  const state=memory(),durable=createDurableState({backend:state,now:()=>NOW,config:{scope:'beta',bucket:'synthetic-state',namespace:'beta-v1',expiresAt:NOW+86400000}});
@@ -123,14 +155,49 @@ test('two list reads falling back to the lock at once both succeed, one after th
  assert.equal(peak,1,'the locked reads ran one after another');
 });
 
-test('a read waiting for another read\'s locked run stops when its request is cancelled, without taking the lease',async()=>{
- const state=memory(),durable=createDurableState({backend:state,now:()=>NOW,config:{scope:'beta',bucket:'synthetic-state',namespace:'beta-v1',expiresAt:NOW+86400000}});
- let release;const first=durable.runRead(owner,null,()=>new Promise(resolve=>{release=resolve;}));
+const durableOn=state=>createDurableState({backend:state,now:()=>NOW,config:{scope:'beta',bucket:'synthetic-state',namespace:'beta-v1',expiresAt:NOW+86400000}});
+const blockedFirst=durable=>{let release;const first=durable.runRead(owner,null,()=>new Promise(resolve=>{release=resolve;}));return {first,release:value=>release(value)};};
+const writes=state=>state.operations.filter(([op])=>op==='write').length;
+
+test('a read waiting for another read\'s locked run stops at once when its request is cancelled, without taking the lease',async()=>{
+ const state=memory(),durable=durableOn(state),{first,release}=blockedFirst(durable);
  const controller=new AbortController(),second=durable.runRead(owner,null,async()=>'never',controller.signal);
- await tick();const writes=()=>state.operations.filter(([op])=>op==='write').length,before=writes();
- controller.abort();release('first');
- assert.equal(await first,'first');await assert.rejects(second,{code:'catalog_cancelled'});
- assert.equal(writes(),before,'no lease taken for the cancelled read');
+ let settled=false;second.catch(()=>{}).finally(()=>{settled=true;});
+ await tick();const before=writes(state);
+ controller.abort();for(let i=0;i<5;i++)await tick();
+ assert.equal(settled,true,'rejected while the first read still holds the lease');
+ await assert.rejects(second,{code:'catalog_cancelled'});assert.equal(writes(state),before);
+ release('first');assert.equal(await first,'first');
+});
+
+test('a read waiting for another read\'s locked run stops at its deadline',async()=>{
+ const state=memory(),durable=durableOn(state),{first,release}=blockedFirst(durable);
+ const second=durable.runRead(owner,null,async()=>'never',undefined,NOW+30);
+ await assert.rejects(second,{code:'state_timeout'});
+ release('first');assert.equal(await first,'first');
+});
+
+test('reads behind one that gave up still wait for the read ahead of it',async()=>{
+ const state=memory(),durable=durableOn(state),{first,release}=blockedFirst(durable);
+ const controller=new AbortController(),second=durable.runRead(owner,null,async()=>'never',controller.signal);
+ let thirdRan=false;const third=durable.runRead(owner,null,async()=>{thirdRan=true;return 'third';});
+ await tick();controller.abort();await assert.rejects(second,{code:'catalog_cancelled'});
+ for(let i=0;i<5;i++)await tick();assert.equal(thirdRan,false,'the third read did not start while the first held the lease');
+ release('first');assert.equal(await first,'first');assert.equal(await third,'third');
+});
+
+test('when one of several lease-free reads falls back, the others retry lease-free instead of taking the lease',async()=>{
+ const state=memory(),leaseKey='beta-v1/owners/'+owner+'/lease.json';
+ state.generation=async key=>state.map.get(key)?.generation||null;
+ await state.write('beta-v1/owners/'+owner+'/bookmarks/00000000-0000-4000-8000-000000000001.json',{id:'00000000-0000-4000-8000-000000000001',version:1},'0');
+ state.operations.length=0;
+ const durable=durableOn(state);let once=true;
+ const failsOnce=()=>durable.runRead(owner,null,async()=>{if(once){once=false;throw Error('synthetic');}return 'a';});
+ const slow=()=>durable.runRead(owner,null,async()=>{for(let i=0;i<20;i++)await tick();return durable.conversationStore.list(owner,'bookmarks');});
+ const [a,b,c]=await Promise.all([failsOnce(),slow(),slow()]);
+ assert.equal(a,'a');assert.equal(b.length,1);assert.equal(c.length,1);
+ const leaseMutations=state.operations.filter(([op,key])=>key===leaseKey&&(op==='write'||op==='remove')).length;
+ assert.equal(leaseMutations,2,'only the read that failed took the lease');
 });
 
 test('a failed locked read does not block the next one',async()=>{

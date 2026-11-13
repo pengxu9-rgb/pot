@@ -131,14 +131,24 @@ test('the GCS backend reads a generation from metadata only, and the legacy hold
  assert.equal(await hold.backend.generation(stateKey('chats')),'17');
 });
 
-test('a locked operation on this instance during the attempt sends the read to the locked path',async()=>{
+test('a locked operation on this instance during the attempt makes the read try again once it ends',async()=>{
  const state=await seeded(),durable=durableFor(state);let runs=0,inner;
  // A cancel or Shopify-choice transaction can change in-memory state (conversation locks) without touching storage.
  const value=await durable.runRead(owner,null,async()=>{runs++;
   if(runs===1)inner=await durable.run(owner,null,async()=>'other',undefined,Infinity,false);
   return durable.conversationStore.list(owner,'bookmarks');});
  assert.equal(inner,'other');assert.equal(runs,2);assert.equal(value.length,2);
- assert.equal(leaseWrites(state),4,'the inner run and the retry each took and released the lease');
+ // The attempt that overlapped the inner run is discarded; the retry starts after it ended and needs no lease.
+ assert.equal(leaseWrites(state),2,'only the inner run took and released the lease');
+});
+
+test('a locked operation still running when the read retries sends the read to the locked path',async()=>{
+ const state=await seeded(),durable=durableFor(state);let runs=0,release,inner;
+ const value=durable.runRead(owner,null,async()=>{runs++;
+  if(runs===1)inner=durable.run(owner,null,()=>new Promise(resolve=>{release=resolve;}),undefined,Infinity,false);
+  return durable.conversationStore.list(owner,'bookmarks');});
+ await assert.rejects(value,{code:'logical_turn_in_progress'});
+ release('other');assert.equal(await inner,'other');
 });
 
 test('maintenance stops a lease-free read of an empty list, as it stops the locked path',async()=>{
