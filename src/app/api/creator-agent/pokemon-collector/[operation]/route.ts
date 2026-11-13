@@ -13,6 +13,7 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 const {
   withStateRequestAdmission,
+  SHARED_OPERATIONS,
 } = require("@/lib/pokemon/stateRequestAdmission.cjs");
 
 const { withFamilyOperation } = require("@/lib/pokemon/sourceFamilyAdvisory.cjs");
@@ -227,6 +228,7 @@ export async function POST(
       });
     // Stop must reach the active lease directly. Other owner-state requests
     // wait for the preceding operation and its cleanup; each write runs once.
+    // List reads that take no in-memory lock run together (L5); see stateRequestAdmission.
     const result =
       operation === "chat-cancel"
         ? await invoke()
@@ -237,6 +239,7 @@ export async function POST(
             invoke,
             req.signal,
             began + PRIVATE_ROUTE_MS,
+            { shared: SHARED_OPERATIONS.has(operation) },
           );
     status = 200;
     return reply(status, result);

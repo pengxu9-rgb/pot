@@ -575,7 +575,7 @@ function createDurableState({
   // during the attempt (cancel, a Shopify choice) can change in-memory state the operation consulted, so it also
   // fails the check. Any write attempt, error, change, or overrun of half the budget runs the ordinary locked path,
   // which reruns the operation.
-  const runsStarted = new Map();
+  const runsStarted = new Map(), lockedReads = new Map();
   const note = (held, map, key, value) => {
     // Two reads of one name that disagree cannot both be part of one snapshot.
     if (map.has(key) && map.get(key) !== value) held.conflict = true;
@@ -631,7 +631,20 @@ function createDurableState({
       if (snapshot) return snapshot.value;
       if (signal?.aborted) fail("catalog_cancelled");
     }
-    return run(owner, conversationId, operation, signal, requestDeadline, cancellable);
+    // List reads can run together (stateRequestAdmission), so two may fall back at once. The locked runs of one
+    // owner's reads on this instance go one after another, so neither fails "logical_turn_in_progress" on the other.
+    const previous = lockedReads.get(owner) || Promise.resolve();
+    const mine = previous.then(async () => {
+      if (signal?.aborted) fail("catalog_cancelled");
+      return run(owner, conversationId, operation, signal, requestDeadline, cancellable);
+    });
+    const tail = mine.catch(() => {});
+    lockedReads.set(owner, tail);
+    try {
+      return await mine;
+    } finally {
+      if (lockedReads.get(owner) === tail) lockedReads.delete(owner);
+    }
   }
   async function cancel(session, id, deadline = Infinity) {
     alive();
