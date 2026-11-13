@@ -30,8 +30,10 @@ test('a read with no lease returns its snapshot without writing anything',async(
  const value=await durable.runRead(owner,null,()=>durable.conversationStore.list(owner,'bookmarks'));
  assert.deepEqual(versions(value),[uuid+'@1',SECOND+'@1']);
  assert.deepEqual(mutations(state),[]);
- // Lease checked before and after; each object it read checked again by generation.
- assert.equal(state.operations.filter(([op,key])=>op==='generation'&&key===leaseKey).length,2);
+ // Lease checked before, after, and again after the object checks; each object it read checked again by generation.
+ assert.equal(state.operations.filter(([op,key])=>op==='generation'&&key===leaseKey).length,3);
+ assert.deepEqual(state.operations.filter(([op,key])=>op==='generation'&&key!==leaseKey).map(([,key])=>key).sort(),
+  [stateKey('bookmarks'),stateKey('bookmarks',owner,SECOND)].sort());
 });
 
 test('a write between the read and the check takes the locked path and returns the newer value',async()=>{
@@ -99,15 +101,16 @@ test('a cancelled request does not fall back to taking the lease',async()=>{
 test('chat navigation through the deletion guard reads lease-free and notices a changed chat',async()=>{
  const queue=memory();await gate(queue,'open');
  const state=versioned(),guarded=withDeletionGuard(state,{queue,hashKey:KEY});
- assert.equal(guarded.generation,state.generation,'the guard passes generation through');
+ assert.equal(await guarded.generation(leaseKey),null,'the guard offers generation');
  const chat=(id,title)=>({id,version:1,title,createdAt:NOW,updatedAt:NOW,expiresAt:NOW+3600000,messages:[{id:uuid,role:'user',text:'synthetic'}]});
  await state.write(stateKey('chats'),chat(uuid,'first'),'0');await state.write(stateKey('chats',owner,SECOND),chat(SECOND,'second'),'0');
  const durable=durableFor(guarded);state.operations.length=0;
  const first=await durable.runRead(owner,null,()=>durable.conversationStore.listChatNavigation(owner));
  assert.equal(first.length,2);assert.equal(leaseWrites(state),0);
- // The first chat is renamed after it was read and before the check (the guard read itself is untouched).
+ // The first chat is renamed right after its navigation read returns. Its generation was taken before that read,
+ // so the check sees the rename; taken after it, the stale title would pass.
  let once=true;const read=state.read;state.read=async(key,...args)=>{const value=await read(key,...args);
-  if(once&&key===stateKey('chats',owner,SECOND)){once=false;const row=state.map.get(stateKey('chats'));await state.write(stateKey('chats'),{...row.value,title:'renamed'},row.generation);}
+  if(once&&key===stateKey('chats')){once=false;const row=state.map.get(stateKey('chats'));await state.write(stateKey('chats'),{...row.value,title:'renamed'},row.generation);}
   return value;};
  state.operations.length=0;
  const second=await durable.runRead(owner,null,()=>durable.conversationStore.listChatNavigation(owner));
@@ -126,4 +129,71 @@ test('the GCS backend reads a generation from metadata only, and the legacy hold
  const hold=withLegacyOwnerHold(backend,manifest.json,manifest.sha256,{project:'pivota-prod',bucket:STATE_BUCKET,namespace:'beta-v1'});
  assert.equal(await hold.backend.generation(held),null);
  assert.equal(await hold.backend.generation(stateKey('chats')),'17');
+});
+
+test('a locked operation on this instance during the attempt sends the read to the locked path',async()=>{
+ const state=await seeded(),durable=durableFor(state);let runs=0,inner;
+ // A cancel or Shopify-choice transaction can change in-memory state (conversation locks) without touching storage.
+ const value=await durable.runRead(owner,null,async()=>{runs++;
+  if(runs===1)inner=await durable.run(owner,null,async()=>'other',undefined,Infinity,false);
+  return durable.conversationStore.list(owner,'bookmarks');});
+ assert.equal(inner,'other');assert.equal(runs,2);assert.equal(value.length,2);
+ assert.equal(leaseWrites(state),4,'the inner run and the retry each took and released the lease');
+});
+
+test('maintenance stops a lease-free read of an empty list, as it stops the locked path',async()=>{
+ const queue=memory();await gate(queue,'open');let maintenance=false;
+ const state=versioned(),guarded=withDeletionGuard(state,{queue,hashKey:KEY,maintenance:()=>maintenance});
+ const durable=durableFor(guarded);
+ assert.deepEqual(await durable.runRead(owner,null,()=>durable.conversationStore.list(owner,'bookmarks')),[]);
+ maintenance=true;
+ await assert.rejects(durable.runRead(owner,null,()=>durable.conversationStore.list(owner,'bookmarks')),{reason:'state_maintenance'});
+});
+
+test('two reads of one record that disagree are not returned as one snapshot',async()=>{
+ const state=await seeded(),durable=durableFor(state);let runs=0;
+ const value=await durable.runRead(owner,null,async()=>{runs++;
+  const a=await durable.conversationStore.get(owner,'bookmarks',uuid);
+  // The record changes between the two reads. The later read's generation is current, so the check alone would pass.
+  if(runs===1){const row=state.map.get(stateKey('bookmarks'));await state.write(stateKey('bookmarks'),{id:uuid,version:2},row.generation);}
+  const b=await durable.conversationStore.get(owner,'bookmarks',uuid);
+  return [a.version,b.version];});
+ assert.equal(runs,2);assert.deepEqual(value,[2,2]);
+});
+
+test('an error reading the lease first sends the read to the locked path',async()=>{
+ const state=await seeded(),durable=durableFor(state);let once=true;
+ const generation=state.generation;state.generation=async key=>{if(once){once=false;throw Object.assign(Error('state_unavailable'),{code:'state_unavailable'});}return generation(key);};
+ assert.equal((await durable.runRead(owner,null,()=>durable.conversationStore.list(owner,'bookmarks'))).length,2);
+ assert.equal(leaseWrites(state),2);
+});
+
+test('a slow attempt stops at half the budget and the locked path gets the rest',{timeout:5000},async()=>{
+ const state=await seeded(),durable=durableFor(state);let runs=0;
+ const value=await durable.runRead(owner,null,async signal=>{runs++;
+  if(runs===1)await new Promise(resolve=>signal.addEventListener('abort',resolve,{once:true}));
+  return durable.conversationStore.list(owner,'bookmarks');},undefined,NOW+60);
+ assert.equal(runs,2);assert.equal(value.length,2);
+});
+
+test('wrap() sends chat list, get and bookmarkList lease-free and every other operation under the lease',async()=>{
+ const state=await seeded(),durable=durableFor(state);
+ const session='00000000-0000-4000-8000-0000000000aa';
+ const service=durable.wrap(Object.fromEntries(['list','get','bookmarkList','send','bookmarkAdd'].map(name=>[name,async()=>name])));
+ // validSession reads the session record; give the test one.
+ await state.write('beta-v1/sessions/'+require('node:crypto').createHash('sha256').update(session).digest('hex')+'.json',{expiresAt:NOW+3600000},'0');
+ const who=durable.ownerFor(session),leases=()=>state.operations.filter(([op,key])=>key===('beta-v1/owners/'+who+'/lease.json')&&op==='write').length;
+ for(const name of ['list','get','bookmarkList'])assert.equal(await service[name]({demoSession:session},name==='get'?{id:uuid}:{}),name);
+ assert.equal(leases(),0);
+ assert.equal(await service.send({demoSession:session},{id:uuid}),'send');assert.equal(await service.bookmarkAdd({demoSession:session},{}),'bookmarkAdd');
+ // send is cancellable on a conversation (working + committed); bookmarkAdd has no conversation (working only).
+ assert.equal(leases(),3);
+});
+
+test('a lease that appears after the object checks is not overlooked (the absent-object gap)',async()=>{
+ const state=await seeded(),durable=durableFor(state);let calls=0;
+ const generation=state.generation;state.generation=async key=>{
+  if(key===leaseKey&&++calls===3)await state.write(leaseKey,{id:SECOND,conversationId:null,phase:'working',expiresAt:NOW+60000,cancelled:false,cancellable:true},'0');
+  return generation(key);};
+ await assert.rejects(durable.runRead(owner,null,()=>durable.conversationStore.list(owner,'bookmarks')),{code:'logical_turn_in_progress'});
 });

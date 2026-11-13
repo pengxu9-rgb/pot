@@ -189,7 +189,8 @@ function createDurableState({
       )
         fail("state_unavailable");
       if(record&&selected==="shopify_choices")require("./shopifyBuyingServer.cjs").validateStored(record.value,id);
-      held.seen.set(key, record?.generation || "0");
+      if (held.readOnly) note(held, held.seen, key, record?.generation || "0");
+      else held.seen.set(key, record?.generation || "0");
       // The proof is storage-internal. Business services and public bookmark /
       // personal DTOs never receive it; guarded writes verify the raw old row.
       return record ? stripSeal(record.value) : null;
@@ -246,7 +247,7 @@ function createDurableState({
       const prefix = root + "owners/" + owner + "/" + selected + "/",
         keys = await backend.list(prefix, held.deadline),
         values = [];
-      if (held.readOnly) held.lists.set(prefix, [...keys]);
+      if (held.readOnly) note(held, held.lists, prefix, [...keys].sort().join("\n"));
       if (
         keys.length >
         (["bookmarks", "collection_items", "price_alerts"].includes(selected)
@@ -279,7 +280,7 @@ function createDurableState({
       if (!held || held.owner !== owner) fail("state_lease_lost");
       const prefix = root + "owners/" + owner + "/chats/";
       const keys = await backend.list(prefix, held.deadline), values = [];
-      if (held.readOnly) held.lists.set(prefix, [...keys]);
+      if (held.readOnly) note(held, held.lists, prefix, [...keys].sort().join("\n"));
       if (keys.length > 50) fail("state_storage_limit");
       for (const key of keys) {
         const id = key.slice(prefix.length, -5);
@@ -287,11 +288,11 @@ function createDurableState({
         let summary;
         if (backend.readChatNavigation) {
           // The navigation DTO carries no generation: take it first, so a later change shows as a different one.
-          if (held.readOnly) held.seen.set(key, (await backend.generation(key, held.deadline)) || "0");
+          if (held.readOnly) note(held, held.seen, key, (await backend.generation(key, held.deadline)) || "0");
           summary = await backend.readChatNavigation(key, held.deadline);
         } else {
           const record = await backend.read(key, held.deadline);
-          if (held.readOnly) held.seen.set(key, record?.generation || "0");
+          if (held.readOnly) note(held, held.seen, key, record?.generation || "0");
           summary = chatSummary(record?.value, id);
         }
         if (summary) values.push(summary);
@@ -392,6 +393,7 @@ function createDurableState({
     cancellable = true,
   ) {
     alive();
+    runsStarted.set(owner, (runsStarted.get(owner) || 0) + 1);
     if (active.has(owner)) fail("logical_turn_in_progress");
     const deadline = Math.min(
       now() + hardMs,
@@ -536,32 +538,47 @@ function createDurableState({
   // Lease-free read (L5). Taking the lease costs two paced writes of one object (about a second each). A read that
   // writes nothing can instead check that no write overlapped it, by collecting twice:
   //   1. the lease is absent; 2. run the operation, recording every listing and every object generation it saw;
-  //   3. the lease is still absent; 4. every listing and generation is unchanged.
-  // Cloud Storage generations are never reused, and reads and listings are strongly consistent. Every owner-data
-  // write happens while the lease exists, so a turn that was running at step 1 or 3 fails the check, and a turn
-  // that ran entirely between them changed a generation the operation saw, or touched nothing it read. Either way
-  // a passing check means the values were all current together when no turn was running. Any write attempt, any
-  // error or any change takes the ordinary locked path, which reruns the operation.
+  //   3. the lease is still absent; 4. every listing and generation is unchanged; 5. the lease is still absent,
+  //   less than a second after step 3.
+  // Cloud Storage generations are never reused, and reads and listings are strongly consistent. Turns write owner
+  // data while they hold the lease, so a turn running at step 1, 3 or 5 fails the check, and a turn wholly between
+  // 1 and 3 changed a generation the operation saw, or touched nothing it read. Step 5 closes the gap an absent
+  // object leaves (created and removed again): a turn holds the lease at least a second, because its lease write
+  // and lease delete are paced a second apart, so none can start and finish between 3 and 5. Writes made without
+  // the lease (the eBay state eraser, the reviewed migration under maintenance, a timed-out write landing late)
+  // still change a generation, and locked readers never excluded them either. A locked operation on this instance
+  // during the attempt (cancel, a Shopify choice) can change in-memory state the operation consulted, so it also
+  // fails the check. Any write attempt, error, change, or overrun of half the budget runs the ordinary locked path,
+  // which reruns the operation.
+  const runsStarted = new Map();
+  const note = (held, map, key, value) => {
+    // Two reads of one name that disagree cannot both be part of one snapshot.
+    if (map.has(key) && map.get(key) !== value) held.conflict = true;
+    map.set(key, value);
+  };
   async function readSnapshot(owner, operation, signal, deadline) {
     if (typeof backend.generation !== "function" || active.has(owner)) return null;
-    const key = leaseKey(owner);
-    if ((await backend.generation(key, deadline)) !== null) return null;
+    const key = leaseKey(owner), started = runsStarted.get(owner) || 0;
     const held = {
       id: null, owner, conversationId: null, controller: new AbortController(),
-      seen: new Map(), lists: new Map(), deadline, cancelled: false, readOnly: true,
+      seen: new Map(), lists: new Map(), deadline, cancelled: false, readOnly: true, conflict: false,
     };
     const abort = () => held.controller.abort();
     signal?.addEventListener("abort", abort, { once: true });
     if (signal?.aborted) abort();
+    // The attempt gets at most half of the remaining budget; the locked path keeps the rest.
+    const timer = setTimeout(abort, Math.max(1, Math.floor((deadline - now()) / 2)));
+    const leaseAbsent = async () => (await backend.generation(key, deadline)) === null;
     try {
+      if (!(await leaseAbsent())) return null;
       const value = await scope.run(held, () => operation(held.controller.signal));
-      if (held.controller.signal.aborted) return null;
-      if ((await backend.generation(key, deadline)) !== null) return null;
+      if (held.controller.signal.aborted || held.conflict) return null;
+      if (active.has(owner) || (runsStarted.get(owner) || 0) !== started) return null;
+      if (!(await leaseAbsent())) return null;
+      const settled = now();
       const checks = [
-        ...[...held.lists].map(([prefix, names]) => async () => {
-          const now = await backend.list(prefix, deadline);
-          return now.length === names.length && [...now].sort().join("\n") === [...names].sort().join("\n");
-        }),
+        ...[...held.lists].map(([prefix, names]) => async () =>
+          [...(await backend.list(prefix, deadline))].sort().join("\n") === names),
         ...[...held.seen].map(([name, generation]) => async () =>
           ((await backend.generation(name, deadline)) || "0") === generation),
       ];
@@ -569,10 +586,13 @@ function createDurableState({
       await Promise.all(Array.from({ length: Math.min(8, checks.length) }, async () => {
         while (unchanged && next < checks.length) if (!(await checks[next++]())) unchanged = false;
       }));
-      return unchanged ? { value } : null;
+      if (!unchanged || held.controller.signal.aborted) return null;
+      if (!(await leaseAbsent()) || now() - settled >= 900) return null;
+      return { value };
     } catch {
       return null;
     } finally {
+      clearTimeout(timer);
       signal?.removeEventListener("abort", abort);
     }
   }
