@@ -27,7 +27,8 @@ def product_html(*, title="Charizard 001/102 PSA 10 鑑定済 cert 12345678", pr
     return "<html><title>Card</title><script type='application/ld+json'>" + json.dumps(product) + "</script></html>"
 
 
-def snkr_flight_html(*, listing_id=30335981, apparel_id=128089, price=34900, related_price=1):
+def snkr_flight_html(*, listing_id=30335981, apparel_id=128089, price=34900, related_price=1,
+                     title="【PSA10】ピカチュウ AR SV2a 173/165"):
     item = {"id": listing_id, "apparel": {"id": apparel_id}, "price": price,
             "commaPrice": "¥" + format(price, ","), "status": 0, "statusText": "出品中/入札中",
             "isDisplaySold": False, "displayWearCount": "PSA10"}
@@ -39,7 +40,7 @@ def snkr_flight_html(*, listing_id=30335981, apparel_id=128089, price=34900, rel
     cut = len(flight) // 2
     scripts = "".join("<script>self.__next_f.push(" + json.dumps([1, chunk], ensure_ascii=False)
                       + ")</script>" for chunk in (flight[:cut], flight[cut:]))
-    return "<html><meta property='og:title' content='【PSA10】ピカチュウ AR SV2a 173/165'>" + scripts + "</html>"
+    return "<html><meta property='og:title' content='" + title + "'>" + scripts + "</html>"
 
 
 class FixtureFetch:
@@ -397,6 +398,27 @@ class PublicMarketplaceCrawlTests(unittest.TestCase):
         search = "https://jp.mercari.com/search?keyword=Mew+173%2F165"
         crawler, _ = self.crawler({search: f"<a href='{MERCARI}'>Result</a>", MERCARI: product_html(title="ミュウツー 173/165")})
         self.assertEqual(crawler.search("mercari", "Mew 173/165")["listings"], [])
+
+    def test_snkr_english_set_code_mew_is_not_the_pokemon_mew(self):
+        # SNKRDUNK titles English 151 copies "[MEW EN 199/165]"; live 2026-11-13 every one was dropped as naming Mew.
+        search = "https://snkrdunk.com/search?keywords=%E3%83%AA%E3%82%B6%E3%83%BC%E3%83%89%E3%83%B3ex+199%2F165"
+        english = "https://snkrdunk.com/apparels/200001/used/40000001"
+        crawler, _ = self.crawler({search: f"<a href='{english}'>result</a>", english: snkr_flight_html(
+            listing_id=40000001, apparel_id=200001, title='Charizard ex SIR [MEW EN 199/165](Scarlet &amp; Violet "151")')})
+        result = crawler.search("snkrdunk", "リザードンex 199/165", limit=3)
+        self.assertEqual([row["native_id"] for row in result["listings"]], ["40000001"])
+        self.assertEqual(result["listings"][0]["name_match_status"], "recognized_character_context")
+
+    def test_a_bracketed_set_code_is_dropped_but_a_written_name_in_brackets_is_kept(self):
+        from pokemon_index.marketplace_crawl import _named_characters, _query_context
+        self.assertEqual(_named_characters("Charizard ex SIR [MEW EN 199/165]"), {"charizard"})
+        self.assertEqual(_named_characters("Mew ex [MEW EN 151/165]"), {"mew"})
+        self.assertEqual(_named_characters("リザードンex SAR [SV2a 201/165]"), {"charizard"})
+        self.assertEqual(_named_characters("[Mew 151/165] English"), {"mew"})
+        self.assertEqual(_named_characters("[Mewtwo 150/165]"), {"mewtwo"})
+        self.assertEqual(_query_context("[Mewtwo 150/165]")["characters"], {"mewtwo"})
+        # Outside a set bracket MEW is still read as a name: a seller's "MEW 151/165" is not rewritten.
+        self.assertEqual(_named_characters("MEW 151/165"), {"mew"})
 
     def test_snkr_verified_public_search_discovers_without_any_configured_seed(self):
         search = "https://snkrdunk.com/search?keywords=Pikachu+173%2F165"

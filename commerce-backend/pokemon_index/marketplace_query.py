@@ -8,7 +8,8 @@ card this module supplies the wording those sellers use and a title rule that
 every listing must pass:
 
 - the title names the same Pokémon (Japanese or English name, whole word), and
-- the title says it is the English version and names no other language.
+- the title says it is the English version (英語版, English, or SNKRDUNK's "[MEW EN 199/165]" set bracket)
+  and names no other language.
 
 The collector number is still checked by the crawler's own query match. The
 name table is the 1,025 species names from PokéAPI; a card name that is not a
@@ -31,7 +32,9 @@ _SUFFIX = re.compile(r"(?:[\s-]+(ex|EX|GX|V|VMAX|VSTAR))?")
 _GRADE = re.compile(r"PSA [0-9]{1,2}(?:\.[0-9])?")
 _KATAKANA = "゠-ヿ"
 _OTHER_LANGUAGES = tuple(pattern for language, pattern in core.LANGUAGE_RE.items() if language != "en")
-_ENGLISH = re.compile(core.LANGUAGE_RE["en"].pattern + r"|英語", re.I)
+# SNKRDUNK's own product names mark an English printing only inside the set bracket: "[MEW EN 199/165]".
+_ENGLISH = re.compile(core.LANGUAGE_RE["en"].pattern + r"|英語"
+                      r"|\[[a-z0-9.-]+ en [a-z]{0,4}[0-9]{1,4}/[a-z]{0,4}[0-9]{1,4}\]", re.I)
 
 
 def _nfkc(text):
