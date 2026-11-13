@@ -1,5 +1,5 @@
 "use strict";
-const { commerceIntent, catalogQuery, cardResearchQuery, researchGradeFilter } = require("./commerceChat.cjs");
+const { commerceIntent, catalogQuery, cardResearchQuery, researchGradeFilter, asksPriceHistory } = require("./commerceChat.cjs");
 function catalogSearchCommand(value){
   if(typeof value!=="string")return null;
   const text=value.normalize("NFKC").trim();
@@ -128,4 +128,15 @@ async function settleConversation({ read, isCurrent, sleep, intervalMs = 1500, a
   }
   return null;
 }
-module.exports = { settleConversation, WELCOME_RESEARCH, previewScope, researchResumeContext, researchShortcutCard, catalogSearchCommand, savedBudget, hasBudget, budgetFormDraft, budgetMinorFromDraft, nativePsaGrade, requestedResearchGrade, gradeForResearch, urlsForResearch, mutationReady, visibleOffers, money, selectionRequest, sameEvidence, commerceIntent, catalogQuery, cardResearchQuery };
+// A research question that names nothing beyond the card already on screen ("is 11100 yen a good price for the
+// 173/165?", "price history?") is about that card. Only exact identity words count: its collector number, set code,
+// language and name; anything else is a different request and goes to the catalog search.
+const PRICE_HISTORY_NOTE = "Pot doesn't record price history yet. These are the current seller listings for this card.";
+function refersToCard(query, card) {
+  if (!card || typeof query !== "string") return false;
+  const own = new Set([card.collector_number, card.set_code, card.language, ...String(card.name || "").split(/\s+/)]
+    .filter(Boolean).map((t) => String(t).normalize("NFKC").toLowerCase()));
+  const words = query.normalize("NFKC").toLowerCase().split(/\s+/).filter(Boolean);
+  return words.every((w) => own.has(w));
+}
+module.exports = { settleConversation, refersToCard, asksPriceHistory, PRICE_HISTORY_NOTE, WELCOME_RESEARCH, previewScope, researchResumeContext, researchShortcutCard, catalogSearchCommand, savedBudget, hasBudget, budgetFormDraft, budgetMinorFromDraft, nativePsaGrade, requestedResearchGrade, gradeForResearch, urlsForResearch, mutationReady, visibleOffers, money, selectionRequest, sameEvidence, commerceIntent, catalogQuery, cardResearchQuery };

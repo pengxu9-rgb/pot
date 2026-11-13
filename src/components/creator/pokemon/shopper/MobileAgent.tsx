@@ -140,6 +140,7 @@ export default function MobileAgent({browsingBeta=false,readOnlyOffers=false,rea
         {a.restoredResearchAnchor&&a.card&&<section className={s.evidenceNotice} aria-label="Restored research printing"><strong>{a.card.name} · {a.card.collector_number}</strong><p>Check this card for current seller listings.</p><button className={s.secondary} disabled={!canMutate} onClick={()=>void a.researchCard(a.card!)}>Check fresh listings</button></section>}
         {a.thread?.target&&<p className={s.evidenceNotice}>Catalog target: {a.thread.target.catalog_target.name}. Physical card, seller price and availability remain unverified.</p>}
         {busy&&<div className={s.typing} role="status"><Avatar small/><span>{busyText[a.pending]||"Checking…"}</span></div>}
+        {a.notice&&!busy&&<p className={s.evidenceNotice} role="status">{a.notice}</p>}
         {a.thread?.busy&&!busy&&<div className={s.evidenceNotice}>An earlier check is still pending. <button onClick={()=>void a.refreshConversation()}>Refresh conversation</button></div>}
         {a.error&&!a.sheet&&<div className={s.error} role="alert">{a.error}<button className={s.secondary} disabled={busy} onClick={()=>void a.refreshConversation()}>{a.thread?"Refresh conversation":"Try again"}</button></div>}
         <div ref={end}/>
