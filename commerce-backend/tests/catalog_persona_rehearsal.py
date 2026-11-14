@@ -31,6 +31,7 @@ AR = "ja:SV2A:173/165:holo"
 SAR = "en:SV03.5:199/165:holo"
 JA_SAR = "ja:SV4A:349/190:holo"
 ALT = "en:SWSH7:215/203:holo"
+EN_IR = "en:SV03.5:173/165:holo"
 
 
 def catalog():
@@ -44,6 +45,8 @@ def catalog():
         ("ja", "SV2A", "173/165", "holo", "ピカチュウ", "Illustration rare", 25),
         ("en", "BASE1", "058/102", "normal", "Pikachu", "Common", 25),
         ("en", "BASE1", "004/102", "holo", "Charizard", "Rare Holo", 6),
+        ("en", "SV03.5", "173/165", "holo", "Pikachu", "Illustration rare", 25),
+        ("en", "SV08", "057/191", "holo", "Pikachu ex", "Double rare", 25),
         ("ja", "SV4A", "349/190", "holo", "リザードンex", "SAR", 6),
         ("en", "SV03.5", "006/165", "holo", "Charizard ex", "Double rare", 6),
         ("en", "SV03.5", "199/165", "holo", "Charizard ex", "Special illustration rare", 6),
@@ -145,14 +148,24 @@ def selftest(db):
     r = replay(db, ask("pikachu from 151"))
     check("ambiguous 151 across languages does not pick one", sorted(ids(r)) == sorted(
         ["en:BASE1:058/102:normal", "ja:SV2A:025/165:normal", "ja:SV2A:025/165:reverse_masterball",
-         "ja:SV2A:025/165:reverse_pokeball", AR]))
+         "ja:SV2A:025/165:reverse_pokeball", AR, EN_IR, "en:SV08:057/191:holo"]))
 
     # P1-5 clarification replies.
-    r = replay(db, ask("how much is charizard ex 199/165"), reply("151"))
+    r = replay(db, ask("how much is charizard ex 199/165 english"), reply("151"))
     check("bare release reply finds the card on its identity words", ids(r) == [SAR] and r["status"] != "followup_clarification_needed"
-          and r["discovery"]["identity_lookup_query"] == "charizard ex 199/165")
+          and r["discovery"]["identity_lookup_query"] == "charizard ex 199/165 english")
+    r = replay(db, ask("how much is charizard ex 199/165"), reply("151"))
+    check("P0-4 bare 151 with no language is refused, not picked", r["status"] == "followup_clarification_needed"
+          and r["scope_filters"] == {} and "names more than one release" in r["next_step"]["prompt"])
     r = replay(db, ask("how much is charizard ex 199/165"), reply("english, set code SV03.5"))
     check("compound release reply", ids(r) == [SAR] and r["scope_filters"] == {"language": "en", "set_code": "SV03.5"})
+    for text in ["the 151 set", "from 151", "151 set please"]:
+        r = replay(db, ask("how much is charizard ex 199/165"), reply(text))
+        check("P0-4 language-ambiguous release reply is refused: " + text, r["status"] == "followup_clarification_needed"
+              and r["scope_filters"] == {} and "names more than one release" in r["next_step"]["prompt"])
+    r = replay(db, ask("japanese pikachu 025/165"), reply("the 151 set"))
+    check("P0-4 the goal's language disambiguates the reply", r["scope_filters"] == {"set_code": "SV2A"}
+          and sorted(ids(r)) == ["ja:SV2A:025/165:normal", "ja:SV2A:025/165:reverse_masterball", "ja:SV2A:025/165:reverse_pokeball"])
     r = replay(db, ask("how much is charizard ex 199/165"), reply("the 151 set in english"))
     check("compound prose release reply", ids(r) == [SAR])
     r = replay(db, ask("how much is charizard ex 199/165"), reply("scarlet & violet 151, set code MEW"))
@@ -178,6 +191,85 @@ def selftest(db):
     r = replay(db, goal, reply("yes"))
     check("yes selects the single shown AR", r["status"] == "catalog_target_selected" and r["selected_catalog_target"]["card_id"] == AR)
 
+    # P0-1: a trailing price frame never removes the words after it.
+    for q in ["english 199/165 from 151, how much is it for the pikachu ex",
+              "english 025/165 from 151 how much would they be for the mew",
+              "charizard ex 199/165 english from 151, how much is it for the mystery variant"]:
+        r = replay(db, ask(q))
+        kept = r["discovery"].get("identity_lookup_query") or q
+        check("P0-1 words after a frame stay constraints: " + q, ids(r) == []
+              and all(w in kept for w in q.split()[-2:]))
+        r = replay(db, ask(q), reply("yes"))
+        check("P0-1 yes cannot select after a dropped name: " + q, r["selected_catalog_target"] is None)
+    q = "english 199/165 from 151, how much is it for the pikachu ex"
+    identity = collector_discovery.identity_lookup_query(db, q, ["en"], "SV03.5")
+    check("P0-1 the trailing frame leaves a following name in place", identity is not None
+          and identity.endswith("how much is it for the pikachu ex"))
+    saved = collector_discovery._TRAILING_FRAMES
+    try:
+        # Defence in depth: even an over-matching frame cannot drop a name.
+        collector_discovery._TRAILING_FRAMES = (r'[\s,]*how\s+much\b.*$',) + saved[1:]
+        check("P0-1 the removal guard refuses a retry that drops a name",
+              collector_discovery.identity_lookup_query(db, q, ["en"], "SV03.5") is None)
+    finally:
+        collector_discovery._TRAILING_FRAMES = saved
+    r = replay(db, ask("japanese pikachu from 151"), reply("025/165 173/165"))
+    check("two numbers in one reply are refused", r["status"] == "followup_clarification_needed" and r["scope_filters"] == {})
+    for q in ["english charizard ex 199/165 from 151, how much does it go for?",
+              "charizard ex 199/165 from 151 in english",
+              "hi! do you have the charizard ex 199/165 from 151 in english?",
+              "english charizard ex 199/165 from the 151 set",
+              "how much does it cost, english charizard ex 199/165 from 151"]:
+        r = replay(db, ask(q))
+        check("frame or phrasing around identity words: " + q, ids(r) == [SAR])
+
+    # P0-2: a negated or excluded rarity never filters positively.
+    for q in ["english charizard ex from 151 without the SAR", "japanese pikachu from 151 but no AR please",
+              "japanese pikachu from 151 other than AR", "japanese pikachu from 151, not the illustration rare",
+              "japanese pikachu from 151 except the AR", "ピカチュウ ポケモンカード151 AR以外"]:
+        r = replay(db, ask(q))
+        check("P0-2 negated rarity is refused: " + q, ids(r) == [] and r["discovery"]["requested_rarity"].get("negated") is True)
+        r = replay(db, ask(q), reply("yes"))
+        check("P0-2 yes cannot select a negated rarity: " + q, r["selected_catalog_target"] is None)
+
+    # P0-3: a reply name must be the goal's own wording, not just its species.
+    r = replay(db, ask("english pikachu from 151"), reply("pikachu ex 173/165"))
+    check("P0-3 'pikachu ex' does not repeat 'pikachu'", r["status"] == "followup_clarification_needed"
+          and r["scope_filters"] == {} and r["selected_catalog_target"] is None)
+    r = replay(db, ask("english pikachu ex 173/165 from 151"))
+    check("P0-3 the one-question form is a no-match", ids(r) == [])
+    r = replay(db, ask("english pikachu from 151"), reply("pikachu 173/165"))
+    check("P0-3 the goal's own name still narrows", ids(r) == [EN_IR] and r["scope_filters"] == {"collector_number": "173/165"})
+
+    # P1-1: polite "sir" is not a rarity; "SIR" written as a code is.
+    r = replay(db, ask("hello sir, looking for japanese pikachu from 151"))
+    check("P1-1 polite sir is not SIR", "requested_rarity" not in r["discovery"] and len(ids(r)) == 4)
+    r = replay(db, ask("english charizard ex SIR"))
+    check("P1-1 SIR as a code still filters", ids(r) == [SAR])
+    # P1-4: plural codes.
+    r = replay(db, ask("english charizard ex SIRs"))
+    check("P1-4 plural SIRs", ids(r) == [SAR])
+    r = replay(db, ask("japanese pikachu IRs from 151"))
+    check("P1-4 plural IRs", ids(r) == [AR])
+    # P1-3: a rarity goal stays on the strict path instead of recommendations.
+    r = replay(db, ask("Recommend Japanese pikachu AR cards"))
+    check("P1-3 recommendation goal keeps the rarity", ids(r) == [AR] and r["recommendation"] is None)
+    r = replay(db, ask("Recommend Japanese pikachu AR cards"),
+               {"type": "preferences", "preferences": {"collecting": {"preferred_releases": [{"language": "ja", "set_code": "SV2A"}]}}})
+    check("P1-3 preferences do not switch a rarity goal to recommendations", ids(r) == [AR] and r["recommendation"] is None)
+    # P2 phrase edges.
+    r = replay(db, ask("english charizard ex full art rare from 151"))
+    check("full art rare is not AR", "requested_rarity" not in r["discovery"])
+    r = replay(db, ask("umbreon vmax alternate artwork evolving skies"))
+    check("alternate artwork is reported", "alternate_art_not_catalogued" in r["selection_blockers"])
+    for q in ["english charizard from 151 euros", "english pikachu from 151.50"]:
+        r = replay(db, ask(q))
+        check("a price after from is not a release: " + q, len({c["set_code"] for c in r["candidate_cards"]}) > 1)
+    r = replay(db, ask("charizard ex AR SAR"))
+    check("two rarities ask, not 'nothing exists'", r["discovery"]["status"] == "clarification_needed"
+          and r["next_step"]["prompt"].startswith("Choose one rarity"))
+    check("P1-2 rarity prefilter keeps evidence-only and pinned-code candidates", prefilter_selftest())
+
     # Alternate art is reported, never guessed.
     r = replay(db, ask("umbreon vmax alt art evolving skies"))
     check("alt art keeps every record", sorted(ids(r)) == sorted(["en:SWSH7:095/203:holo", ALT]))
@@ -187,6 +279,36 @@ def selftest(db):
     check("printed number resolves the alt art", ids(r) == [ALT] and r["selection_allowed"])
     no_authority(r)
     return dict(source_identity(), selftest="PASS", checks=len(checks))
+
+
+def prefilter_selftest():
+    """_rarity_candidates must be a superset of possible effective-rarity matches."""
+    db = sqlite3.connect(":memory:")
+    db.row_factory = sqlite3.Row
+    core.init_db(db)
+    for num, rarity in [("001/010", "Common"), ("002/010", "rare_ar"), ("003/010", "Common"), ("004/010", "Illustration rare")]:
+        core.import_cards(db, [dict(language="ja", set_code="T1", collector_number=num, variant="holo", name="テスト",
+                                    rarity=rarity, provenance=P, rights_reference=R, match_eligible=True)])
+    db.execute("INSERT INTO card_metadata_evidence VALUES (?,?,?,?)",
+               ("synthetic:evidence:1", "ja:T1:003/010:holo", 1, json.dumps({"official": {"rarity": "AR"}})))
+    rows = list(db.execute("SELECT * FROM card ORDER BY card_id"))
+    labels = dict((k, v) for k, _, v in collector_discovery.RARITY_EQUIVALENCE)["illustration_rare"]
+    got = collector_discovery._rarity_candidates(db, rows, labels)
+    return got == {"ja:T1:002/010:holo", "ja:T1:003/010:holo", "ja:T1:004/010:holo"}
+
+
+def determinism(db):
+    """Order-sensitive replies whose result must not depend on PYTHONHASHSEED."""
+    cases = [[ask("how much is charizard ex 199/165"), reply("the 151 set")],
+             [ask("how much is charizard ex 199/165"), reply("151")],
+             [ask("pikachu 025/165"), reply("from 151")],
+             [ask("japanese pikachu 025/165"), reply("the 151 set")],
+             [ask("hi! looking for the japanese pikachu AR from 151, how much does it go for?"), reply("pikachu SV2A 173/165 japanese")]]
+    out = []
+    for turns in cases:
+        r = replay(db, *turns)
+        out.append([r["status"], r["scope_filters"], ids(r), (r.get("next_step") or {}).get("prompt")])
+    return {"determinism": hashlib.sha256(json.dumps(out, ensure_ascii=False, sort_keys=True).encode()).hexdigest(), "cases": out}
 
 
 def source_identity():
@@ -209,6 +331,8 @@ def main():
             operation = request["operation"]
             if operation == "selftest":
                 result = selftest(db)
+            elif operation == "determinism":
+                result = determinism(db)
             elif operation == "replay":
                 try:
                     result = collector_journey.replay(db, request["request"])

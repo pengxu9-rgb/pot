@@ -80,6 +80,9 @@ def _reply_scope(db,text,languages):
                  if r['language'] in languages and collector_discovery._norm(r['alias'])==t)
     exact.update(r['set_code'] for r in collector_discovery.collector_release_alias.aliases(db,languages)
                  if collector_discovery._norm(r['alias'])==t)
+    # A bare numeric title ("151") may also be a reviewed Japanese shorthand
+    # (ポケモンカード151); two releases make the reply ambiguous, never a pick.
+    exact.update(code for code,digits in collector_discovery.numeric_release_shorthand(db,languages) if digits==t)
     if len(exact)==1:return {'set_code':next(iter(exact))}
     return None
 
@@ -118,10 +121,12 @@ def _goal_parts(db,goal,filters):
 def _compound_reply(db,text,languages,goal,filters):
     """Accept a reply built only from scope parts and the goal's own names.
 
-    Returns (patch, unrecognised_words). The patch holds only parts the goal
-    does not already fix; a part that contradicts the goal or an earlier
-    refinement, two different values for one part, or any unrecognised word
-    rejects the whole reply. A reply that adds nothing new is not a patch.
+    Returns (patch, unrecognised_words, ambiguous_text). The patch holds only
+    parts the goal does not already fix; a part that contradicts the goal or an
+    earlier refinement, two different values for one part, text that names two
+    releases, or any unrecognised word rejects the whole reply. A reply that
+    adds nothing new is not a patch. A repeated name must be the goal's own
+    wording ("pikachu ex" does not repeat "pikachu"; same species is not enough).
     """
     t=collector_discovery._norm(text)
     claims=[]  # (start,end,key,value)
@@ -133,43 +138,49 @@ def _compound_reply(db,text,languages,goal,filters):
         claims+=[(m.start(),m.end(),'variant',value) for m in re.finditer(_ascii_bounded(pattern),t)]
     claims+=[(m.start(),m.end(),'collector_number',m[0]) for m in
              re.finditer(r'(?<![a-z0-9/])\d{1,3}/[a-z0-9\-]{1,32}(?![a-z0-9/])',t)]
-    codes={r[0] for r in collector_runtime.vocabulary(db,'release_codes',collector_runtime.VOCABULARY_SQL['release_codes'])}
+    codes=sorted({r[0] for r in collector_runtime.vocabulary(db,'release_codes',collector_runtime.VOCABULARY_SQL['release_codes'])})
     for code in codes:
         value=collector_discovery._norm(code)
         claims+=[(m.start(),m.end(),'set_code',code) for m in
                  re.finditer(r'(?<![a-z0-9])'+re.escape(value)+r'(?![a-z0-9]|[.\-][a-z0-9])',t)]
-    for code in {c for c,_,_,_ in collector_discovery._release_name_mentions(db,t,scope_languages,release_context=True)}|{
-            c for c,_ in collector_discovery.numeric_release_shorthand(db,scope_languages)}:
+    for code in sorted({c for c,_,_,_ in collector_discovery._release_name_mentions(db,t,scope_languages,release_context=True)}|{
+            c for c,_ in collector_discovery.numeric_release_shorthand(db,scope_languages)}):
         claims+=[(s,e,'set_code',code) for s,e in collector_discovery.release_spans(db,t,scope_languages,code,release_context=True)]
+    # The same words naming two different releases (e.g. "151" in Japanese and
+    # English) make the reply ambiguous: refuse it, never pick one.
+    releases=[c for c in claims if c[2]=='set_code']
+    ambiguous=next((t[min(a[0],b[0]):max(a[1],b[1])].strip() for a in releases for b in releases
+                    if a[3]!=b[3] and a[0]<b[1] and b[0]<a[1]),None)
     # The goal's own names and title suffixes may be repeated; they add nothing.
     goal_text=collector_discovery._norm(goal or '')
-    goal_dex=set(collector_discovery._character_ids(db,goal_text))
-    names=[(s,e) for dex,s,e,_ in collector_discovery._character_mentions(db,t) if dex in goal_dex]
+    goal_names={name for _,_,_,name in collector_discovery._character_mentions(db,goal_text)}
+    names=[(s,e) for _,s,e,name in collector_discovery._character_mentions(db,t) if name in goal_names]
     for suffix in ('ex','v','vmax','vstar','gx'):
         if re.search(_ascii_bounded(suffix),goal_text):
             names+=[m.span() for m in re.finditer(_ascii_bounded(suffix),t)]
-    goal_rarities,_=collector_discovery.requested_rarities(goal_text)
-    reply_rarities,rarity_spans=collector_discovery.requested_rarities(t)
+    goal_rarities,_=collector_discovery.requested_rarities(goal_text,goal)
+    reply_rarities,rarity_spans=collector_discovery.requested_rarities(t,text)
     if reply_rarities and set(reply_rarities)<=set(goal_rarities):names+=rarity_spans
     # Longest claims win; overlapping shorter claims are dropped (a release
     # code inside a release title counts once).
     chosen=[]
-    for claim in sorted(claims,key=lambda c:(-(c[1]-c[0]),c[0])):
+    for claim in sorted(claims,key=lambda c:(-(c[1]-c[0]),c[0],c[2],c[3])):
         if not any(claim[0]<o[1] and o[0]<claim[1] for o in chosen):chosen.append(claim)
     covered=[(s,e) for s,e,_,_ in chosen]+[(s,e) for s,e in names if not any(s<o[1] and o[0]<e for o in chosen)]
     residual=collector_discovery._without_spans(t,covered)
     residual=re.sub(_REPLY_FILLER,' ',residual)
     unknown=[w for w in re.split(r'[\s,.;:!?、。！？&/\-—–()]+',residual) if w]
-    if unknown or not chosen:return None,unknown
+    if unknown or not chosen:return None,unknown,None
+    if ambiguous:return None,[],ambiguous
     parts={}
     for _,_,key,value in chosen:
         value=collector_discovery.validate_scope({key:value})[key]
-        if parts.get(key,value)!=value:return None,[]
+        if parts.get(key,value)!=value:return None,[],None
         parts[key]=value
     fixed=_goal_parts(db,goal,filters)
-    if any(k in fixed and fixed[k]!=v for k,v in parts.items()):return None,[]
+    if any(k in fixed and fixed[k]!=v for k,v in parts.items()):return None,[],None
     patch={k:v for k,v in parts.items() if k not in fixed}
-    return (patch or None),[]
+    return (patch or None),[],None
 
 
 def _preferences(value,db=None):
@@ -430,7 +441,10 @@ def replay(db,request,*,revision=None):
                 or bool(re.search(r'(?<![a-z0-9/])\d{1,3}/[a-z0-9\-]{1,32}(?![a-z0-9/])',collector_discovery._norm(question))))
             if baseline['task']=='two_card_comparison':
                 active_comparison=baseline['comparison']
-            recommendation_mode=(not hard_exact_goal and collector_recommendation.is_goal(question) and baseline['task'] in {
+            # A requested rarity is a hard qualifier that the recommendation path
+            # does not apply; keep such goals on the strict discovery path.
+            rarity_goal=bool(collector_discovery.requested_rarities(collector_discovery._norm(question),question)[0])
+            recommendation_mode=(not hard_exact_goal and not rarity_goal and collector_recommendation.is_goal(question) and baseline['task'] in {
                 'collection_preferences_needed','character_cards','artist_cards','set_cards',
                 'need_character_or_coordinates'})
             if recommendation_mode:
@@ -445,10 +459,10 @@ def replay(db,request,*,revision=None):
         elif kind=='reply':
             text=_text(turn['text'],'reply',200)
             patch=_reply_scope(db,text,previous['scope']['languages'])
-            unknown_words=[]
+            unknown_words=[];ambiguous=None
             if (patch is None and not recommendation_mode and active_comparison is None and focus_id is None
                     and collector_discovery._norm(text).strip(' .。!！') not in {'yes','confirm','yes, that one','はい','确认','是'}):
-                patch,unknown_words=_compound_reply(db,text,previous['scope']['languages'],question,filters)
+                patch,unknown_words,ambiguous=_compound_reply(db,text,previous['scope']['languages'],question,filters)
             if patch is not None:
                 refine(patch);unparsed=None
                 if recommendation_mode and previous['scope']['task']=='collection_preferences_needed' and 'set_code' in patch:
@@ -481,7 +495,9 @@ def replay(db,request,*,revision=None):
                     unparsed=collector_recommendation.PROMPT
             else:
                 unparsed='Clarify the language, printed release code, number or source-declared finish, or start a new collection question.'
-                if unknown_words:
+                if ambiguous:
+                    unparsed='“'+ambiguous[:60]+'” names more than one release (Japanese and English editions). Add the language or the printed set code.'
+                elif unknown_words:
                     shown=' '.join(unknown_words[:4])[:60]
                     unparsed='“'+shown+'” is not a language, release, number or finish this catalog recognises. '+unparsed
         elif kind=='inventory':
@@ -505,7 +521,8 @@ def replay(db,request,*,revision=None):
             patch_preferences(patch)
             resolve_artist_requirement(patch)
             resolve_preference_clarifications(patch)
-            if not hard_exact_goal and 'collecting' in patch and collector_recommendation.supported_goal(question) and previous['scope']['task'] in collector_inventory.SCOPED_TASKS|{'collection_preferences_needed','collector_recommendations'}:
+            if (not hard_exact_goal and 'collecting' in patch and collector_recommendation.supported_goal(question)
+                    and not collector_discovery.requested_rarities(collector_discovery._norm(question),question)[0]) and previous['scope']['task'] in collector_inventory.SCOPED_TASKS|{'collection_preferences_needed','collector_recommendations'}:
                 recommendation_mode=True
                 unparsed=None
         elif kind=='feedback':

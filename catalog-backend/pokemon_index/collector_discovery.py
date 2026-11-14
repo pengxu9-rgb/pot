@@ -9,7 +9,7 @@ import json
 import re
 import sqlite3
 import unicodedata
-from collections import deque
+from collections import Counter, deque
 from . import core, discovery_graph, supported_catalog, collector_evidence, card_metadata, collector_runtime, collector_release_alias
 
 
@@ -194,15 +194,21 @@ def _broad_character_order(db, rows: list) -> tuple[list, int]:
 # Nothing else is inferred: a record with another or no rarity never matches,
 # and a no-match stays a no-match. Longer phrases are matched first so
 # "special illustration rare" never also reads as "illustration rare".
+# Bare "sir" is also a polite word: it counts only when written "SIR".
+# "ARs" is not accepted: ARS is also a grading company.
 RARITY_EQUIVALENCE = (
     ('special_illustration_rare',
-     (r'special\s+illustration\s+rares?', r'special\s+art\s+rares?', 'sar', 'sir', 'スペシャルアートレア'),
+     (r'special\s+illustration\s+rares?', r'special\s+art\s+rares?', 'sars?', 'sirs?', 'スペシャルアートレア'),
      frozenset({'sar', 'special illustration rare', 'special art rare'})),
     ('illustration_rare',
-     (r'illustration\s+rares?', r'art\s+rares?', 'ar', 'ir', 'アートレア'),
+     (r'illustration\s+rares?', r'(?<![a-z0-9])(?<!full )art\s+rares?(?![a-z0-9])', 'ar', 'irs?', 'アートレア'),
      frozenset({'ar', 'illustration rare', 'art rare'})),
 )
-ALTERNATE_ART = r'(?<![a-z0-9])alt(?:ernate|ernative)?[\s\-]*arts?(?![a-z0-9])'
+ALTERNATE_ART = r'(?<![a-z0-9])alt(?:ernate|ernative)?[\s\-]*art(?:work)?s?(?![a-z0-9])'
+# A rarity word right after a negation or exclusion is never a positive filter.
+_RARITY_NEGATION_BEFORE = (r'(?:(?<![a-z0-9])(?:not|no|without|except|excluding|exclude|minus|isn\'?t|aren\'?t|other\s+than)'
+                           r'|以外|不要|不是|除了|除外)(?:\s+(?:a|an|the|any|this|that|those|these))?[\s,]*$')
+_RARITY_NEGATION_AFTER = r'^\s*(?:以外|じゃない|ではない|を除く|は除く|は除外|抜き|不要|は要らない|はいらない)'
 
 
 def _word_pattern(word):
@@ -211,13 +217,24 @@ def _word_pattern(word):
     return word
 
 
-def requested_rarities(text: str) -> tuple[list[str], list[tuple[int, int]]]:
-    """Return the requested reviewed rarity classes and their text spans."""
+def _sir_written_as_code(raw):
+    return raw is None or bool(re.search(r'(?<![A-Za-z0-9])SIRs?(?![A-Za-z0-9])', unicodedata.normalize('NFKC', raw)))
+
+
+def requested_rarities(text: str, raw: str | None = None) -> tuple[list[str], list[tuple[int, int]]]:
+    """Return the requested reviewed rarity classes and their text spans.
+
+    `raw` is the shopper's original text; without it (span masking only) a bare
+    "sir" is treated as a code, which can only mask more, never filter.
+    """
     chars = list(text)
     found, spans = [], []
+    sir_ok = _sir_written_as_code(raw)
     for key, words, _labels in RARITY_EQUIVALENCE:
         current = ''.join(chars)
         for word in words:
+            if word == 'sirs?' and not sir_ok:
+                continue
             for m in re.finditer(_word_pattern(word), current):
                 spans.append((m.start(), m.end()))
                 chars[m.start():m.end()] = ' ' * (m.end() - m.start())
@@ -225,6 +242,12 @@ def requested_rarities(text: str) -> tuple[list[str], list[tuple[int, int]]]:
                     found.append(key)
             current = ''.join(chars)
     return found, sorted(spans)
+
+
+def rarity_negated(text, spans):
+    """True when any rarity word sits right after a negation or exclusion."""
+    return any(re.search(_RARITY_NEGATION_BEFORE, text[:s]) or re.search(_RARITY_NEGATION_AFTER, text[e:])
+               for s, e in spans)
 
 
 def _without_spans(text, spans):
@@ -241,7 +264,48 @@ def _without_rarity_words(text):
 def _rarity_form(value):
     """One comparable spelling: NFKC casefold, single spaces, singular."""
     form = ' '.join(_norm(value).split())
+    if form in {'sars', 'sirs', 'irs'}:
+        return form[:-1]
     return form[:-1] if form.endswith(' rares') else form
+
+
+def _rarity_candidates(db, rows, labels):
+    """Card ids whose effective rarity COULD be in `labels` (a safe superset).
+
+    card_metadata.effective_rarity can only return the raw rarity, the
+    official icon label of that raw code (pinned publisher projection), or a
+    rarity string inside the card's own card_metadata_evidence records
+    (official/provider metadata). Rows outside this set cannot match, so the
+    validated per-card lookup runs only for the rest.
+    """
+    from . import card_rarity
+    def possible(value):
+        return isinstance(value, str) and _rarity_form(value) in labels
+    out = set()
+    pending = []
+    for r in rows:
+        raw = r['rarity']
+        if possible(raw) or (isinstance(raw, str) and possible(card_rarity.OFFICIAL_ICON_RARITIES.get('ic_' + raw + '.gif'))):
+            out.add(r['card_id'])
+        else:
+            pending.append(r['card_id'])
+    def strings(value):
+        if isinstance(value, str):
+            yield value
+        elif isinstance(value, dict):
+            for item in value.values():
+                yield from strings(item)
+        elif isinstance(value, list):
+            for item in value:
+                yield from strings(item)
+    for i in range(0, len(pending), 500):
+        collector_runtime.checkpoint()
+        chunk = pending[i:i + 500]
+        for cid, record in db.execute('SELECT card_id,record_json FROM card_metadata_evidence WHERE card_id IN ('
+                                      + ','.join('?' for _ in chunk) + ')', chunk):
+            if cid not in out and any(possible(v) for v in strings(json.loads(record))):
+                out.add(cid)
+    return out
 
 
 def _rarity_match(db, row, key, typed):
@@ -304,7 +368,7 @@ def _finish_result(db, result: dict, rows: list, limit: int, offset: int, *, _ro
     exclusions=re.search(r'except|exclud|(?:does not|not|doesn.t) (?:yet )?include|omit|除外|未収録',text)
     if 'set_code' in explicit or (len(codes)==1 and not exclusions):
         rows=[r for r in rows if r['set_code'] in codes]
-    rarities,rarity_spans=requested_rarities(text)
+    rarities,rarity_spans=requested_rarities(text,result['question'])
     rarity_matches={}
     if rarities:
         # A requested rarity is a hard qualifier over the reviewed equivalence.
@@ -315,12 +379,20 @@ def _finish_result(db, result: dict, rows: list, limit: int, offset: int, *, _ro
             basis='reviewed_rarity_equivalence_v1_catalog_rarity_not_seller_copy_verified',
             match_scope='rarity_tier_only_not_card_identity_counterpart_or_price_comparability')
         typed={_rarity_form(text[s:e]) for s,e in rarity_spans}
-        if len(rarities)!=1:
+        if rarity_negated(text,rarity_spans):
+            # Excluding a rarity is not supported; never apply it positively.
             rows=[]
-            result.update(status='no_match',next_question='Choose one rarity: illustration rare (AR) or special illustration rare (SAR).')
+            result['requested_rarity']['negated']=True
+            result.update(status='clarification_needed',next_question='Excluding a rarity is not supported yet. Name the rarity you want, or ask again without it.')
+        elif len(rarities)!=1:
+            rows=[]
+            result.update(status='clarification_needed',next_question='Choose one rarity: illustration rare (AR) or special illustration rare (SAR).')
         else:
+            labels=dict((k,v) for k,_,v in RARITY_EQUIVALENCE)[rarities[0]]
+            candidates=_rarity_candidates(db,rows,labels)
             kept=[]
             for r in rows:
+                if r['card_id'] not in candidates:continue
                 collector_runtime.checkpoint()
                 try:
                     match=_rarity_match(db,r,rarities[0],typed)
@@ -447,7 +519,7 @@ def _numeric_release_context(text: str, term: str) -> bool:
     "from 151" names the release; "from 151 yen" or "from 151 to 200" does not.
     """
     return bool(re.search(r'(?<![a-z0-9])from\s+(?:the\s+)?' + re.escape(term)
-                          + r'(?![a-z0-9/])(?!\s*(?:yen|jpy|usd|dollars?|円|\$|to\b|-|~|〜))', text))
+                          + r'(?![a-z0-9/])(?![.,]\d)(?!\s*(?:yen|jpy|usd|eur|euros?|gbp|pounds?|dollars?|bucks|円|元|\$|€|£|¥|to\b|-|~|〜))', text))
 
 
 def _release_name_mentions(db, text: str, languages: list[str], *, release_context: bool = False) -> list[tuple]:
@@ -547,34 +619,58 @@ def release_spans(db, text: str, languages: list[str], code: str, *, release_con
 
 _LEADING_FRAMES=(r'^(?:(?:hi|hey|hello)(?![a-z0-9])[\s!,.]*)?'
                  r'(?:(?:i\s*(?:am|\'m|’m)\s+)?(?:looking|searching)\s+for|do\s+you\s+have|i\s+(?:want|need))\s+(?:(?:the|a|an|this|that)\s+)?',
+                 r'^(?:(?:hi|hey|hello)(?![a-z0-9])[\s!,.]*)?how\s+much\s+(?:does|do|would|will|is|are)\s+(?:it|they|this|that|one)\s+'
+                 r'(?:cost|go\s+for|sell\s+for|run)[\s,?!.]+',
                  r'^(?:(?:hi|hey|hello)(?![a-z0-9])[\s!,.]*)?how\s+much\s+(?:is|are|would|does|do|for)\s+(?:(?:the|a|an|this|that|my)\s+)?',
                  r'^(?:hi|hey|hello)(?![a-z0-9])[\s!,.]+')
-_TRAILING_FRAMES=(r'[\s,]*how\s+much\s+(?:does|do|would|will|is|are|can)\s+(?:it|they|this|that|one|these|those)(?![a-z0-9])[^0-9/]*$',
+# A trailing price frame must END the text: nothing but punctuation or
+# please/thanks may follow, so a card name after it is never removed.
+_TRAILING_FRAMES=(r'[\s,]*how\s+much\s+(?:does|do|would|will|is|are|can)\s+(?:it|they|this|that|one|these|those)'
+                  r'(?:\s+(?:usually|typically|normally))?(?:\s+(?:go|sell|cost|run|be|go\s+for|sell\s+for))?(?:\s+for)?'
+                  r'(?:[\s,]+(?:please|thanks|thank\s+you))?[\s?!.]*$',
                   r'[\s,]*(?:please|thanks|thank\s+you)[\s!.]*$')
+# Words only the bounded frames above may remove. Any other removed word must
+# come from a removed release, rarity or alt-art span, or the retry is skipped.
+_FRAME_WORDS=frozenset('hi hey hello i am \'m ’m i\'m i’m looking searching for do you have want need the a an this that my '
+                       'how much is are would does will can it they one these those usually typically normally go sell '
+                       'cost run be please thanks thank'.split())
 
 
-def identity_lookup_query(db, question: str, languages: list[str], code: str) -> str:
-    """Strict exact-path query from identity words only.
+def _words(text):
+    return re.findall(r"[^\s,!?。！？、.]+",text)
+
+
+def identity_lookup_query(db, question: str, languages: list[str], code: str) -> str | None:
+    """Strict exact-path query from identity words only, or None.
 
     Removes only parts that other constraints already verify: mentions of the
-    resolved release (the set_code filter), reviewed rarity words (the rarity
-    qualifier), alternate-art words (reported unsupported), a "from/in/of"
-    directly before a removed release, bounded greeting/price question frames and
-    sentence punctuation. Every other word, including unknown ones, stays a
-    title constraint for catalog_search_internal.
+    resolved release (the set_code filter, with a "from/in/of the" before it and
+    "set/cards" after it), reviewed rarity words (the rarity qualifier),
+    alternate-art words (reported unsupported), "in" before a language word,
+    bounded greeting/price question frames and sentence punctuation. If the
+    removal would drop any other word (a name after a frame, an unknown word),
+    returns None: every such word stays a title constraint.
     """
-    text=_norm(question)
+    original=_norm(question)
+    text=original
     spans=[]
     for start,end in release_spans(db,text,languages,code):
         lead=re.search(r'(?<![a-z0-9])(?:from|in|of)\s+(?:the\s+)?$',text[:start])
-        spans.append((lead.start() if lead else start,end))
-    spans+=requested_rarities(text)[1]
+        tail=re.match(r'\s+(?:set|expansion|cards?)(?![a-z0-9])',text[end:])
+        spans.append((lead.start() if lead else start,end+(tail.end() if tail else 0)))
+    spans+=requested_rarities(text,question)[1]
     spans+=[m.span() for m in re.finditer(ALTERNATE_ART,text)]
+    spans+=[m.span(1) for m in re.finditer(r'(?<![a-z0-9])(in)\s+(?:english|japanese)(?![a-z0-9])',text)]
+    allowed=Counter(w for s,e in spans for w in _words(original[s:e]))
     text=_without_spans(text,spans)
     for pattern in _LEADING_FRAMES:text=re.sub(pattern,'',text.strip())
     for pattern in _TRAILING_FRAMES:text=re.sub(pattern,'',text.strip())
     text=re.sub(r'(?<=[a-z0-9぀-ヿ一-鿿])[,!?。！？、]+(?=\s|$)',' ',text)
-    return ' '.join(text.split())
+    identity=' '.join(text.split())
+    removed=Counter(_words(original))-Counter(_words(identity))
+    if any(word not in _FRAME_WORDS and removed[word]>allowed[word] for word in removed):
+        return None
+    return identity
 
 
 def _artists(db, text: str) -> list[str]:
@@ -882,7 +978,7 @@ def execute(db: sqlite3.Connection, question: str, *, limit: int = 50,
             # only (release, rarity and question frames removed; every other
             # word, including unknown ones, remains a title constraint).
             identity=identity_lookup_query(db,question,languages,code)
-            if identity and _norm(identity)!=' '.join(_norm(question).split()):
+            if identity and identity!=' '.join(_norm(question).split()):
                 lookup=core.catalog_search_internal(db,identity,**lookup_args)
                 result['identity_lookup_query']=identity
         allowed={card['card_id'] for card in lookup['cards']} if lookup['total']<=100 else set()
