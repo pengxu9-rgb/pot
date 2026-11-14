@@ -9,6 +9,10 @@ from pathlib import Path
 from . import core,collector_discovery,collector_inventory,collector_recommendation,card_comparison,discovery_graph,collector_runtime
 
 MAX_TURNS=20
+# Reported, unverifiable qualifiers (alt art, a rarity outside the reviewed
+# table). They never filter or rank; a shopper may still pick one exact shown
+# record (an explicit select), but a bare "yes" cannot confirm them.
+EXPLICIT_PICK_ONLY=frozenset({'alternate_art_not_catalogued','rarity_not_in_reviewed_table'})
 POLICY='pokemon.collector-journey.v1'
 RUNTIME_SOURCES=('__init__.py', '__main__.py', 'buyer_questions.py', 'buyship_mercari.py', 'buyship_partner.py', 'calibration.py', 'card_comparison.py', 'card_metadata.py', 'card_rarity.py', 'catalog_database_storage.py', 'catalog_locale.py', 'catalog_locale_indexes.py', 'catalog_media.py', 'catalog_question_resolver.py', 'catalog_question_resolver_v2.py', 'catalog_read_model_artifact.py', 'catalog_source_gif.py', 'catalog_source_gif_xmp.py', 'catalog_source_images.py', 'cli.py', 'collector-character-affiliations-v1.json', 'collector-release-name-aliases-v1.json', 'collector_character_affiliation.py', 'collector_discovery.py', 'collector_evidence.py', 'collector_inventory.py', 'collector_journey.py', 'collector_recommendation.py', 'collector_release_alias.py', 'collector_runtime.py', 'coordinate_family.py', 'core.py', 'coverage_qualification.py', 'discovery_graph.py', 'ebay_browse.py', 'ingestion_worker.py', 'languages.py', 'listing_candidates.py', 'metadata_views.sql', 'multi_record_scans.py', 'number_aliases.py', 'number_conflicts.py', 'number_evidence.py', 'number_graph.py', 'offer_comparison.py', 'official_anchored_details.py', 'pinned_publisher_metadata.py', 'pivota.py', 'printing_evidence.py', 'product_text.py', 'provider_card_metadata.py', 'quality_warnings.py', 'question_routing.py', 'question_routing_v2.py', 'question_routing_v3.py', 'question_routing_v4.py', 'question_routing_v5.py', 'question_routing_v6.py', 'question_routing_v7.py', 'schema.sql', 'source-family-admission-v1.json', 'source_corrections.py', 'source_family_advisory.py', 'source_image_facts.py', 'source_mechanic.py', 'supported_catalog.py', 'tcgdex.py', 'tcgdex_source.py', 'variant_dimension_hold.py')
 
@@ -374,8 +378,10 @@ def replay(db,request,*,revision=None):
         card_blockers={c['card_id']:identity_blockers(c) for c in cards}
         if cards and all(card_blockers.values()):
             blockers.extend(sorted({b for bs in card_blockers.values() for b in bs}))
+        pick_only=sorted(set(blockers)&EXPLICIT_PICK_ONLY)
         out=dict(scope=scope,inventory=inventory,cards=cards,recommendation=recommendation,
-                 card_selection_blockers=card_blockers,selection_blockers=sorted(set(blockers)))
+                 card_selection_blockers=card_blockers,selection_blockers=sorted(set(blockers)-EXPLICIT_PICK_ONLY),
+                 explicit_pick_required=pick_only)
         cache[key]=out;return out
     def clear(reason):
         nonlocal target,reset_reason
@@ -470,7 +476,9 @@ def replay(db,request,*,revision=None):
                     releases=[dict(language=r[0],set_code=r[1]) for r in db.execute('SELECT DISTINCT language,set_code FROM card WHERE set_code=? ORDER BY language',(patch['set_code'],)) if r[0] in languages]
                     patch_preferences({'collecting':{'preferred_releases':releases}})
             elif collector_discovery._norm(text).strip(' .。!！') in {'yes','confirm','yes, that one','はい','确认','是'}:
-                if len(previous['cards'])==1 and not previous['selection_blockers']:
+                # A reported, unverifiable qualifier needs an explicit pick of
+                # one exact shown record; a yes cannot confirm it.
+                if len(previous['cards'])==1 and not previous['selection_blockers'] and not previous['explicit_pick_required']:
                     select(previous['cards'][0]['card_id'],previous);unparsed=None
                 else:unparsed='Which exact shown card do you mean? A yes reply cannot select multiple or evidence-blocked candidates.'
             elif recommendation_mode:
@@ -593,7 +601,8 @@ def replay(db,request,*,revision=None):
         if len(current['cards'])>1:
             for k in ['language','set_code','collector_number','variant']:
                 if len({c[k] for c in current['cards']})>1:field=k;break
-        next_step=dict(field=field,prompt='Choose a shown catalog record or narrow the collection scope; source-declared finish does not verify a physical copy.')
+        next_step=dict(field=field,prompt=current['scope']['next_question'] if current['explicit_pick_required'] and current['scope'].get('next_question') else
+            'Choose a shown catalog record or narrow the collection scope; source-declared finish does not verify a physical copy.')
     elif current['inventory'] and current['inventory'].get('coverage',{}).get('scoped_catalog_records'):
         status='submitted_scope_covered';next_step=dict(field='collection_scope',prompt='The submitted resolved inventory covers this partial catalog scope. Which scope should we explore next?')
     else:
@@ -606,6 +615,7 @@ def replay(db,request,*,revision=None):
             preferences=dict(preferences),preferences_evidence='user_assertion_only',
             priceable_unit_id=None,product_url=None,quote=None,transaction_ready=False,
             automatic_offer_join_allowed=False,physical_printing_verified=False,public_display_allowed=False,
+            unverified_requested_qualifiers=list(current['scope'].get('unsupported_requested_qualifiers',[])),
             required_evidence=['physical_printing_and_copy_condition','grade_evidence_if_requested',
                 'authorized_fresh_offer','permitted_catalog_display','destination_landed_quote','confirmed_checkout_lifecycle'])
     return dict(schema=POLICY,catalog_revision=revision,turn_count=len(turns),status=status,
@@ -614,7 +624,7 @@ def replay(db,request,*,revision=None):
         artwork_review_leads=current['scope'].get('artwork_review_leads',[]),
         selection_allowed=bool(any(not current['card_selection_blockers'][c['card_id']] for c in current['cards']) and not current['selection_blockers'] and not unparsed),
         card_selection_blockers=current['card_selection_blockers'],recommendation=current['recommendation'],
-        selection_blockers=current['selection_blockers'],selected_catalog_target=target,
+        selection_blockers=current['selection_blockers'],explicit_pick_required=current['explicit_pick_required'],selected_catalog_target=target,
         target_reset_reason=reset_reason,preferences=preferences,preferences_applied_to_market=False,
         next_step=next_step,target_intent=intent,trace=trace,
         resume=dict(caller_resubmits_turns=True,expected_revision=revision,max_turns=MAX_TURNS),

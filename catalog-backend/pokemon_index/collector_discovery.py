@@ -205,6 +205,34 @@ RARITY_EQUIVALENCE = (
      frozenset({'ar', 'illustration rare', 'art rare'})),
 )
 ALTERNATE_ART = r'(?<![a-z0-9])alt(?:ernate|ernative)?[\s\-]*art(?:work)?s?(?![a-z0-9])'
+# Rarity/finish words outside the reviewed table. They are REPORTED, never
+# used to filter or rank (no reviewed equivalence exists). Short codes count
+# only when written in capitals ("ur" is also slang). Excluded on purpose:
+# "hr" (part of a real card name) and "trainer gallery" (a real release name).
+UNSUPPORTED_RARITY_PHRASES = (r'mega\s+hyper\s+rares?', r'hyper\s+rares?', r'ultra\s+rares?', r'secret\s+rares?',
+    r'double\s+rares?', r'character\s+(?:super\s+)?rares?', r'full[\s\-]*arts?', r'rainbow\s+rares?',
+    r'shiny\s+(?:ultra\s+)?rares?', r'gold\s+rares?')
+UNSUPPORTED_RARITY_CODES = ('RRR', 'RR', 'SSR', 'SR', 'UR', 'CHR', 'CSR', 'MUR')
+
+
+def unsupported_rarity_spans(text, raw=None):
+    """Spans of rarity words the reviewed table does not cover (report only)."""
+    spans = []
+    for word in UNSUPPORTED_RARITY_PHRASES:
+        spans += [m.span() for m in re.finditer(r'(?<![a-z0-9])(?:' + word + r')(?![a-z0-9])', text)]
+    if raw is not None:
+        upper = unicodedata.normalize('NFKC', raw)
+        for code in UNSUPPORTED_RARITY_CODES:
+            if re.search(r'(?<![A-Za-z0-9])' + code + r's?(?![A-Za-z0-9])', upper):
+                spans += [m.span() for m in re.finditer(r'(?<![a-z0-9])' + code.lower() + r's?(?![a-z0-9])', text)]
+    spans.sort(key=lambda sp: (sp[0], -(sp[1] - sp[0])))
+    out = []
+    for sp in spans:
+        if not any(sp[0] < o[1] and o[0] < sp[1] for o in out):
+            out.append(sp)
+    return sorted(out)
+
+
 # A rarity word right after a negation or exclusion is never a positive filter.
 _RARITY_NEGATION_BEFORE = (r'(?:(?<![a-z0-9])(?:not|no|without|except|excluding|exclude|minus|isn\'?t|aren\'?t|other\s+than)'
                            r'|以外|不要|不是|除了|除外)(?:\s+(?:a|an|the|any|this|that|those|these))?[\s,]*$')
@@ -403,12 +431,23 @@ def _finish_result(db, result: dict, rows: list, limit: int, offset: int, *, _ro
             rows=kept
             if not rows:
                 result.update(status='no_match',next_question='No catalog record in this scope has the requested rarity. Check the printed rarity mark and number, or remove the rarity to broaden the search.')
+    exact_number=('collector_number' in explicit or result['task']=='exact_coordinates')
     if re.search(ALTERNATE_ART,text):
         # No catalog field records alternate art; report it, never guess it.
-        result['unsupported_requested_qualifiers']=['alternate_art']
-        if not ('collector_number' in explicit or result['task']=='exact_coordinates'):
+        result.setdefault('unsupported_requested_qualifiers',[]).append('alternate_art')
+        if not exact_number:
             result['unfulfilled_constraints'].append('alternate_art_not_catalogued')
             if rows:result['next_question']='The catalog has no alternate-art field, so “alt art” was not used to filter or rank these cards. Reply with the printed number of the card you mean.'
+    other_rarity=unsupported_rarity_spans(text,result['question'])
+    if other_rarity:
+        # Rarity words outside the reviewed table: report, never filter or rank.
+        words=[' '.join(text[s:e].split()) for s,e in other_rarity]
+        result.setdefault('unsupported_requested_qualifiers',[]).append('rarity_not_in_reviewed_table')
+        result['unsupported_requested_rarity_words']=list(dict.fromkeys(words))
+        if not exact_number:
+            result['unfulfilled_constraints'].append('rarity_not_in_reviewed_table')
+            if rows:result['next_question']=('The catalog can filter only illustration rare (AR) and special illustration rare (SAR), so “'
+                +'”, “'.join(dict.fromkeys(words))+'” was not used to filter or rank these cards. Reply with the printed number of the card you mean.')
     finish = None
     # A set-variant comparison needs all declared variants, not one ball filter.
     if result['task']=='artist_cards' and re.search(r'base.*reverse|all.*(?:variants|versions|prints)|unique.*prints',text):
@@ -660,6 +699,10 @@ def identity_lookup_query(db, question: str, languages: list[str], code: str) ->
         spans.append((lead.start() if lead else start,end+(tail.end() if tail else 0)))
     spans+=requested_rarities(text,question)[1]
     spans+=[m.span() for m in re.finditer(ALTERNATE_ART,text)]
+    spans+=unsupported_rarity_spans(text,question)
+    # Sentence punctuation attached to a removed word ("from 151?") goes with
+    # it; punctuation elsewhere (a card titled "Unown ?") is untouched.
+    spans=[(s,e+len(re.match(r'[?!.,。！？、]*(?=\s|$)',text[e:])[0])) for s,e in spans]
     spans+=[m.span(1) for m in re.finditer(r'(?<![a-z0-9])(in)\s+(?:english|japanese)(?![a-z0-9])',text)]
     allowed=Counter(w for s,e in spans for w in _words(original[s:e]))
     text=_without_spans(text,spans)

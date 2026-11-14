@@ -47,6 +47,7 @@ def catalog():
         ("en", "BASE1", "004/102", "holo", "Charizard", "Rare Holo", 6),
         ("en", "SV03.5", "173/165", "holo", "Pikachu", "Illustration rare", 25),
         ("en", "SV08", "057/191", "holo", "Pikachu ex", "Double rare", 25),
+        ("en", "SV03.5", "150/165", "holo", "Unown ?", "Common", 201),
         ("ja", "SV4A", "349/190", "holo", "リザードンex", "SAR", 6),
         ("en", "SV03.5", "006/165", "holo", "Charizard ex", "Double rare", 6),
         ("en", "SV03.5", "199/165", "holo", "Charizard ex", "Special illustration rare", 6),
@@ -259,9 +260,42 @@ def selftest(db):
     check("P1-3 preferences do not switch a rarity goal to recommendations", ids(r) == [AR] and r["recommendation"] is None)
     # P2 phrase edges.
     r = replay(db, ask("english charizard ex full art rare from 151"))
-    check("full art rare is not AR", "requested_rarity" not in r["discovery"])
+    check("full art rare is not AR, and is reported", "requested_rarity" not in r["discovery"]
+          and r["discovery"]["unsupported_requested_rarity_words"] == ["full art"])
+    # Rarity words outside the reviewed table are reported, never filter.
+    r = replay(db, ask("english charizard ex ultra rare from 151"))
+    check("ultra rare is reported, not silently dropped", sorted(ids(r)) == sorted(["en:SV03.5:006/165:holo", SAR])
+          and r["discovery"]["unsupported_requested_rarity_words"] == ["ultra rare"]
+          and r["explicit_pick_required"] == ["rarity_not_in_reviewed_table"] and "ultra rare" in r["next_step"]["prompt"])
+    r = replay(db, ask("english charizard ex ultra rare from 151"), reply("yes"))
+    check("a yes cannot confirm an unreviewed rarity", r["selected_catalog_target"] is None)
+    r = replay(db, ask("english pikachu ex ultra rare"))
+    check("single-card unreviewed rarity still needs an explicit pick", ids(r) == ["en:SV08:057/191:holo"]
+          and r["explicit_pick_required"] == ["rarity_not_in_reviewed_table"])
+    r = replay(db, ask("english pikachu ex ultra rare"), reply("yes"))
+    check("a yes on the single card is refused, not an error", r["status"] == "followup_clarification_needed" and r["selected_catalog_target"] is None)
+    r = replay(db, ask("english pikachu ex ultra rare"), {"type": "select", "card_id": "en:SV08:057/191:holo"})
+    check("an explicit pick of that card works", r["status"] == "catalog_target_selected"
+          and r["target_intent"]["unverified_requested_qualifiers"] == ["rarity_not_in_reviewed_table"])
+    r = replay(db, ask("japanese pikachu CHR from 151"))
+    check("CHR as a code is reported", r["discovery"]["unsupported_requested_rarity_words"] == ["chr"])
+    r = replay(db, ask("is ur charizard ex from 151 english"))
+    check("lowercase ur is not a rarity", "unsupported_requested_rarity_words" not in r["discovery"])
+    r = replay(db, ask("how much is charizard ex SR 199/165 from 151 english"))
+    check("with an exact number an unreviewed rarity word is reported but not blocking", ids(r) == [SAR]
+          and r["explicit_pick_required"] == [] and r["discovery"]["unsupported_requested_rarity_words"] == ["sr"])
+    r = replay(db, ask("english charizard ex SAR ultra rare"))
+    check("a reviewed tier still filters beside a reported word", ids(r) == [SAR])
+    # Sentence punctuation after a removed release goes with it.
+    r = replay(db, ask("english charizard ex 199/165 from 151?"))
+    check("'from 151?' finds the card", ids(r) == [SAR])
+    q = "how much is unown ? 150/165 from 151 english"
+    identity = collector_discovery.identity_lookup_query(db, q, ["en"], "SV03.5")
+    check("a card title's own '?' stays a title word", identity == "unown ? 150/165 english")
+    r = replay(db, ask(q))
+    check("Unown ? still resolves", ids(r) == ["en:SV03.5:150/165:holo"])
     r = replay(db, ask("umbreon vmax alternate artwork evolving skies"))
-    check("alternate artwork is reported", "alternate_art_not_catalogued" in r["selection_blockers"])
+    check("alternate artwork is reported", "alternate_art_not_catalogued" in r["explicit_pick_required"])
     for q in ["english charizard from 151 euros", "english pikachu from 151.50"]:
         r = replay(db, ask(q))
         check("a price after from is not a release: " + q, len({c["set_code"] for c in r["candidate_cards"]}) > 1)
@@ -274,7 +308,18 @@ def selftest(db):
     r = replay(db, ask("umbreon vmax alt art evolving skies"))
     check("alt art keeps every record", sorted(ids(r)) == sorted(["en:SWSH7:095/203:holo", ALT]))
     check("alt art is reported unsupported", r["discovery"]["unsupported_requested_qualifiers"] == ["alternate_art"])
-    check("alt art blocks selection until a number is given", "alternate_art_not_catalogued" in r["selection_blockers"])
+    check("alt art needs an explicit pick, not a yes", r["explicit_pick_required"] == ["alternate_art_not_catalogued"]
+          and r["selection_blockers"] == [] and r["selection_allowed"] is True
+          and r["next_step"]["prompt"].startswith("The catalog has no alternate-art field"))
+    picked = replay(db, ask("umbreon vmax alt art evolving skies"), {"type": "select", "card_id": ALT})
+    check("an explicit pick of the shown alt art works and stays reported", picked["status"] == "catalog_target_selected"
+          and picked["selected_catalog_target"]["card_id"] == ALT and picked["selection_blockers"] == []
+          and picked["selection_allowed"] is True and picked["target_intent"]["unverified_requested_qualifiers"] == ["alternate_art"])
+    r = replay(db, ask("umbreon vmax alt art evolving skies 215/203"), reply("yes"))
+    check("yes after an exact number still selects (number is the identity)", r["status"] == "catalog_target_selected"
+          and r["selected_catalog_target"]["card_id"] == ALT and r["target_intent"]["unverified_requested_qualifiers"] == ["alternate_art"])
+    r = replay(db, ask("umbreon vmax alt art 215/203"), reply("yes"))
+    check("yes without a release is still refused", r["status"] == "followup_clarification_needed" and r["selected_catalog_target"] is None)
     r = replay(db, ask("umbreon vmax alt art evolving skies"), reply("215/203"))
     check("printed number resolves the alt art", ids(r) == [ALT] and r["selection_allowed"])
     no_authority(r)
