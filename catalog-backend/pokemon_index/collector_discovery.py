@@ -238,10 +238,26 @@ def _without_rarity_words(text):
     return _without_spans(text, requested_rarities(text)[1])
 
 
-def _rarity_matches(db, row, key):
+def _rarity_form(value):
+    """One comparable spelling: NFKC casefold, single spaces, singular."""
+    form = ' '.join(_norm(value).split())
+    return form[:-1] if form.endswith(' rares') else form
+
+
+def _rarity_match(db, row, key, typed):
+    """None, or how this record's own rarity satisfies the requested tier.
+
+    exact: the record's value is the form the shopper typed (AR/AR,
+    "illustration rare"/"Illustration rare"). reviewed_tier_equivalent: the
+    record uses the other reviewed name for the same tier (an AR request read
+    against a provider "Illustration rare" label). Neither links two cards.
+    """
     labels = dict((k, v) for k, _, v in RARITY_EQUIVALENCE)[key]
     value = card_metadata.effective_rarity(db, row['card_id'], row['rarity'])
-    return value is not None and ' '.join(_norm(value).split()) in labels
+    if value is None or _rarity_form(value) not in labels:
+        return None
+    return dict(basis='exact' if _rarity_form(value) in typed else 'reviewed_tier_equivalent',
+                record_rarity=value, requested_tier=key)
 
 
 def _chronological_order_requested(text: str) -> bool:
@@ -288,12 +304,17 @@ def _finish_result(db, result: dict, rows: list, limit: int, offset: int, *, _ro
     exclusions=re.search(r'except|exclud|(?:does not|not|doesn.t) (?:yet )?include|omit|除外|未収録',text)
     if 'set_code' in explicit or (len(codes)==1 and not exclusions):
         rows=[r for r in rows if r['set_code'] in codes]
-    rarities,_=requested_rarities(text)
+    rarities,rarity_spans=requested_rarities(text)
+    rarity_matches={}
     if rarities:
         # A requested rarity is a hard qualifier over the reviewed equivalence.
+        # The equivalence matches a TIER on each record's own rarity value; it
+        # never makes two cards the same, counterparts or price-comparable.
         result['requested_rarity']=dict(classes=rarities,
             accepted_values=sorted(v for k,_,labels in RARITY_EQUIVALENCE if k in rarities for v in labels),
-            basis='reviewed_rarity_equivalence_v1_catalog_rarity_not_seller_copy_verified')
+            basis='reviewed_rarity_equivalence_v1_catalog_rarity_not_seller_copy_verified',
+            match_scope='rarity_tier_only_not_card_identity_counterpart_or_price_comparability')
+        typed={_rarity_form(text[s:e]) for s,e in rarity_spans}
         if len(rarities)!=1:
             rows=[]
             result.update(status='no_match',next_question='Choose one rarity: illustration rare (AR) or special illustration rare (SAR).')
@@ -302,7 +323,8 @@ def _finish_result(db, result: dict, rows: list, limit: int, offset: int, *, _ro
             for r in rows:
                 collector_runtime.checkpoint()
                 try:
-                    if _rarity_matches(db,r,rarities[0]):kept.append(r)
+                    match=_rarity_match(db,r,rarities[0],typed)
+                    if match:kept.append(r);rarity_matches[r['card_id']]=match
                 except ValueError:
                     # Conflicting rarity authorities cannot satisfy a hard qualifier.
                     result['rarity_unresolved_records']=result.get('rarity_unresolved_records',0)+1
@@ -387,7 +409,9 @@ def _finish_result(db, result: dict, rows: list, limit: int, offset: int, *, _ro
                             "stable coordinate round-robin; every exact source version retained; no physical versions merged"
                             if result['task'] == 'set_cards' else
                             "release date ascending; unknown dates last; stable printing coordinates"))
-    parts = [c for c in result['cards'] if c.get('official_metadata',{}).get('official',{}).get('page_kind')=='numbered_parts']
+    for card in result['cards']:
+        if card['card_id'] in rarity_matches:card['rarity_match']=rarity_matches[card['card_id']]
+    parts =[c for c in result['cards'] if c.get('official_metadata',{}).get('official',{}).get('page_kind')=='numbered_parts']
     if parts and result['task']=='exact_coordinates':
         result['unfulfilled_constraints'].append('numbered_part_copy_evidence')
         result['next_question']='The official page lists multiple numbered parts. Confirm the requested part and inspect the listing photos before selecting a physical copy.'

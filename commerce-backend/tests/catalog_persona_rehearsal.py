@@ -29,6 +29,7 @@ P = "synthetic:persona-p1:native-dex"
 R = "synthetic:no-display"
 AR = "ja:SV2A:173/165:holo"
 SAR = "en:SV03.5:199/165:holo"
+JA_SAR = "ja:SV4A:349/190:holo"
 ALT = "en:SWSH7:215/203:holo"
 
 
@@ -43,6 +44,7 @@ def catalog():
         ("ja", "SV2A", "173/165", "holo", "ピカチュウ", "Illustration rare", 25),
         ("en", "BASE1", "058/102", "normal", "Pikachu", "Common", 25),
         ("en", "BASE1", "004/102", "holo", "Charizard", "Rare Holo", 6),
+        ("ja", "SV4A", "349/190", "holo", "リザードンex", "SAR", 6),
         ("en", "SV03.5", "006/165", "holo", "Charizard ex", "Double rare", 6),
         ("en", "SV03.5", "199/165", "holo", "Charizard ex", "Special illustration rare", 6),
         ("en", "SV03.5", "151/165", "holo", "Mew ex", "Double rare", 151),
@@ -99,16 +101,28 @@ def selftest(db):
 
     # P1-3 rarity words are a hard qualifier over the reviewed equivalence.
     for q in ["hi! looking for the japanese pikachu AR from 151, how much does it go for?",
-              "japanese pikachu illustration rare from 151", "japanese pikachu art rare pokemon card 151",
+              "japanese pikachu illustration rare from 151", "japanese pikachu illustration rares from 151", "japanese pikachu art rare pokemon card 151",
               "ピカチュウ ポケモンカード151 アートレア"]:
         r = replay(db, ask(q))
         check("rarity AR: " + q, ids(r) == [AR] and r["discovery"]["requested_rarity"]["classes"] == ["illustration_rare"])
         check("rarity is not an illustrator: " + q, r["discovery"]["task"] != "artist_cards")
+        check("tier match is labelled, not identity: " + q,
+              r["candidate_cards"][0]["rarity_match"]["record_rarity"] == "Illustration rare"
+              and r["discovery"]["requested_rarity"]["match_scope"].startswith("rarity_tier_only"))
+        check("AR typed against a label is a tier equivalent: " + q,
+              r["candidate_cards"][0]["rarity_match"]["basis"] == ("exact" if "illustration rare" in q else "reviewed_tier_equivalent"))
         no_authority(r)
     r = replay(db, ask("charizard ex SAR english"))
     check("rarity SAR", ids(r) == [SAR])
+    check("SAR typed against an English label is a tier equivalent", r["candidate_cards"][0]["rarity_match"]["basis"] == "reviewed_tier_equivalent")
+    r = replay(db, ask("japanese charizard ex SAR"))
+    check("SAR typed against the official SAR code is exact", ids(r) == [JA_SAR]
+          and r["candidate_cards"][0]["rarity_match"] == {"basis": "exact", "record_rarity": "SAR", "requested_tier": "special_illustration_rare"})
     r = replay(db, ask("charizard ex special illustration rare"))
-    check("SIR phrase is not also AR", ids(r) == [SAR] and r["discovery"]["requested_rarity"]["classes"] == ["special_illustration_rare"])
+    check("SIR phrase is not also AR", sorted(ids(r)) == sorted([SAR, JA_SAR]) and r["discovery"]["requested_rarity"]["classes"] == ["special_illustration_rare"])
+    check("each card says how its own rarity matched", {c["card_id"]: c["rarity_match"]["basis"] for c in r["candidate_cards"]}
+          == {SAR: "exact", JA_SAR: "reviewed_tier_equivalent"})
+    check("no card is linked to another by the rarity tier", all(set(c["rarity_match"]) == {"basis", "record_rarity", "requested_tier"} for c in r["candidate_cards"]))
     r = replay(db, ask("japanese pikachu SAR from 151"))
     check("rarity no-match stays a no-match", ids(r) == [] and r["discovery"]["status"] == "no_match")
     r = replay(db, ask("charizard ex AR SAR"))
