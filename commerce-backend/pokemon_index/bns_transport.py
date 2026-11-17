@@ -10,7 +10,8 @@ import ipaddress
 import math
 import ssl
 import time
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
+from urllib.request import Request
 
 from .bns_errors import BNSRefusal, refusal, sanitize_provider_error
 from .marketplace_crawl import _PinnedHTTPS
@@ -68,6 +69,77 @@ def _bns_https(request, *, timeout, max_bytes):
         return {"status": response.status, "body": response.read(max_bytes + 1)}
     finally:
         connection.close()
+
+
+RELAY_ENV = "BNS_EGRESS_RELAY_URL"
+_ID_TOKENS = {}
+
+
+def _relay_url(value):
+    """The Pot BNS egress relay: a Cloud Run service whose outbound traffic leaves from Pot's reserved address."""
+    try:
+        base = _base_url(value)
+    except ProbeError:
+        raise ProbeError("approved_bns_relay_required") from None
+    if not urlsplit(base).hostname.endswith(".run.app"):
+        raise ProbeError("approved_bns_relay_required")
+    return base
+
+
+def _metadata_id_token(audience, timeout):
+    """A Google-signed ID token for the relay, from this instance's metadata server; cached for 30 minutes."""
+    import http.client
+    cached, now = _ID_TOKENS.get(audience), time.monotonic()
+    if cached and cached[1] > now:
+        return cached[0]
+    connection = http.client.HTTPConnection("metadata.google.internal", 80, timeout=timeout)
+    try:
+        connection.request("GET", "/computeMetadata/v1/instance/service-accounts/default/identity?audience="
+                           + quote(audience, safe="") + "&format=standard", headers={"Metadata-Flavor": "Google"})
+        response = connection.getresponse()
+        body = response.read(8193) if response.status == 200 else b""
+    except OSError:
+        raise ProbeError("bns_relay_identity_unavailable") from None
+    finally:
+        connection.close()
+    try:
+        token = body.decode("ascii").strip()
+    except UnicodeDecodeError:
+        token = ""
+    if not 1 <= len(token) <= 8192 or any(not 33 <= ord(c) <= 126 for c in token):
+        raise ProbeError("bns_relay_identity_unavailable")
+    _ID_TOKENS[audience] = (token, now + 1800)
+    return token
+
+
+def relay_transport(relay_url, upstream_base, *, send=None, id_token=None):
+    """Send the same three BNS calls through the egress relay instead of directly.
+
+    Buy&Ship's own Authorization header is kept; Cloud Run IAM reads X-Serverless-Authorization. The relay
+    refuses a request whose X-Pot-Bns-Host differs from the host it is configured for.
+    """
+    relay, upstream = _relay_url(relay_url), urlsplit(_base_url(upstream_base))
+
+    def transport(request, *, timeout, max_bytes):
+        p = urlsplit(request.full_url)
+        if (p.scheme, p.netloc) != (upstream.scheme, upstream.netloc) or p.path not in BNS_PATHS or p.query or p.fragment:
+            raise ProbeError("bns_request_budget_or_route")
+        headers = {k: v for k, v in request.header_items()
+                   if k.lower() not in {"host", "x-serverless-authorization", "x-pot-bns-host"}}
+        headers["X-Serverless-Authorization"] = "Bearer " + (id_token or _metadata_id_token)(relay, min(2, timeout))
+        headers["X-Pot-Bns-Host"] = upstream.hostname
+        relayed = Request(relay + p.path, data=request.data, headers=headers, method="POST")
+        return (send or _bns_https)(relayed, timeout=timeout, max_bytes=max_bytes)
+    return transport
+
+
+def bns_transport(env, transport=None):
+    """The configured transport: an injected one (tests), the relay when configured, otherwise direct."""
+    if transport is not None:
+        return transport
+    if RELAY_ENV in env:
+        return relay_transport(env[RELAY_ENV], env["BNS_PARTNER_BASE_URL"])
+    return None
 
 
 class OneShotBNSSender:

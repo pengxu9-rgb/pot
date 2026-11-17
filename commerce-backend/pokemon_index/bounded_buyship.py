@@ -18,7 +18,7 @@ import sys
 import threading
 import time
 
-from .bns_transport import BNS_PATHS, OneShotBNSSender, _base_url, _destination
+from .bns_transport import BNS_PATHS, OneShotBNSSender, bns_transport, _base_url, _destination
 from .buyship_partner import PartnerClient, QUOTE_COMPONENTS, _buyer_labels, _money, _preview_digest, _require_preview_binding
 from .commerce_loop import BoundBuyShipForwarder, _quote_block_reason, _time, utcnow
 from .marketplace_crawl import canonical_product_url
@@ -130,7 +130,7 @@ def _preview(payload, *, env=None, transport=None):
         if current != expected:
             raise _unavailable()
 
-    sender = OneShotBNSSender(env["BNS_PARTNER_BASE_URL"], authorized=True, transport=transport,
+    sender = OneShotBNSSender(env["BNS_PARTNER_BASE_URL"], authorized=True, transport=bns_transport(env, transport),
                              deadline=payload["deadline"], before_request=guard)
     client = PartnerClient(sender.base_url, env["BNS_PARTNER_CLIENT_ID"], env["BNS_PARTNER_CLIENT_SECRET"],
                            sender=sender, live_authorized=True)
