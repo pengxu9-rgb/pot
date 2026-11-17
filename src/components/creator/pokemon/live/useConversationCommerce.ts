@@ -18,7 +18,7 @@ export default function useConversationCommerce(thread:Conversation|null,onConve
     busyCount.current++;callbacks.current.onBusyChange?.(true);
     let release!:()=>void;queue.current=new Promise<void>(resolve=>{release=resolve;});
     await previous;
-    let id:string|undefined,dispatched=false,reconciled=false;
+    let id:string|undefined,dispatched=false,reconciled=false,returned=false,value!:T;
     const current=()=>generation.current===mine&&latest.current?.id===id;
     // Recovery outlives a closed panel's signal. Reading state never cancels
     // another turn; subsequent admissions wait for this bounded recovery.
@@ -41,8 +41,8 @@ export default function useConversationCommerce(thread:Conversation|null,onConve
       id=active.id;
       if(active.busy||needsSync.current===id){await reconcile();active=latest.current!;}
       if(signal?.aborted||!current())throw Error("The check was stopped.");
-      dispatched=true;needsSync.current=id;
-      const value=await api<T>(operation,{...(payload as Record<string,unknown>),conversation:{id,version:active.version,request_id:crypto.randomUUID()}},signal);
+      dispatched=true;reconciled=false;needsSync.current=id;
+      value=await api<T>(operation,{...(payload as Record<string,unknown>),conversation:{id,version:active.version,request_id:crypto.randomUUID()}},signal);returned=true;
       if(!current())throw Error("The conversation changed. Refresh its current check.");
       await reconcile();
       if(signal?.aborted)throw new Error("The check was stopped.");
@@ -50,7 +50,14 @@ export default function useConversationCommerce(thread:Conversation|null,onConve
     }catch(error){
       if(dispatched&&!reconciled&&current()){
         try{await reconcile();}catch{if(current())callbacks.current.onUnavailable();}
+        // The server recorded this check and only its first read-back failed. When the retry above read the chat,
+        // the page is in sync: keep the result instead of discarding a recorded check. If the retry failed too, the
+        // page is unavailable and nothing may continue from this result, so it still fails as before.
+        if(returned&&reconciled&&current()&&!signal?.aborted)return value;
       }else if(id&&current()&&!reconciled){callbacks.current.onUnavailable();}
+      // A read that ran out of time is not the caller's Stop: never show the browser's abort text (every caller of
+      // this transport displays error messages). The same text as useCommerceFlow, which clears it on Refresh.
+      if((error as {name?:string})?.name==="AbortError"&&!signal?.aborted)throw Error("This check could not finish. Refresh before continuing.");
       throw error;
     }finally{release();if(--busyCount.current===0)callbacks.current.onBusyChange?.(false);}
   },[]);

@@ -9,7 +9,7 @@ const {visibleOffers}=require("@/lib/pokemon/mobileAgent.cjs");
 const {offerEvidence,canSelectForTarget,certificateBlocksSelection}=require("@/lib/pokemon/offerEvidence.cjs");
 const {variantScope,chooseVariant,variantKeyFor}=require("@/lib/pokemon/bnsVariantChoice.cjs");
 const {selectionMatches,handoffMatches,finalRecheckMatches,mercariManualHandoffAvailable,mercariManualOfferAllowed}=require("@/lib/pokemon/bnsChatState.cjs");
-const STOPPED_ERROR="The check was stopped. Refresh before continuing.";
+const STOPPED_ERROR="The check was stopped. Refresh before continuing.",CHECK_UNFINISHED="This check could not finish. Refresh before continuing.";
 export default function useCommerceFlow({transport=pokemonApi,canStart=()=>true,manualMercariHandoff=false}:{transport?:CommerceTransport;canStart?:()=>boolean;manualMercariHandoff?:boolean}={}) {
   const config=useRef({transport,canStart});config.current={transport,canStart};
   const [research,setResearch]=useState<Research|null>(null),[selection,setSelection]=useState<Selection|null>(null),[receipt,setReceipt]=useState<Handoff|null>(null),
@@ -32,7 +32,7 @@ export default function useCommerceFlow({transport=pokemonApi,canStart=()=>true,
   function invalidateSelection(){setFinalChecked(false);setSelection(null);setReceipt(null);setVariantChoice(null);setReceivedAt(0);setError("");}
   function reset(){generation.current++;flight.current?.abort();running.current=false;setPending("");setResearch(null);setCertificateResults({});setSelectedOfferId("");setRecheckRequired(false);invalidateSelection();}
   function stop(){generation.current++;flight.current?.abort();running.current=false;setPending("");invalidateSelection();if(pending==="select"||pending==="handoff"||pending==="recheck-handoff"){setSelectedOfferId("");setRecheckRequired(true);}setError(STOPPED_ERROR);}
-  function clearStoppedError(){setError(current=>current===STOPPED_ERROR?"":current);}
+  function clearStoppedError(){setError(current=>current===STOPPED_ERROR||current===CHECK_UNFINISHED?"":current);}
   function contextChanged(){generation.current++;flight.current?.abort();running.current=false;setPending("");invalidateSelection();if(pending==="select"||pending==="handoff"||pending==="recheck-handoff"){setSelectedOfferId("");setRecheckRequired(true);}}
   function setGrade(value:string){if(value!==grade){contextChanged();setGradeState(value);setSelectedOfferId("");}}
   function setCurrency(value:string){if(value!==currency){contextChanged();setCurrencyState(value);setSelectedOfferId("");}}
@@ -44,7 +44,7 @@ export default function useCommerceFlow({transport=pokemonApi,canStart=()=>true,
     if(running.current||!config.current.canStart())return;
     running.current=true;const c=new AbortController(),mine=++generation.current;flight.current=c;setPending(kind);setError("");
     const current=()=>mine===generation.current&&!c.signal.aborted;
-    try{await work(c.signal,current);}catch(e){if(current()){invalidateSelection();if(kind==="select"||kind==="handoff"||kind==="recheck-handoff"){setSelectedOfferId("");setRecheckRequired(true);}setError(e instanceof Error?e.message:"This check could not finish. Refresh before continuing.");}}
+    try{await work(c.signal,current);}catch(e){if(current()){invalidateSelection();if(kind==="select"||kind==="handoff"||kind==="recheck-handoff"){setSelectedOfferId("");setRecheckRequired(true);}setError(e instanceof Error&&e.name!=="AbortError"?e.message:CHECK_UNFINISHED);}}
     finally{if(mine===generation.current){running.current=false;setPending("");setClock(Date.now());}}
   }
   async function researchOffers(payload:{card_id:string;query:string;platforms:string[];product_urls?:string[]}){
