@@ -81,6 +81,11 @@ const ERRORS: Record<string, string> = {
   journey_turn_limit:
     "This chat reached the catalog turn limit. Start a new chat; your saved cards remain available.",
 };
+// No request may wait forever (seen live 2026-11-17: a chat reply complete at both Pot services never reached the
+// page). The app proxy ends a request by 42 s (55 s for research) after the beta quota admission (up to 8 s), and the
+// entry by 55 s, so a response still outstanding at 65 s is stuck in transit: end it with a clear error.
+export const CLIENT_LIMIT_MS = 65000;
+export const CLIENT_LIMIT_TEXT = "This request took too long to arrive. Refresh before continuing.";
 export async function pokemonApi<T>(
   operation: string,
   payload: unknown,
@@ -89,6 +94,15 @@ export async function pokemonApi<T>(
   return withReadRetry(
     operation,
     async () => {
+      const limit = new AbortController();
+      const relay = () => limit.abort(signal?.reason);
+      const timer = setTimeout(
+        () => limit.abort(Object.assign(new Error(CLIENT_LIMIT_TEXT), { code: "client_timeout" })),
+        CLIENT_LIMIT_MS,
+      );
+      if (signal?.aborted) relay();
+      else signal?.addEventListener("abort", relay, { once: true });
+      try {
       const response = await fetch(
         "/api/creator-agent/pokemon-collector/" + operation,
         {
@@ -100,7 +114,7 @@ export async function pokemonApi<T>(
             "X-Creator-Request-Id": crypto.randomUUID(),
           },
           body: JSON.stringify(payload),
-          signal,
+          signal: limit.signal,
         },
       );
       const value = await response.json();
@@ -116,6 +130,10 @@ export async function pokemonApi<T>(
         throw error;
       }
       return value as T;
+      } finally {
+        clearTimeout(timer);
+        signal?.removeEventListener("abort", relay);
+      }
     },
     signal,
   );

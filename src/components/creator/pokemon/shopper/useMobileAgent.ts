@@ -142,14 +142,27 @@ export default function useMobileAgent({browsingBeta=false,readOnlyOffers=false,
     clearCurrent();
     await task("agent",async(signal,current)=>{
       let active=threadRef.current;
-      try{if(!active)active=await api<Conversation>("chat-create",{},signal);const reply=await api<Conversation>("chat-send",{id:active.id,version:active.version,text},signal);if(current())adopt(reply,true);}
-      catch(e){if(active&&current()){try{const latest=await api<Conversation>("chat-get",{id:active.id},signal);if(current())adopt(latest);}catch{if(current())setReady(false);}}throw e;}
+      try{const sent:Conversation=active??await shared.boundedTurn({send:(s:AbortSignal)=>api<Conversation>("chat-create",{},s),signal});
+        active=sent;
+        const reply=await shared.boundedTurn({send:(s:AbortSignal)=>api<Conversation>("chat-send",{id:sent.id,version:sent.version,text},s),read:(s:AbortSignal)=>api<Conversation>("chat-get",{id:sent.id},s),sinceVersion:sent.version,accept:shared.recordsOwnTurn(sent,text),signal});if(current())adopt(reply,true);}
+      catch(e){if(active&&current()){const id=active.id,before=active;
+        // A new chat that has not been shown yet becomes the page's now, so Refresh after a stalled reply opens it.
+        if(!threadRef.current)adopt(active);
+        // After the reply's own limit, one short read says what happened; any other failure keeps the usual wait.
+        const stalled=(e as {code?:string})?.code==="catalog_timeout";
+        try{const latest=await shared.boundedTurn({send:(s:AbortSignal)=>api<Conversation>("chat-get",{id},s),signal,deadlineMs:stalled?5000:15000});
+          if(current()){adopt(latest);
+            // The recorded chat is the truth: show this turn's answer without an error, or say the message never arrived.
+            if(stalled&&!latest.busy&&shared.recordsOwnTurn(before,text)(latest))return;
+            if(stalled&&!latest.busy)throw Object.assign(new Error(shared.TURN_NOT_RECORDED_TEXT),{code:"turn_not_recorded"});}
+        }catch(f){if((f as {code?:string})?.code==="turn_not_recorded")throw f;if(current())setReady(false);}}throw e;}
     });
   }
   async function catalogAction(action:CollectorAction){
     const active=threadRef.current;if(!canAct()||!active?.workspace)return;
     clearCurrent();
-    await task("agent",async(signal,current)=>{try{const value=await api<Conversation>("chat-action",{id:active.id,version:active.version,action},signal);if(current())adopt(value,true);}catch(e){try{const latest=await api<Conversation>("chat-get",{id:active.id},signal);if(current())adopt(latest,true);}catch{if(current())setReady(false);}throw e;}});
+    // An action's stored message text is built on the server, so its recovery cannot be confirmed here: only the limit.
+    await task("agent",async(signal,current)=>{try{const value=await shared.boundedTurn({send:(s:AbortSignal)=>api<Conversation>("chat-action",{id:active.id,version:active.version,action},s),signal});if(current())adopt(value,true);}catch(e){try{const latest=await shared.boundedTurn({send:(s:AbortSignal)=>api<Conversation>("chat-get",{id:active.id},s),signal,deadlineMs:5000});if(current())adopt(latest,true);}catch{if(current())setReady(false);}throw e;}});
   }
   async function findCatalog(text:string,urls:string[]=[]){
     if(!canAct())return;clearCurrent();const q=shared.catalogQuery(text.normalize("NFKC"));

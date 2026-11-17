@@ -65,7 +65,7 @@ test('the choice route answers 429 with Shopify\'s wait as Retry-After and in th
 function client(fetchImpl){
  const m={exports:{}},root=path.resolve(__dirname,'..');
  const code=ts.transpileModule(fs.readFileSync(path.join(root,'src/components/creator/pokemonClient.ts'),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
- vm.runInNewContext(code,{module:m,exports:m.exports,fetch:fetchImpl,crypto:{randomUUID:()=>'00000000-0000-4000-8000-000000000000'},Error,Number,Object,setTimeout,clearTimeout,
+ vm.runInNewContext(code,{module:m,exports:m.exports,fetch:fetchImpl,crypto:{randomUUID:()=>'00000000-0000-4000-8000-000000000000'},Error,Number,Object,setTimeout,clearTimeout,AbortController,
   require:id=>id.startsWith('@/')?require(path.join(root,'src',id.slice(2))):require(id)});
  return m.exports.pokemonApi;
 }
