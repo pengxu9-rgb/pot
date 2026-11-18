@@ -129,6 +129,69 @@ async function settleConversation({ read, isCurrent, sleep, intervalMs = 1500, a
   }
   return null;
 }
+// A chat turn's reply can be complete at both Pot servers and still never reach the page: on 2026-11-17 chat-send
+// answered 200 in 4.1 s at the entry and app services, and the page stayed "thinking" for minutes with no further
+// request, until a reload showed the recorded answer. The page then waited on that one fetch with no limit. The server
+// records a turn before it answers, and a chat read waits on the server behind the running turn, so a read sent while
+// the reply is outstanding returns the recorded answer. Wait for the reply; after recoverAfterMs, also read the chat
+// until it shows a newer, settled version that `accept` confirms is this turn's own (another tab can write the same
+// chat, and a rejected send writes nothing); end the wait at deadlineMs either way (the app proxy ends a turn by 42 s,
+// about 50 s with the beta quota admission). The reply's own error ends the turn; a recovery read's error does not.
+const TURN_TIMEOUT_TEXT = "This reply is taking too long to arrive. Refresh the conversation to see it.";
+const TURN_NOT_RECORDED_TEXT = "Your message did not reach Pot. Send it again.";
+function abortableSleep(milliseconds, signal) {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) { reject(signal.reason); return; }
+    const done = () => { signal?.removeEventListener("abort", stop); resolve(); };
+    const stop = () => { clearTimeout(timer); reject(signal.reason); };
+    const timer = setTimeout(done, milliseconds);
+    signal?.addEventListener("abort", stop, { once: true });
+  });
+}
+async function boundedTurn({ send, read = null, sinceVersion = 0, accept = () => true, signal, sleep = abortableSleep,
+  recoverAfterMs = 12000, intervalMs = 3000, readLimitMs = 10000, deadlineMs = 60000 }) {
+  if (signal?.aborted) throw signal.reason;
+  const own = new AbortController(), relay = () => own.abort(signal.reason);
+  signal?.addEventListener("abort", relay, { once: true });
+  try {
+    const reply = Promise.resolve().then(() => send(own.signal));
+    // The limit is its own timer: a recovery read that stalls too cannot extend it.
+    const deadline = sleep(deadlineMs, own.signal).then(() => {
+      throw Object.assign(new Error(TURN_TIMEOUT_TEXT), { code: "catalog_timeout" });
+    });
+    const recovered = !read ? new Promise(() => {}) : (async () => {
+      await sleep(recoverAfterMs, own.signal);
+      for (;;) {
+        // Each read has its own limit: one read that stalls too must not stop the polling.
+        const one = new AbortController(), stop = () => one.abort(own.signal.reason);
+        own.signal.addEventListener("abort", stop, { once: true });
+        sleep(readLimitMs, one.signal).then(() => one.abort(), () => {});
+        try {
+          const value = await read(one.signal);
+          if (value && !value.busy && value.version > sinceVersion && accept(value)) return value;
+        } catch (error) { if (own.signal.aborted) throw error; }
+        finally { one.abort(); own.signal.removeEventListener("abort", stop); }
+        await sleep(intervalMs, own.signal);
+      }
+    })();
+    // The losers are cancelled below; never leave their rejections unhandled.
+    for (const p of [reply, deadline, recovered]) p.catch(() => {});
+    return await Promise.race([reply, recovered, deadline]);
+  } finally {
+    own.abort();
+    signal?.removeEventListener("abort", relay);
+  }
+}
+// A recovered chat is this turn's own only if it holds, after the messages the page already had, the user message the
+// page sent (the server stores it trimmed) followed by an answer. A failed answer is shown as the normal reply would be.
+function recordsOwnTurn(before, text) {
+  const known = new Set((before?.messages || []).map(message => message.id)), sent = String(text).trim();
+  return value => {
+    const fresh = (value?.messages || []).filter(message => !known.has(message.id));
+    const own = fresh.findIndex(message => message.role === "user" && !message.commerce && message.text === sent);
+    return own >= 0 && fresh.slice(own + 1).some(message => message.role === "assistant");
+  };
+}
 // A research question that names the card already on screen by its collector number and nothing else ("is 11100 yen
 // a good price for the 173/165?") is about that card. Every remaining word must be that card's own number, set code,
 // language or name; a bare "the other one", a name alone or any other word goes to the catalog search instead.
@@ -145,4 +208,4 @@ function refersToCard(query, card) {
 function clearSettling(message) {
   return typeof message === "string" && /still settling/.test(message) ? "" : message;
 }
-module.exports = { clearSettling, settleConversation, refersToCard, asksPriceHistory, questionlessQuery, PRICE_HISTORY_NOTE, WELCOME_RESEARCH, previewScope, researchResumeContext, researchShortcutCard, catalogSearchCommand, savedBudget, hasBudget, budgetFormDraft, budgetMinorFromDraft, nativePsaGrade, requestedResearchGrade, gradeForResearch, urlsForResearch, mutationReady, visibleOffers, money, selectionRequest, sameEvidence, commerceIntent, catalogQuery, cardResearchQuery };
+module.exports = { boundedTurn, recordsOwnTurn, abortableSleep, TURN_TIMEOUT_TEXT, TURN_NOT_RECORDED_TEXT, clearSettling, settleConversation, refersToCard, asksPriceHistory, questionlessQuery, PRICE_HISTORY_NOTE, WELCOME_RESEARCH, previewScope, researchResumeContext, researchShortcutCard, catalogSearchCommand, savedBudget, hasBudget, budgetFormDraft, budgetMinorFromDraft, nativePsaGrade, requestedResearchGrade, gradeForResearch, urlsForResearch, mutationReady, visibleOffers, money, selectionRequest, sameEvidence, commerceIntent, catalogQuery, cardResearchQuery };
