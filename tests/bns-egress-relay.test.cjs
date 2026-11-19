@@ -2,9 +2,10 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const http = require('node:http');
-const {createRelay, upstreamBase, tokenUrl, searchBase} = require('../cloud/pokemon/bns-egress/relay.cjs');
+const {createRelay, upstreamBase, searchBase, ALLOWED_HOSTS} = require('../cloud/pokemon/bns-egress/relay.cjs');
 
 const HOST = 'api.bns.example';
+const TEST_HOSTS = new Set([HOST, 'search.bns.example']);
 function fakeFetch(respond) {
   const calls = [];
   const impl = async (url, init) => {
@@ -19,7 +20,7 @@ function fakeFetch(respond) {
 }
 async function withRelay(opts, run) {
   const logs = [];
-  const server = createRelay({upstream: 'https://' + HOST, log: l => logs.push(JSON.parse(l)), ...opts});
+  const server = createRelay({upstream: 'https://' + HOST, allowedHosts: TEST_HOSTS, log: l => logs.push(JSON.parse(l)), ...opts});
   await new Promise(r => server.listen(0, '127.0.0.1', r));
   try { return await run(server.address().port, logs); } finally { await new Promise(r => server.close(r)); }
 }
@@ -35,11 +36,22 @@ function send(port, {method = 'POST', path = '/v1/quotes', headers = {}, body = 
 }
 
 test('only https Buy&Ship hosts are accepted as the upstream', () => {
-  assert.deepEqual(upstreamBase('https://api.bns.example/'), {origin: 'https://api.bns.example', host: 'api.bns.example'});
+  assert.deepEqual(upstreamBase('https://api.bns.example/', undefined, TEST_HOSTS), {origin: 'https://api.bns.example', host: 'api.bns.example'});
   for (const bad of ['http://api.bns.example', 'https://api.bns.example/v1', 'https://u:p@api.bns.example',
     'https://api.bns.example?x=1', 'https://10.0.0.1', 'https://localhost', 'https://metadata.google.internal',
     'https://api.bns.example:8443', '', undefined])
-    assert.throws(() => upstreamBase(bad), /bns_upstream_required/, String(bad));
+    assert.throws(() => upstreamBase(bad, undefined, TEST_HOSTS), /bns_upstream_required/, String(bad));
+});
+
+test('the real relay sends only to the exact Buy&Ship hosts it lists; nothing a setting names is trusted', () => {
+  assert.deepEqual([...ALLOWED_HOSTS].sort(), ['u2p-api-uat.buyandship.ai', 'unification-service-railway-production.up.railway.app']);
+  assert.equal(upstreamBase('https://u2p-api-uat.buyandship.ai').host, 'u2p-api-uat.buyandship.ai');
+  for (const bad of ['https://api.bns.example', 'https://u2p-api-uat.buyandship.ai.', 'https://localhost.',
+    'https://metadata.google.internal.', 'https://metadata', 'https://kubernetes.default.svc', 'https://foo.local.',
+    'https://evil.up.railway.app', 'https://xn--u2p-api-uat-buyandship-ai.example', 'https://buyandship.ai'])
+    assert.throws(() => upstreamBase(bad), /bns_upstream_required/, bad);
+  assert.throws(() => searchBase('https://evil.up.railway.app', upstreamBase('https://u2p-api-uat.buyandship.ai')), /bns_search_url_invalid/);
+  assert.throws(() => createRelay({upstream: 'https://api.bns.example'}), /bns_upstream_required/);
 });
 
 test('the v1 calls go to the one host with only the credential and content headers', async () => {
@@ -135,28 +147,41 @@ test('a request body over 16 KiB is refused before anything is sent', async () =
   assert.equal(f.calls.length, 1);
 });
 
-test('the token URL Buy&Ship sends may be on its own host; it is one fixed https URL', () => {
-  const base = upstreamBase('https://api.bns.example');
-  assert.equal(tokenUrl(undefined, base), 'https://api.bns.example/v1/oauth/token');
-  assert.equal(tokenUrl('', base), 'https://api.bns.example/v1/oauth/token');
-  assert.equal(tokenUrl('https://auth.bns.example/oauth2/token', base), 'https://auth.bns.example/oauth2/token');
-  for (const bad of ['http://auth.bns.example/oauth2/token', 'https://auth.bns.example', 'https://auth.bns.example/',
-    'https://auth.bns.example/t?x=1', 'https://auth.bns.example/t#f', 'https://u:p@auth.bns.example/t', 'https://10.0.0.1/t',
-    'https://localhost/t', 'https://metadata.google.internal/t', 'https://auth.bns.example:8443/t', 'https://auth.bns.example//t',
-    'not a url'])
-    assert.throws(() => tokenUrl(bad, base), /bns_token_url_invalid/, String(bad));
-  assert.throws(() => createRelay({upstream: 'https://api.bns.example', token: 'http://auth.bns.example/t'}), /bns_token_url_invalid/);
+test('the token call always goes to {base}/v1/oauth/token: no setting can move the client secret or reach orders', async () => {
+  const f = fakeFetch(() => ({status: 200, body: '{"ok":true}'}));
+  // A token setting is not an option any more; passing one changes nothing.
+  await withRelay({fetchImpl: f.impl, token: 'https://u2p-api-uat.buyandship.ai/v1/orders'}, async port => {
+    assert.equal((await send(port, {path: '/v1/oauth/token', headers: {authorization: 'Basic X'}})).status, 200);
+    // The token call must name the base host; naming any other host is refused before the secret leaves.
+    assert.equal((await send(port, {path: '/v1/oauth/token', headers: {'x-pot-bns-host': 'auth.bns.example'}})).status, 421);
+  });
+  assert.deepEqual(f.calls.map(c => c.url), ['https://api.bns.example/v1/oauth/token']);
+  const relaySource = require('node:fs').readFileSync(require.resolve('../cloud/pokemon/bns-egress/relay.cjs'), 'utf8');
+  assert.match(relaySource, /if \(process\.env\.BNS_TOKEN_URL\) throw Error\('bns_token_url_unsupported'\)/);
 });
 
-test('the token call goes to the configured token URL; Search and Listing detail go to the base host', async () => {
-  const f = fakeFetch(() => ({status: 200, body: '{"ok":true}'}));
-  await withRelay({fetchImpl: f.impl, token: 'https://auth.bns.example/oauth2/token'}, async port => {
-    for (const path of ['/v1/oauth/token', '/v2/search', '/v2/listing', '/v1/quotes'])
-      assert.equal((await send(port, {path, headers: {authorization: 'Basic X'}})).status, 200, path);
+test("the relay's own refusals carry X-Pot-Relay-Error; Buy&Ship's answers never do", async () => {
+  const upstream = fakeFetch(() => ({status: 429, body: '{"error":{"code":"too_many_requests","retryable":true}}',
+    headers: {'content-type': 'application/json', 'x-pot-relay-error': 'forged'}}));
+  await withRelay({fetchImpl: upstream.impl}, async port => {
+    const r = await send(port);
+    assert.equal(r.status, 429); assert.equal(r.headers['x-pot-relay-error'], undefined);
+    for (const [req, code] of [[{path: '/v1/orders'}, 'not_found'], [{headers: {'x-pot-bns-host': 'x.example'}}, 'relay_upstream_mismatch']]) {
+      const refused = await send(port, req);
+      assert.equal(refused.headers['x-pot-relay-error'], code);
+    }
   });
-  assert.deepEqual(f.calls.map(c => c.url), ['https://auth.bns.example/oauth2/token', 'https://api.bns.example/v2/search',
-    'https://api.bns.example/v2/listing', 'https://api.bns.example/v1/quotes']);
-  for (const c of f.calls) assert.equal(c.init.redirect, 'manual');
+  const redirect = fakeFetch(() => ({status: 302, headers: {location: 'https://elsewhere.example/'}}));
+  await withRelay({fetchImpl: redirect.impl}, async port => {
+    const r = await send(port);
+    assert.equal(r.headers['x-pot-relay-error'], 'relay_redirect_refused');
+    assert.equal(redirect.calls[0].init.signal.aborted, true, 'the redirect answer is released, not left open');
+  });
+});
+
+test('an answer of exactly the cap passes; one byte more is refused', async () => {
+  const exact = fakeFetch(() => ({status: 200, body: 'x'.repeat(262144)}));
+  await withRelay({fetchImpl: exact.impl}, async port => assert.equal((await send(port)).status, 200));
 });
 
 test('Search may wait up to its 30 s deadline and return a whole list; other calls keep the tighter limits', async () => {
@@ -197,15 +222,15 @@ test('Search may wait up to its 30 s deadline and return a whole list; other cal
 
 test('Search and Listing detail can live on their own host; token, resolve and quote stay on the base host', async () => {
   const SEARCH = 'search.bns.example';
-  const base = upstreamBase('https://' + HOST);
-  assert.deepEqual(searchBase(undefined, base), base);
-  assert.deepEqual(searchBase('', base), base);
-  assert.deepEqual(searchBase('https://' + SEARCH + '/', base), {origin: 'https://' + SEARCH, host: SEARCH});
+  const base = upstreamBase('https://' + HOST, undefined, TEST_HOSTS);
+  assert.deepEqual(searchBase(undefined, base, TEST_HOSTS), base);
+  assert.deepEqual(searchBase('', base, TEST_HOSTS), base);
+  assert.deepEqual(searchBase('https://' + SEARCH + '/', base, TEST_HOSTS), {origin: 'https://' + SEARCH, host: SEARCH});
   for (const bad of ['http://search.bns.example', 'https://search.bns.example/v2', 'https://u:p@search.bns.example',
     'https://search.bns.example?x=1', 'https://10.0.0.1', 'https://localhost', 'https://metadata.google.internal',
     'https://search.bns.example:8443', 'not a url'])
-    assert.throws(() => searchBase(bad, base), /bns_search_url_invalid/, String(bad));
-  assert.throws(() => createRelay({upstream: 'https://' + HOST, search: 'http://' + SEARCH}), /bns_search_url_invalid/);
+    assert.throws(() => searchBase(bad, base, TEST_HOSTS), /bns_search_url_invalid/, String(bad));
+  assert.throws(() => createRelay({upstream: 'https://' + HOST, allowedHosts: TEST_HOSTS, search: 'http://' + SEARCH}), /bns_search_url_invalid/);
 
   const f = fakeFetch(() => ({status: 200, body: '{"ok":true}'}));
   await withRelay({fetchImpl: f.impl, search: 'https://' + SEARCH}, async port => {

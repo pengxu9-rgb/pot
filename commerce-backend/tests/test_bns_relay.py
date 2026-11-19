@@ -41,7 +41,8 @@ class RelayTransportTests(unittest.TestCase):
             self.assertEqual(r.get_header("X-serverless-authorization"), "Bearer ID.TOKEN")
             self.assertEqual(r.get_header("X-pot-bns-host"), "api.bns.example")
             self.assertEqual(r.data, b"{}")
-            self.assertEqual((timeout, max_bytes), (5, 65536))
+            self.assertEqual(max_bytes, 65536)
+            self.assertTrue(4.9 < timeout <= 5, timeout)
         self.assertEqual(self.audiences, [(RELAY, 2)] * 3)
 
     def test_caller_supplied_relay_headers_are_replaced(self):
@@ -65,6 +66,7 @@ class RelayTransportTests(unittest.TestCase):
     def test_the_relay_must_be_a_cloud_run_https_service(self):
         self.assertEqual(_relay_url(RELAY + "/"), RELAY)
         for bad in ("http://pot-bns-egress-abc123-uw.a.run.app", RELAY + "/v1", "https://relay.example.com",
+                    "https://other-service-abc123-uw.a.run.app", "https://pot-bns-egressx.a.run.app",
                     "https://10.0.0.1", "https://u:p@pot-bns-egress-abc123-uw.a.run.app", "", None, 3):
             with self.assertRaises(ProbeError) as caught:
                 _relay_url(bad)
@@ -84,6 +86,71 @@ class RelayTransportTests(unittest.TestCase):
         with self.assertRaises(ProbeError):
             sender(request("/v1/quotes", body=quote))
         self.assertEqual(len(urls), 3)
+
+
+    def test_the_id_token_fetch_comes_out_of_the_call_budget(self):
+        clock = iter([100.0, 101.5])
+        with patch.object(bns_transport.time, "monotonic", lambda: next(clock)):
+            self.transport(request("/v1/quotes"), timeout=5, max_bytes=1)
+        self.assertAlmostEqual(self.sent[-1][1], 3.5)
+        clock = iter([100.0, 106.0])
+        with patch.object(bns_transport.time, "monotonic", lambda: next(clock)), self.assertRaises(ProbeError) as caught:
+            self.transport(request("/v1/quotes"), timeout=5, max_bytes=1)
+        self.assertEqual(caught.exception.code, "bns_request_deadline")
+        self.assertEqual(len(self.sent), 1)
+
+
+class RelayErrorTests(unittest.TestCase):
+    """The relay's own refusals are reported as relay problems, never as Buy&Ship's answers."""
+
+    def send(self, status, headers, *, relay):
+        class Response:
+            def __init__(self):
+                self.status = status
+
+            def getheader(self, name, default=None):
+                return {k.lower(): v for k, v in headers.items()}.get(name.lower(), default)
+
+            def read(self, n):
+                return b'{"error":{"code":"relay_upstream_unreachable","reason_codes":[],"retryable":true}}'[:n]
+
+        class Connection:
+            def __init__(self, *a, **kw):
+                pass
+
+            def request(self, *a, **kw):
+                pass
+
+            def getresponse(self):
+                return Response()
+
+            def close(self):
+                pass
+        with patch.object(bns_transport, "_PinnedHTTPS", Connection):
+            return bns_transport._bns_https(request("/v1/quotes", url=RELAY), timeout=5, max_bytes=1024, relay=relay)
+
+    def test_marked_relay_errors_become_relay_refusals(self):
+        from pokemon_index.bns_errors import refusal
+        for status, code in ((504, "bns_relay_unavailable"), (502, "bns_relay_unavailable"),
+                             (421, "bns_relay_refused"), (413, "bns_relay_refused"), (404, "bns_relay_refused")):
+            with self.assertRaises(ProbeError) as caught:
+                self.send(status, {"Content-Type": "application/json", "X-Pot-Relay-Error": "x"}, relay=True)
+            self.assertEqual(caught.exception.code, code)
+            self.assertEqual(refusal(code)["code"], code)  # a registered refusal, not the generic fallback
+        self.assertTrue(refusal("bns_relay_unavailable")["retryable"])
+        self.assertFalse(refusal("bns_relay_refused")["retryable"])
+        self.assertEqual(refusal("bns_relay_identity_unavailable")["code"], "bns_relay_identity_unavailable")
+        self.assertEqual(refusal("approved_bns_relay_required")["code"], "approved_bns_relay_required")
+
+    def test_unmarked_answers_and_direct_calls_are_read_as_before(self):
+        self.assertEqual(self.send(504, {"Content-Type": "application/json"}, relay=True)["status"], 504)
+        self.assertEqual(self.send(504, {"Content-Type": "application/json", "X-Pot-Relay-Error": "x"}, relay=False)["status"], 504)
+
+    def test_the_default_relay_send_marks_itself_as_the_relay(self):
+        seen = []
+        with patch.object(bns_transport, "_bns_https", lambda req, **kw: (seen.append(kw), {"status": 200, "body": b"{}"})[1]):
+            relay_transport(RELAY, BNS, id_token=lambda a, t: "ID")(request("/v1/quotes"), timeout=5, max_bytes=1)
+        self.assertTrue(seen[0]["relay"])
 
 
 class TransportSelectionTests(unittest.TestCase):

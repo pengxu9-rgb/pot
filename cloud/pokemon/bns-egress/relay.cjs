@@ -2,7 +2,8 @@
 // Buy&Ship egress relay. Pot's BNS calls leave Google from one reserved address (the pot-egress NAT) so that
 // Buy&Ship can allowlist it; everything else Pot fetches keeps its normal egress. The relay forwards ONLY the
 // calls Pot makes to ONE configured Buy&Ship environment:
-//   - the OAuth token call, to the configured token URL (BNS_TOKEN_URL; the v1 base-URL path when unset);
+//   - the OAuth token call, always to {base URL}/v1/oauth/token (BNS documents it there; no token URL setting,
+//     so the client secret can never be sent to another host or path);
 //   - v1 product resolve and quote;
 //   - v2 Search and Listing detail (Search API partner guide v0.5), to the configured search host
 //     (BNS_SEARCH_BASE_URL; the base URL when unset). Buy&Ship serves them from a different host than v1.
@@ -26,6 +27,9 @@ const ROUTES = new Map([
 ]);
 const PATHS = new Set(ROUTES.keys());
 const FORWARD = ['authorization', 'content-type', 'accept'];
+// The only hosts the relay will ever send to. Adding Buy&Ship's production hosts is a reviewed code change, not a
+// setting, so a wrong environment variable cannot point credentials at any other host.
+const ALLOWED_HOSTS = new Set(['u2p-api-uat.buyandship.ai', 'unification-service-railway-production.up.railway.app']);
 
 function safeHttpsUrl(value, code) {
   let u;
@@ -37,39 +41,31 @@ function safeHttpsUrl(value, code) {
   return u;
 }
 
-function upstreamBase(value, code = 'bns_upstream_required') {
+function upstreamBase(value, code = 'bns_upstream_required', allowed = ALLOWED_HOSTS) {
   const u = safeHttpsUrl(value, code);
-  if (!['', '/'].includes(u.pathname)) throw Error(code);
+  if (!['', '/'].includes(u.pathname) || !allowed.has(u.hostname)) throw Error(code);
   return {origin: 'https://' + u.hostname, host: u.hostname};
 }
 
 // The host serving v2 Search and Listing detail. Buy&Ship runs it apart from the v1 host; it is a bare https
 // origin like the base URL. Unset means the guide's layout: the same host as the base URL.
-function searchBase(value, base) {
+function searchBase(value, base, allowed = ALLOWED_HOSTS) {
   if (value === undefined || value === null || value === '') return base;
-  return upstreamBase(value, 'bns_search_url_invalid');
-}
-
-// The token URL Buy&Ship sends with the credential. It may be on another host than the base URL; it is one fixed
-// https URL with a path and no query. Unset means the v1 layout: {base URL}/v1/oauth/token.
-function tokenUrl(value, base) {
-  if (value === undefined || value === null || value === '') return base.origin + '/v1/oauth/token';
-  const u = safeHttpsUrl(value, 'bns_token_url_invalid');
-  if (!u.pathname || u.pathname === '/' || u.pathname.includes('//')) throw Error('bns_token_url_invalid');
-  return 'https://' + u.hostname + u.pathname;
+  return upstreamBase(value, 'bns_search_url_invalid', allowed);
 }
 
 function reply(res, status, code, retryable, extra = {}) {
   const body = JSON.stringify({error: {code, reason_codes: [], retryable}});
-  res.writeHead(status, {'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...extra});
+  // X-Pot-Relay-Error marks the relay's own refusals, so Pot never reads them as Buy&Ship's answers.
+  res.writeHead(status, {'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'X-Pot-Relay-Error': code, ...extra});
   res.end(body);
 }
 
-function createRelay({upstream, token, search, fetchImpl = fetch, log = line => process.stdout.write(line + '\n'),
+function createRelay({upstream, search, allowedHosts = ALLOWED_HOSTS, fetchImpl = fetch, log = line => process.stdout.write(line + '\n'),
   now = () => Date.now(), timeouts = {}} = {}) {
-  const base = upstreamBase(upstream);
-  const tokenTarget = tokenUrl(token, base);
-  const searchHost = searchBase(search, base);
+  const base = upstreamBase(upstream, 'bns_upstream_required', allowedHosts);
+  const tokenTarget = base.origin + '/v1/oauth/token';
+  const searchHost = searchBase(search, base, allowedHosts);
   const origins = {base: base.origin, search: searchHost.origin};
   return http.createServer((req, res) => {
     const started = now();
@@ -104,7 +100,7 @@ function createRelay({upstream, token, search, fetchImpl = fetch, log = line => 
         const upstreamRes = await fetchImpl(target, {method: 'POST', headers, body: Buffer.concat(chunks),
           redirect: 'manual', signal: controller.signal});
         // Never follow, and never pass on, a redirect: credentials must not reach any other location.
-        if (upstreamRes.status >= 300 && upstreamRes.status < 400) return refuse(502, 'relay_redirect_refused');
+        if (upstreamRes.status >= 300 && upstreamRes.status < 400) { controller.abort(); return refuse(502, 'relay_redirect_refused'); }
         const reader = upstreamRes.body ? upstreamRes.body.getReader() : null;
         const parts = []; let total = 0;
         while (reader) {
@@ -130,10 +126,11 @@ function createRelay({upstream, token, search, fetchImpl = fetch, log = line => 
 }
 
 if (require.main === module) {
-  const server = createRelay({upstream: process.env.BNS_UPSTREAM_BASE_URL, token: process.env.BNS_TOKEN_URL,
-    search: process.env.BNS_SEARCH_BASE_URL});
+  // The token URL is fixed; refuse to start rather than ignore a setting someone expects to take effect.
+  if (process.env.BNS_TOKEN_URL) throw Error('bns_token_url_unsupported');
+  const server = createRelay({upstream: process.env.BNS_UPSTREAM_BASE_URL, search: process.env.BNS_SEARCH_BASE_URL});
   server.headersTimeout = 20000; server.requestTimeout = 30000; // request receipt only; answers have per-route limits
   server.listen(Number(process.env.PORT || 8080), () => process.stdout.write(JSON.stringify({message: 'bns_relay_ready'}) + '\n'));
 }
 
-module.exports = {createRelay, upstreamBase, tokenUrl, searchBase, PATHS, ROUTES};
+module.exports = {createRelay, upstreamBase, searchBase, ALLOWED_HOSTS, PATHS, ROUTES};

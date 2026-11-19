@@ -44,6 +44,10 @@ MESSAGES = {
     "bns_request_deadline": "The Buy & Ship preview reached its time limit. You can try again later.",
     "bns_request_budget_or_route": "The Buy & Ship preview exceeded its permitted request scope.",
     "approved_bns_endpoint_required": "An approved Buy & Ship endpoint is required.",
+    "approved_bns_relay_required": "An approved Buy & Ship egress relay is required.",
+    "bns_relay_identity_unavailable": "The Buy & Ship relay could not be reached. You can try again later.",
+    "bns_relay_unavailable": "The Buy & Ship relay could not reach Buy & Ship. You can try again later.",
+    "bns_relay_refused": "The Buy & Ship relay refused this request.",
     "live_not_authorized": "Buy & Ship live quote preview is not authorized.",
     "single_quote_only": "Buy & Ship preview supports one item with quantity one.",
 }
@@ -53,7 +57,8 @@ _REFUSED = {"invalid_request", "not_found", "currency_unsupported", "destination
             "product_mismatch", "invalid_destination"}
 _SELECTION = {"variant_selection_required", "variant_changed"}
 _RETRYABLE = {"server_error", "merchant_unreachable", "provider_busy", "provider_timeout",
-              "provider_unavailable", "bns_unavailable", "bns_rate_limited", "bns_request_deadline"}
+              "provider_unavailable", "bns_unavailable", "bns_rate_limited", "bns_request_deadline",
+              "bns_relay_identity_unavailable", "bns_relay_unavailable"}
 
 # Codes are valid only at the documented endpoint and HTTP status.
 _PROVIDER = {

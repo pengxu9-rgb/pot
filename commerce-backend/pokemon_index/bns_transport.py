@@ -52,13 +52,18 @@ def _base_url(value):
     return value.rstrip("/")
 
 
-def _bns_https(request, *, timeout, max_bytes):
-    """Pinned public DNS, verified TLS, direct POST; redirects are never followed."""
+def _bns_https(request, *, timeout, max_bytes, relay=False):
+    """Pinned public DNS, verified TLS, direct POST; redirects are never followed.
+
+    Through the relay, an answer marked X-Pot-Relay-Error is the relay's own refusal, never Buy&Ship's.
+    """
     p = urlsplit(request.full_url)
     connection = _PinnedHTTPS(p.hostname, port=p.port or 443, timeout=timeout, context=ssl.create_default_context())
     try:
         connection.request("POST", p.path, body=request.data, headers=dict(request.header_items()))
         response = connection.getresponse()
+        if relay and response.getheader("X-Pot-Relay-Error") is not None:
+            raise ProbeError("bns_relay_unavailable" if response.status in {502, 504} else "bns_relay_refused")
         if response.status != 200 and response.status not in {400, 401, 403, 404, 409, 422, 424, 429, 500, 502, 503, 504}:
             # Never consume redirect bodies or follow their locations.
             return {"status": response.status, "body": b""}
@@ -81,7 +86,8 @@ def _relay_url(value):
         base = _base_url(value)
     except ProbeError:
         raise ProbeError("approved_bns_relay_required") from None
-    if not urlsplit(base).hostname.endswith(".run.app"):
+    host = urlsplit(base).hostname
+    if not (host.startswith("pot-bns-egress-") and host.endswith(".run.app")):
         raise ProbeError("approved_bns_relay_required")
     return base
 
@@ -126,10 +132,17 @@ def relay_transport(relay_url, upstream_base, *, send=None, id_token=None):
             raise ProbeError("bns_request_budget_or_route")
         headers = {k: v for k, v in request.header_items()
                    if k.lower() not in {"host", "x-serverless-authorization", "x-pot-bns-host"}}
+        started = time.monotonic()
         headers["X-Serverless-Authorization"] = "Bearer " + (id_token or _metadata_id_token)(relay, min(2, timeout))
         headers["X-Pot-Bns-Host"] = upstream.hostname
+        # The ID-token fetch spends part of this call's budget; the send gets only what is left.
+        remaining = timeout - (time.monotonic() - started)
+        if remaining <= 0:
+            raise ProbeError("bns_request_deadline")
         relayed = Request(relay + p.path, data=request.data, headers=headers, method="POST")
-        return (send or _bns_https)(relayed, timeout=timeout, max_bytes=max_bytes)
+        if send is None:
+            return _bns_https(relayed, timeout=remaining, max_bytes=max_bytes, relay=True)
+        return send(relayed, timeout=remaining, max_bytes=max_bytes)
     return transport
 
 
