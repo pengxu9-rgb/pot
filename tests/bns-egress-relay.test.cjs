@@ -2,7 +2,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const http = require('node:http');
-const {createRelay, upstreamBase, tokenUrl} = require('../cloud/pokemon/bns-egress/relay.cjs');
+const {createRelay, upstreamBase, tokenUrl, searchBase} = require('../cloud/pokemon/bns-egress/relay.cjs');
 
 const HOST = 'api.bns.example';
 function fakeFetch(respond) {
@@ -193,4 +193,33 @@ test('Search may wait up to its 30 s deadline and return a whole list; other cal
   assert.equal(ROUTES.get('/v2/search').timeoutMs, 31000);
   assert.equal(ROUTES.get('/v2/listing').timeoutMs, 21000);
   assert.ok(!ROUTES.has('/v1/orders') && !ROUTES.has('/v2/orders'));
+});
+
+test('Search and Listing detail can live on their own host; token, resolve and quote stay on the base host', async () => {
+  const SEARCH = 'search.bns.example';
+  const base = upstreamBase('https://' + HOST);
+  assert.deepEqual(searchBase(undefined, base), base);
+  assert.deepEqual(searchBase('', base), base);
+  assert.deepEqual(searchBase('https://' + SEARCH + '/', base), {origin: 'https://' + SEARCH, host: SEARCH});
+  for (const bad of ['http://search.bns.example', 'https://search.bns.example/v2', 'https://u:p@search.bns.example',
+    'https://search.bns.example?x=1', 'https://10.0.0.1', 'https://localhost', 'https://metadata.google.internal',
+    'https://search.bns.example:8443', 'not a url'])
+    assert.throws(() => searchBase(bad, base), /bns_search_url_invalid/, String(bad));
+  assert.throws(() => createRelay({upstream: 'https://' + HOST, search: 'http://' + SEARCH}), /bns_search_url_invalid/);
+
+  const f = fakeFetch(() => ({status: 200, body: '{"ok":true}'}));
+  await withRelay({fetchImpl: f.impl, search: 'https://' + SEARCH}, async port => {
+    for (const path of ['/v1/oauth/token', '/v1/products/resolve', '/v1/quotes'])
+      assert.equal((await send(port, {path})).status, 200, path);
+    for (const path of ['/v2/search', '/v2/listing'])
+      assert.equal((await send(port, {path, headers: {'x-pot-bns-host': SEARCH, authorization: 'Bearer T'}})).status, 200, path);
+    // Each call must name the host it actually goes to, so a misrouted call is refused before credentials leave.
+    for (const path of ['/v2/search', '/v2/listing'])
+      assert.equal((await send(port, {path})).status, 421, path + ' naming the base host');
+    for (const path of ['/v1/oauth/token', '/v1/quotes'])
+      assert.equal((await send(port, {path, headers: {'x-pot-bns-host': SEARCH}})).status, 421, path + ' naming the search host');
+  });
+  assert.deepEqual(f.calls.map(c => c.url), ['https://api.bns.example/v1/oauth/token', 'https://api.bns.example/v1/products/resolve',
+    'https://api.bns.example/v1/quotes', 'https://search.bns.example/v2/search', 'https://search.bns.example/v2/listing']);
+  for (const c of f.calls) assert.equal(c.init.redirect, 'manual');
 });

@@ -4,7 +4,8 @@
 // calls Pot makes to ONE configured Buy&Ship environment:
 //   - the OAuth token call, to the configured token URL (BNS_TOKEN_URL; the v1 base-URL path when unset);
 //   - v1 product resolve and quote;
-//   - v2 Search and Listing detail (Search API partner guide v0.5).
+//   - v2 Search and Listing detail (Search API partner guide v0.5), to the configured search host
+//     (BNS_SEARCH_BASE_URL; the base URL when unset). Buy&Ship serves them from a different host than v1.
 // Orders and every other path are refused here too, so the no-order rule also holds at the network edge.
 //
 // Cloud Run IAM authenticates the caller with X-Serverless-Authorization, which leaves Authorization free for
@@ -20,8 +21,8 @@ const ROUTES = new Map([
   ['/v1/oauth/token', {to: 'token', timeoutMs: 15000, maxResponse: 262144}],
   ['/v1/products/resolve', {to: 'base', timeoutMs: 15000, maxResponse: 262144}],
   ['/v1/quotes', {to: 'base', timeoutMs: 15000, maxResponse: 262144}],
-  ['/v2/search', {to: 'base', timeoutMs: 31000, maxResponse: 2097152}],
-  ['/v2/listing', {to: 'base', timeoutMs: 21000, maxResponse: 1048576}],
+  ['/v2/search', {to: 'search', timeoutMs: 31000, maxResponse: 2097152}],
+  ['/v2/listing', {to: 'search', timeoutMs: 21000, maxResponse: 1048576}],
 ]);
 const PATHS = new Set(ROUTES.keys());
 const FORWARD = ['authorization', 'content-type', 'accept'];
@@ -36,10 +37,17 @@ function safeHttpsUrl(value, code) {
   return u;
 }
 
-function upstreamBase(value) {
-  const u = safeHttpsUrl(value, 'bns_upstream_required');
-  if (!['', '/'].includes(u.pathname)) throw Error('bns_upstream_required');
+function upstreamBase(value, code = 'bns_upstream_required') {
+  const u = safeHttpsUrl(value, code);
+  if (!['', '/'].includes(u.pathname)) throw Error(code);
   return {origin: 'https://' + u.hostname, host: u.hostname};
+}
+
+// The host serving v2 Search and Listing detail. Buy&Ship runs it apart from the v1 host; it is a bare https
+// origin like the base URL. Unset means the guide's layout: the same host as the base URL.
+function searchBase(value, base) {
+  if (value === undefined || value === null || value === '') return base;
+  return upstreamBase(value, 'bns_search_url_invalid');
 }
 
 // The token URL Buy&Ship sends with the credential. It may be on another host than the base URL; it is one fixed
@@ -57,10 +65,12 @@ function reply(res, status, code, retryable, extra = {}) {
   res.end(body);
 }
 
-function createRelay({upstream, token, fetchImpl = fetch, log = line => process.stdout.write(line + '\n'),
+function createRelay({upstream, token, search, fetchImpl = fetch, log = line => process.stdout.write(line + '\n'),
   now = () => Date.now(), timeouts = {}} = {}) {
   const base = upstreamBase(upstream);
   const tokenTarget = tokenUrl(token, base);
+  const searchHost = searchBase(search, base);
+  const origins = {base: base.origin, search: searchHost.origin};
   return http.createServer((req, res) => {
     const started = now();
     let path = null;
@@ -69,9 +79,10 @@ function createRelay({upstream, token, fetchImpl = fetch, log = line => process.
     try { path = new URL(req.url, 'http://relay').pathname; } catch { path = null; }
     const route = ROUTES.get(path);
     if (req.method !== 'POST' || !route || req.url !== path) { req.resume(); return refuse(404, 'not_found'); }
-    // Pot names the host it means. A relay pointed at another environment (sandbox vs production) refuses
-    // instead of silently sending credentials to the wrong one.
-    if (req.headers['x-pot-bns-host'] !== base.host) { req.resume(); return refuse(421, 'relay_upstream_mismatch'); }
+    // Pot names the host it means: the base host for token, resolve and quote, the search host for v2. A relay
+    // pointed at another environment (sandbox vs production) refuses instead of sending credentials to it.
+    const expected = route.to === 'search' ? searchHost.host : base.host;
+    if (req.headers['x-pot-bns-host'] !== expected) { req.resume(); return refuse(421, 'relay_upstream_mismatch'); }
     const chunks = []; let size = 0, tooLarge = false;
     req.on('data', chunk => {
       if (tooLarge) return;
@@ -89,7 +100,7 @@ function createRelay({upstream, token, fetchImpl = fetch, log = line => process.
       const timer = setTimeout(() => controller.abort(), timeouts[path] ?? route.timeoutMs);
       res.on('close', () => controller.abort());
       try {
-        const target = route.to === 'token' ? tokenTarget : base.origin + path;
+        const target = route.to === 'token' ? tokenTarget : origins[route.to] + path;
         const upstreamRes = await fetchImpl(target, {method: 'POST', headers, body: Buffer.concat(chunks),
           redirect: 'manual', signal: controller.signal});
         // Never follow, and never pass on, a redirect: credentials must not reach any other location.
@@ -119,9 +130,10 @@ function createRelay({upstream, token, fetchImpl = fetch, log = line => process.
 }
 
 if (require.main === module) {
-  const server = createRelay({upstream: process.env.BNS_UPSTREAM_BASE_URL, token: process.env.BNS_TOKEN_URL});
+  const server = createRelay({upstream: process.env.BNS_UPSTREAM_BASE_URL, token: process.env.BNS_TOKEN_URL,
+    search: process.env.BNS_SEARCH_BASE_URL});
   server.headersTimeout = 20000; server.requestTimeout = 30000; // request receipt only; answers have per-route limits
   server.listen(Number(process.env.PORT || 8080), () => process.stdout.write(JSON.stringify({message: 'bns_relay_ready'}) + '\n'));
 }
 
-module.exports = {createRelay, upstreamBase, tokenUrl, PATHS, ROUTES};
+module.exports = {createRelay, upstreamBase, tokenUrl, searchBase, PATHS, ROUTES};
