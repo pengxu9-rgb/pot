@@ -5,7 +5,7 @@ const http = require('node:http');
 const {createRelay, upstreamBase, searchBase, ALLOWED_HOSTS} = require('../cloud/pokemon/bns-egress/relay.cjs');
 
 const HOST = 'api.bns.example';
-const TEST_HOSTS = new Set([HOST, 'search.bns.example']);
+const TEST_HOSTS = {base: new Set([HOST]), search: new Set([HOST, 'search.bns.example'])};
 function fakeFetch(respond) {
   const calls = [];
   const impl = async (url, init) => {
@@ -36,15 +36,22 @@ function send(port, {method = 'POST', path = '/v1/quotes', headers = {}, body = 
 }
 
 test('only https Buy&Ship hosts are accepted as the upstream', () => {
-  assert.deepEqual(upstreamBase('https://api.bns.example/', undefined, TEST_HOSTS), {origin: 'https://api.bns.example', host: 'api.bns.example'});
+  assert.deepEqual(upstreamBase('https://api.bns.example/', undefined, TEST_HOSTS.base), {origin: 'https://api.bns.example', host: 'api.bns.example'});
   for (const bad of ['http://api.bns.example', 'https://api.bns.example/v1', 'https://u:p@api.bns.example',
     'https://api.bns.example?x=1', 'https://10.0.0.1', 'https://localhost', 'https://metadata.google.internal',
     'https://api.bns.example:8443', '', undefined])
-    assert.throws(() => upstreamBase(bad, undefined, TEST_HOSTS), /bns_upstream_required/, String(bad));
+    assert.throws(() => upstreamBase(bad, undefined, TEST_HOSTS.base), /bns_upstream_required/, String(bad));
 });
 
 test('the real relay sends only to the exact Buy&Ship hosts it lists; nothing a setting names is trusted', () => {
-  assert.deepEqual([...ALLOWED_HOSTS].sort(), ['u2p-api-uat.buyandship.ai', 'unification-service-railway-production.up.railway.app']);
+  assert.deepEqual([...ALLOWED_HOSTS.base], ['u2p-api-uat.buyandship.ai']);
+  assert.deepEqual([...ALLOWED_HOSTS.search], ['unification-service-railway-production.up.railway.app']);
+  // Each host is allowed only in its own role: the client secret can never be sent to the search host.
+  assert.throws(() => upstreamBase('https://unification-service-railway-production.up.railway.app'), /bns_upstream_required/);
+  assert.throws(() => createRelay({upstream: 'https://unification-service-railway-production.up.railway.app'}), /bns_upstream_required/);
+  assert.throws(() => createRelay({upstream: 'https://u2p-api-uat.buyandship.ai', search: 'https://u2p-api-uat.buyandship.ai'}), /bns_search_url_invalid/);
+  assert.throws(() => createRelay({upstream: 'https://u2p-api-uat.buyandship.ai'}), /bns_search_url_invalid/, 'unset search must be a listed search host');
+  assert.ok(createRelay({upstream: 'https://u2p-api-uat.buyandship.ai', search: 'https://unification-service-railway-production.up.railway.app'}));
   assert.equal(upstreamBase('https://u2p-api-uat.buyandship.ai').host, 'u2p-api-uat.buyandship.ai');
   for (const bad of ['https://api.bns.example', 'https://u2p-api-uat.buyandship.ai.', 'https://localhost.',
     'https://metadata.google.internal.', 'https://metadata', 'https://kubernetes.default.svc', 'https://foo.local.',
@@ -222,14 +229,14 @@ test('Search may wait up to its 30 s deadline and return a whole list; other cal
 
 test('Search and Listing detail can live on their own host; token, resolve and quote stay on the base host', async () => {
   const SEARCH = 'search.bns.example';
-  const base = upstreamBase('https://' + HOST, undefined, TEST_HOSTS);
-  assert.deepEqual(searchBase(undefined, base, TEST_HOSTS), base);
-  assert.deepEqual(searchBase('', base, TEST_HOSTS), base);
-  assert.deepEqual(searchBase('https://' + SEARCH + '/', base, TEST_HOSTS), {origin: 'https://' + SEARCH, host: SEARCH});
+  const base = upstreamBase('https://' + HOST, undefined, TEST_HOSTS.base);
+  assert.deepEqual(searchBase(undefined, base, TEST_HOSTS.search), base);
+  assert.deepEqual(searchBase('', base, TEST_HOSTS.search), base);
+  assert.deepEqual(searchBase('https://' + SEARCH + '/', base, TEST_HOSTS.search), {origin: 'https://' + SEARCH, host: SEARCH});
   for (const bad of ['http://search.bns.example', 'https://search.bns.example/v2', 'https://u:p@search.bns.example',
     'https://search.bns.example?x=1', 'https://10.0.0.1', 'https://localhost', 'https://metadata.google.internal',
     'https://search.bns.example:8443', 'not a url'])
-    assert.throws(() => searchBase(bad, base, TEST_HOSTS), /bns_search_url_invalid/, String(bad));
+    assert.throws(() => searchBase(bad, base, TEST_HOSTS.search), /bns_search_url_invalid/, String(bad));
   assert.throws(() => createRelay({upstream: 'https://' + HOST, allowedHosts: TEST_HOSTS, search: 'http://' + SEARCH}), /bns_search_url_invalid/);
 
   const f = fakeFetch(() => ({status: 200, body: '{"ok":true}'}));

@@ -153,6 +153,27 @@ class RelayErrorTests(unittest.TestCase):
         self.assertTrue(seen[0]["relay"])
 
 
+class RefusalContractParityTests(unittest.TestCase):
+    """Pot's JS validator accepts exactly the refusals the Python side can produce."""
+
+    def test_python_and_js_refusal_tables_match(self):
+        import json
+        import pathlib
+        import shutil
+        import subprocess
+        from pokemon_index import bns_errors
+        node = shutil.which("node")
+        if node is None:
+            self.skipTest("node is not installed")
+        module = pathlib.Path(__file__).resolve().parents[2] / "src/lib/pokemon/bnsPreview.cjs"
+        out = subprocess.run([node, "-e", "const m=require(process.argv[1]);"
+                              "process.stdout.write(JSON.stringify({messages:m.MESSAGES,retryable:m._RETRYABLE}))",
+                              str(module)], capture_output=True, text=True, timeout=30, check=True).stdout
+        js = json.loads(out)
+        self.assertEqual(js["messages"], bns_errors.MESSAGES)
+        self.assertEqual(sorted(js["retryable"]), sorted(bns_errors._RETRYABLE))
+
+
 class TransportSelectionTests(unittest.TestCase):
     def test_injected_transport_wins_then_relay_then_direct(self):
         injected = object()

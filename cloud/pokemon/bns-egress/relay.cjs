@@ -27,9 +27,13 @@ const ROUTES = new Map([
 ]);
 const PATHS = new Set(ROUTES.keys());
 const FORWARD = ['authorization', 'content-type', 'accept'];
-// The only hosts the relay will ever send to. Adding Buy&Ship's production hosts is a reviewed code change, not a
-// setting, so a wrong environment variable cannot point credentials at any other host.
-const ALLOWED_HOSTS = new Set(['u2p-api-uat.buyandship.ai', 'unification-service-railway-production.up.railway.app']);
+// The only hosts the relay will ever send to, one list per role, so the v1 host (which receives the client secret)
+// can never be set to the search host or the other way round. Adding Buy&Ship's production hosts is a reviewed code
+// change, not a setting, so a wrong environment variable cannot point credentials at any other host.
+const ALLOWED_HOSTS = {
+  base: new Set(['u2p-api-uat.buyandship.ai']),
+  search: new Set(['unification-service-railway-production.up.railway.app']),
+};
 
 function safeHttpsUrl(value, code) {
   let u;
@@ -41,7 +45,7 @@ function safeHttpsUrl(value, code) {
   return u;
 }
 
-function upstreamBase(value, code = 'bns_upstream_required', allowed = ALLOWED_HOSTS) {
+function upstreamBase(value, code = 'bns_upstream_required', allowed = ALLOWED_HOSTS.base) {
   const u = safeHttpsUrl(value, code);
   if (!['', '/'].includes(u.pathname) || !allowed.has(u.hostname)) throw Error(code);
   return {origin: 'https://' + u.hostname, host: u.hostname};
@@ -49,8 +53,12 @@ function upstreamBase(value, code = 'bns_upstream_required', allowed = ALLOWED_H
 
 // The host serving v2 Search and Listing detail. Buy&Ship runs it apart from the v1 host; it is a bare https
 // origin like the base URL. Unset means the guide's layout: the same host as the base URL.
-function searchBase(value, base, allowed = ALLOWED_HOSTS) {
-  if (value === undefined || value === null || value === '') return base;
+function searchBase(value, base, allowed = ALLOWED_HOSTS.search) {
+  // Unset means the guide's layout (search on the base host), so the base host must also be a listed search host.
+  if (value === undefined || value === null || value === '') {
+    if (!allowed.has(base.host)) throw Error('bns_search_url_invalid');
+    return base;
+  }
   return upstreamBase(value, 'bns_search_url_invalid', allowed);
 }
 
@@ -63,9 +71,9 @@ function reply(res, status, code, retryable, extra = {}) {
 
 function createRelay({upstream, search, allowedHosts = ALLOWED_HOSTS, fetchImpl = fetch, log = line => process.stdout.write(line + '\n'),
   now = () => Date.now(), timeouts = {}} = {}) {
-  const base = upstreamBase(upstream, 'bns_upstream_required', allowedHosts);
+  const base = upstreamBase(upstream, 'bns_upstream_required', allowedHosts.base);
   const tokenTarget = base.origin + '/v1/oauth/token';
-  const searchHost = searchBase(search, base, allowedHosts);
+  const searchHost = searchBase(search, base, allowedHosts.search);
   const origins = {base: base.origin, search: searchHost.origin};
   return http.createServer((req, res) => {
     const started = now();
