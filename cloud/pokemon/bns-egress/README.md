@@ -24,6 +24,11 @@ production hosts is a reviewed code change, not a setting. Pot must name the hos
 
 The relay holds no BNS credential. Pot sends its own `Authorization` header, and the relay forwards it.
 
+Each call logs one line: `{"message":"bns_relay","path","status","ms"}`. When the call to Buy&Ship fails, the line also
+has `stage` (`connect` or `response_body`) and `cause`: `TIMEOUT`, `CALLER_CLOSED`, or Node's error codes such as
+`ENOTFOUND`, `ECONNRESET`, `UND_ERR_CONNECT_TIMEOUT` or a TLS code (`UNKNOWN` when there is none). Nothing else about
+the request or answer is logged.
+
 ## Deploy requirements (checked at deploy time; the relay does not check its callers itself)
 
 The relay must **never** be invocable by anyone but Pot. Otherwise anyone holding BNS credentials could use
