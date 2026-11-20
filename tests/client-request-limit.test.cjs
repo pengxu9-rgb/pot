@@ -9,8 +9,9 @@ function load(fetchImpl){
   vm.runInNewContext(ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020}}).outputText,{exports:m.exports,module:m,
     require(id){if(id.startsWith('@/lib/'))return localRequire(path.resolve(__dirname,'../src/lib',id.slice('@/lib/'.length)));throw Error('Unexpected import: '+id);},
     fetch:fetchImpl,AbortController,Error,JSON,Number,Promise,crypto:require('node:crypto').webcrypto,
-    // The 65 s limit runs at 1/1000 speed here; record what was asked for.
-    setTimeout:(fn,ms)=>{timers.push(ms);const t=setTimeout(fn,ms/1000);t.unref?.();live.add(t);return t;},clearTimeout:t=>{live.delete(t);clearTimeout(t);}});
+    // The 65 s limit runs at 1/1000 speed here; record what was asked for. Not unref'd: a pending limit timer is the
+    // only thing keeping the event loop alive while a stalled request waits, and node:test cancels the file without it.
+    setTimeout:(fn,ms)=>{timers.push(ms);const t=setTimeout(fn,ms/1000);live.add(t);return t;},clearTimeout:t=>{live.delete(t);clearTimeout(t);}});
   return {...m.exports,timers,live};
 }
 const stalled=(url,init)=>new Promise((_,rej)=>init.signal.addEventListener('abort',()=>rej(init.signal.reason),{once:true}));
