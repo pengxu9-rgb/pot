@@ -13,6 +13,7 @@
 // Buy&Ship's own Basic/Bearer credentials. Only Authorization, Content-Type and Accept are forwarded; nothing
 // about the request or response bodies or headers is logged.
 const http = require('node:http');
+const net = require('node:net');
 
 const MAX_REQUEST = 16384;   // Pot's own request limit (bns_transport.OneShotBNSSender); v2 bodies are smaller
 // Per route: where it goes, how long Buy&Ship may take, and the largest answer passed on (larger answers are
@@ -79,6 +80,34 @@ function failureCause(err) {
   return codes.length ? codes.join('+') : 'UNKNOWN';
 }
 
+// Cloud Run's Direct VPC egress through Cloud NAT can take tens of seconds after an instance starts before outbound
+// connections work (2026-11-20: the first token call, 1.4 s after a cold start, failed). A plain TCP connection to
+// Buy&Ship's port 443 proves the route, NAT and Buy&Ship's address filter are ready; it is closed at once, before TLS,
+// so nothing is sent. The startup probe keeps the instance out of service until one has succeeded.
+function tcpReachable(host, {connect = net.connect, timeoutMs = 2000} = {}) {
+  return new Promise(resolve => {
+    let settled = false, socket;
+    try { socket = connect({host, port: 443}); } catch (err) { return resolve({ok: false, cause: failureCause(err)}); }
+    const finish = (ok, cause) => { if (settled) return; settled = true; clearTimeout(timer); socket.destroy(); resolve({ok, cause}); };
+    const timer = setTimeout(() => finish(false, 'TIMEOUT'), timeoutMs);
+    socket.once('connect', () => finish(true, null));
+    socket.on('error', err => finish(false, failureCause(err)));  // stays attached: a late error must not crash the relay
+  });
+}
+
+async function waitForEgress(host, {check = tcpReachable, sleep = ms => new Promise(r => setTimeout(r, ms)), attempts = 120,
+  pauseMs = 1000, now = () => Date.now()} = {}) {
+  const started = now();
+  let last = null;
+  for (let attempt = 1; attempt <= attempts; attempt++) {
+    const result = await check(host);
+    if (result.ok) return {ready: true, attempts: attempt, ms: now() - started, last_cause: last};
+    last = result.cause;
+    if (attempt < attempts) await sleep(pauseMs);
+  }
+  return {ready: false, attempts, ms: now() - started, last_cause: last};
+}
+
 function reply(res, status, code, retryable, extra = {}) {
   const body = JSON.stringify({error: {code, reason_codes: [], retryable}});
   // X-Pot-Relay-Error marks the relay's own refusals, so Pot never reads them as Buy&Ship's answers.
@@ -87,7 +116,7 @@ function reply(res, status, code, retryable, extra = {}) {
 }
 
 function createRelay({upstream, search, allowedHosts = ALLOWED_HOSTS, fetchImpl = fetch, log = line => process.stdout.write(line + '\n'),
-  now = () => Date.now(), timeouts = {}} = {}) {
+  now = () => Date.now(), timeouts = {}, isReady = () => true} = {}) {
   const base = upstreamBase(upstream, 'bns_upstream_required', allowedHosts.base);
   const tokenTarget = base.origin + '/v1/oauth/token';
   const searchHost = searchBase(search, base, allowedHosts.search);
@@ -97,6 +126,13 @@ function createRelay({upstream, search, allowedHosts = ALLOWED_HOSTS, fetchImpl 
     let path = null;
     const done = (status, why) => log(JSON.stringify({message: 'bns_relay', path, status, ms: now() - started, ...why}));
     const refuse = (status, code, retryable = false, extra) => { reply(res, status, code, retryable, extra); done(status); };
+    // Cloud Run's startup probe: answers from local state only and never contacts Buy&Ship.
+    if (req.method === 'GET' && req.url === '/startupz') {
+      req.resume();
+      const ready = isReady() === true;
+      res.writeHead(ready ? 200 : 503, {'Content-Type': 'application/json', 'Cache-Control': 'no-store'});
+      return void res.end(JSON.stringify({ready}));
+    }
     try { path = new URL(req.url, 'http://relay').pathname; } catch { path = null; }
     const route = ROUTES.get(path);
     if (req.method !== 'POST' || !route || req.url !== path) { req.resume(); return refuse(404, 'not_found'); }
@@ -160,9 +196,16 @@ function createRelay({upstream, search, allowedHosts = ALLOWED_HOSTS, fetchImpl 
 if (require.main === module) {
   // The token URL is fixed; refuse to start rather than ignore a setting someone expects to take effect.
   if (process.env.BNS_TOKEN_URL) throw Error('bns_token_url_unsupported');
-  const server = createRelay({upstream: process.env.BNS_UPSTREAM_BASE_URL, search: process.env.BNS_SEARCH_BASE_URL});
+  let egressReady = false;
+  const server = createRelay({upstream: process.env.BNS_UPSTREAM_BASE_URL, search: process.env.BNS_SEARCH_BASE_URL,
+    isReady: () => egressReady});
+  // Check the Buy&Ship host itself (the base URL host, which the token, resolve and quote calls use).
+  waitForEgress(upstreamBase(process.env.BNS_UPSTREAM_BASE_URL).host).then(result => {
+    egressReady = result.ready;
+    process.stdout.write(JSON.stringify({message: 'bns_relay_egress', ...result}) + '\n');
+  }, () => process.stdout.write(JSON.stringify({message: 'bns_relay_egress', ready: false, last_cause: 'CHECK_FAILED'}) + '\n'));
   server.headersTimeout = 20000; server.requestTimeout = 30000; // request receipt only; answers have per-route limits
   server.listen(Number(process.env.PORT || 8080), () => process.stdout.write(JSON.stringify({message: 'bns_relay_ready'}) + '\n'));
 }
 
-module.exports = {createRelay, upstreamBase, searchBase, failureCause, ALLOWED_HOSTS, PATHS, ROUTES};
+module.exports = {createRelay, upstreamBase, searchBase, failureCause, tcpReachable, waitForEgress, ALLOWED_HOSTS, PATHS, ROUTES};
