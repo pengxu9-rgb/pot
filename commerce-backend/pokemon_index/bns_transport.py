@@ -18,6 +18,13 @@ from .marketplace_crawl import _PinnedHTTPS
 from .psa_cert import _response
 
 BNS_PATHS = ("/v1/oauth/token", "/v1/products/resolve", "/v1/quotes")
+# How long one Buy&Ship call may take, and all three together. In the sandbox on 2026-11-20 a first-time product
+# resolve took 5.3 s and a quote 5.6 s, so 5 s per call was too short. The preview workers (WORKER_SECONDS) also allow
+# 18 s, but inside a chat handoff (commerce_loop.HANDOFF_SECONDS, 22 s) the marketplace refresh runs first, so after a
+# slow refresh the caller's deadline leaves less than 18 s. The egress relay's own limit for these calls (relay.cjs
+# ROUTES) must stay longer than BNS_REQUEST_SECONDS.
+BNS_REQUEST_SECONDS = 10
+BNS_TOTAL_SECONDS = 18
 
 
 def _destination(value):
@@ -169,7 +176,8 @@ class OneShotBNSSender:
         self.started = monotonic()
         if deadline is not None and (type(deadline) not in (int, float) or not math.isfinite(deadline)):
             raise ProbeError("bns_request_deadline")
-        self.deadline = min(self.started + 18, deadline) if deadline is not None else self.started + 18
+        total = self.started + BNS_TOTAL_SECONDS
+        self.deadline = min(total, deadline) if deadline is not None else total
         self.requests = []
         self.before_request = before_request
 
@@ -199,7 +207,11 @@ class OneShotBNSSender:
         if remaining <= 0:
             raise ProbeError("bns_request_deadline")
         self.requests.append(BNS_PATHS[index])
-        reply = self.transport(request, timeout=min(5, remaining), max_bytes=65536)
+        try:
+            reply = self.transport(request, timeout=min(BNS_REQUEST_SECONDS, remaining), max_bytes=65536)
+        except TimeoutError:
+            # A call that runs out of time is a time limit, which the shopper can retry, not an unreadable answer.
+            raise ProbeError("bns_request_deadline") from None
         status = reply.get("status") if isinstance(reply, dict) else None
         if status != 200:
             if self.monotonic() >= self.deadline:

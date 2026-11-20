@@ -19,7 +19,7 @@ from unittest.mock import Mock, patch
 
 from pokemon_index import bounded_buyship as bounded, core
 from pokemon_index import buyship_partner
-from pokemon_index.bns_transport import OneShotBNSSender
+from pokemon_index.bns_transport import BNS_REQUEST_SECONDS, OneShotBNSSender
 from pokemon_index.commerce_loop import CommerceError, CommerceLoop
 
 CARD = "ja:SV2A:173/165:standard"
@@ -128,7 +128,7 @@ class BoundedBuyShipTests(unittest.TestCase):
         self.assertEqual([url.removeprefix(BASE) for url, _ in self.wire],
             ["/v1/oauth/token", "/v1/products/resolve", "/v1/quotes"] * 2)
         self.assertEqual(len(self.workers), 2)
-        self.assertTrue(all(bounds["timeout"] <= 5 and bounds["max_bytes"] == 65536 for _, bounds in self.wire))
+        self.assertTrue(all(bounds["timeout"] <= BNS_REQUEST_SECONDS and bounds["max_bytes"] == 65536 for _, bounds in self.wire))
         self.assertEqual(self.db.execute("SELECT COUNT(*) FROM landed_quote").fetchone()[0], 0)
         self.assertEqual(hashlib.sha256(self.path.read_bytes()).hexdigest(), before)
 

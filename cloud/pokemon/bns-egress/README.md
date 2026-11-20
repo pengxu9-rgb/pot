@@ -41,7 +41,7 @@ Pivota's allowlisted address.
 - Egress: `--network`/`--subnet=pot-egress`, `--vpc-egress=all-traffic`, so every outbound call leaves from the NAT.
 - `--max-instances` small (2), `--min-instances=1`, `--concurrency` 20, and no CPU always-on. One instance stays up
   because a new instance's outbound connections through Cloud NAT can take tens of seconds to start working, longer
-  than Pot waits for a BNS call (5 s).
+  than Pot waits for a BNS call (`BNS_REQUEST_SECONDS`, 10 s). Each route's limit in `ROUTES` stays longer than that.
 - Startup probe: `--startup-probe=httpGet.path=/startupz,httpGet.port=8080,periodSeconds=2,timeoutSeconds=1,failureThreshold=60`.
   `/startupz` answers 200 only after a plain TCP connection to the base host's port 443 has succeeded (closed at
   once, before TLS; nothing is sent). Until then the instance gets no requests. The relay logs one

@@ -163,7 +163,7 @@ class BNSRefusalTests(unittest.TestCase):
         self.assertEqual(caught.exception.result["code"], "merchant_unreachable")
         self.assertEqual(len(wire), 3)
         self.assertEqual(sender.requests, list(bns_transport.BNS_PATHS))
-        self.assertTrue(all(bounds["max_bytes"] == 65536 and bounds["timeout"] <= 5 for _, bounds in wire))
+        self.assertTrue(all(bounds["max_bytes"] == 65536 and bounds["timeout"] <= bns_transport.BNS_REQUEST_SECONDS for _, bounds in wire))
         with self.assertRaises(bns_transport.ProbeError):
             sender(request)
         self.assertEqual(len(wire), 3)
