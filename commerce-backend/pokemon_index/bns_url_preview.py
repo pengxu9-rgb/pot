@@ -20,7 +20,7 @@ import unicodedata
 from urllib.parse import urlsplit
 
 from .bns_errors import BNSRefusal, normalize_variants, refusal, validate_refusal
-from .bns_transport import BNS_PATHS, OneShotBNSSender, ProbeError, _base_url, _destination
+from .bns_transport import BNS_PATHS, OneShotBNSSender, bns_transport, ProbeError, _base_url, _destination
 from .bounded_buyship import _ACTIVE_WORKER
 from .buyship_partner import PartnerClient, QUOTE_COMPONENTS
 from .commerce_loop import _time, utcnow
@@ -603,7 +603,7 @@ def _preview(payload, *, env=None, transport=None):
         _research(card_id, offer, destination)
         if expected_variant is not None:
             expected_variant = normalize_variants([expected_variant])[0]
-        sender = OneShotBNSSender(env["BNS_PARTNER_BASE_URL"], authorized=True, transport=transport,
+        sender = OneShotBNSSender(env["BNS_PARTNER_BASE_URL"], authorized=True, transport=bns_transport(env, transport),
                                  deadline=payload["deadline"])
         client = PartnerClient(sender.base_url, env["BNS_PARTNER_CLIENT_ID"], env["BNS_PARTNER_CLIENT_SECRET"],
                                sender=sender, live_authorized=True)

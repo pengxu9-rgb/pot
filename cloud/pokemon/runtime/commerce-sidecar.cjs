@@ -23,7 +23,7 @@ function officialEbayConfiguration(env, now, beta) {
       .some(key => env[key] !== "false") ||
       ["POKEMON_COMMERCE_PUBLIC_LISTING_URLS", "POKEMON_COMMERCE_PUBLIC_REQUEST_BUDGET", "POKEMON_COMMERCE_EBAY_BROWSE_URLS",
         "POKEMON_COMMERCE_BROWSER_RENDERER", "POKEMON_COMMERCE_BROWSER_PROBE", "POKEMON_COMMERCE_QUOTE_DB",
-        "PSA_API_TOKEN", "BNS_PARTNER_BASE_URL", "BNS_PARTNER_CLIENT_ID", "BNS_PARTNER_CLIENT_SECRET"]
+        "PSA_API_TOKEN", "BNS_PARTNER_BASE_URL", "BNS_PARTNER_CLIENT_ID", "BNS_PARTNER_CLIENT_SECRET", "BNS_EGRESS_RELAY_URL"]
         .some(key => Object.hasOwn(env, key)) ||
       env.POKEMON_COMMERCE_BNS_URL_PREVIEW !== undefined && env.POKEMON_COMMERCE_BNS_URL_PREVIEW !== "false" ||
       ["POKEMON_CREATOR_SYNTHETIC_DEMO", "POKEMON_PHYSICAL_FIXTURE_ENABLED"].some(key => env[key] !== undefined && env[key] !== "false"))
@@ -136,7 +136,7 @@ function configuration(env = process.env, { catalogPreflight = readReviewedCatal
       env.POKEMON_COMMERCE_BNS_ENABLED !== "false" || env.POKEMON_COMMERCE_PSA_ENABLED !== "false" ||
       urlPreview || browse.length > 0 ||
       ["POKEMON_COMMERCE_BROWSER_RENDERER", "POKEMON_COMMERCE_BROWSER_PROBE"].some(key => Object.hasOwn(env, key)) ||
-      ["PSA_API_TOKEN", "BNS_PARTNER_BASE_URL", "BNS_PARTNER_CLIENT_ID", "BNS_PARTNER_CLIENT_SECRET", "POKEMON_COMMERCE_QUOTE_DB"]
+      ["PSA_API_TOKEN", "BNS_PARTNER_BASE_URL", "BNS_PARTNER_CLIENT_ID", "BNS_PARTNER_CLIENT_SECRET", "BNS_EGRESS_RELAY_URL", "POKEMON_COMMERCE_QUOTE_DB"]
         .some(key => Object.hasOwn(env, key)))
       throw Error("public_listing_requires_read_only_configuration");
   }
@@ -147,7 +147,7 @@ function configuration(env = process.env, { catalogPreflight = readReviewedCatal
     browse.length > 0 ||
     env.POKEMON_COMMERCE_PSA_ENABLED === "true" ||
     env.POKEMON_COMMERCE_BROWSER_RENDERER === "1" ||
-    ["PSA_API_TOKEN", "BNS_PARTNER_BASE_URL", "BNS_PARTNER_CLIENT_ID", "BNS_PARTNER_CLIENT_SECRET", "POKEMON_COMMERCE_QUOTE_DB"]
+    ["PSA_API_TOKEN", "BNS_PARTNER_BASE_URL", "BNS_PARTNER_CLIENT_ID", "BNS_PARTNER_CLIENT_SECRET", "BNS_EGRESS_RELAY_URL", "POKEMON_COMMERCE_QUOTE_DB"]
       .some(key => Object.hasOwn(env, key))))
     throw Error("commerce_fixture_cannot_mix_with_provider_access");
   // A per-instance secret is shared only by the two server processes. Never

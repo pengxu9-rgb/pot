@@ -114,7 +114,7 @@ else if (beta?.readOnlyEbay) {
 }
 // The parent handles invite Browse. Next uses the sidecar's loopback token
 // for its existing provider paths and never receives provider credentials.
-for (const key of ["PSA_API_TOKEN", "BNS_PARTNER_BASE_URL", "BNS_PARTNER_CLIENT_ID", "BNS_PARTNER_CLIENT_SECRET", "POKEMON_COMMERCE_QUOTE_DB"])
+for (const key of ["PSA_API_TOKEN", "BNS_PARTNER_BASE_URL", "BNS_PARTNER_CLIENT_ID", "BNS_PARTNER_CLIENT_SECRET", "BNS_EGRESS_RELAY_URL", "POKEMON_COMMERCE_QUOTE_DB"])
   delete nextEnv[key];
 for (const key of Object.keys(nextEnv))
   if (/^(?:EBAY_|POKEMON_COMMERCE_EBAY_)/.test(key)&&
