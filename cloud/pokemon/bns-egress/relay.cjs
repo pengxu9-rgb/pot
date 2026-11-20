@@ -62,6 +62,23 @@ function searchBase(value, base, allowed = ALLOWED_HOSTS.search) {
   return upstreamBase(value, 'bns_search_url_invalid', allowed);
 }
 
+// Why a call to Buy&Ship failed, as error codes only (ENOTFOUND, ECONNRESET, UND_ERR_CONNECT_TIMEOUT, a TLS code such
+// as CERT_HAS_EXPIRED, ...). Node's fetch wraps the socket error in TypeError('fetch failed').cause, and a dual-stack
+// connect attempt nests one error per address in AggregateError.errors. Only strings shaped like a code are kept, so
+// no error message, header, URL or body can reach the log.
+const CODE = /^[A-Z][A-Z0-9_]{1,47}$/;
+function failureCause(err) {
+  const codes = [];
+  const visit = (e, depth) => {
+    if (!e || typeof e !== 'object' || depth > 4 || codes.length >= 3) return;
+    if (typeof e.code === 'string' && CODE.test(e.code) && !codes.includes(e.code)) codes.push(e.code);
+    if (Array.isArray(e.errors)) for (const inner of e.errors.slice(0, 4)) visit(inner, depth + 1);
+    visit(e.cause, depth + 1);
+  };
+  visit(err, 0);
+  return codes.length ? codes.join('+') : 'UNKNOWN';
+}
+
 function reply(res, status, code, retryable, extra = {}) {
   const body = JSON.stringify({error: {code, reason_codes: [], retryable}});
   // X-Pot-Relay-Error marks the relay's own refusals, so Pot never reads them as Buy&Ship's answers.
@@ -78,7 +95,7 @@ function createRelay({upstream, search, allowedHosts = ALLOWED_HOSTS, fetchImpl 
   return http.createServer((req, res) => {
     const started = now();
     let path = null;
-    const done = (status) => log(JSON.stringify({message: 'bns_relay', path, status, ms: now() - started}));
+    const done = (status, why) => log(JSON.stringify({message: 'bns_relay', path, status, ms: now() - started, ...why}));
     const refuse = (status, code, retryable = false, extra) => { reply(res, status, code, retryable, extra); done(status); };
     try { path = new URL(req.url, 'http://relay').pathname; } catch { path = null; }
     const route = ROUTES.get(path);
@@ -101,14 +118,16 @@ function createRelay({upstream, search, allowedHosts = ALLOWED_HOSTS, fetchImpl 
       const headers = {};
       for (const name of FORWARD) if (typeof req.headers[name] === 'string') headers[name] = req.headers[name];
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), timeouts[path] ?? route.timeoutMs);
-      res.on('close', () => controller.abort());
+      let timedOut = false, callerGone = false, stage = 'connect';
+      const timer = setTimeout(() => { timedOut = true; controller.abort(); }, timeouts[path] ?? route.timeoutMs);
+      res.on('close', () => { if (!res.writableFinished) callerGone = true; controller.abort(); });
       try {
         const target = route.to === 'token' ? tokenTarget : origins[route.to] + path;
         const upstreamRes = await fetchImpl(target, {method: 'POST', headers, body: Buffer.concat(chunks),
           redirect: 'manual', signal: controller.signal});
         // Never follow, and never pass on, a redirect: credentials must not reach any other location.
         if (upstreamRes.status >= 300 && upstreamRes.status < 400) { controller.abort(); return refuse(502, 'relay_redirect_refused'); }
+        stage = 'response_body';
         const reader = upstreamRes.body ? upstreamRes.body.getReader() : null;
         const parts = []; let total = 0;
         while (reader) {
@@ -126,8 +145,13 @@ function createRelay({upstream, search, allowedHosts = ALLOWED_HOSTS, fetchImpl 
         res.writeHead(upstreamRes.status, out);
         res.end(Buffer.concat(parts));
         done(upstreamRes.status);
-      } catch {
-        if (!res.headersSent) refuse(504, 'relay_upstream_unreachable', true);
+      } catch (err) {
+        // Logged for every failed call (even when the caller has already gone), so an outage can be told apart
+        // from a timeout, a lookup failure or a TLS error. Only the stage and error codes are recorded.
+        const cause = timedOut ? 'TIMEOUT' : callerGone ? 'CALLER_CLOSED' : failureCause(err);
+        const sent = res.headersSent;
+        if (!sent) reply(res, 504, 'relay_upstream_unreachable', true);
+        done(sent ? res.statusCode : 504, {cause, stage});
       } finally { clearTimeout(timer); }
     });
   });
@@ -141,4 +165,4 @@ if (require.main === module) {
   server.listen(Number(process.env.PORT || 8080), () => process.stdout.write(JSON.stringify({message: 'bns_relay_ready'}) + '\n'));
 }
 
-module.exports = {createRelay, upstreamBase, searchBase, ALLOWED_HOSTS, PATHS, ROUTES};
+module.exports = {createRelay, upstreamBase, searchBase, failureCause, ALLOWED_HOSTS, PATHS, ROUTES};

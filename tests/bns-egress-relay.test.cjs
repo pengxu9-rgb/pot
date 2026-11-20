@@ -255,3 +255,63 @@ test('Search and Listing detail can live on their own host; token, resolve and q
     'https://api.bns.example/v1/quotes', 'https://search.bns.example/v2/search', 'https://search.bns.example/v2/listing']);
   for (const c of f.calls) assert.equal(c.init.redirect, 'manual');
 });
+
+test('a failed call to Buy&Ship is logged with its stage and error codes only, never message text', async () => {
+  const {failureCause} = require('../cloud/pokemon/bns-egress/relay.cjs');
+  const coded = (code, message = 'secret-ish text Authorization: Basic abc') => Object.assign(Error(message), {code});
+  // Shapes Node's fetch produces: TypeError('fetch failed') with the socket error as cause, or an AggregateError per address.
+  assert.equal(failureCause(new TypeError('fetch failed', {cause: coded('ENOTFOUND')})), 'ENOTFOUND');
+  assert.equal(failureCause(new TypeError('fetch failed', {cause: new AggregateError([coded('ENETUNREACH'), coded('ECONNREFUSED')], 'x')})),
+    'ENETUNREACH+ECONNREFUSED');
+  assert.equal(failureCause(new TypeError('fetch failed', {cause: coded('UND_ERR_CONNECT_TIMEOUT')})), 'UND_ERR_CONNECT_TIMEOUT');
+  for (const bad of [Error('ECONNRESET'), coded('econnreset'), coded('E'), coded('ECONN RESET'), coded('A'.repeat(49)), coded(42), null, 'ENOTFOUND'])
+    assert.equal(failureCause(bad), 'UNKNOWN', String(bad && bad.code));
+  const loop = {code: 'ECONNRESET'}; loop.cause = loop;
+  assert.equal(failureCause(loop), 'ECONNRESET');
+  assert.equal(failureCause({errors: Array.from({length: 9}, (_, i) => coded('E' + 'X'.repeat(i + 1)))}).split('+').length, 3);
+
+  const throwing = err => async () => { throw err; };
+  await withRelay({fetchImpl: throwing(new TypeError('fetch failed', {cause: coded('ECONNRESET')}))}, async (port, logs) => {
+    const r = await send(port, {headers: {authorization: 'Basic c2VjcmV0'}});
+    assert.equal(r.status, 504); assert.equal(r.headers['x-pot-relay-error'], 'relay_upstream_unreachable');
+    assert.deepEqual(Object.keys(logs.at(-1)).sort(), ['cause', 'message', 'ms', 'path', 'stage', 'status']);
+    assert.deepEqual([logs.at(-1).cause, logs.at(-1).stage, logs.at(-1).status], ['ECONNRESET', 'connect', 504]);
+    assert.doesNotMatch(JSON.stringify(logs), /secret|Basic|c2VjcmV0|fetch failed/);
+    assert.doesNotMatch(r.body, /ECONNRESET|secret/, 'the cause is logged, never sent back');
+  });
+  // The answer's body breaking off mid-stream is a different stage from failing to connect.
+  const broken = async () => ({status: 200, headers: new Headers({'content-type': 'application/json'}),
+    body: new ReadableStream({start(c) { c.enqueue(new TextEncoder().encode('{"a"')); c.error(coded('UND_ERR_SOCKET')); }})});
+  await withRelay({fetchImpl: broken}, async (port, logs) => {
+    assert.equal((await send(port)).status, 504);
+    assert.deepEqual([logs.at(-1).cause, logs.at(-1).stage], ['UND_ERR_SOCKET', 'response_body']);
+  });
+  const slow = (url, init) => new Promise((_, reject) => init.signal.addEventListener('abort', () => reject(coded('ABORT_ERR'))));
+  await withRelay({fetchImpl: slow, timeouts: {'/v1/quotes': 30}}, async (port, logs) => {
+    assert.equal((await send(port)).status, 504);
+    assert.deepEqual([logs.at(-1).cause, logs.at(-1).stage], ['TIMEOUT', 'connect']);
+  });
+  // Pot giving up first is logged as such, not as a Buy&Ship failure.
+  await withRelay({fetchImpl: slow}, async (port, logs) => {
+    await new Promise(resolve => {
+      const req = http.request({host: '127.0.0.1', port, method: 'POST', path: '/v1/quotes', headers: {'x-pot-bns-host': HOST}});
+      req.on('error', () => {}); req.end('{}');
+      setTimeout(() => { req.destroy(); resolve(); }, 30);
+    });
+    for (let i = 0; i < 50 && !logs.length; i++) await new Promise(r => setTimeout(r, 10));
+    assert.deepEqual([logs.at(-1).cause, logs.at(-1).stage], ['CALLER_CLOSED', 'connect']);
+  });
+  // Successful calls keep the original four-field line.
+  await withRelay({fetchImpl: fakeFetch(() => ({status: 200})).impl}, async (port, logs) => {
+    await send(port);
+    assert.deepEqual(Object.keys(logs.at(-1)).sort(), ['message', 'ms', 'path', 'status']);
+  });
+});
+
+test("the cause code matches what Node's own fetch throws for a refused connection (a closed local port)", async () => {
+  const {failureCause} = require('../cloud/pokemon/bns-egress/relay.cjs');
+  const closed = http.createServer(); await new Promise(r => closed.listen(0, '127.0.0.1', r));
+  const port = closed.address().port; await new Promise(r => closed.close(r));
+  const refused = await fetch('https://127.0.0.1:' + port + '/', {method: 'POST'}).catch(e => e);
+  assert.equal(failureCause(refused), 'ECONNREFUSED');
+});
