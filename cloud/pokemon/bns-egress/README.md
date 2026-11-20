@@ -39,7 +39,13 @@ Pivota's allowlisted address.
 - `roles/run.invoker` is granted only to Pot's runtime service account.
 - `--ingress=internal` if Pot reaches it over the VPC; otherwise `all`, with IAM as the gate.
 - Egress: `--network`/`--subnet=pot-egress`, `--vpc-egress=all-traffic`, so every outbound call leaves from the NAT.
-- `--max-instances` small (2), `--concurrency` 20, and no CPU always-on.
+- `--max-instances` small (2), `--min-instances=1`, `--concurrency` 20, and no CPU always-on. One instance stays up
+  because a new instance's outbound connections through Cloud NAT can take tens of seconds to start working, longer
+  than Pot waits for a BNS call (5 s).
+- Startup probe: `--startup-probe=httpGet.path=/startupz,httpGet.port=8080,periodSeconds=2,timeoutSeconds=1,failureThreshold=60`.
+  `/startupz` answers 200 only after a plain TCP connection to the base host's port 443 has succeeded (closed at
+  once, before TLS; nothing is sent). Until then the instance gets no requests. The relay logs one
+  `bns_relay_egress` line with `attempts`, `ms` and the last failure's `last_cause`.
 - Pot gets `BNS_EGRESS_RELAY_URL` (the relay's `https://pot-bns-egress-….run.app` URL) only when BNS is turned on.
   While `POKEMON_COMMERCE_BNS_ENABLED` and `POKEMON_COMMERCE_BNS_URL_PREVIEW` are false, deploying the relay sends
   no traffic to BNS.

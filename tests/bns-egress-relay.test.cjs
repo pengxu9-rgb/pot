@@ -315,3 +315,84 @@ test("the cause code matches what Node's own fetch throws for a refused connecti
   const refused = await fetch('https://127.0.0.1:' + port + '/', {method: 'POST'}).catch(e => e);
   assert.equal(failureCause(refused), 'ECONNREFUSED');
 });
+
+test('the startup probe reports readiness from local state and never contacts Buy&Ship', async () => {
+  let ready = false;
+  const upstream = fakeFetch(() => ({status: 200}));
+  await withRelay({fetchImpl: upstream.impl, isReady: () => ready}, async (port, logs) => {
+    const probe = () => new Promise((resolve, reject) => {
+      http.get({host: '127.0.0.1', port, path: '/startupz'}, res => {
+        const parts = []; res.on('data', c => parts.push(c)); res.on('end', () => resolve({status: res.statusCode, body: Buffer.concat(parts).toString()}));
+      }).on('error', reject);
+    });
+    assert.deepEqual(await probe(), {status: 503, body: '{"ready":false}'});
+    ready = 'yes';  // only exactly true counts
+    assert.equal((await probe()).status, 503);
+    ready = true;
+    assert.deepEqual(await probe(), {status: 200, body: '{"ready":true}'});
+    assert.equal(logs.length, 0, 'probes are not logged');
+    // Only GET of the exact path is the probe; anything else is still refused like any unknown route.
+    assert.equal((await send(port, {path: '/startupz'})).status, 404);
+    assert.equal((await send(port, {method: 'GET', path: '/startupz?x=1'})).status, 404);
+    assert.equal(upstream.calls.length, 0);
+    assert.deepEqual(logs.map(l => l.status), [404, 404], 'only the two refused requests are logged');
+  });
+});
+
+test('egress readiness: a TCP connection to port 443 that is closed at once, retried until it succeeds', async () => {
+  const {tcpReachable, waitForEgress} = require('../cloud/pokemon/bns-egress/relay.cjs');
+  const {EventEmitter} = require('node:events');
+  const fakeSocket = (behave) => (opts) => {
+    const s = new EventEmitter(); s.opts = opts; s.destroyed = false; s.writes = 0;
+    s.destroy = () => { s.destroyed = true; }; s.write = () => { s.writes++; };
+    setImmediate(() => behave(s)); fakeSocket.last = s; return s;
+  };
+  let r = await tcpReachable('api.bns.example', {connect: fakeSocket(s => s.emit('connect'))});
+  assert.deepEqual(r, {ok: true, cause: null});
+  assert.deepEqual(fakeSocket.last.opts, {host: 'api.bns.example', port: 443});
+  assert.equal(fakeSocket.last.destroyed, true); assert.equal(fakeSocket.last.writes, 0, 'nothing is sent');
+  r = await tcpReachable('h', {connect: fakeSocket(s => { s.emit('error', Object.assign(Error('m'), {code: 'ENETUNREACH'})); s.emit('error', Error('late')); })});
+  assert.deepEqual(r, {ok: false, cause: 'ENETUNREACH'});
+  r = await tcpReachable('h', {connect: fakeSocket(() => {}), timeoutMs: 20});
+  assert.deepEqual(r, {ok: false, cause: 'TIMEOUT'}); assert.equal(fakeSocket.last.destroyed, true);
+  // A real refused connection on a closed local port.
+  const closed = http.createServer(); await new Promise(res => closed.listen(0, '127.0.0.1', res));
+  const port = closed.address().port; await new Promise(res => closed.close(res));
+  const real = await new Promise(resolve => tcpReachable('127.0.0.1', {connect: o => require('node:net').connect({...o, port})}).then(resolve));
+  assert.deepEqual(real, {ok: false, cause: 'ECONNREFUSED'});
+
+  const results = [{ok: false, cause: 'TIMEOUT'}, {ok: false, cause: 'ENETUNREACH'}, {ok: true, cause: null}];
+  const pauses = []; let t = 0;
+  const waited = await waitForEgress('h', {check: async () => results.shift(), sleep: async ms => { pauses.push(ms); t += ms; }, now: () => t});
+  assert.deepEqual(waited, {ready: true, attempts: 3, ms: 2000, last_cause: 'ENETUNREACH'});
+  assert.deepEqual(pauses, [1000, 1000]);
+  const never = await waitForEgress('h', {check: async () => ({ok: false, cause: 'ECONNREFUSED'}), sleep: async () => {}, attempts: 4});
+  assert.deepEqual([never.ready, never.attempts, never.last_cause], [false, 4, 'ECONNREFUSED']);
+});
+
+test('the relay process starts serving its probe at once and stays unready while Buy&Ship cannot be reached', async () => {
+  const {spawn} = require('node:child_process');
+  const path = require('node:path');
+  const {tcpReachable} = require('../cloud/pokemon/bns-egress/relay.cjs');
+  assert.deepEqual(await tcpReachable('h', {connect: () => { throw Object.assign(Error('x'), {code: 'ERR_SOCKET_BAD_PORT'}); }}),
+    {ok: false, cause: 'ERR_SOCKET_BAD_PORT'}, 'a connect that throws is a failed check, not a crash');
+  const free = http.createServer(); await new Promise(r => free.listen(0, '127.0.0.1', r));
+  const port = free.address().port; await new Promise(r => free.close(r));
+  // The offline guard makes every outside connection throw, so the real startup check fails without leaving this machine.
+  const child = spawn(process.execPath, ['--require', path.resolve(__dirname, 'helpers/offline-network-guard.cjs'),
+    path.resolve(__dirname, '../cloud/pokemon/bns-egress/relay.cjs')], {env: {PATH: process.env.PATH, PORT: String(port),
+    BNS_UPSTREAM_BASE_URL: 'https://u2p-api-uat.buyandship.ai', BNS_SEARCH_BASE_URL: 'https://unification-service-railway-production.up.railway.app'},
+    stdio: ['ignore', 'pipe', 'pipe']});
+  try {
+    let out = '';
+    child.stdout.on('data', c => { out += c; });
+    for (let i = 0; i < 100 && !out.includes('bns_relay_ready'); i++) await new Promise(r => setTimeout(r, 20));
+    assert.match(out, /bns_relay_ready/);
+    await new Promise(r => setTimeout(r, 300));
+    assert.equal(child.exitCode, null, 'still running after failed checks');
+    assert.doesNotMatch(out, /bns_relay_egress/, 'not ready, so no readiness line yet');
+    const probe = await new Promise((resolve, reject) => http.get({host: '127.0.0.1', port, path: '/startupz'},
+      res => { res.resume(); resolve(res.statusCode); }).on('error', reject));
+    assert.equal(probe, 503, 'Cloud Run keeps an instance whose egress is not ready out of service');
+  } finally { child.kill(); }
+});
