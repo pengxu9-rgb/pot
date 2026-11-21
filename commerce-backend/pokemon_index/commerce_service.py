@@ -61,8 +61,11 @@ def create_server(loop, *, token, host="127.0.0.1", port=8766, research_only=Fal
     mercari_manual_handoff = getattr(loop, "mercari_manual_handoff", False)
     if mercari_manual_handoff and not research_only:
         raise ValueError("Mercari manual handoff requires research-only mode")
+    bns_sandbox_preview = getattr(loop, "bns_sandbox_preview", False) is True
+    if bns_sandbox_preview and not research_only:
+        raise ValueError("the beta Buy & Ship sandbox preview requires research-only mode")
     research_routes = {"/commerce/research", "/commerce/read-certificate"}
-    if mercari_manual_handoff:
+    if mercari_manual_handoff or bns_sandbox_preview:
         research_routes.update({"/commerce/select", "/commerce/handoff"})
     if host != "localhost":
         try:
@@ -153,7 +156,7 @@ def create_server(loop, *, token, host="127.0.0.1", port=8766, research_only=Fal
                         raise CommerceError(code, MESSAGES[code], 409) from None
                 else:
                     result = routes[self.path](owner, payload)
-                if research_only and not mercari_manual_handoff:
+                if research_only and not (mercari_manual_handoff or bns_sandbox_preview):
                     result = {**result, "forwarders": []}
                 self._send(200, result)
             except CommerceError as exc:
@@ -200,12 +203,45 @@ def _crawl_bounds(args):
     return {'timeout': timeout, 'max_seconds': maximum}
 
 
+BNS_SANDBOX_BASE_URL = "https://u2p-api-uat.buyandship.ai"
+BNS_SANDBOX_RELAY_URL = "https://pot-bns-egress-388293626878.us-west1.run.app"
+
+
+def _sandbox_preview_problem(args, env):
+    """Why the private-beta Buy & Ship sandbox preview cannot start, or None.
+
+    The mode only ever previews quotes (OneShotBNSSender allows token, resolve and one quantity-one quote). It is
+    pinned to Buy & Ship's sandbox and to Pot's egress relay, so no call can go to production or leave directly.
+    """
+    from .bns_transport import ProbeError, _relay_url
+    if not (args.research_only and args.research_action_budget and args.approved_source_routing and args.allow_live_crawl):
+        return "requires the bounded research-only beta sidecar"
+    if not (args.allow_live_buyship and args.buyship_url_preview) or args.quote_db is not None:
+        return "requires the URL preview and no quote database"
+    if args.mercari_manual_handoff or args.allow_live_ebay_browse or args.allow_live_psa or args.fixture or args.browser_renderer:
+        return "cannot mix with Mercari manual handoff, eBay, PSA, fixtures or the browser renderer"
+    if args.source != ["snkrdunk", "mercari"]:
+        return "covers exactly SNKRDUNK and Mercari"
+    if env.get("BNS_PARTNER_BASE_URL") != BNS_SANDBOX_BASE_URL:
+        return "is pinned to the Buy & Ship sandbox"
+    try:
+        relay = _relay_url(env.get("BNS_EGRESS_RELAY_URL"))
+    except ProbeError:
+        relay = None
+    if relay != BNS_SANDBOX_RELAY_URL:
+        return "requires Pot's Buy & Ship egress relay"
+    return None
+
+
 def _approved_sources(args, env, *, deletion_guard=None):
     """Explicitly compose bounded adapters; None preserves the legacy service path."""
     mercari_manual_handoff = getattr(args, "mercari_manual_handoff", False)
-    if mercari_manual_handoff and not (args.approved_source_routing and args.research_only
+    sandbox_preview = getattr(args, "beta_bns_sandbox_preview", False)
+    if (mercari_manual_handoff or sandbox_preview) and not (args.approved_source_routing and args.research_only
             and args.research_action_budget and args.allow_live_crawl and not args.allow_live_ebay_browse):
-        raise ValueError("Mercari manual handoff requires the bounded research-only sidecar")
+        raise ValueError("beta handoff modes require the bounded research-only sidecar")
+    if mercari_manual_handoff and sandbox_preview:
+        raise ValueError("Mercari manual handoff and the Buy & Ship sandbox preview are separate modes")
     if not args.approved_source_routing:
         if getattr(args, 'allow_live_crawl', False) or getattr(args, 'allow_live_ebay_browse', False):
             raise ValueError('live marketplace access requires approved routing')
@@ -235,6 +271,9 @@ def _approved_sources(args, env, *, deletion_guard=None):
     if mercari_manual_handoff and (handoff or "mercari" in photos
             or set(args.source_route) != {"snkrdunk=crawl_only", "mercari=crawl_only"}):
         raise ValueError("Mercari manual handoff permits public listing reads and manual URLs only")
+    if sandbox_preview and (set(handoff) != {"snkrdunk", "mercari"} or "mercari" in photos
+            or set(args.source_route) != {"snkrdunk=crawl_only", "mercari=crawl_only"}):
+        raise ValueError("the Buy & Ship sandbox preview needs separate handoff approvals for exactly SNKRDUNK and Mercari")
     if set(access) != set(args.source):
         raise ValueError('each source needs an explicit source access approval')
     policies = {}
@@ -259,7 +298,7 @@ def _approved_sources(args, env, *, deletion_guard=None):
     from .approved_sources import ApprovedSources
     lifecycle = None
     if getattr(args, 'research_action_budget', False):
-        required_sources = ['snkrdunk', 'mercari'] if mercari_manual_handoff else ['snkrdunk']
+        required_sources = ['snkrdunk', 'mercari'] if mercari_manual_handoff or sandbox_preview else ['snkrdunk']
         if (args.source != required_sources or not args.research_only or args.allow_live_ebay_browse
                 or args.source_request_budget != 12 or args.source_window_seconds != 70
                 or env.get('K_SERVICE') != 'pot-beta-app' or env.get('GOOGLE_CLOUD_PROJECT') != 'pivota-prod'
@@ -373,6 +412,8 @@ def main():
     parser.add_argument("--research-only", action="store_true", help="allow public research and configured certificate-number reading only by default")
     parser.add_argument("--mercari-manual-handoff", action="store_true",
                         help="allow selected Mercari URLs to be copied to Buy & Ship Hong Kong after a public-page recheck")
+    parser.add_argument("--beta-bns-sandbox-preview", action="store_true",
+                        help="private beta only: Buy & Ship sandbox quote previews for selected SNKRDUNK and Mercari URLs, through the egress relay; never an order")
     parser.add_argument("--allow-live-ebay-browse", action="store_true", help="opt in to an approved bounded official eBay Browse session; separate from crawling")
     parser.add_argument("--ebay-read-until", help="absolute UTC end for an explicitly approved eBay Browse session")
     parser.add_argument("--ebay-request-budget", type=int, help="finite eBay HTTP request budget, including token requests")
@@ -403,9 +444,13 @@ def main():
         parser.error('action budgets require approved source routing')
     if args.allow_certificate_ocr and (args.fixture or not args.approved_source_routing or not args.allow_live_crawl):
         parser.error('certificate OCR requires approved public research routing')
-    if args.research_only and (args.fixture or args.allow_live_buyship or args.allow_live_psa
-                              or args.quote_db or args.buyship_url_preview):
+    if args.research_only and (args.fixture or args.allow_live_psa or args.quote_db
+                              or ((args.allow_live_buyship or args.buyship_url_preview) and not args.beta_bns_sandbox_preview)):
         parser.error("research-only mode cannot mix with fixtures or provider operations")
+    if args.beta_bns_sandbox_preview:
+        problem = _sandbox_preview_problem(args, os.environ)
+        if problem:
+            parser.error("the beta Buy & Ship sandbox preview " + problem)
     fixture = args.fixture or os.environ.get("POKEMON_COMMERCE_FIXTURE") == "true"
     if (args.catalog_artifact is None) != (args.catalog_manifest_sha256 is None) or (args.catalog_artifact is not None and (not args.catalog_artifact or not args.catalog_manifest_sha256)):
         parser.error("catalog artifact and manifest digest must be supplied together")
@@ -493,6 +538,7 @@ def main():
     reader = CertificateReader(enabled=args.allow_certificate_ocr, budget=routed.budget if routed else None)
     loop = CommerceLoop(crawler, forwarders=forwarders, psa_client=psa_client, catalog_lookup=catalog_lookup,
                         certificate_reader=reader, mercari_manual_handoff=args.mercari_manual_handoff,
+                        bns_sandbox_preview=args.beta_bns_sandbox_preview,
                         **({"deletion_guard": deletion_guard} if deletion_guard is not None else {}))
     with create_server(loop, token=token, host=args.host, port=args.port, research_only=args.research_only) as server:
         sweeper = _DeletionSweeper(loop, deletion_guard) if deletion_guard is not None else None

@@ -354,7 +354,7 @@ async function sendInviteOffers(req, res, searchSurface) {
           }
           if(req.url.startsWith("/api/creator-agent/pokemon-collector/commerce/")&&
             !(beta.readOnlyCrawl&&["/api/creator-agent/pokemon-collector/commerce/research","/api/creator-agent/pokemon-collector/commerce/read-certificate"].includes(req.url))&&
-            !(beta.manualMercariHandoff&&commerce&&["/api/creator-agent/pokemon-collector/commerce/select","/api/creator-agent/pokemon-collector/commerce/handoff"].includes(req.url))&&
+            !((beta.manualMercariHandoff||beta.bnsSandboxPreview)&&commerce&&["/api/creator-agent/pokemon-collector/commerce/select","/api/creator-agent/pokemon-collector/commerce/handoff"].includes(req.url))&&
             !(beta.readOnlyEbay&&commerce&&Date.parse(env.POKEMON_COMMERCE_EBAY_READ_UNTIL)>Date.now()&&
               req.url==="/api/creator-agent/pokemon-collector/commerce/research")){
             res.writeHead(503,{"Content-Type":"application/json","Cache-Control":"no-store"});

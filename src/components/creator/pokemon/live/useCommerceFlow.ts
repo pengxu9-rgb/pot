@@ -8,9 +8,9 @@ const {sourceReadAllowed}=require("@/lib/pokemon/sourceReadiness.cjs");
 const {visibleOffers}=require("@/lib/pokemon/mobileAgent.cjs");
 const {offerEvidence,canSelectForTarget,certificateBlocksSelection}=require("@/lib/pokemon/offerEvidence.cjs");
 const {variantScope,chooseVariant,variantKeyFor}=require("@/lib/pokemon/bnsVariantChoice.cjs");
-const {selectionMatches,handoffMatches,finalRecheckMatches,mercariManualHandoffAvailable,mercariManualOfferAllowed}=require("@/lib/pokemon/bnsChatState.cjs");
+const {selectionMatches,handoffMatches,finalRecheckMatches,mercariManualHandoffAvailable,mercariManualOfferAllowed,bnsSandboxAvailable,bnsSandboxListingAllowed,bnsSandboxDestination,bnsSandboxSelectionMatches,bnsSandboxHandoffMatches}=require("@/lib/pokemon/bnsChatState.cjs");
 const STOPPED_ERROR="The check was stopped. Refresh before continuing.",CHECK_UNFINISHED="This check could not finish. Refresh before continuing.";
-export default function useCommerceFlow({transport=pokemonApi,canStart=()=>true,manualMercariHandoff=false}:{transport?:CommerceTransport;canStart?:()=>boolean;manualMercariHandoff?:boolean}={}) {
+export default function useCommerceFlow({transport=pokemonApi,canStart=()=>true,manualMercariHandoff=false,bnsSandboxPreview=false}:{transport?:CommerceTransport;canStart?:()=>boolean;manualMercariHandoff?:boolean;bnsSandboxPreview?:boolean}={}) {
   const config=useRef({transport,canStart});config.current={transport,canStart};
   const [research,setResearch]=useState<Research|null>(null),[selection,setSelection]=useState<Selection|null>(null),[receipt,setReceipt]=useState<Handoff|null>(null),
     [selectedOfferId,setSelectedOfferId]=useState(""),[grade,setGradeState]=useState(""),[currency,setCurrencyState]=useState("JPY"),
@@ -18,7 +18,7 @@ export default function useCommerceFlow({transport=pokemonApi,canStart=()=>true,
     [variantChoice,setVariantChoice]=useState<VariantChoice|null>(null),[pending,setPending]=useState(""),[error,setError]=useState(""),[clock,setClock]=useState(Date.now()),[receivedAt,setReceivedAt]=useState(0),[certificateResults,setCertificateResults]=useState<Record<string,PsaVerification>>({}),[recheckRequired,setRecheckRequired]=useState(false),[finalChecked,setFinalChecked]=useState(false);
   const flight=useRef<AbortController|null>(null),generation=useRef(0),running=useRef(false);
   const rows:Offer[]=visibleOffers(research?.offers||[],grade,currency),
-    chosen=(manualMercariHandoff?research?.offers:rows)?.find(o=>o.offer_id===selectedOfferId),
+    chosen=(manualMercariHandoff||bnsSandboxPreview?research?.offers:rows)?.find(o=>o.offer_id===selectedOfferId),
     selectionExpired=!!selection&&Date.parse(selection.expires_at)<=clock,
     scope=variantScope(selection?.selection_id||"",forwarder,country,region),
     variantExpired=!!receipt?.provider_result?.details.variants?.length&&receivedAt+300000<=clock,
@@ -75,39 +75,54 @@ export default function useCommerceFlow({transport=pokemonApi,canStart=()=>true,
     if(!next){setError("Choose a current in-stock option from the provider response.");return;}
     setVariantChoice(next);setError("");
   }
-  async function prepareHandoff(mercariOfferId?:string){
+  // A per-listing request (listingId) exists only in the two private-beta modes: the manual Mercari URL, or the
+  // Buy&Ship sandbox quote preview. Every other mode continues the listing chosen with Select.
+  async function prepareHandoff(listingId?:string){
     if(running.current||!config.current.canStart())return;
     if(recheckRequired){setError("Refresh listing research before continuing.");return;}
-    const manual=mercariOfferId!==undefined;
-    if(manual!==manualMercariHandoff)return;
-    const listing=manual?research?.offers.find(o=>o.offer_id===mercariOfferId):chosen;
+    const perListing=listingId!==undefined;
+    if(perListing!==(manualMercariHandoff||bnsSandboxPreview))return;
+    const manual=perListing&&manualMercariHandoff,sandbox=perListing&&!manualMercariHandoff;
+    const listing=perListing?research?.offers.find(o=>o.offer_id===listingId):chosen;
     if(!research||!listing){setError("Choose an exact listing before continuing.");return;}
     if(!sourceReadAllowed(research,listing.source)){invalidateSelection();setError("This source is not active. Refresh before continuing.");return;}
     const eligible=manual
       ? mercariManualHandoffAvailable(research)&&mercariManualOfferAllowed(listing,research.card_id,Date.now(),certificateResults[listing.offer_id])
-      : canSelectForTarget(listing,research.card_id,Date.now(),certificateResults[listing.offer_id]);
-    if(!eligible){invalidateSelection();setError(manual?"Refresh this Mercari listing before continuing to Buy&Ship.":"This listing needs fresh, available evidence without a grading or certificate conflict before handoff.");return;}
-    const forwarderId=manual?"buyship":forwarder;
-    const destination=manual?{country:"HK"}:{country,...(country==="US"?{state:region}:{})};
+      : sandbox
+        ? bnsSandboxAvailable(research)&&bnsSandboxListingAllowed(listing,research.card_id,Date.now(),certificateResults[listing.offer_id])
+        : canSelectForTarget(listing,research.card_id,Date.now(),certificateResults[listing.offer_id]);
+    if(!eligible){invalidateSelection();setError(manual?"Refresh this Mercari listing before continuing to Buy&Ship.":sandbox?"Refresh this listing before requesting a Buy&Ship sandbox quote.":"This listing needs fresh, available evidence without a grading or certificate conflict before handoff.");return;}
+    const sandboxDestination=sandbox?bnsSandboxDestination(country,region):null;
+    if(sandbox&&!sandboxDestination){setError(country==="US"?"Add a two-letter US state before requesting a Buy&Ship sandbox quote.":"Choose Hong Kong or the United States for a Buy&Ship sandbox quote.");return;}
+    const forwarderId=perListing?"buyship":forwarder;
+    const destination=manual?{country:"HK"}:sandbox?sandboxDestination:{country,...(country==="US"?{state:region}:{})};
     const path=research.forwarders.find(p=>p.id===forwarderId);
     if(!path||!path.quote_available&&!path.manual_handoff_available){setError("Choose a buying path available for this check.");return;}
     if(destination.country==="US"&&!/^[A-Z]{2}$/.test(region)){setError("Add a two-letter US state before continuing.");return;}
-    if(selectionExpired&&(!manual||selectedOfferId===listing.offer_id)){setError("This selection expired. Refresh the research and choose the listing again.");return;}
-    if(variantExpired){invalidateSelection();setError("The listing options expired. Choose the listing again before requesting another preview.");return;}
-    if(receipt?.provider_result?.details.variants?.length&&!variantKey){setError("Choose an in-stock listing option before requesting another preview.");return;}
+    if(selectionExpired&&(!perListing||selectedOfferId===listing.offer_id)){setError("This selection expired. Refresh the research and choose the listing again.");return;}
+    // Listing options belong to the listing (and destination) they were returned for. A sandbox request for another
+    // listing starts fresh; one for the same listing must use a current option.
+    const optionsApply=!sandbox||selectedOfferId===listing.offer_id&&receipt?.product_url===listing.url;
+    if(variantExpired&&optionsApply){invalidateSelection();setError("The listing options expired. Choose the listing again before requesting another preview.");return;}
+    if(optionsApply&&receipt?.provider_result?.details.variants?.length&&!variantKey){setError("Choose an in-stock listing option before requesting another preview.");return;}
     const mercariCardId=manual?research.card_id:undefined;
-    const retained=selectionMatches(selection,listing,Date.now(),mercariCardId)?selection:null,key=manual?"":variantKey;
-    if(manual){setSelectedOfferId(listing.offer_id);setSelection(retained);}
+    const matchesSelection=(value:Selection|null)=>sandbox?bnsSandboxSelectionMatches(value,listing,research.card_id,Date.now()):selectionMatches(value,listing,Date.now(),mercariCardId);
+    const retained=matchesSelection(selection)?selection:null,key=manual?"":sandbox&&!optionsApply?"":variantKey;
+    if(perListing){setSelectedOfferId(listing.offer_id);setSelection(retained);}
     setReceipt(null);setVariantChoice(null);setReceivedAt(0);
     await task("handoff",async(signal,current)=>{
       let selected=retained;
       if(!selected){
         selected=await config.current.transport<Selection>("commerce/select",{card_id:research.card_id,offer_id:listing.offer_id,expected_observed_at:listing.observed_at,expected_price_minor:listing.price_minor,currency:listing.currency},signal);
-        validateCommerceResponse("select",selected);if(!selectionMatches(selected,listing,Date.now(),mercariCardId))throw Error("The listing evidence changed. Research it again.");
+        validateCommerceResponse("select",selected);if(!matchesSelection(selected))throw Error("The listing evidence changed. Research it again.");
         if(!current())return;setSelection(selected);
       }
       const result=await config.current.transport<Handoff>("commerce/handoff",{selection_id:selected.selection_id,forwarder:forwarderId,destination,...(key?{variant_key:key}:{})},signal);
-      validateCommerceResponse("handoff",result);if((result.quote||result.provider_result?.status==="variant_selection_required")&&!path.quote_available)throw Error("This buying path did not offer a quote capability. Refresh before continuing.");if(!handoffMatches(result,listing,research.card_id,forwarderId,destination,key,selected.expires_at,Date.now(),manual?selected.selection_id:undefined))throw Error("The handoff did not match this listing and destination. Research and choose again.");
+      validateCommerceResponse("handoff",result);if((result.quote||result.provider_result?.status==="variant_selection_required")&&!path.quote_available)throw Error("This buying path did not offer a quote capability. Refresh before continuing.");
+      const matched=sandbox
+        ? bnsSandboxHandoffMatches(result,listing,research.card_id,destination,key,selected.expires_at,Date.now(),selected.selection_id)
+        : handoffMatches(result,listing,research.card_id,forwarderId,destination,key,selected.expires_at,Date.now(),manual?selected.selection_id:undefined);
+      if(!matched)throw Error("The handoff did not match this listing and destination. Research and choose again.");
       if(current()){setReceipt(result);setReceivedAt(Date.now());}
     });
   }

@@ -7,10 +7,22 @@ const APP_HOST="pot-beta-app-388293626878.us-west1.run.app";
 const CATALOG_URL="https://pokemon-commerce-index-beta-388293626878.us-west1.run.app";
 const CATALOG_AUDIENCE="https://pokemon-commerce-index-beta-gpx4jyrubq-uw.a.run.app";
 const COOKIE="pokemon_pot_beta_session", RETENTION_MS=30*86400000;
+// Private-beta Buy&Ship quote previews are pinned to Buy&Ship's sandbox and to Pot's egress relay (product owner, 2026-11-21).
+const BNS_SANDBOX_BASE_URL="https://u2p-api-uat.buyandship.ai";
+const BNS_SANDBOX_RELAY_URL="https://pot-bns-egress-388293626878.us-west1.run.app";
+const BNS_SANDBOX_KEYS=["BNS_PARTNER_BASE_URL","BNS_PARTNER_CLIENT_ID","BNS_PARTNER_CLIENT_SECRET","BNS_EGRESS_RELAY_URL"];
 function betaScope(env=process.env,now=Date.now()){
   if(env.POKEMON_CREATOR_BETA_MODE!=="true")return null;
   const manualMercariHandoff=env.POKEMON_COMMERCE_BETA_CRAWL==="mercari_manual_readonly_v1";
-  const readOnlyCrawl=manualMercariHandoff||["snkrdunk_readonly_v1","marketplaces_readonly_v1"].includes(env.POKEMON_COMMERCE_BETA_CRAWL);
+  const bnsSandboxPreview=env.POKEMON_COMMERCE_BETA_CRAWL==="bns_sandbox_preview_v1";
+  const readOnlyCrawl=manualMercariHandoff||bnsSandboxPreview||["snkrdunk_readonly_v1","marketplaces_readonly_v1"].includes(env.POKEMON_COMMERCE_BETA_CRAWL);
+  // The parent and the sidecar receive these keys; Next never does (runtime.cjs removes them, and Next is the only
+  // process that holds the sidecar's POKEMON_COMMERCE_URL/TOKEN, so the two never appear together). When present they
+  // must name the sandbox and Pot's relay exactly. The sidecar requires all of them to start the mode.
+  if(bnsSandboxPreview&&(Object.hasOwn(env,"BNS_PARTNER_BASE_URL")&&env.BNS_PARTNER_BASE_URL!==BNS_SANDBOX_BASE_URL||
+    Object.hasOwn(env,"BNS_EGRESS_RELAY_URL")&&env.BNS_EGRESS_RELAY_URL!==BNS_SANDBOX_RELAY_URL||
+    BNS_SANDBOX_KEYS.some(k=>Object.hasOwn(env,k))&&["POKEMON_COMMERCE_URL","POKEMON_COMMERCE_TOKEN"].some(k=>Object.hasOwn(env,k))))
+    throw Error("invalid_beta_configuration");
   const readOnlyEbay=env.POKEMON_COMMERCE_EBAY_BROWSE_ENABLED==="true";
   const managed=readOnlyCrawl||readOnlyEbay;
   if(readOnlyEbay&&(readOnlyCrawl||env.EBAY_DELETION_STATE_GUARD_ENABLED!=="true"||
@@ -28,7 +40,8 @@ function betaScope(env=process.env,now=Date.now()){
     env.POKEMON_CREATOR_CATALOG_URL!==CATALOG_URL||env.POKEMON_CREATOR_CATALOG_AUDIENCE!==CATALOG_AUDIENCE||
     env.POKEMON_COMMERCE_MANAGED_SIDECAR!==String(managed)||
     env.POKEMON_COMMERCE_CRAWL_ENABLED!==String(readOnlyCrawl)||off.some(k=>env[k]!=="false")||
-    absent.some(k=>Object.hasOwn(env,k)&&!(managed&&["POKEMON_COMMERCE_URL","POKEMON_COMMERCE_TOKEN"].includes(k)))||
+    absent.some(k=>Object.hasOwn(env,k)&&!(managed&&["POKEMON_COMMERCE_URL","POKEMON_COMMERCE_TOKEN"].includes(k))&&
+      !(bnsSandboxPreview&&BNS_SANDBOX_KEYS.includes(k)))||
     managed&&((env.POKEMON_COMMERCE_URL!==undefined||env.POKEMON_COMMERCE_TOKEN!==undefined)&&
       (env.POKEMON_COMMERCE_URL!=="http://127.0.0.1:8766"||!/^[a-f0-9]{64}$/.test(env.POKEMON_COMMERCE_TOKEN||""))))
     throw Error("invalid_beta_configuration");
@@ -36,8 +49,8 @@ function betaScope(env=process.env,now=Date.now()){
     imageNamespace:env.POKEMON_CREATOR_IMAGE_NAMESPACE,retentionMs:RETENTION_MS,readOnlyCrawl,readOnlyEbay,
     ebayReadAvailable:readOnlyEbay&&env.POKEMON_CREATOR_STATE_MAINTENANCE==="false"&&
       Date.parse(env.POKEMON_COMMERCE_EBAY_READ_UNTIL)>now,
-    shopifyBuying:env.POKEMON_SHOPIFY_BUYING_ENABLED==="true",manualMercariHandoff,
-    researchSources:readOnlyEbay?["ebay_us"]:(manualMercariHandoff||env.POKEMON_COMMERCE_BETA_CRAWL==="marketplaces_readonly_v1")?["snkrdunk","mercari"]:["snkrdunk"]};
+    shopifyBuying:env.POKEMON_SHOPIFY_BUYING_ENABLED==="true",manualMercariHandoff,bnsSandboxPreview,
+    researchSources:readOnlyEbay?["ebay_us"]:(manualMercariHandoff||bnsSandboxPreview||env.POKEMON_COMMERCE_BETA_CRAWL==="marketplaces_readonly_v1")?["snkrdunk","mercari"]:["snkrdunk"]};
 }
 function principalSession(principal){
   if(typeof principal!=="string"||!/^[a-f0-9]{64}$/.test(principal))throw Error("beta_account_required");
@@ -51,4 +64,4 @@ function bindPrincipalHeaders(headers,principal){
   headers["x-pot-beta-principal"]=principal;
   headers.cookie=COOKIE+"="+session;
 }
-module.exports={betaScope,principalSession,bindPrincipalHeaders,PROJECT,SERVICE,STATE_BUCKET,IMAGE_BUCKET,APP_HOST,CATALOG_URL,CATALOG_AUDIENCE,COOKIE,RETENTION_MS};
+module.exports={betaScope,principalSession,bindPrincipalHeaders,BNS_SANDBOX_BASE_URL,BNS_SANDBOX_RELAY_URL,PROJECT,SERVICE,STATE_BUCKET,IMAGE_BUCKET,APP_HOST,CATALOG_URL,CATALOG_AUDIENCE,COOKIE,RETENTION_MS};

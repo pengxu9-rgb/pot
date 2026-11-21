@@ -105,10 +105,10 @@ function sameEvidence(a, b) {
 const WELCOME_RESEARCH = Object.freeze({label:"Find Charizard ex 349/190 PSA 10 listings", text:"Find Charizard ex SV4a 349/190 PSA 10 offers"});
 const CHANNEL_NAMES = {snkrdunk:"SNKRDUNK", mercari:"Mercari", ebay:"eBay", ebay_us:"eBay", shopify:"Shopify stores"};
 // The one capability statement on the page. Keep every other surface free of scope claims.
-function previewScope({browsingBeta = false, readOnlyOffers = false, readOnlySources = [], shopifyEnabled = false} = {}) {
+function previewScope({browsingBeta = false, readOnlyOffers = false, readOnlySources = [], shopifyEnabled = false, bnsSandboxPreview = false} = {}) {
   if (readOnlyOffers) {
     const names = [...new Set([...readOnlySources, ...(shopifyEnabled ? ["shopify"] : [])].map(v => CHANNEL_NAMES[v] || v))];
-    return `Private preview · Item prices from ${names.length > 1 ? names.slice(0, -1).join(", ") + " and " + names.at(-1) : names[0] || "approved channels"} · No quotes or orders yet`;
+    return `Private preview · Item prices from ${names.length > 1 ? names.slice(0, -1).join(", ") + " and " + names.at(-1) : names[0] || "approved channels"} · ${bnsSandboxPreview ? "Buy&Ship sandbox test quotes · No orders or payments" : "No quotes or orders yet"}`;
   }
   return browsingBeta ? "Seller offers and BNS quotes off · Orders and payments disabled" : "Orders and payments disabled";
 }

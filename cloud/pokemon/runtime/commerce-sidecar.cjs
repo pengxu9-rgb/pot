@@ -77,6 +77,11 @@ function officialEbayConfiguration(env, now, beta) {
   return { until, budget, approval, photoApproval, restoreEpoch, window: String(Math.min(3600, Math.ceil((deadline-now)/1000))) };
 }
 
+// the product owner's 2026-11-21 go for Buy&Ship sandbox quote previews of SNKRDUNK and Mercari listings in the private beta.
+const BNS_SANDBOX_APPROVAL = "user-private-bns-sandbox-20261121";
+const BNS_SANDBOX_BASE_URL = "https://u2p-api-uat.buyandship.ai";
+const BNS_SANDBOX_RELAY_URL = "https://pot-bns-egress-388293626878.us-west1.run.app";
+
 function configuration(env = process.env, { catalogPreflight = readReviewedCatalog, now = Date.now() } = {}) {
   if (Object.hasOwn(env, RESTORE_EPOCH_ENV)) throw Error("invalid_beta_ebay_configuration");
   const beta = env.POKEMON_CREATOR_BETA_MODE === "true" && env.POKEMON_COMMERCE_MANAGED_SIDECAR === "true"
@@ -177,6 +182,16 @@ function configuration(env = process.env, { catalogPreflight = readReviewedCatal
       "--source-request-budget", "12", "--source-window-seconds", "70", "--research-action-budget", "--allow-certificate-ocr");
     if (beta.manualMercariHandoff) args.push("--source", "mercari", "--source-route", "mercari=crawl_only",
       "--source-access-approval", "mercari=user-private-mercari-20261112", "--mercari-manual-handoff");
+    if (beta.bnsSandboxPreview) {
+      // Sandbox quote previews only, through the egress relay; Python re-checks every value before it starts.
+      if (env.BNS_PARTNER_BASE_URL !== BNS_SANDBOX_BASE_URL || !env.BNS_PARTNER_CLIENT_ID || !env.BNS_PARTNER_CLIENT_SECRET ||
+          env.BNS_EGRESS_RELAY_URL !== BNS_SANDBOX_RELAY_URL || Object.hasOwn(env, "POKEMON_COMMERCE_QUOTE_DB"))
+        throw Error("bns_sandbox_preview_requires_sandbox_relay_access");
+      args.push("--source", "mercari", "--source-route", "mercari=crawl_only",
+        "--source-access-approval", "mercari=user-private-mercari-20261112",
+        "--source-partner-handoff", "snkrdunk=" + BNS_SANDBOX_APPROVAL, "--source-partner-handoff", "mercari=" + BNS_SANDBOX_APPROVAL,
+        "--allow-live-buyship", "--buyship-url-preview", "--beta-bns-sandbox-preview");
+    }
   }
   else if (crawl) args.push("--allow-live-crawl", "--browser-renderer", "--source", "mercari",
     "--source", "snkrdunk", "--source", "ebay_us");

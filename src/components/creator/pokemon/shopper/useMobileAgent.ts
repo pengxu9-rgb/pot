@@ -18,7 +18,7 @@ const ROOT="/creator/pokemon-collector/shopper";
 const BOOT_RETRY="beta_limit_unavailable",BOOT_ATTEMPTS=2,BOOT_BACKOFF_MS=1500;
 type Sheet="offers"|"compare"|"preferences"|"saved"|"history"|"handoff"|"psa"|"certificate-evidence"|null;
 export type CatalogDraft={text:string;cards:Card[];product_urls:string[];grade:string;catalogOnly?:boolean;total?:number;relaxed?:string};
-export default function useMobileAgent({browsingBeta=false,readOnlyOffers=false,readOnlySources=["snkrdunk"],shopifyEnabled=false,manualMercariHandoff=false}:{browsingBeta?:boolean;readOnlyOffers?:boolean;readOnlySources?:string[];shopifyEnabled?:boolean;manualMercariHandoff?:boolean}={}){
+export default function useMobileAgent({browsingBeta=false,readOnlyOffers=false,readOnlySources=["snkrdunk"],shopifyEnabled=false,manualMercariHandoff=false,bnsSandboxPreview=false}:{browsingBeta?:boolean;readOnlyOffers?:boolean;readOnlySources?:string[];shopifyEnabled?:boolean;manualMercariHandoff?:boolean;bnsSandboxPreview?:boolean}={}){
   const router=useRouter(),params=useSearchParams(),desired=params.get("conversation");
   const [transportPending,setTransportPending]=useState(false),[psaPending,setPsaPending]=useState(false),[ready,setReady]=useState(false),[error,setError]=useState(""),[pending,setPending]=useState(""),[thread,setThread]=useState<Conversation|null>(null),
     [history,setHistory]=useState<ConversationSummary[]>([]),[bookmarks,setBookmarks]=useState<Bookmark[]>([]),[bookmarkUnverified,setBookmarkUnverified]=useState(false),
@@ -28,7 +28,7 @@ export default function useMobileAgent({browsingBeta=false,readOnlyOffers=false,
   const transportRunning=useRef(false);
   const transport=useConversationCommerce(thread,adopt,()=>setReady(false),busy=>{transportRunning.current=busy;setTransportPending(busy);});
   const ebayBrowseOnly=browsingBeta&&readOnlyOffers&&readOnlySources.length===1&&readOnlySources[0]==="ebay_us";
-  const flow=useCommerceFlow({transport:ebayBrowseOnly?api:transport,canStart:()=>canAct(),manualMercariHandoff});
+  const flow=useCommerceFlow({transport:ebayBrowseOnly?api:transport,canStart:()=>canAct(),manualMercariHandoff,bnsSandboxPreview});
   const shopify=useShopifyCatalog({enabled:shopifyEnabled});
   useEffect(()=>{if(sheet!=="compare")shopify.release("closed");},[sheet,shopify.release]);
   function hydrate(value:Conversation,syncGrade=false){
@@ -221,7 +221,7 @@ export default function useMobileAgent({browsingBeta=false,readOnlyOffers=false,
     if(!intent){await agentTurn(value);return;}
     if(intent.kind==='catalog_request'){await agentTurn(value);return;}
     if(browsingBeta&&!readOnlyOffers){setSheet("offers");return;}
-    if(readOnlyOffers&&intent.kind!=="research"){setSheet("compare");setError(manualMercariHandoff&&(intent.kind==="handoff"||intent.kind==="select")?"Choose Check with Buy&Ship HK on the Mercari listing you want to review.":"BNS quotes, certificate lookups, orders and payments are disabled here.");return;}
+    if(readOnlyOffers&&intent.kind!=="research"){setSheet("compare");setError(manualMercariHandoff&&(intent.kind==="handoff"||intent.kind==="select")?"Choose Check with Buy&Ship HK on the Mercari listing you want to review.":bnsSandboxPreview&&(intent.kind==="handoff"||intent.kind==="select"||intent.kind==="variant")?"Choose Get a Buy&Ship sandbox quote on the SNKRDUNK or Mercari listing you want to check.":"BNS quotes, certificate lookups, orders and payments are disabled here.");return;}
     if(intent.kind==="research"){
       // A question that names only the card on screen by its number checks that card, as Check again does. A grade
       // request keeps its own path (PSA 10 rechecks the conversation first), and a URL is a new product to check.

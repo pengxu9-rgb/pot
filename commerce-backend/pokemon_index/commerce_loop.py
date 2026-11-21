@@ -354,7 +354,7 @@ class CommerceLoop:
     """
     def __init__(self, crawler, *, forwarders=None, psa_client=None, now=utcnow,
                  freshness_seconds=300, selection_seconds=600, monotonic=time.monotonic, catalog_lookup=None,
-                 certificate_reader=None, deletion_guard=None, mercari_manual_handoff=False):
+                 certificate_reader=None, deletion_guard=None, mercari_manual_handoff=False, bns_sandbox_preview=False):
         if not 1 <= freshness_seconds <= 3600 or not 1 <= selection_seconds <= 3600:
             raise ValueError("invalid commerce state bounds")
         self.crawler, self.now = crawler, now
@@ -371,6 +371,13 @@ class CommerceLoop:
                 and (self.forwarders or self.mode == "synthetic_fixture")):
             raise ValueError("Mercari manual handoff requires research without a provider")
         self.mercari_manual_handoff = mercari_manual_handoff
+        # Private beta: Buy & Ship sandbox quote previews for selected SNKRDUNK and Mercari listings. The only
+        # provider is the URL-preview forwarder, and it replaces the manual Mercari mode rather than joining it.
+        if type(bns_sandbox_preview) is not bool or (bns_sandbox_preview and (
+                mercari_manual_handoff or self.mode == "synthetic_fixture" or set(self.forwarders) != {"buyship"}
+                or getattr(self.forwarders["buyship"], "url_preview", False) is not True)):
+            raise ValueError("the Buy & Ship sandbox preview requires research with the URL-preview forwarder only")
+        self.bns_sandbox_preview = bns_sandbox_preview
         if psa_client is None:
             from .psa_cert import PSACertClient
             psa_client = PSACertClient()
@@ -621,7 +628,7 @@ class CommerceLoop:
                 if "offers" in result:
                     result["offers"] = [copy.deepcopy(self._offers[row["offer_id"]]["offer"])
                         for row in result["offers"] if row["offer_id"] in self._offers and row['offer_id'] not in withheld]
-                    if self.mercari_manual_handoff:
+                    if self.mercari_manual_handoff or self.bns_sandbox_preview:
                         result["forwarders"] = self.capabilities(result["offers"])
                 for platform in result.get("platforms", []):
                     readiness = next(row for row in result["source_readiness"] if row["source"] == platform["source"])
@@ -637,7 +644,7 @@ class CommerceLoop:
         if search_used is not None:
             result["checked_at"] = self.now()
             result["coverage"] = research_coverage(result["offers"], search_used=search_used)
-            if self.mercari_manual_handoff:
+            if self.mercari_manual_handoff or self.bns_sandbox_preview:
                 result["forwarders"] = self.capabilities(result["offers"])
         if selection_binding is not None:
             with self._lock:
@@ -707,6 +714,9 @@ class CommerceLoop:
                     del state[key]
 
     def capabilities(self, offers=()):
+        if self.bns_sandbox_preview:
+            return ([{"id": "buyship", "label": "Buy & Ship", "quote_available": True, "manual_handoff_available": True}]
+                    if any(self._sandbox_offer(offer) for offer in offers) else [])
         if self.mercari_manual_handoff:
             return ([{"id": "buyship", "label": "Buy & Ship",
                       "quote_available": False, "manual_handoff_available": True}]
@@ -714,6 +724,16 @@ class CommerceLoop:
         return [{"id": key, "label": label, "quote_available": key in self.forwarders,
                  "manual_handoff_available": True}
                 for key, label in (("buyship", "Buy & Ship"), ("other", "Other forwarder"))]
+
+    @staticmethod
+    def _sandbox_offer(offer):
+        return offer["source"] in {"snkrdunk", "mercari"} and offer["scope"] == "listing"
+
+    @staticmethod
+    def _sandbox_destination(destination):
+        return destination == {"country": "HK"} or (set(destination) == {"country", "state"} and destination["country"] == "US"
+                                                    and isinstance(destination["state"], str)
+                                                    and re.fullmatch(r"[A-Z]{2}", destination["state"]) is not None)
 
     @staticmethod
     def _mercari_handoff_candidate(offer):
@@ -1032,7 +1052,13 @@ class CommerceLoop:
             if offer.get("identity_evidence", {}).get("status") == "conflict" or offer.get("catalog_coordinate_match", {}).get("status") == "conflict":
                 raise CommerceError("identity_conflict", "The listing's identity claims conflict. Review another listing.", 409)
             manual_candidate = self.mercari_manual_handoff and self._mercari_handoff_candidate(offer)
-            if offer["grade"]["review_required"] and not manual_candidate:
+            # Product owner, 2026-11-21: in the sandbox preview a grade Pot has not verified gets no quote; a Mercari listing
+            # whose seller title claims a slab keeps the manual Buy & Ship link instead.
+            sandbox_manual = (self.bns_sandbox_preview and offer["grade"]["review_required"]
+                              and self._mercari_handoff_candidate(offer))
+            if self.bns_sandbox_preview and not self._sandbox_offer(offer):
+                raise CommerceError("read_only_scope", "Choose a SNKRDUNK or Mercari listing for a Buy & Ship quote.", 403)
+            if offer["grade"]["review_required"] and not (manual_candidate or sandbox_manual):
                 raise CommerceError("grade_review_required", "Review the listing's grading evidence before selecting it.", 409)
             if self.mercari_manual_handoff and not manual_candidate:
                 raise CommerceError("read_only_scope", "Choose a current Mercari listing with a JPY price for manual handoff.", 403)
@@ -1042,10 +1068,11 @@ class CommerceLoop:
                 raise CommerceError("selection_capacity", "Selection capacity is temporarily full.", 503)
             key = secrets.token_urlsafe(32)
             expires = instant + timedelta(seconds=self.selection_seconds)
-            if manual_candidate:
+            if manual_candidate or sandbox_manual:
                 expires = min(expires, _time(offer["fresh_until"]))
             self._selections[key] = {"owner": owner, "card_id": record["card_id"], "offer": copy.deepcopy(offer),
-                "fingerprint": _fingerprint(offer), "expires": expires, "busy": False,'deletion_receipt':record.get('deletion_receipt')}
+                "fingerprint": _fingerprint(offer), "expires": expires, "busy": False,'deletion_receipt':record.get('deletion_receipt'),
+                "manual_only": sandbox_manual}
         result = self._base() | {"selection_id": key, "expires_at": expires.isoformat(), "offer": copy.deepcopy(offer)}
         return self._publish(result, offer=offer, selection=(key, owner),offer_receipt=record.get('deletion_receipt'))
 
@@ -1165,9 +1192,14 @@ class CommerceLoop:
         if self.mercari_manual_handoff and (forwarder != "buyship" or destination != {"country": "HK"}
                 or "variant_key" in request):
             raise CommerceError("read_only_scope", "Manual Mercari handoff supports only Buy & Ship Hong Kong.", 403)
+        if self.bns_sandbox_preview and (forwarder != "buyship" or not self._sandbox_destination(destination)):
+            raise CommerceError("read_only_scope", "Buy & Ship quotes here cover Hong Kong, or the United States with a state code.", 403)
         key = _text(request["selection_id"], "selection ID")
         expected_record=self._preflight_record(owner,key,selection=True,deadline=deadline)
-        provider = None if self.mercari_manual_handoff else self.forwarders.get(forwarder)
+        manual_only = self.bns_sandbox_preview and (expected_record or {}).get("manual_only") is True
+        if manual_only and "variant_key" in request:
+            raise CommerceError("variant_selection_required", "This listing gets the manual Buy & Ship link only.", 409)
+        provider = None if self.mercari_manual_handoff or manual_only else self.forwarders.get(forwarder)
         url_preview = getattr(provider, "url_preview", False) is True
         variant = None
         with self._lock:
@@ -1176,7 +1208,7 @@ class CommerceLoop:
             if record is not expected_record:raise CommerceError('selection_expired','The retained selection changed.',409)
             if not record or record["owner"] != owner:
                 raise CommerceError("selection_expired", "Select a freshly researched listing before handoff.", 409)
-            if self.mercari_manual_handoff and not self._mercari_handoff_candidate(record["offer"]):
+            if (self.mercari_manual_handoff or manual_only) and not self._mercari_handoff_candidate(record["offer"]):
                 raise CommerceError("read_only_scope", "Choose a current Mercari listing with a JPY price for manual handoff.", 403)
             self._source_allowed(record["offer"]["source"])
             from .approved_sources import ApprovedSources
@@ -1227,8 +1259,11 @@ class CommerceLoop:
                 "forwarder": {"id": forwarder, "label": "Buy & Ship" if forwarder == "buyship" else "Other forwarder"},
                 "destination": dict(destination), "quote": None, "quote_status": "provider_unconfigured",
                 "message": "Copy this product URL into your forwarder. A live shipping quote is unavailable."}
-            blocked_quote = None if url_preview else _quote_block_reason(refreshed)
-            if blocked_quote:
+            blocked_quote = "grade_review_required" if manual_only else None if url_preview else _quote_block_reason(refreshed)
+            if blocked_quote == "grade_review_required":
+                result.update(quote_status=blocked_quote,
+                    message="Buy & Ship cannot quote a listing whose grade Pot has not verified. Copy this product URL into Buy & Ship.")
+            elif blocked_quote:
                 result.update(quote_status=blocked_quote,
                     message=("The URL is ready for manual handoff. Current stock is unconfirmed, so no provider quote was requested."
                              if blocked_quote == "stock_not_confirmed" else
