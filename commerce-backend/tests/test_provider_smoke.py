@@ -101,7 +101,7 @@ class ProviderSmokeTests(unittest.TestCase):
         self.assertEqual(report["status"], "passed", report)
         self.assertEqual(report["requests"], list(smoke.BNS_PATHS))
         self.assertEqual(len(self.wire), 3)
-        self.assertTrue(all(b["timeout"] <= 5 and b["max_bytes"] == 65536 for _, b in self.wire))
+        self.assertTrue(all(b["timeout"] <= bns_transport.BNS_REQUEST_SECONDS and b["max_bytes"] == 65536 for _, b in self.wire))
         self.assertFalse(report["order_created"]); self.assertFalse(report["purchasable"])
         self.assertIsNone(report["purchase_action"])
         self.assertNotIn(CLIENT_SECRET, json.dumps(report)); self.assertNotIn("private-fixture-access-token", json.dumps(report))

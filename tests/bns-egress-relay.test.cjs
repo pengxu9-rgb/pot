@@ -2,7 +2,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const http = require('node:http');
-const {createRelay, upstreamBase, searchBase, ALLOWED_HOSTS} = require('../cloud/pokemon/bns-egress/relay.cjs');
+const {createRelay, upstreamBase, searchBase, ALLOWED_HOSTS, ROUTES} = require('../cloud/pokemon/bns-egress/relay.cjs');
 
 const HOST = 'api.bns.example';
 const TEST_HOSTS = {base: new Set([HOST]), search: new Set([HOST, 'search.bns.example'])};
@@ -395,4 +395,15 @@ test('the relay process starts serving its probe at once and stays unready while
       res => { res.resume(); resolve(res.statusCode); }).on('error', reject));
     assert.equal(probe, 503, 'Cloud Run keeps an instance whose egress is not ready out of service');
   } finally { child.kill(); }
+});
+
+test('the relay waits longer for each Buy&Ship call than Pot does', () => {
+  // Pot's per-call limit lives in its Python client; the relay must not cut a call that Pot is still waiting for.
+  const source = require('node:fs').readFileSync(require('node:path').join(__dirname, '../commerce-backend/pokemon_index/bns_transport.py'), 'utf8');
+  const match = source.match(/^BNS_REQUEST_SECONDS = (\d+)$/m);
+  assert.ok(match, 'BNS_REQUEST_SECONDS not found');
+  const potMs = Number(match[1]) * 1000;
+  assert.equal(potMs, 10000);
+  for (const path of ['/v1/oauth/token', '/v1/products/resolve', '/v1/quotes'])
+    assert.ok(ROUTES.get(path).timeoutMs > potMs, path);
 });
