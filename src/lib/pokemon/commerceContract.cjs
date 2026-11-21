@@ -195,7 +195,7 @@ function validatePsaVerification(v) {
     v.comparison.status === "matched" && (!v.record_found || !v.comparison.matched_fields.length || v.comparison.mismatched_fields.length || v.comparison.missing_fields.length)) fail();
   return v;
 }
-const BETA_READ_ONLY_CRAWLS=["snkrdunk_readonly_v1","marketplaces_readonly_v1","mercari_manual_readonly_v1"];
+const BETA_READ_ONLY_CRAWLS=["snkrdunk_readonly_v1","marketplaces_readonly_v1","mercari_manual_readonly_v1","bns_sandbox_preview_v1"];
 // Browser presentation helpers also import this contract. The server
 // validates the full betaScope at startup.
 function privateBeta(env) {
@@ -233,7 +233,7 @@ function validateCommerceMode(mode, env = process.env) {
 }
 function publicReadOperationAllowed(operation,env=process.env){
   if(env.POKEMON_CREATOR_BETA_MODE==="true"&&env.POKEMON_COMMERCE_EBAY_BROWSE_ENABLED==="true")return operation==="research";
-  if(env.POKEMON_COMMERCE_BETA_CRAWL==="mercari_manual_readonly_v1"&&["select","handoff"].includes(operation)){
+  if(["mercari_manual_readonly_v1","bns_sandbox_preview_v1"].includes(env.POKEMON_COMMERCE_BETA_CRAWL)&&["select","handoff"].includes(operation)){
     return privateBeta(env)&&env.POKEMON_COMMERCE_CRAWL_ENABLED==="true"&&env.POKEMON_COMMERCE_MANAGED_SIDECAR==="true";
   }
   if(env.POKEMON_COMMERCE_BETA_CRAWL!==undefined)return BETA_READ_ONLY_CRAWLS.includes(env.POKEMON_COMMERCE_BETA_CRAWL)&&["research","read-certificate"].includes(operation);

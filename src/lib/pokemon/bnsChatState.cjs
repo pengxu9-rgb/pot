@@ -63,9 +63,11 @@ function handoffView(result,now=Date.now(),selectionExpiresAt) {
   return {kind:'manual',title:'Manual URL handoff',message:result.message,canRetry:false};
 }
 function selectionMatches(selection,offer,now=Date.now(),mercariCardId) {
+  return selectionMatchesWith(selection,offer,now,mercariCardId?o=>selection.mode==='on_demand_research'&&mercariManualOfferAllowed(o,mercariCardId,now):o=>offerEvidence(o,now).canSelect);
+}
+function selectionMatchesWith(selection,offer,now,eligible) {
   if(!selection||!offer||!Number.isFinite(now)||!Number.isFinite(Date.parse(selection.expires_at))||Date.parse(selection.expires_at)<=now)return false;
   try{validateCommerceResponse('select',selection);validateOffer(offer);}catch{return false;}
-  const eligible=mercariCardId?o=>selection.mode==='on_demand_research'&&mercariManualOfferAllowed(o,mercariCardId,now):o=>offerEvidence(o,now).canSelect;
   if(!eligible(offer)||!eligible(selection.offer))return false;
   const evidence=o=>[o.offer_id,o.source,o.native_id,o.title,o.url,o.observed_at,o.fresh_until??null,o.price_minor,o.currency,o.availability,o.identity_status,o.scope,sellerEvidenceBinding(o),sellerIdentityTuple(o),listingSemanticBinding(o)];
   return JSON.stringify(evidence(selection.offer))===JSON.stringify(evidence(offer));
@@ -79,12 +81,16 @@ function observationIsCurrent(observedAt,originalAt,quotedAt,now=Date.now(),sele
   return [observed,original,quoted,now].every(Number.isFinite)&&observed>=original&&observed<=quoted&&quoted<=now&&now<expires;
 }
 function handoffMatches(result,offer,cardId,forwarder,destination,variantKey,selectionExpiresAt,now=Date.now(),mercariSelectionId){
-  try{validateOffer(offer);validateCommerceResponse('handoff',result);}catch{return false;}
   const eligible=mercariSelectionId?o=>mercariManualOfferAllowed(o,cardId,now):o=>canSelectForTarget(o,cardId,now);
-  if(!offer||!result||!eligible(offer)||result.product_url!==offer.url||result.forwarder?.id!==forwarder)return false;
-  if(mercariSelectionId&&(result.mode!=='on_demand_research'||result.status!=='manual_handoff_required'||
+  return handoffMatchesWith(result,offer,cardId,forwarder,destination,variantKey,selectionExpiresAt,now,eligible,()=>!mercariSelectionId||!(
+    result.mode!=='on_demand_research'||result.status!=='manual_handoff_required'||
     result.quote!==null||result.provider_result!==undefined||result.selection_id!==mercariSelectionId||
-    forwarder!=='buyship'||!mercariManualDestination(destination)||!mercariManualDestination(result.destination)||variantKey))return false;
+    forwarder!=='buyship'||!mercariManualDestination(destination)||!mercariManualDestination(result.destination)||variantKey));
+}
+function handoffMatchesWith(result,offer,cardId,forwarder,destination,variantKey,selectionExpiresAt,now,eligible,scoped){
+  try{validateOffer(offer);validateCommerceResponse('handoff',result);}catch{return false;}
+  if(!offer||!result||!eligible(offer)||result.product_url!==offer.url||result.forwarder?.id!==forwarder)return false;
+  if(!scoped())return false;
   if(selectionExpiresAt&&(!Number.isFinite(Date.parse(selectionExpiresAt))||Date.parse(selectionExpiresAt)<=now))return false;
   const fresh=result.offer;
   if(!fresh||!eligible(fresh)||!observationIsCurrent(fresh.observed_at,offer.observed_at,result.checked_at,now,selectionExpiresAt))return false;
@@ -100,4 +106,47 @@ function finalRecheckMatches(result,offer,selectionExpiresAt,now=Date.now()){
   const evidence=o=>[o.offer_id,o.source,o.native_id,o.title,o.url,o.price_minor,o.currency,o.availability,o.identity_status,o.scope,sellerEvidenceBinding(o,false),sellerIdentityTuple(o),listingSemanticBinding(o)];
   return !!offer&&offerEvidence(current,now).canSelect&&observationIsCurrent(current.observed_at,offer.observed_at,result.checked_at,now,selectionExpiresAt)&&JSON.stringify(evidence(current))===JSON.stringify(evidence(offer));
 }
-module.exports={finalRecheckMatches,handoffView,selectionMatches,preferencePatch,handoffMatches,observationIsCurrent,sellerEvidenceBinding,listingSemanticBinding,urlQuoteIdentityStatus,mercariManualHandoffAvailable,mercariManualOfferAllowed,mercariManualDestination};
+// Private-beta Buy&Ship sandbox quote preview (product owner, 2026-11-21): one Buy&Ship path with a quote and a manual URL,
+// for SNKRDUNK and Mercari listings, to Hong Kong or a US state. A Mercari listing whose seller title claims a slab Pot
+// has not verified is still eligible, but the server answers with the manual URL instead of a quote.
+const SANDBOX_SOURCES=['snkrdunk','mercari'];
+function bnsSandboxAvailable(research) {
+  if(research?.mode!=='on_demand_research'||!Array.isArray(research.forwarders)||research.forwarders.length!==1)return false;
+  const [path]=research.forwarders;
+  return path?.id==='buyship'&&path.quote_available===true&&path.manual_handoff_available===true;
+}
+// Callers also check sourceReadAllowed(research,listing.source) for the current check.
+function bnsSandboxListingAllowed(listing,cardId,now=Date.now(),certificateResult) {
+  return SANDBOX_SOURCES.includes(listing?.source)&&listing.scope==='listing'&&listing.synthetic!==true&&
+    (canSelectForTarget(listing,cardId,now,certificateResult)||mercariManualOfferAllowed(listing,cardId,now,certificateResult));
+}
+function bnsSandboxDestinationValid(d) {
+  return !!d&&typeof d==='object'&&(d.country==='HK'&&Object.keys(d).length===1||
+    d.country==='US'&&Object.keys(d).length===2&&typeof d.state==='string'&&/^[A-Z]{2}$/.test(d.state));
+}
+// The destination a sandbox request may send, or null: Hong Kong, or the United States with a two-letter state.
+function bnsSandboxDestination(country,region) {
+  if(country==='HK')return {country:'HK'};
+  if(country==='US'&&typeof region==='string'&&/^[A-Z]{2}$/.test(region))return {country:'US',state:region};
+  return null;
+}
+function bnsSandboxSelectionMatches(selection,offer,cardId,now=Date.now()) {
+  return !!cardId&&selectionMatchesWith(selection,offer,now,o=>selection.mode==='on_demand_research'&&bnsSandboxListingAllowed(o,cardId,now));
+}
+// The backend quotes every sandbox listing except a Mercari slab claim Pot has not verified (that one gets the manual
+// URL). Mercari often reports stock as unknown, so a Mercari listing the manual rule accepts is quotable too.
+function bnsSandboxQuotable(offer,cardId,now=Date.now(),certificateResult) {
+  return canSelectForTarget(offer,cardId,now,certificateResult)||
+    offer?.grade?.review_required!==true&&mercariManualOfferAllowed(offer,cardId,now,certificateResult);
+}
+function bnsSandboxHandoffMatches(result,offer,cardId,destination,variantKey,selectionExpiresAt,now=Date.now(),selectionId) {
+  const quoteAllowed=!!offer&&bnsSandboxQuotable(offer,cardId,now);
+  return handoffMatchesWith(result,offer,cardId,'buyship',destination,variantKey,selectionExpiresAt,now,o=>bnsSandboxListingAllowed(o,cardId,now),()=>
+    result.mode==='on_demand_research'&&!!selectionId&&result.selection_id===selectionId&&
+    bnsSandboxDestinationValid(destination)&&bnsSandboxDestinationValid(result.destination)&&
+    result.destination.country===destination.country&&(result.destination.state||'')===(destination.state||'')&&
+    (quoteAllowed||result.status==='manual_handoff_required'&&result.quote===null&&result.provider_result===undefined&&
+      result.quote_status==='grade_review_required'&&!variantKey));
+}
+module.exports={finalRecheckMatches,handoffView,selectionMatches,preferencePatch,handoffMatches,observationIsCurrent,sellerEvidenceBinding,listingSemanticBinding,urlQuoteIdentityStatus,mercariManualHandoffAvailable,mercariManualOfferAllowed,mercariManualDestination,
+  bnsSandboxAvailable,bnsSandboxListingAllowed,bnsSandboxQuotable,bnsSandboxDestination,bnsSandboxDestinationValid,bnsSandboxSelectionMatches,bnsSandboxHandoffMatches};

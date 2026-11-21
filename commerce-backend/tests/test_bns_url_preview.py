@@ -607,5 +607,208 @@ assert.equal(handoffMatches(result,p.offer,p.card,'buyship',{country:'HK'},undef
         self.assertEqual(self.wire, []); self.assertEqual(self.workers, [])
 
 
+    # Private-beta Buy&Ship sandbox preview (product owner, 2026-11-21): HK or US with a state, SNKRDUNK or Mercari only, and a
+    # Mercari seller-title slab claim that Pot has not verified gets the manual link instead of a quote.
+    def sandbox_loop(self):
+        self.producer = Producer(self.row)
+        return CommerceLoop(self.producer, forwarders={"buyship": self.forwarder()}, bns_sandbox_preview=True)
+
+    def test_sandbox_mode_needs_the_url_preview_forwarder_alone(self):
+        producer = Producer(self.row)
+        bounded = SimpleNamespace(url_preview=False)
+        for kwargs in ({"forwarders": {}}, {"forwarders": {"buyship": bounded}},
+                       {"forwarders": {"buyship": self.forwarder(), "other": self.forwarder()}},
+                       {"forwarders": {"buyship": self.forwarder()}, "mercari_manual_handoff": True},
+                       {"forwarders": {"buyship": self.forwarder()}, "bns_sandbox_preview": 1}):
+            with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
+                CommerceLoop(producer, **{"bns_sandbox_preview": True, **kwargs})
+        self.assertFalse(CommerceLoop(producer, forwarders={"buyship": self.forwarder()}).bns_sandbox_preview)
+
+    def test_sandbox_research_offers_buy_and_ship_quotes_only(self):
+        loop = self.sandbox_loop()
+        result = loop.research("owner-a", {"card_id": CARD, "query": "Pikachu 173/165", "platforms": ["mercari"]})
+        self.assertEqual(result["forwarders"], [{"id": "buyship", "label": "Buy & Ship", "quote_available": True, "manual_handoff_available": True}])
+        self.assertEqual(self.wire, [])
+
+    def test_sandbox_quotes_hong_kong_and_a_us_state(self):
+        loop = self.sandbox_loop()
+        self.assertEqual(self.handoff(loop, self.select(loop))["status"], "quote_ready_for_review")
+        self.fixture["quote"]["destination"] = {"country": "US", "state": "CA"}
+        self.wire.clear()
+        result = self.handoff(loop, self.select(loop), destination={"country": "US", "state": "CA"})
+        self.assertEqual(result["status"], "quote_ready_for_review", result.get("message"))
+        self.assertEqual(json.loads(self.wire[2]["body"])["destination"], {"country": "US", "state": "CA"})
+
+    def test_sandbox_refuses_other_destinations_and_forwarders_before_any_call(self):
+        loop = self.sandbox_loop(); selected = self.select(loop)
+        for changes in ({"destination": {"country": "US"}}, {"destination": {"country": "US", "state": "ca"}},
+                        {"destination": {"country": "JP"}}, {"destination": {"country": "HK", "state": "KL"}},
+                        {"destination": {"country": "US", "state": "California"}}, {"forwarder": "other"}):
+            with self.subTest(changes=changes), self.assertRaises(CommerceError) as caught:
+                self.handoff(loop, selected, **changes)
+            self.assertEqual(caught.exception.code, "read_only_scope")
+        self.assertEqual(self.wire, []); self.assertEqual(self.workers, [])
+
+    def test_sandbox_unverified_mercari_slab_claim_gets_the_manual_link_and_no_provider_call(self):
+        self.row["marketplace_quality"] = {"grade_evidence": "seller_title_claim", "grade_review_required": True}
+        loop = self.sandbox_loop(); selected = self.select(loop)
+        self.assertTrue(selected["offer"]["grade"]["review_required"])
+        result = self.handoff(loop, selected)
+        self.assertEqual((result["status"], result["quote"], result["quote_status"]),
+                         ("manual_handoff_required", None, "grade_review_required"))
+        self.assertEqual(result["product_url"], self.row["url"])
+        self.assertIn("grade", result["message"])
+        self.assertEqual(self.wire, []); self.assertEqual(self.workers, [])
+        with self.assertRaises(CommerceError) as caught:
+            self.handoff(loop, self.select(loop), variant_key="any")
+        self.assertEqual(caught.exception.code, "variant_selection_required")
+
+    def test_sandbox_selects_only_snkrdunk_or_mercari_listings(self):
+        loop = self.sandbox_loop()
+        o = loop.research("owner-a", {"card_id": CARD, "query": "Pikachu 173/165", "platforms": ["mercari"]})["offers"][0]
+        loop._offers[o["offer_id"]]["offer"]["source"] = "ebay_us"
+        with self.assertRaises(CommerceError) as caught:
+            loop.select("owner-a", {"card_id": CARD, "offer_id": o["offer_id"], "expected_observed_at": o["observed_at"],
+                                    "expected_price_minor": o["price_minor"], "currency": o["currency"]})
+        self.assertEqual(caught.exception.code, "read_only_scope")
+        self.assertFalse(CommerceLoop._sandbox_offer({"source": "ebay_us", "scope": "listing"}))
+        self.assertFalse(CommerceLoop._sandbox_offer({"source": "snkrdunk", "scope": "product"}))
+
+    def test_sandbox_other_unverified_grades_are_refused_at_select(self):
+        self.row.update(grade_company=None, grade_value=None)
+        loop = self.sandbox_loop()
+        with self.assertRaises(CommerceError) as caught:
+            self.select(loop)
+        self.assertEqual(caught.exception.code, "grade_review_required")
+
+    def test_without_the_sandbox_mode_a_slab_claim_is_still_refused(self):
+        self.row["marketplace_quality"] = {"grade_evidence": "seller_title_claim", "grade_review_required": True}
+        loop = self.loop()
+        with self.assertRaises(CommerceError) as caught:
+            self.select(loop)
+        self.assertEqual(caught.exception.code, "grade_review_required")
+
+    def test_sandbox_service_flag_is_pinned_to_the_sandbox_and_the_relay(self):
+        from pokemon_index import commerce_service
+        ok = SimpleNamespace(research_only=True, research_action_budget=True, approved_source_routing=True, allow_live_crawl=True,
+                             allow_live_buyship=True, buyship_url_preview=True, quote_db=None, mercari_manual_handoff=False,
+                             allow_live_ebay_browse=False, allow_live_psa=False, fixture=False, browser_renderer=False,
+                             source=["snkrdunk", "mercari"])
+        env = {"BNS_PARTNER_BASE_URL": commerce_service.BNS_SANDBOX_BASE_URL,
+               "BNS_EGRESS_RELAY_URL": "https://pot-bns-egress-388293626878.us-west1.run.app"}
+        self.assertIsNone(commerce_service._sandbox_preview_problem(ok, env))
+        for change in ({"research_only": False}, {"research_action_budget": False}, {"approved_source_routing": False},
+                       {"allow_live_crawl": False}, {"allow_live_buyship": False}, {"buyship_url_preview": False},
+                       {"quote_db": "x"}, {"mercari_manual_handoff": True}, {"allow_live_ebay_browse": True},
+                       {"allow_live_psa": True}, {"fixture": True}, {"browser_renderer": True},
+                       {"source": ["snkrdunk"]}, {"source": ["mercari", "snkrdunk"]}, {"source": ["snkrdunk", "mercari", "ebay_us"]}):
+            with self.subTest(change=change):
+                self.assertIsNotNone(commerce_service._sandbox_preview_problem(SimpleNamespace(**{**vars(ok), **change}), env))
+        for change in ({"BNS_PARTNER_BASE_URL": "https://api.buyandship.ai"}, {"BNS_PARTNER_BASE_URL": BASE},
+                       {"BNS_EGRESS_RELAY_URL": "https://evil.example"}, {"BNS_EGRESS_RELAY_URL": None},
+                       {"BNS_EGRESS_RELAY_URL": "https://pot-bns-egress-999999999999.us-west1.run.app"}):
+            with self.subTest(change=change):
+                bad = {k: v for k, v in {**env, **change}.items() if v is not None}
+                self.assertIsNotNone(commerce_service._sandbox_preview_problem(ok, bad))
+
+    def test_research_only_still_refuses_buy_and_ship_without_the_sandbox_flag(self):
+        from pokemon_index import commerce_service
+        env = self.env() | {"POKEMON_COMMERCE_TOKEN": "offline-session-token-long-enough"}
+        for args in (["--research-only", "--allow-live-buyship", "--buyship-url-preview"],
+                     ["--research-only", "--allow-live-buyship", "--buyship-url-preview", "--beta-bns-sandbox-preview"],
+                     ["--beta-bns-sandbox-preview"]):
+            with self.subTest(args=args), patch.dict(os.environ, env, clear=True), patch("sys.argv", ["sidecar", *args]), \
+                    patch.object(commerce_service, "create_server", side_effect=AssertionError("the service must not start")), \
+                    redirect_stdout(io.StringIO()), patch("sys.stderr", io.StringIO()), self.assertRaises(SystemExit):
+                commerce_service.main()
+        self.assertEqual(self.wire, [])
+
+    def test_sandbox_service_starts_with_the_sidecar_arguments(self):
+        """The exact arguments commerce-sidecar.cjs passes start the service with the URL forwarder and the mode on."""
+        from pokemon_index import commerce_service, research_budget
+        server = Mock(); server.__enter__ = Mock(return_value=server); server.__exit__ = Mock(return_value=False); server.server_port = 8766
+        env = {"BNS_PARTNER_BASE_URL": commerce_service.BNS_SANDBOX_BASE_URL, "BNS_PARTNER_CLIENT_ID": "offline-client-id",
+               "BNS_PARTNER_CLIENT_SECRET": SECRET, "BNS_EGRESS_RELAY_URL": commerce_service.BNS_SANDBOX_RELAY_URL,
+               "POKEMON_COMMERCE_TOKEN": "offline-session-token-long-enough", "K_SERVICE": "pot-beta-app",
+               "GOOGLE_CLOUD_PROJECT": "pivota-prod", "POKEMON_CREATOR_STATE_BUCKET": "pivota-prod-pot-beta-state-388293626878"}
+        argv = ["sidecar", "--allow-live-crawl", "--source", "snkrdunk", "--research-only", "--approved-source-routing",
+                "--source-route", "snkrdunk=crawl_only", "--source-access-approval", "snkrdunk=user-private-crawl-20261030",
+                "--source-photo-display", "snkrdunk=user-private-photos-20261030",
+                "--source-listing-url", "https://snkrdunk.com/apparels/162095/used/51736994",
+                "--source-request-budget", "12", "--source-window-seconds", "70", "--research-action-budget", "--allow-certificate-ocr",
+                "--source", "mercari", "--source-route", "mercari=crawl_only", "--source-access-approval", "mercari=user-private-mercari-20261112",
+                "--source-partner-handoff", "snkrdunk=user-private-bns-sandbox-20261121", "--source-partner-handoff", "mercari=user-private-bns-sandbox-20261121",
+                "--allow-live-buyship", "--buyship-url-preview", "--beta-bns-sandbox-preview"]
+        with patch.dict(os.environ, env, clear=True), patch.object(commerce_service, "create_server", return_value=server) as create, \
+                patch.object(research_budget, "ResearchStore", return_value=Mock()), patch("sys.argv", argv), redirect_stdout(io.StringIO()):
+            commerce_service.main()
+        loop = create.call_args.args[0]
+        self.assertTrue(loop.bns_sandbox_preview); self.assertFalse(loop.mercari_manual_handoff)
+        self.assertEqual(set(loop.forwarders), {"buyship"}); self.assertIsInstance(loop.forwarders["buyship"], preview.URLBuyShipForwarder)
+        self.assertTrue(create.call_args.kwargs["research_only"])
+        self.assertEqual({source: policy["partner_handoff_allowed"] for source, policy in loop.crawler.policies.items()},
+                         {"snkrdunk": True, "mercari": True})
+        for change in ({"BNS_EGRESS_RELAY_URL": "https://pot-bns-egress-999999999999.us-west1.run.app"},
+                       {"BNS_PARTNER_BASE_URL": "https://api.buyandship.ai"}):
+            with self.subTest(change=change), patch.dict(os.environ, {**env, **change}, clear=True), patch("sys.argv", argv), \
+                    patch.object(commerce_service, "create_server", side_effect=AssertionError("the service must not start")), \
+                    patch.object(research_budget, "ResearchStore", return_value=Mock()), redirect_stdout(io.StringIO()), \
+                    patch("sys.stderr", io.StringIO()), self.assertRaises(SystemExit):
+                commerce_service.main()
+        self.assertEqual(self.wire, [])
+
+    def test_sandbox_routing_needs_handoff_approvals_for_both_sources(self):
+        from pokemon_index import commerce_service
+        def args(**changes):
+            value = dict(mercari_manual_handoff=False, beta_bns_sandbox_preview=True, approved_source_routing=True, research_only=True,
+                         research_action_budget=True, allow_live_crawl=True, allow_live_ebay_browse=False, fixture=False,
+                         browser_renderer=False, source=["snkrdunk", "mercari"], source_route=["snkrdunk=crawl_only", "mercari=crawl_only"],
+                         source_request_budget=12, source_window_seconds=70, source_listing_url=[],
+                         source_access_approval=["snkrdunk=a-1", "mercari=a-2"], source_photo_display=[],
+                         source_partner_handoff=["snkrdunk=h-1", "mercari=h-1"])
+            return SimpleNamespace(**{**value, **changes})
+        for change, reason in (({"source_partner_handoff": ["snkrdunk=h-1"]}, "separate handoff approvals"),
+                               ({"source_partner_handoff": []}, "separate handoff approvals"),
+                               ({"source_photo_display": ["mercari=p-1"]}, "separate handoff approvals"),
+                               ({"source_route": ["snkrdunk=crawl_only", "mercari=api_preferred"]}, "separate handoff approvals"),
+                               ({"mercari_manual_handoff": True}, "separate modes"),
+                               ({"research_only": False}, "bounded research-only"),
+                               ({"research_action_budget": False}, "bounded research-only")):
+            with self.subTest(change=change), self.assertRaisesRegex(ValueError, reason):
+                commerce_service._approved_sources(args(**change), {})
+
+
+
+class SandboxServerRouteTests(unittest.TestCase):
+    """Loopback only: the research-only server routes select and handoff only in the sandbox mode."""
+    def test_research_only_server_routes_select_and_handoff_and_keeps_forwarders_in_sandbox_mode(self):
+        import http.client, threading
+        from pokemon_index import commerce_service
+        calls = []
+        def answer(name):
+            def call(owner, payload):
+                calls.append(name)
+                return {"schema": "x", "forwarders": [{"id": "buyship"}]}
+            return call
+        for sandbox, expected in ((True, 200), (False, 403)):
+            calls.clear()
+            loop = SimpleNamespace(crawler=SimpleNamespace(), mercari_manual_handoff=False, bns_sandbox_preview=sandbox, research=answer("research"),
+                                   read_certificate=answer("read"), select=answer("select"), handoff=answer("handoff"), psa=answer("psa"))
+            server = commerce_service.create_server(loop, token="offline-loopback-token-long", port=0, research_only=True)
+            thread = threading.Thread(target=server.serve_forever, daemon=True); thread.start()
+            try:
+                for path in ("/commerce/select", "/commerce/handoff", "/commerce/psa"):
+                    c = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=5)
+                    c.request("POST", path, body=b"{}", headers={"Authorization": "Bearer offline-loopback-token-long",
+                              "X-Commerce-Owner": "owner-a", "Content-Type": "application/json"})
+                    r = c.getresponse(); body = json.loads(r.read()); c.close()
+                    want = 403 if path == "/commerce/psa" else expected
+                    self.assertEqual(r.status, want, (sandbox, path, body))
+                    if want == 200:
+                        self.assertEqual(body["forwarders"], [{"id": "buyship"}])
+            finally:
+                server.shutdown(); server.server_close(); thread.join(5)
+            self.assertEqual(calls, ["select", "handoff"] if sandbox else [])
+
 if __name__ == "__main__":
     unittest.main()

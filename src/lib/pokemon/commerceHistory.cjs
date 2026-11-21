@@ -2,7 +2,7 @@
 const {createHash,randomUUID}=require('node:crypto');
 const {validateCommerceRequest,validateCommerceResponse}=require('./commerceContract.cjs');
 const {researchGradeFilter}=require('./commerceChat.cjs');
-const {observationIsCurrent,sellerEvidenceBinding,listingSemanticBinding,urlQuoteIdentityStatus,mercariManualOfferAllowed,mercariManualDestination}=require('./bnsChatState.cjs');
+const {observationIsCurrent,sellerEvidenceBinding,listingSemanticBinding,urlQuoteIdentityStatus,mercariManualOfferAllowed,mercariManualDestination,bnsSandboxQuotable}=require('./bnsChatState.cjs');
 const {sellerIdentityTuple}=require('./sellerEvidence.cjs');
 const {offerEvidence,canSelectForTarget}=require('./offerEvidence.cjs');
 const {MESSAGES}=require('./bnsPreview.cjs');
@@ -22,6 +22,13 @@ const selectionBinding=(card,o)=>fingerprint('selection-binding-v1',[card,o.offe
 const hasSelectionBinding=anchor=>typeof anchor?.selection_binding_hash==='string'&&/^[a-f0-9]{64}$/.test(anchor.selection_binding_hash);
 const manualMercariCapability=anchor=>anchor?.forwarders?.length===1&&anchor.forwarders.some(path=>
   path.id_hash===fingerprint('forwarder','buyship')&&path.manual===true&&path.quote===false);
+// Private-beta Buy&Ship sandbox preview (product owner, 2026-11-21): the only buying path is a Buy&Ship quote, to Hong Kong or a
+// US state, for SNKRDUNK and Mercari listings. A Mercari slab claim Pot has not verified gets the manual URL only.
+const sandboxCapability=anchor=>anchor?.forwarders?.length===1&&anchor.forwarders.some(path=>
+  path.id_hash===fingerprint('forwarder','buyship')&&path.manual===true&&path.quote===true);
+const sandboxDestination=d=>!!d&&(d.country==='HK'&&Object.keys(d).length===1||
+  d.country==='US'&&Object.keys(d).length===2&&typeof d.state==='string'&&/^[A-Z]{2}$/.test(d.state));
+const sandboxSource=o=>['snkrdunk','mercari'].includes(o?.source);
 const catalogAnchor=v=>typeof v==='string'&&v.length<=240&&/^[a-z]{2}:[^:\s/\\?#]{1,80}:[A-Za-z0-9/._-]{1,80}:[^:\s/\\?#]{1,80}$/.test(v);
 const labels={research:'Seller listing research',select:'Seller listing choice',handoff:'Forwarder review','recheck-handoff':'Final listing check',psa:'PSA record lookup','read-certificate':'Certificate number reading'};
 const psaMessages={found:'PSA record found. Open the current check to see which fields, if any, were compared. Physical authenticity remains unverified.',not_found:'No PSA record found for this certificate number. Physical authenticity remains unverified.',invalid:'PSA did not accept this certificate number. No certificate record was verified.',unavailable:'PSA lookup unavailable. No certificate record was verified. Review the current access status before another lookup.',mismatch:'PSA record differs from the compared seller claim. Review the conflicting fields before continuing.'};
@@ -100,7 +107,8 @@ function responseOriginSources(operation,request,response){
  if(listings.some(o=>!knownOfferOrigin(o,Object.keys(ORIGIN_HOSTS))))return null;
  const sources=[...new Set(listings.map(o=>o.source))].sort();
  const scope=operation==='select'||operation==='handoff'?betaScope():null;
- const readinessSources=scope?.manualMercariHandoff&&sources.length===1&&sources[0]==='mercari'?scope.researchSources:sources;
+ const readinessSources=scope?.manualMercariHandoff&&sources.length===1&&sources[0]==='mercari'||
+   scope?.bnsSandboxPreview&&sources.length===1&&scope.researchSources.includes(sources[0])?scope.researchSources:sources;
  if(!readinessOrigin(response.source_readiness,readinessSources))return null;
  return sources;
 }
@@ -118,6 +126,8 @@ function begin(doc,{version,request_id,operation,request},now=Date.now()){
   if(operation==='handoff'&&!doc.commerceAnchor.forwarders?.some(p=>p.id_hash===fingerprint('forwarder',request.forwarder)&&(p.quote||p.manual)))fail('commerce_reselection_required');
   if(operation==='handoff'&&betaScope()?.manualMercariHandoff&&(!manualMercariCapability(doc.commerceAnchor)||
     request.forwarder!=='buyship'||!mercariManualDestination(request.destination)||request.variant_key!==undefined))fail('read_only_scope');
+  if(operation==='handoff'&&betaScope()?.bnsSandboxPreview&&(!sandboxCapability(doc.commerceAnchor)||
+    request.forwarder!=='buyship'||!sandboxDestination(request.destination)))fail('read_only_scope');
   if(operation==='recheck-handoff'&&(!hasSelectionBinding(doc.commerceAnchor)||doc.commerceAnchor.selection_hash!==handleHash(request.selection_id)||doc.commerceAnchor.expiresAt<=now||doc.commerceAnchor.review_expiresAt<=now||doc.commerceAnchor.review_hash!==fingerprint('review',[request.review_id,request.forwarder,request.destination])))fail('commerce_reselection_required');
   const id=randomUUID(),anchor=['handoff','recheck-handoff'].includes(operation)?doc.commerceAnchor.card_id:request.card_id;
   const summary={schema:'pokemon.chat-commerce-summary.v1',actor:'user_action',operation,started_at:new Date(now).toISOString(),recorded_at:new Date(now).toISOString(),status:'pending',requires_refresh:true,...(anchor?{card_id:anchor}:{})};
@@ -145,9 +155,13 @@ function finish(doc,{event_id,operation,request,response,error},now=Date.now()){
       text='Certificate-number reading finished. Candidates require confirmation. PSA was not queried; physical authenticity remains unverified.';
     }else if(operation==='select'){
       const o=response.offer;
-      const eligible=betaScope()?.manualMercariHandoff
+      const scope=betaScope();
+      const eligible=scope?.manualMercariHandoff
         ? response.mode==='on_demand_research'&&manualMercariCapability(doc.commerceAnchor)&&mercariManualOfferAllowed(o,request.card_id,now)
-        : canSelectForTarget(o,request.card_id,now);
+        : scope?.bnsSandboxPreview
+          ? response.mode==='on_demand_research'&&sandboxCapability(doc.commerceAnchor)&&sandboxSource(o)&&
+            (canSelectForTarget(o,request.card_id,now)||mercariManualOfferAllowed(o,request.card_id,now))
+          : canSelectForTarget(o,request.card_id,now);
       if(!eligible||!Number.isFinite(Date.parse(response.expires_at))||Date.parse(response.expires_at)<=now||!doc.commerceAnchor?.offer_hashes?.some(original=>original.request_hash===offerHash(request.card_id,o)&&original.evidence_hash===evidenceHash(o))||o.offer_id!==request.offer_id||o.observed_at!==request.expected_observed_at||o.price_minor!==request.expected_price_minor||o.currency!==request.currency)fail('invalid_commerce_response');
       summary.status='selected';summary.expires_at=response.expires_at;text='You chose a seller listing. This choice does not verify the card or seller claims.';anchor={...doc.commerceAnchor,card_id:request.card_id,selection_hash:handleHash(response.selection_id),url_hash:fingerprint('selected-url',o.url),quote_binding_hash:quoteBinding(request.card_id,o),selection_binding_hash:selectionBinding(request.card_id,o),observed_at:o.observed_at,expiresAt:Date.parse(response.expires_at)};
     }else if(operation==='handoff'){
@@ -157,11 +171,18 @@ function finish(doc,{event_id,operation,request,response,error},now=Date.now()){
       if(!capability||(response.quote||response.provider_result?.status==='variant_selection_required')&&!capability.quote||!response.quote&&!response.provider_result&&!capability.manual)fail('invalid_commerce_response');
       if(response.forwarder.id!==request.forwarder||fingerprint('selected-url',response.product_url)!==doc.commerceAnchor?.url_hash)fail('invalid_commerce_response');
       const refreshed=response.offer;
-      const eligible=betaScope()?.manualMercariHandoff
+      const scope=betaScope();
+      const eligible=scope?.manualMercariHandoff
         ? response.mode==='on_demand_research'&&response.status==='manual_handoff_required'&&response.selection_id===request.selection_id&&
           response.quote===null&&response.provider_result===undefined&&manualMercariCapability(doc.commerceAnchor)&&
           mercariManualDestination(response.destination)&&mercariManualOfferAllowed(refreshed,doc.commerceAnchor.card_id,now)
-        : offerEvidence(refreshed,now).canSelect;
+        : scope?.bnsSandboxPreview
+          ? response.mode==='on_demand_research'&&response.selection_id===request.selection_id&&sandboxCapability(doc.commerceAnchor)&&
+            sandboxSource(refreshed)&&sandboxDestination(response.destination)&&
+            (bnsSandboxQuotable(refreshed,doc.commerceAnchor.card_id,now)||response.status==='manual_handoff_required'&&response.quote===null&&
+              response.provider_result===undefined&&response.quote_status==='grade_review_required'&&
+              refreshed.grade?.review_required===true&&mercariManualOfferAllowed(refreshed,doc.commerceAnchor.card_id,now))
+          : offerEvidence(refreshed,now).canSelect;
       if(!hasSelectionBinding(doc.commerceAnchor)||!eligible||!observationIsCurrent(refreshed.observed_at,doc.commerceAnchor.observed_at,response.checked_at,now,new Date(doc.commerceAnchor.expiresAt).toISOString())||selectionBinding(doc.commerceAnchor.card_id,refreshed)!==doc.commerceAnchor.selection_binding_hash||quoteBinding(doc.commerceAnchor.card_id,refreshed)!==doc.commerceAnchor.quote_binding_hash)fail('invalid_commerce_response');
       if(response.quote){const q=response.quote,l=q.listing,d=q.buyship.destination;if(q.card_id!==doc.commerceAnchor.card_id||!l||!observationIsCurrent(l.observed_at,doc.commerceAnchor.observed_at,q.buyship.quoted_at,now,new Date(doc.commerceAnchor.expiresAt).toISOString())||quoteBinding(q.card_id,{...l,price_minor:l.ask?.subunit_amount??null,currency:l.ask?.currency??null})!==doc.commerceAnchor.quote_binding_hash||!d||d.country!==request.destination.country||(d.state||'')!==(request.destination.state||'')||request.variant_key&&q.buyship.variant_key!==request.variant_key)fail('invalid_commerce_response');}
       anchor={...doc.commerceAnchor,review_hash:response.review_id?fingerprint('review',[response.review_id,request.forwarder,request.destination]):null,review_expiresAt:Math.min(doc.commerceAnchor.expiresAt,Date.parse(refreshed.fresh_until),response.quote?Date.parse(response.quote.buyship.expires_at):Infinity)};
