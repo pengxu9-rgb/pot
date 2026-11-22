@@ -37,8 +37,8 @@ test("lookup plans name the exact PokeInvest card for each printing", () => {
     assert.equal(plan.expectedName, name, c.card_id); assert.equal(plan.set, set, c.card_id);
   }
   // The search carries the printing's words, as the trial needed to reach the Master Ball card.
-  assert.equal(lookup(card("ja:SV2A:025/165:reverse_masterball", "ピカチュウ")).query, "Pikachu Master Ball 25");
-  assert.equal(lookup(card("ja:SV2A:201/165:holo", "リザードンex")).query, "Charizard ex 201");
+  assert.deepEqual(lookup(card("ja:SV2A:025/165:reverse_masterball", "ピカチュウ")).queries, ["Pikachu Master Ball 25 Japanese Scarlet & Violet 151", "Pikachu 25 Japanese Scarlet & Violet 151", "Pikachu Master Ball 25", "Pikachu 25"]);
+  assert.deepEqual(lookup(card("ja:SV2A:201/165:holo", "リザードンex")).queries, ["Charizard ex 201 Japanese Scarlet & Violet 151", "Charizard ex 201"]);
   // English sets outside the table use the catalog's own set name.
   assert.equal(lookup(card("en:SWSH6:056/198:normal", "Haunter"), "Chilling Reign").set, "Chilling Reign");
 });
@@ -70,7 +70,16 @@ test("anything that cannot be proved gives no lookup, never a near match", () =>
   assert.equal(lookup(c, null, facets(["25"])).expectedName, "Pikachu #25");
   const at = (...variants) => withDetail(c, {siblings: variants});
   assert.equal(lookup(c, null, at("reverse_masterball")).expectedName, "Pikachu #25", "the Master Ball mirror has its own bracket");
-  assert.equal(lookup(c, null, at("reverse_masterball", "reverse_pokeball")).refused, "lookalike_not_priced_separately", "the Poké Ball mirror may be sold under the plain card");
+  // Japanese 151 commons: the product owner relaxed the rule for the Poké Ball mirror only (trial titles showed no mix).
+  assert.equal(lookup(c, null, at("reverse_masterball", "reverse_pokeball")).expectedName, "Pikachu #25");
+  assert.equal(lookup(c, null, at("reverse_masterball", "reverse_pokeball", "normal_stamped")).refused, "lookalike_not_priced_separately", "any other lookalike still refuses");
+  assert.equal(lookup(card("ja:SV2A:025/165:reverse_pokeball", "ピカチュウ"), null, withDetail(card("ja:SV2A:025/165:reverse_pokeball", "ピカチュウ"), {siblings: ["normal"]})).refused, "printing_not_priced_separately", "the mirror itself still gets no number");
+  const s8 = card("ja:S8B:100/184:normal", "ブラッキーV");
+  assert.equal(lookup(s8, null, withDetail(s8, {siblings: ["reverse_pokeball"]})).refused, "lookalike_not_priced_separately", "other sets are unchanged");
+  const holo = card("ja:SV2A:006/165:holo", "リザードンex");
+  assert.equal(lookup(holo, null, withDetail(holo, {siblings: ["reverse_pokeball"]})).refused, "lookalike_not_priced_separately", "only the plain printing");
+  const en151 = card("en:SV03.5:025/165:normal", "Pikachu");
+  assert.equal(lookup(en151, null, withDetail(en151, {siblings: ["reverse_pokeball"]})).refused, "lookalike_not_priced_separately", "English 151 is unchanged");
   assert.equal(lookup(card("ja:SV2A:025/165:reverse_masterball", "ピカチュウ"), null, withDetail(card("ja:SV2A:025/165:reverse_masterball", "ピカチュウ"), {siblings: ["normal", "reverse_pokeball"]})).expectedName, "Pikachu [Master Ball] #25");
   const rev = card("en:SV03.5:025/165:reverse", "Pikachu");
   assert.equal(lookup(rev, null, withDetail(rev, {siblings: ["normal", "reverse_cosmos"]})).refused, "lookalike_not_priced_separately", "a cosmos reverse may sell as [Reverse Holo]");
@@ -169,12 +178,39 @@ test("server reads search without the key, prices with it, and keeps the answer 
   assert.equal(r.status, "matched"); assert.equal(r.pokeinvest.id, "pi_62900"); assert.equal(r.source.attribution, "Prices by PokeInvest");
   assert.equal(r.values[0].median_minor, 50); assert.equal(r.values[1].enough, false);
   assert.equal(s.calls.length, 2);
-  assert.ok(s.calls[0].url.startsWith("https://www.pokeinvest.io/api/search?q=Pikachu+25&limit=25"));
+  assert.ok(s.calls[0].url.startsWith("https://www.pokeinvest.io/api/search?q=Pikachu+25+Japanese+Scarlet+%26+Violet+151&limit=25"));
   assert.equal(s.calls[0].headers["X-API-Key"], undefined, "search is keyless");
   assert.equal(s.calls[1].headers["X-API-Key"], KEY);
   assert.ok(s.calls.every(x => x.redirect === "error" && x.credentials === "omit" && !x.url.includes(KEY)));
   now += 9 * 60000; await reference(c, {fetchImpl: s.fetchImpl, env, clock: () => now}); assert.equal(s.calls.length, 2);
   now += 2 * 60000; await reference(c, {fetchImpl: s.fetchImpl, env, clock: () => now}); assert.equal(s.calls.length, 4);
+});
+
+test("the real Japanese 151 search answer gives the plain card, with its [Reverse] and [Master Ball] siblings", async () => {
+  // Shaped like PokeInvest's answer to "Pikachu 25 Japanese 151" in the 22 Nov search test.
+  const real = [{id: "pi_62900", name: "Pikachu #25", set: "Japanese Scarlet & Violet 151"}, {id: "pi_28780", name: "Pikachu [Master Ball] #25", set: "Japanese Scarlet & Violet 151"}, {id: "pi_28781", name: "Pikachu [Reverse] #25", set: "Japanese Scarlet & Violet 151"}];
+  const c = card("ja:SV2A:025/165:normal", "ピカチュウ");
+  assert.deepEqual(match.pickCandidate(lookup(c, null, withDetail(c, {siblings: ["reverse_masterball", "reverse_pokeball"]})), real), {id: "pi_62900"});
+  const mb = card("ja:SV2A:025/165:reverse_masterball", "ピカチュウ");
+  assert.deepEqual(match.pickCandidate(lookup(mb, null, withDetail(mb, {siblings: ["normal", "reverse_pokeball"]})), real), {id: "pi_28780"});
+  // The relaxation holds only where PokeInvest lists the Poké Ball mirror as its own [Reverse] card.
+  assert.deepEqual(match.pickCandidate(lookup(c, null, withDetail(c, {siblings: ["reverse_masterball", "reverse_pokeball"]})), real.slice(0, 2)), {refused: "lookalike_not_priced_separately"});
+  assert.deepEqual(match.pickCandidate(lookup(c, null, withDetail(c, {siblings: ["reverse_masterball"]})), real.slice(0, 2)), {id: "pi_62900"}, "no Poké Ball sibling, nothing required");
+  // "[Reverse]" is a known label only in Japanese 151.
+  const other = lookup(card("ja:S8B:101/184:holo", "ブラッキーVMAX"));
+  assert.deepEqual(match.pickCandidate(other, [{id: "pi_1", name: "Umbreon VMAX #101", set: "Japanese VMAX Climax"}, {id: "pi_2", name: "Umbreon VMAX [Reverse] #101", set: "Japanese VMAX Climax"}]), {refused: "printing_ambiguous"});
+});
+
+test("a full page on the narrowest search refuses at once, and an unmatched printing tries all four searches", async () => {
+  server._reset();
+  const full = Array.from({length: 25}, (_, i) => ({id: "pi_" + (900 + i), name: "Pikachu #" + (100 + i), set: "Japanese Scarlet & Violet 151"}));
+  const a = stubFetch([["/api/search?", 200, {cards: full}]]);
+  const r = await reference(card("ja:SV2A:201/165:holo", "リザードンex"), {fetchImpl: a.fetchImpl, env});
+  assert.equal(r.reason, "search_incomplete"); assert.equal(a.calls.length, 1);
+  server._reset();
+  const b = stubFetch([["/api/search?", 200, {cards: []}]]);
+  const m = await reference(card("ja:SV2A:025/165:reverse_masterball", "ピカチュウ"), {fetchImpl: b.fetchImpl, env});
+  assert.equal(m.reason, "not_found"); assert.equal(b.calls.length, 4); assert.ok(b.calls.every(x => x.url.includes("/api/search?") && !x.headers["X-API-Key"]));
 });
 
 test("a printing's own words come first, then the plain search, both without the key", async () => {
@@ -186,14 +222,14 @@ test("a printing's own words come first, then the plain search, both without the
     return new Response(JSON.stringify(mb), {status: 200}); };
   const r = await reference(card("ja:SV2A:025/165:reverse_masterball", "ピカチュウ"), {fetchImpl, env});
   assert.equal(r.status, "matched"); assert.equal(r.values[0].median_minor, 3000);
-  assert.deepEqual(calls.map(c => [c.url.replace(/&limit=25$/, "").replace("https://www.pokeinvest.io", ""), !!c.key]), [["/api/search?q=Pikachu+Master+Ball+25", false], ["/api/search?q=Pikachu+25", false], ["/api/prices/pi_28780", true]]);
+  assert.deepEqual(calls.map(c => [c.url.replace(/&limit=25$/, "").replace("https://www.pokeinvest.io", ""), !!c.key]), [["/api/search?q=Pikachu+Master+Ball+25+Japanese+Scarlet+%26+Violet+151", false], ["/api/search?q=Pikachu+25+Japanese+Scarlet+%26+Violet+151", false], ["/api/prices/pi_28780", true]]);
 });
 
 test("no match is an answer, not an error, and makes no keyed call", async () => {
   server._reset();
   const s = stubFetch([["/api/search?", 200, {cards: [{id: "pi_1", name: "Pikachu #25", set: "Korean Scarlet & Violet 151"}]}]]);
   const r = await reference(card("ja:SV2A:025/165:normal", "ピカチュウ"), {fetchImpl: s.fetchImpl, env});
-  assert.equal(r.status, "no_match"); assert.equal(r.reason, "not_found"); assert.equal(r.values, undefined); assert.equal(s.calls.length, 1);
+  assert.equal(r.status, "no_match"); assert.equal(r.reason, "not_found"); assert.equal(r.values, undefined); assert.equal(s.calls.length, 2, "the set-name search, then the plain one");
   const none = stubFetch([]);
   const p = await reference(card("ja:SV2A:025/165:reverse_pokeball", "ピカチュウ"), {fetchImpl: none.fetchImpl, env});
   assert.equal(p.reason, "printing_not_priced_separately"); assert.equal(none.calls.length, 0);

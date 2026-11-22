@@ -1,6 +1,6 @@
 "use strict";
 // Server-side PokeInvest read for one catalog card (product owner, 2026-11-22: "Build the PokeInvest reference value").
-// One keyless search, then one keyed price read; never a retry. Answers stay in this process's memory for ten
+// Up to four keyless searches (narrowest first), then one keyed price read; never a retry. Answers stay in this process's memory for ten
 // minutes at most (the free plan allows 1,000 calls a month; the beta app runs one instance, so 25 keyed reads a day is the cap) and are never written to chat history or passed to
 // agents: PokeInvest's terms forbid redistribution, and its free key asks for "Prices by PokeInvest" wherever shown.
 const {lookupPlan, pickCandidate, sameCard, referenceValues, MIN_SALES, MAX_WINDOW_DAYS, PAGE} = require("./pokeinvestMatch.cjs");
@@ -76,9 +76,9 @@ async function read(card, {setName = null, detail = null, fetchImpl = fetch, env
   if (plan.refused) return remember(result(card, "no_match", {reason: plan.refused}, now));
   // Bound by its own time limit, not one shopper's request: a second shopper may be waiting on this answer.
   const search = q => get(`/api/search?${new URLSearchParams({q, limit: "25"})}`, {call: "search", fetchImpl, clock});
-  let pick = pickCandidate(plan, (await search(plan.query))?.cards);
-  // If the printing's words found nothing, the plain name and number may still reach it (both searches are keyless).
-  if (pick.refused === "not_found" && plan.fallbackQuery) pick = pickCandidate(plan, (await search(plan.fallbackQuery))?.cards);
+  // Narrowest search first; a later one runs only if the earlier found no such card (all keyless).
+  let pick = {refused: "not_found"};
+  for (const q of plan.queries) { pick = pickCandidate(plan, (await search(q))?.cards); if (pick.refused !== "not_found") break; }
   if (pick.refused) return remember(result(card, "no_match", {reason: pick.refused}, now));
   const today = new Date(now).toISOString().slice(0, 10);
   if (today !== day) { day = today; keyedToday = 0; }
