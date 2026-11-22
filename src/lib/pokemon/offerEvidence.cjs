@@ -271,4 +271,4 @@ function comparableAskStats(group,clock=Date.now(),certificateResults={},targetC
     oldest_observed_at:times[0],newest_observed_at:times.at(-1)};
 }
 module.exports = {offerEvidence, comparableOfferGroupKey, groupComparableOffers, certificateBlocksSelection, listingObservations, listingCoverage,
-  offerSection,comparisonSections,filterComparisonOffers,comparableAskStats,canSelectForTarget};
+  offerSection,comparisonSections,filterComparisonOffers,comparableAskStats,canSelectForTarget,listingKey};
