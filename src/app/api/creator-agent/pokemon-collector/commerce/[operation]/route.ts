@@ -43,8 +43,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ ope
       const pokeinvest=require("@/lib/pokemon/pokeinvestServer.cjs");
       if(!pokeinvest.enabled())return json(403,{error:"pokeinvest_disabled"});
       if(!payload||typeof payload!=="object"||Array.isArray(payload)||Object.keys(payload).join()!=="card_id"||typeof payload.card_id!=="string")return json(400,{error:"invalid_commerce_request"});
-      const {card,set}=await require("@/lib/pokemon/liveCatalog.cjs").liveCatalog().card(payload.card_id,req.signal);
-      return json(200,await pokeinvest.reference(card,{setName:set?.name??null,signal:req.signal}));
+      const detail=await require("@/lib/pokemon/liveCatalog.cjs").liveCatalog().card(payload.card_id,req.signal);
+      return json(200,await pokeinvest.reference(detail.card,{setName:detail.set?.name??null,detail,signal:req.signal}));
     }
     if(operation==="research"&&Array.isArray(payload?.platforms)&&payload.platforms.includes("shopify")){
       // Catalog terms require query-time results. This read is intentionally

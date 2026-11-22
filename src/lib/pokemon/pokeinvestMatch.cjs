@@ -2,7 +2,11 @@
 // Sold-price reference from PokeInvest for one exact catalog printing (product owner, 2026-11-22).
 // A wrong value is worse than none: a PokeInvest card is used only when its set, number, name and printing all
 // match the catalog card exactly. Anything this file cannot prove gives "no value", never a near match.
-const NAMES = require("./pokeinvestNames.json");
+const {ja: NAMES, dex: DEX} = require("./pokeinvestNames.json");
+// From the reviewed catalog: numbers where two catalog printings would ask PokeInvest for the same card, and sets
+// that also hold 1st edition or shadowless printings (there a plain "normal"/"holo" record says no edition).
+const PRINTINGS = require("./pokeinvestPrintings.json");
+const AMBIGUOUS = new Set(PRINTINGS.ambiguous), EDITION_SETS = new Set(PRINTINGS.edition_sets);
 
 // PokeInvest set names, checked against its own search results in the 22 Nov trial. Japanese sets have no
 // automatic match: a set is added here only after its name is seen on PokeInvest.
@@ -20,38 +24,66 @@ const PRINTING = {
   normal_1st_edition: "1st Edition", holo_1st_edition: "1st Edition", holo_shadowless_1st_edition: "1st Edition",
   holo_shadowless: "Shadowless", normal_shadowless: "Shadowless",
 };
+const PLAIN = new Set(["normal", "holo", "standard"]);
 const REGION = {"アローラ": "Alolan", "ガラル": "Galarian", "ヒスイ": "Hisuian", "パルデア": "Paldean"};
 const SUFFIX = /^(.*?)(ex|EX|GX|V|VMAX|VSTAR)?$/;
 // The rule for showing a number (doc "Pot card value and price history", proposed minimum).
 const MIN_SALES = 5, MAX_WINDOW_DAYS = 90;
 
+// English name of a Japanese card, and the English species it names (for the Pokédex cross-check).
 function japaneseName(name) {
   const parts = String(name || "").split(/[&＆]/);
   if (!parts.length || parts.length > 3) return null;
-  const out = [];
+  const out = [], species = [];
   for (const [i, raw] of parts.entries()) {
     let word = raw.trim(), region = "";
     for (const [ja, en] of Object.entries(REGION)) if (word.startsWith(ja)) { region = en + " "; word = word.slice(ja.length).trim(); }
     // A tag-team suffix ("GX") belongs to the whole name, so only the last part may carry one.
-    const [, species, suffix = ""] = word.match(SUFFIX);
+    const [, base, suffix = ""] = word.match(SUFFIX);
     if (suffix && i !== parts.length - 1) return null;
-    const english = NAMES[species.trim()];
+    const english = Object.hasOwn(NAMES, base.trim()) ? NAMES[base.trim()] : null;
     if (!english) return null;
-    out.push(region + english + (suffix ? " " + suffix : ""));
+    out.push(region + english + (suffix ? " " + suffix : "")); species.push(english);
   }
-  return out.join(" & ");
+  return {name: out.join(" & "), species};
 }
 
-// What to look for, or why there is nothing to look for. `setName` is the catalog's set name (English cards only).
-function lookupPlan(card, setName = null) {
+// The catalog's own review state for this card. Anything still under review gets no number.
+function identityConfirmed(detail) {
+  if (!detail) return true;
+  if (detail.card && Object.hasOwn(detail.card, "title_review")) return false;
+  const status = detail.number_context?.observed_printed_number?.status;
+  return !["different_text_observed", "reading_hold"].includes(status);
+}
+const dexIds = detail => (Array.isArray(detail?.discovery_facets) ? detail.discovery_facets : [])
+  .filter(f => f?.facet_type === "dex_id" && /^[0-9]{1,4}$/.test(f.value)).map(f => String(Number(f.value)));
+
+// What to look for, or why there is nothing to look for. `setName` is the catalog's set name (English cards only);
+// `detail` is the catalog card detail (review state and Pokédex facets), when the caller has it.
+function lookupPlan(card, setName = null, detail = null) {
   if (!card || !["ja", "en"].includes(card.language)) return {refused: "unsupported_language"};
-  const set = SET_NAMES[`${card.language}:${card.set_code}`] || (card.language === "en" && typeof setName === "string" && setName.trim() ? setName.trim() : null);
+  if (!identityConfirmed(detail)) return {refused: "catalog_identity_unconfirmed"};
+  const setKey = `${card.language}:${card.set_code}`;
+  const set = SET_NAMES[setKey] || (card.language === "en" && typeof setName === "string" && setName.trim() ? setName.trim() : null);
   if (!set) return {refused: "set_not_mapped"};
   if (!Object.hasOwn(PRINTING, card.variant)) return {refused: "printing_not_priced_separately"};
+  if (AMBIGUOUS.has(`${setKey}:${card.collector_number}`)) return {refused: "printing_ambiguous"};
+  if (EDITION_SETS.has(setKey) && PLAIN.has(card.variant)) return {refused: "edition_not_stated"};
+  // The live catalog's own list of printings at this number decides too, so a printing added after the table was
+  // built is still caught.
+  const siblings = Array.isArray(detail?.variants_at_number) ? detail.variants_at_number.filter(v => v && v.card_id !== card.card_id && typeof v.variant === "string") : [];
+  if (siblings.some(v => Object.hasOwn(PRINTING, v.variant) && PRINTING[v.variant] === PRINTING[card.variant])) return {refused: "printing_ambiguous"};
+  if (PLAIN.has(card.variant) && siblings.some(v => /1st_edition|shadowless/.test(v.variant))) return {refused: "edition_not_stated"};
   const numerator = String(card.collector_number || "").split("/")[0];
   if (!/^[0-9]{1,4}$/.test(numerator)) return {refused: "number_not_supported"};
   const number = String(Number(numerator));
-  const name = card.language === "ja" ? japaneseName(card.name) : (/^[\x20-\x7eé♀♂]{1,60}$/.test(card.name || "") ? card.name.trim() : null);
+  let name = null;
+  if (card.language === "ja") {
+    const parsed = japaneseName(card.name), ids = dexIds(detail);
+    // The Japanese name and the card's own Pokédex numbers must name the same species.
+    if (parsed && detail && (!ids.length || [...parsed.species].sort().join("|") !== ids.map(id => DEX[id] || "?").sort().join("|"))) return {refused: "name_not_mapped"};
+    name = parsed?.name || null;
+  } else if (/^[A-Za-z0-9 .'’:\-éÉ♀♂&]{1,60}$/.test(card.name || "")) name = card.name.trim().replace(/\s+/g, " ");
   if (!name) return {refused: "name_not_mapped"};
   const bracket = PRINTING[card.variant];
   return {query: `${name} ${number}`, set, expectedName: `${name}${bracket ? ` [${bracket}]` : ""} #${number}`};
@@ -65,26 +97,30 @@ function pickCandidate(plan, candidates) {
   if (hits.length === 1) return {id: hits[0].id};
   return {refused: hits.length ? "ambiguous" : "not_found"};
 }
+// The price answer must describe the card that was asked for.
+const sameCard = (plan, prices) => norm(prices?.name) === norm(plan.expectedName) && (prices?.set_name === undefined || prices.set_name === plan.set);
 
 const cents = v => (typeof v === "number" && Number.isFinite(v) && v >= 0 && v < 1e7 ? Math.round(v * 100) : null);
 const count = v => (Number.isSafeInteger(v) && v >= 0 ? v : null);
 const date = v => (typeof v === "string" && /^\d{4}-\d{2}-\d{2}/.test(v) ? v.slice(0, 10) : null);
-function entry(kind, company, grade, b) {
+function entry(kind, company, grade, b, duplicated = false) {
   const sales = count(b?.sales), window = count(b?.window_days), median = cents(b?.median_usd);
-  const enough = median !== null && sales !== null && window !== null && sales >= MIN_SALES && window <= MAX_WINDOW_DAYS;
-  return {kind, company, grade, enough, sales, window_days: window, median_minor: enough ? median : null,
-    low_minor: enough ? cents(b?.low_usd) : null, high_minor: enough ? cents(b?.high_usd) : null, newest_sale: date(b?.newest_sale?.date)};
+  const enough = !duplicated && median !== null && sales !== null && window !== null && sales >= MIN_SALES && window <= MAX_WINDOW_DAYS;
+  return {kind, company, grade, enough, sales: duplicated ? null : sales, window_days: duplicated ? null : window, median_minor: enough ? median : null,
+    low_minor: enough ? cents(b?.low_usd) : null, high_minor: enough ? cents(b?.high_usd) : null, newest_sale: duplicated ? null : date(b?.newest_sale?.date)};
 }
-// Sold medians for the matched card. A grade below the rule keeps its sale count and loses its number.
+// Sold medians for the matched card. A grade below the rule keeps its sale count and loses its number; a grade that
+// appears twice (two different PSA 10 rows) shows neither.
 function referenceValues(prices) {
   if (!prices || typeof prices !== "object") return null;
   const out = [];
   if (prices.ungraded) out.push(entry("raw", null, null, prices.ungraded));
-  for (const g of Array.isArray(prices.graded) ? prices.graded.slice(0, 80) : []) {
-    if (typeof g?.grader !== "string" || typeof g?.grade !== "string" || !/^[A-Za-z]{2,10}$/.test(g.grader) || !/^[0-9]{1,2}(\.5)?$/.test(g.grade)) continue;
-    out.push(entry("slab", g.grader.toUpperCase(), g.grade, g));
-  }
+  const graded = (Array.isArray(prices.graded) ? prices.graded.slice(0, 80) : [])
+    .filter(g => typeof g?.grader === "string" && typeof g?.grade === "string" && /^[A-Za-z]{2,10}$/.test(g.grader) && /^[0-9]{1,2}(\.5)?$/.test(g.grade));
+  const seen = new Map();
+  for (const g of graded) { const k = g.grader.toUpperCase() + ":" + g.grade; seen.set(k, (seen.get(k) || 0) + 1); }
+  for (const [k, n] of seen) { const g = graded.find(x => x.grader.toUpperCase() + ":" + x.grade === k); out.push(entry("slab", g.grader.toUpperCase(), g.grade, g, n > 1)); }
   return out;
 }
 const PAGE = /^https:\/\/www\.pokeinvest\.io\/card\/[a-z0-9\-]{1,80}\/[a-z0-9\-]{1,120}$/;
-module.exports = {lookupPlan, pickCandidate, referenceValues, japaneseName, SET_NAMES, PRINTING, MIN_SALES, MAX_WINDOW_DAYS, PAGE};
+module.exports = {lookupPlan, pickCandidate, sameCard, referenceValues, japaneseName, identityConfirmed, SET_NAMES, PRINTING, MIN_SALES, MAX_WINDOW_DAYS, PAGE};

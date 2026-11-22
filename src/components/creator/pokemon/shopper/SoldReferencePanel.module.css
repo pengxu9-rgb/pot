@@ -11,3 +11,5 @@
 .muted { margin:0; font-size:11px; color:#8a9878; line-height:1.5; }
 .footer { margin:0; display:flex; gap:12px; font-size:11px; }
 .credit, .footer a { color:#6f825a; text-decoration:underline; }
+.askedLabel { color:#5f7a3f; font-weight:600; }
+.hidden { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; }
