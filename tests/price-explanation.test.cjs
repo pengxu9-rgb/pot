@@ -37,7 +37,7 @@ test("an exact PSA 10 listing names its printing with language, the grade claim,
 
 test("lookalike finishes and editions are named; an unconfirmed printing says lookalikes can price differently",()=>{
   const o=priced("mb",10000);for(const r of [o.identity_evidence.target,o.identity_evidence.claims])r.finish="reverse_masterball";
-  assert.equal(texts(o,{targetCardId:null})[0],"Printing confirmed · Japanese · Master Ball mirror");
+  assert.equal(texts(o,{targetCardId:null})[0],"Printing recorded · Japanese · Master Ball mirror","no requested card: recorded, never confirmed");
   const c=candidate("cand");assert.equal(texts(c)[0],"Printing not confirmed · lookalike printings can sell for very different prices");
   assert.equal(priceTags(c,{clock,targetCardId:cardId})[0].tone,"warning");
 });
@@ -104,6 +104,11 @@ test("two asks are never called suspicious, ties stay lowest, equal asks say so 
   assert.equal(askPosition(same.offers[0],same,{clock}).text,"Same as the other ask · 2 current asks");
   const zero=group([priced("z0",0),priced("z1",0),priced("z2",10000)]);
   assert.equal(askPosition(zero.offers[0],zero,{clock}).kind,"zero");
+  const mixed=group([priced("w0",0),priced("w1",100),priced("w2",120)]);
+  assert.equal(askPosition(mixed.offers[1],mixed,{clock}).text,"Lowest in this sample · 3 current asks","a zero ask never moves the others");
+  const lone=group([priced("l0",0),priced("l1",100)]);
+  assert.equal(askPosition(lone.offers[1],lone,{clock}).text,"The only ask above 0 · 2 current asks");
+  assert.ok(texts(priced("rc",10000,{grade:{kind:"slab",company:"PSA",value:"10",certificate_verified:false,review_required:true,review_reasons:["ambiguous_grade_claim"]}})).includes("Needs checking · ambiguous grade claim"));
 });
 
 test("no position for a lone listing, an unranked group, a stale ask or a listing outside the group",()=>{

@@ -24,6 +24,8 @@ function printingTag(e, targetCardId, reasons) {
   if (!t || (targetCardId && (e.cardId !== targetCardId || (e.identityEvidence.target_card_id && e.identityEvidence.target_card_id !== targetCardId))))
     return tag("printing", "warning", "Printing not confirmed · lookalike printings can sell for very different prices");
   const parts = [LANGUAGE[t.language] || t.language, FINISH[t.finish], EDITION[t.edition]].filter(Boolean);
+  // Without a requested card there is nothing to confirm against: the listing's own proof is only recorded.
+  if (!targetCardId) return tag("printing", "neutral", parts.length ? `Printing recorded · ${parts.join(" · ")}` : "Printing recorded");
   return tag("printing", "good", parts.length ? `Printing confirmed · ${parts.join(" · ")}` : "Printing confirmed");
 }
 
@@ -57,7 +59,7 @@ function lotTag(e) {
 
 function reviewTag(e) {
   const reasons = e.reviewReasons.filter(r => r !== "Lot quantity needs review");
-  if (reasons.length) return tag("review", "warning", `Needs checking · ${reasons[0]}${reasons.length > 1 ? ` (+${reasons.length - 1} more)` : ""}`);
+  if (reasons.length) return tag("review", "warning", `Needs checking · ${reasons[0].replaceAll("_", " ")}${reasons.length > 1 ? ` (+${reasons.length - 1} more)` : ""}`);
   return e.reviewRequired && !e.reviewReasons.length ? tag("review", "warning", "Needs checking · the grade evidence") : null;
 }
 
@@ -82,9 +84,13 @@ const median = values => {
 };
 const asks = n => `${n} current ${n === 1 ? "ask" : "asks"}`;
 
-function place(price, prices) {
-  const middle = median(prices), all = asks(prices.length), low = Math.min(...prices), high = Math.max(...prices);
+function place(price, allPrices) {
+  const all = asks(allPrices.length);
   if (price === 0) return {kind: "zero", tone: "caution", text: "Price shown as 0 · check the listing before relying on it"};
+  // A zero ask is flagged on its own row and never moves the others' middle, lowest or highest.
+  const prices = allPrices.filter(p => p > 0);
+  if (prices.length < 2) return {kind: "only_priced", tone: "neutral", text: `The only ask above 0 · ${all}`};
+  const middle = median(prices), low = Math.min(...prices), high = Math.max(...prices);
   if (prices.length >= FAR_MINIMUM_ASKS && middle > 0) {
     if (price <= middle * FAR_BELOW) return {kind: "far_below", tone: "caution", text: `Far below the middle of ${all} · check it's genuine and the same card`};
     if (price >= middle * FAR_ABOVE) return {kind: "far_above", tone: "warning", text: `Far above the middle of ${all} · check what's different`};
