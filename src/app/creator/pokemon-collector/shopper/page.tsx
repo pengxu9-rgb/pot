@@ -16,6 +16,10 @@ export default async function Page() {
   const beta=require("@/lib/pokemon/betaScope.cjs").betaScope();
   const shopifyEnabled=require("@/lib/pokemon/shopifyCatalogServer.cjs").enabled();
   const shopifyBuyingEnabled=require("@/lib/pokemon/shopifyBuyingServer.cjs").enabled();
+  // A bad PokeInvest setting turns only the sold-price panel off; the reference route itself still refuses.
+  let soldReferenceEnabled=false;
+  try{soldReferenceEnabled=require("@/lib/pokemon/pokeinvestServer.cjs").enabled();}
+  catch(e){console.warn(JSON.stringify({kind:"pokeinvest_configuration",outcome:(e as {code?:string})?.code||"invalid"}));}
   const ebayInvite = require("@/lib/pokemon/ebayInviteAccess.cjs").inviteOffersPageMode(incoming);
-  return <MobileAgent browsingBeta={!!beta} readOnlyOffers={!!(beta?.readOnlyCrawl || beta?.ebayReadAvailable)} readOnlySources={beta?.researchSources} shopifyEnabled={shopifyEnabled} shopifyBuyingEnabled={shopifyBuyingEnabled} manualMercariHandoff={beta?.manualMercariHandoff===true} bnsSandboxPreview={beta?.bnsSandboxPreview===true} ebayInviteOffersAvailable={!!ebayInvite} />;
+  return <MobileAgent browsingBeta={!!beta} readOnlyOffers={!!(beta?.readOnlyCrawl || beta?.ebayReadAvailable)} readOnlySources={beta?.researchSources} shopifyEnabled={shopifyEnabled} shopifyBuyingEnabled={shopifyBuyingEnabled} soldReferenceEnabled={soldReferenceEnabled} manualMercariHandoff={beta?.manualMercariHandoff===true} bnsSandboxPreview={beta?.bnsSandboxPreview===true} ebayInviteOffersAvailable={!!ebayInvite} />;
 }

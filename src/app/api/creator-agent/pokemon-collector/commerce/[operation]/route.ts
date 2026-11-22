@@ -14,7 +14,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ ope
   try {
     if (!requestAllowed(req.headers) || req.nextUrl.search) return json(403, { error: "collector_caller_denied" });
     const operation = (await params).operation;
-    if (!["research", "select", "handoff", "recheck-handoff", "psa", "read-certificate"].includes(operation)) return json(404, { error: "route_not_found" });
+    if (!["research", "select", "handoff", "recheck-handoff", "psa", "read-certificate", "reference"].includes(operation)) return json(404, { error: "route_not_found" });
     if(operation==="recheck-handoff"&&!syntheticEnabled())return json(403,{error:"read_only_scope"});
     const service = demoRuntime(), session = req.cookies.get(demoCookieName())?.value || "";
     if (!(await validDemoSession(service.directory, session))) return json(403, { error: "collector_caller_denied" });
@@ -37,6 +37,15 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ ope
     let payload; try { payload = JSON.parse(Buffer.concat(chunks).toString("utf8")); } catch { return json(400, { error: "invalid_commerce_request" }); }
     if(transientEbay&&(!Array.isArray(payload?.platforms)||payload.platforms.length!==1||
       !["ebay","ebay_us"].includes(payload.platforms[0])))return json(403,{error:"read_only_scope"});
+    if(operation==="reference"){
+      // Sold-price reference for one catalog printing. Like the Shopify read, it is never passed to
+      // beginCommerce/finishCommerce or the durable chat store: PokeInvest's terms forbid redistribution.
+      const pokeinvest=require("@/lib/pokemon/pokeinvestServer.cjs");
+      if(!pokeinvest.enabled())return json(403,{error:"pokeinvest_disabled"});
+      if(!payload||typeof payload!=="object"||Array.isArray(payload)||Object.keys(payload).join()!=="card_id"||typeof payload.card_id!=="string")return json(400,{error:"invalid_commerce_request"});
+      const detail=await require("@/lib/pokemon/liveCatalog.cjs").liveCatalog().card(payload.card_id,req.signal);
+      return json(200,await pokeinvest.reference(detail.card,{setName:detail.set?.name??null,detail,signal:req.signal}));
+    }
     if(operation==="research"&&Array.isArray(payload?.platforms)&&payload.platforms.includes("shopify")){
       // Catalog terms require query-time results. This read is intentionally
       // never passed to beginCommerce/finishCommerce or the durable chat store.
@@ -90,6 +99,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ ope
   } catch (e) {
     const code = e instanceof Error ? e.message : "";
     if(["shopify_rate_limited","shopify_unavailable","shopify_listing_changed","shopify_listing_unavailable","shopify_product_changed","shopify_result_limit"].includes(code))return json(code==="shopify_rate_limited"?429:code.startsWith("shopify_listing_")||code==="shopify_product_changed"?409:503,{error:code});
+    if(["pokeinvest_rate_limited","pokeinvest_daily_limit"].includes(code))return json(429,{error:code});
+    if(code==="pokeinvest_unavailable")return json(503,{error:code});
     if(["source_shared_allowance_exhausted","source_shared_budget_unavailable","source_window_closed"].includes(code))return json(409,{error:code});
     if(code==="read_only_scope")return json(403,{error:code});
     if(["grade_review_required","chat_version_conflict","logical_turn_in_progress","commerce_check_already_recorded","commerce_reselection_required","commerce_history_limit","commerce_reservation_expired","offer_changed","offer_unavailable","selection_expired","selection_not_found"].includes(code))return json(409,{error:code});

@@ -106,6 +106,8 @@ if (env.POKEMON_COMMERCE_EBAY_BROWSE_ENABLED !== "true") {
 }
 for (const key of Object.keys(sidecarEnv))
   if (key.startsWith("POT_EBAY_INVITE_OFFERS_") || key.startsWith("POT_EBAY_SEARCH_")) delete sidecarEnv[key];
+// Only Next reads PokeInvest; the Python sidecar never receives its key.
+delete sidecarEnv.POKEINVEST_API_KEY;
 const commerce = require("./commerce-sidecar.cjs").start(root, sidecarEnv);
 if (commerce) Object.assign(nextEnv, commerce.env);
 else if (beta?.readOnlyEbay) {
@@ -353,7 +355,7 @@ async function sendInviteOffers(req, res, searchSurface) {
             res.end(JSON.stringify({error:"shopify_buying_disabled"}));return;
           }
           if(req.url.startsWith("/api/creator-agent/pokemon-collector/commerce/")&&
-            !(beta.readOnlyCrawl&&["/api/creator-agent/pokemon-collector/commerce/research","/api/creator-agent/pokemon-collector/commerce/read-certificate"].includes(req.url))&&
+            !(beta.readOnlyCrawl&&["/api/creator-agent/pokemon-collector/commerce/research","/api/creator-agent/pokemon-collector/commerce/read-certificate","/api/creator-agent/pokemon-collector/commerce/reference"].includes(req.url))&&
             !((beta.manualMercariHandoff||beta.bnsSandboxPreview)&&commerce&&["/api/creator-agent/pokemon-collector/commerce/select","/api/creator-agent/pokemon-collector/commerce/handoff"].includes(req.url))&&
             !(beta.readOnlyEbay&&commerce&&Date.parse(env.POKEMON_COMMERCE_EBAY_READ_UNTIL)>Date.now()&&
               req.url==="/api/creator-agent/pokemon-collector/commerce/research")){

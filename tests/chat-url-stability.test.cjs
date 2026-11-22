@@ -59,6 +59,7 @@ function harness(initialId=null,{browsingBeta=true,readOnlyOffers=false}={}){
   const moduleValue={exports:{}};
   vm.runInNewContext(compiled,{exports:moduleValue.exports,module:moduleValue,window:browser,require(id){
     if(id==='./useShopifyCatalog')return require('./helpers/disabledShopifyHook.cjs');
+    if(id==='./useSoldReference')return require('./helpers/disabledSoldReferenceHook.cjs');
       if(id==='react')return React;
     if(id==='next/navigation')return{useRouter:()=>({replace:url=>routerNavigations.push(url)}),useSearchParams:()=>({get:()=>desired})};
     if(id==='../../pokemonClient')return{pokemonApi:api};

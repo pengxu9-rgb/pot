@@ -1,0 +1,15 @@
+.panel { border:1px solid #dce6ce; border-radius:8px; background:#fbfcf8; padding:10px 12px; margin:0 0 10px; display:grid; gap:6px; }
+.panel h4 { margin:0; font-size:12.5px; font-weight:600; color:#4f5f3f; }
+.panel h4 span { font-weight:400; color:#8a9878; margin-left:4px; font-size:11px; }
+.values { margin:0; display:grid; grid-template-columns:repeat(auto-fit,minmax(110px,1fr)); gap:6px; }
+.values>div { border:1px solid #e7eddd; border-radius:6px; padding:6px 8px; background:#fff; }
+.values>div.asked { border-color:#9fb57f; }
+.values dt { font-size:11px; color:#7b8a69; }
+.values dd { margin:2px 0 0; display:grid; gap:1px; }
+.values strong { font-size:15px; color:#33402a; font-weight:600; }
+.values small { font-size:10.5px; color:#8a9878; }
+.muted { margin:0; font-size:11px; color:#8a9878; line-height:1.5; }
+.footer { margin:0; display:flex; gap:12px; font-size:11px; }
+.credit, .footer a { color:#6f825a; text-decoration:underline; }
+.askedLabel { color:#5f7a3f; font-weight:600; }
+.hidden { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; }
