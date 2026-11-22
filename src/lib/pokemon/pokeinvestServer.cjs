@@ -1,6 +1,6 @@
 "use strict";
 // Server-side PokeInvest read for one catalog card (product owner, 2026-11-22: "Build the PokeInvest reference value").
-// One keyless search, then one keyed price read; never a retry. Answers stay in this process's memory for ten
+// Up to four keyless searches (narrowest first), then one keyed price read; never a retry. Answers stay in this process's memory for ten
 // minutes at most (the free plan allows 1,000 calls a month; the beta app runs one instance, so 25 keyed reads a day is the cap) and are never written to chat history or passed to
 // agents: PokeInvest's terms forbid redistribution, and its free key asks for "Prices by PokeInvest" wherever shown.
 const {lookupPlan, pickCandidate, sameCard, referenceValues, MIN_SALES, MAX_WINDOW_DAYS, PAGE} = require("./pokeinvestMatch.cjs");

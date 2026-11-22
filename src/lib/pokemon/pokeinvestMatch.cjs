@@ -32,6 +32,8 @@ const PLAIN = new Set(["normal", "holo", "standard"]);
 // #25 and none of the 18 behind Charmander #4 named a Poké Ball mirror. Only that pair, only that set.
 const MIX_ALLOWED = {"ja:SV2A": {normal: ["reverse_pokeball"]}};
 const mixAllowed = (setKey, variant, sibling) => !!MIX_ALLOWED[setKey]?.[variant]?.includes(sibling);
+// The PokeInvest card a relaxed lookalike's sales go to; the relaxation needs it present at the same number.
+const MIX_LABEL = {reverse_pokeball: "Reverse"};
 // Other PokeInvest labels seen at the same number in a set, for printings Pot knows there (22 Nov search test:
 // Japanese 151 lists "[Master Ball]" and "[Reverse]" beside each plain common; that set has no ordinary reverse holo,
 // so "[Reverse]" is its Poké Ball mirror). They let the plain card through the label check; they price nothing.
@@ -92,6 +94,8 @@ function lookupPlan(card, setName, detail) {
   // A lookalike PokeInvest doesn't price on its own (Poké Ball mirror, cosmos, stamps...) may be sold under this card's
   // price, plain or reverse. Only the Master Ball mirror is proven to have its own PokeInvest card (22 Nov trial).
   if (card.variant !== "reverse_masterball" && siblings.some(v => !Object.hasOwn(PRINTING, v.variant) && !mixAllowed(setKey, card.variant, v.variant))) return {refused: "lookalike_not_priced_separately"};
+  // A relaxed lookalike holds only if PokeInvest lists it as its own card at this number (checked on the search answer).
+  const requiredLabels = card.variant === "reverse_masterball" ? [] : [...new Set(siblings.filter(v => !Object.hasOwn(PRINTING, v.variant)).map(v => MIX_LABEL[v.variant] || "(no PokeInvest card known)"))];
   const numerator = String(card.collector_number || "").split("/")[0];
   if (!/^[0-9]{1,4}$/.test(numerator)) return {refused: "number_not_supported"};
   const number = String(Number(numerator));
@@ -110,7 +114,7 @@ function lookupPlan(card, setName, detail) {
   // Searches run in this order until one finds the card; each is keyless.
   const words = [`${name}${bracket ? " " + bracket : ""} ${number} ${set}`, ...(bracket ? [`${name} ${number} ${set}`] : []),
     `${name}${bracket ? " " + bracket : ""} ${number}`, ...(bracket ? [`${name} ${number}`] : [])];
-  return {queries: words, query: words[0], set, setKey, verifiedSet: Object.hasOwn(SET_NAMES, setKey), base: name, number, expectedName: `${name}${bracket ? ` [${bracket}]` : ""} #${number}`};
+  return {queries: words, query: words[0], requiredLabels, set, setKey, verifiedSet: Object.hasOwn(SET_NAMES, setKey), base: name, number, expectedName: `${name}${bracket ? ` [${bracket}]` : ""} #${number}`};
 }
 
 const norm = s => String(s || "").toLowerCase().replace(/[’']/g, "'").replace(/\s+/g, " ").trim();
@@ -137,6 +141,7 @@ function pickCandidate(plan, candidates) {
   const label = rest => rest === "" ? "" : /^\[[^\]]{1,40}\]$/.test(rest) ? rest.slice(1, -1) : null;
   const known = [...KNOWN_BRACKETS, ...(SET_LABELS[plan.setKey] || [])];
   if (same.some(({rest}) => { const b = label(rest); return b === null || !known.some(k => norm(k) === b); })) return {refused: "printing_ambiguous"};
+  if ((plan.requiredLabels || []).some(l => !same.some(({rest}) => label(rest) === norm(l)))) return {refused: "lookalike_not_priced_separately"};
   const want = norm(plan.expectedName).replace(/\s*#[^#]*$/, "");
   const hits = same.filter(({c}) => norm(c.name).replace(/\s*#[^#]*$/, "") === want && /^pi_[0-9]{1,9}$/.test(c.id || "")).map(({c}) => c);
   if (hits.length === 1) return {id: hits[0].id};

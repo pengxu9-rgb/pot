@@ -193,9 +193,24 @@ test("the real Japanese 151 search answer gives the plain card, with its [Revers
   assert.deepEqual(match.pickCandidate(lookup(c, null, withDetail(c, {siblings: ["reverse_masterball", "reverse_pokeball"]})), real), {id: "pi_62900"});
   const mb = card("ja:SV2A:025/165:reverse_masterball", "ピカチュウ");
   assert.deepEqual(match.pickCandidate(lookup(mb, null, withDetail(mb, {siblings: ["normal", "reverse_pokeball"]})), real), {id: "pi_28780"});
+  // The relaxation holds only where PokeInvest lists the Poké Ball mirror as its own [Reverse] card.
+  assert.deepEqual(match.pickCandidate(lookup(c, null, withDetail(c, {siblings: ["reverse_masterball", "reverse_pokeball"]})), real.slice(0, 2)), {refused: "lookalike_not_priced_separately"});
+  assert.deepEqual(match.pickCandidate(lookup(c, null, withDetail(c, {siblings: ["reverse_masterball"]})), real.slice(0, 2)), {id: "pi_62900"}, "no Poké Ball sibling, nothing required");
   // "[Reverse]" is a known label only in Japanese 151.
   const other = lookup(card("ja:S8B:101/184:holo", "ブラッキーVMAX"));
   assert.deepEqual(match.pickCandidate(other, [{id: "pi_1", name: "Umbreon VMAX #101", set: "Japanese VMAX Climax"}, {id: "pi_2", name: "Umbreon VMAX [Reverse] #101", set: "Japanese VMAX Climax"}]), {refused: "printing_ambiguous"});
+});
+
+test("a full page on the narrowest search refuses at once, and an unmatched printing tries all four searches", async () => {
+  server._reset();
+  const full = Array.from({length: 25}, (_, i) => ({id: "pi_" + (900 + i), name: "Pikachu #" + (100 + i), set: "Japanese Scarlet & Violet 151"}));
+  const a = stubFetch([["/api/search?", 200, {cards: full}]]);
+  const r = await reference(card("ja:SV2A:201/165:holo", "リザードンex"), {fetchImpl: a.fetchImpl, env});
+  assert.equal(r.reason, "search_incomplete"); assert.equal(a.calls.length, 1);
+  server._reset();
+  const b = stubFetch([["/api/search?", 200, {cards: []}]]);
+  const m = await reference(card("ja:SV2A:025/165:reverse_masterball", "ピカチュウ"), {fetchImpl: b.fetchImpl, env});
+  assert.equal(m.reason, "not_found"); assert.equal(b.calls.length, 4); assert.ok(b.calls.every(x => x.url.includes("/api/search?") && !x.headers["X-API-Key"]));
 });
 
 test("a printing's own words come first, then the plain search, both without the key", async () => {
