@@ -7,7 +7,7 @@ const {betaScope} = require("../src/lib/pokemon/betaScope.cjs");
 
 const card = (card_id, name) => { const [language, set_code, collector_number, variant] = card_id.split(":"); return {card_id, language, set_code, collector_number, variant, name}; };
 const KEY = "pk_test_0123456789abcdef";
-const {dex: DEX} = require("../src/lib/pokemon/pokeinvestNames.json");
+const {dex: DEX} = require("../src/lib/pokemon/pokeinvestNames.cjs");
 const DEX_OF = Object.fromEntries(Object.entries(DEX).map(([id, name]) => [name, id]));
 // The catalog detail the route passes: review state clear, the card's own Pokédex numbers, and its printings at this number.
 function withDetail(c, {siblings = [], card: extraCard = {}, ...extra} = {}) {
@@ -89,13 +89,21 @@ test("anything that cannot be proved gives no lookup, never a near match", () =>
   assert.equal(lookup(c, null, withDetail(card("ja:SV2A:004/165:normal", "ヒトカゲ"))).refused, "catalog_detail_missing", "detail for another card");
 });
 
+test("the data tables are modules, so the standalone build never copies them beside the library folder", () => {
+  // The image recipe copies src/lib/pokemon over the standalone output; a traced JSON file there nests the folder
+  // inside itself and fails the image seal (build bdb55ce5, 22 Nov).
+  const dir = path.join(__dirname, "../src/lib/pokemon");
+  assert.deepEqual(fs.readdirSync(dir).filter(f => /^pokeinvest.*\.json$/.test(f)), []);
+  for (const f of fs.readdirSync(dir).filter(f => /^pokeinvest.*\.cjs$/.test(f))) assert.doesNotMatch(fs.readFileSync(path.join(dir, f), "utf8"), /require\([^)]*\.json["']\)/, f);
+});
+
 test("the name tables hold plain species only", () => {
-  const {ja, dex} = require("../src/lib/pokemon/pokeinvestNames.json");
+  const {ja, dex} = require("../src/lib/pokemon/pokeinvestNames.cjs");
   for (const [k, v] of [["バドレックス", "Calyrex"], ["メタモン", "Ditto"], ["ポリゴンZ", "Porygon-Z"], ["ニョロトノ", "Politoed"], ["バリヤード", "Mr. Mime"], ["カモネギ", "Farfetch'd"], ["タイプ：ヌル", "Type: Null"], ["メガニウム", "Meganium"], ["ダークライ", "Darkrai"]]) assert.equal(ja[k], v, k);
   for (const form of ["同上", "政治", "メガアブソル", "メガドラミドロ", "ダークリザードン", "はくばバドレックス"]) assert.equal(ja[form], undefined, form);
   assert.ok(Object.keys(ja).every(k => /^[ァ-ヴー・♀♂2ZＺ：]{2,12}$/.test(k)));
   assert.equal(dex["25"], "Pikachu"); assert.equal(dex["422"], "Shellos"); assert.equal(dex["901"], "Ursaluna");
-  const printings = require("../src/lib/pokemon/pokeinvestPrintings.json");
+  const printings = require("../src/lib/pokemon/pokeinvestPrintings.cjs");
   assert.ok(printings.edition_sets.includes("en:BASE1") && printings.ambiguous.includes("en:BASE1:58/102"));
 });
 
