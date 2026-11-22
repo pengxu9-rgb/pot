@@ -27,6 +27,11 @@ const PRINTING = {
   holo_shadowless: "Shadowless", normal_shadowless: "Shadowless",
 };
 const PLAIN = new Set(["normal", "holo", "standard"]);
+// Lookalikes whose sales are known not to sit under the plain card's PokeInvest price (product owner, 22 Nov: "relax the
+// lookalike rule for Japanese 151 commons"). In the 22 Nov trial none of the 20 sales behind Japanese 151 Pikachu
+// #25 and none of the 18 behind Charmander #4 named a Poké Ball mirror. Only that pair, only that set.
+const MIX_ALLOWED = {"ja:SV2A": {normal: ["reverse_pokeball"]}};
+const mixAllowed = (setKey, variant, sibling) => !!MIX_ALLOWED[setKey]?.[variant]?.includes(sibling);
 const REGION = {"アローラ": "Alolan", "ガラル": "Galarian", "ヒスイ": "Hisuian", "パルデア": "Paldean"};
 const SUFFIX = /^(.*?)(ex|EX|GX|V|VMAX|VSTAR)?$/;
 // The rule for showing a number (doc "Pot card value and price history", proposed minimum).
@@ -82,7 +87,7 @@ function lookupPlan(card, setName, detail) {
   if (PLAIN.has(card.variant) && siblings.some(v => /1st_edition|shadowless/.test(v.variant))) return {refused: "edition_not_stated"};
   // A lookalike PokeInvest doesn't price on its own (Poké Ball mirror, cosmos, stamps...) may be sold under this card's
   // price, plain or reverse. Only the Master Ball mirror is proven to have its own PokeInvest card (22 Nov trial).
-  if (card.variant !== "reverse_masterball" && siblings.some(v => !Object.hasOwn(PRINTING, v.variant))) return {refused: "lookalike_not_priced_separately"};
+  if (card.variant !== "reverse_masterball" && siblings.some(v => !Object.hasOwn(PRINTING, v.variant) && !mixAllowed(setKey, card.variant, v.variant))) return {refused: "lookalike_not_priced_separately"};
   const numerator = String(card.collector_number || "").split("/")[0];
   if (!/^[0-9]{1,4}$/.test(numerator)) return {refused: "number_not_supported"};
   const number = String(Number(numerator));

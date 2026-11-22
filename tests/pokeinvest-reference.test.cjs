@@ -70,7 +70,16 @@ test("anything that cannot be proved gives no lookup, never a near match", () =>
   assert.equal(lookup(c, null, facets(["25"])).expectedName, "Pikachu #25");
   const at = (...variants) => withDetail(c, {siblings: variants});
   assert.equal(lookup(c, null, at("reverse_masterball")).expectedName, "Pikachu #25", "the Master Ball mirror has its own bracket");
-  assert.equal(lookup(c, null, at("reverse_masterball", "reverse_pokeball")).refused, "lookalike_not_priced_separately", "the Poké Ball mirror may be sold under the plain card");
+  // Japanese 151 commons: the product owner relaxed the rule for the Poké Ball mirror only (trial titles showed no mix).
+  assert.equal(lookup(c, null, at("reverse_masterball", "reverse_pokeball")).expectedName, "Pikachu #25");
+  assert.equal(lookup(c, null, at("reverse_masterball", "reverse_pokeball", "normal_stamped")).refused, "lookalike_not_priced_separately", "any other lookalike still refuses");
+  assert.equal(lookup(card("ja:SV2A:025/165:reverse_pokeball", "ピカチュウ"), null, withDetail(card("ja:SV2A:025/165:reverse_pokeball", "ピカチュウ"), {siblings: ["normal"]})).refused, "printing_not_priced_separately", "the mirror itself still gets no number");
+  const s8 = card("ja:S8B:100/184:normal", "ブラッキーV");
+  assert.equal(lookup(s8, null, withDetail(s8, {siblings: ["reverse_pokeball"]})).refused, "lookalike_not_priced_separately", "other sets are unchanged");
+  const holo = card("ja:SV2A:006/165:holo", "リザードンex");
+  assert.equal(lookup(holo, null, withDetail(holo, {siblings: ["reverse_pokeball"]})).refused, "lookalike_not_priced_separately", "only the plain printing");
+  const en151 = card("en:SV03.5:025/165:normal", "Pikachu");
+  assert.equal(lookup(en151, null, withDetail(en151, {siblings: ["reverse_pokeball"]})).refused, "lookalike_not_priced_separately", "English 151 is unchanged");
   assert.equal(lookup(card("ja:SV2A:025/165:reverse_masterball", "ピカチュウ"), null, withDetail(card("ja:SV2A:025/165:reverse_masterball", "ピカチュウ"), {siblings: ["normal", "reverse_pokeball"]})).expectedName, "Pikachu [Master Ball] #25");
   const rev = card("en:SV03.5:025/165:reverse", "Pikachu");
   assert.equal(lookup(rev, null, withDetail(rev, {siblings: ["normal", "reverse_cosmos"]})).refused, "lookalike_not_priced_separately", "a cosmos reverse may sell as [Reverse Holo]");
