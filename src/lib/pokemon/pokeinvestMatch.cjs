@@ -2,10 +2,10 @@
 // Sold-price reference from PokeInvest for one exact catalog printing (product owner, 2026-11-22).
 // A wrong value is worse than none: a PokeInvest card is used only when its set, number, name and printing all
 // match the catalog card exactly. Anything this file cannot prove gives "no value", never a near match.
-const {ja: NAMES, dex: DEX} = require("./pokeinvestNames.json");
+const {ja: NAMES, dex: DEX} = require("./pokeinvestNames.cjs");
 // From the reviewed catalog: numbers where two catalog printings would ask PokeInvest for the same card, and sets
 // that also hold 1st edition or shadowless printings (there a plain "normal"/"holo" record says no edition).
-const PRINTINGS = require("./pokeinvestPrintings.json");
+const PRINTINGS = require("./pokeinvestPrintings.cjs");
 const AMBIGUOUS = new Set(PRINTINGS.ambiguous), EDITION_SETS = new Set(PRINTINGS.edition_sets);
 // "058/102", "58/102" and "58" are one number.
 const numberKey = n => String(n || "").split("/").map(p => /^[0-9]+$/.test(p) ? String(Number(p)) : p).join("/");

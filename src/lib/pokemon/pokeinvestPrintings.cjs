@@ -1,6 +1,7 @@
-{
-"ambiguous": [
-"en:BASE1:58/102",
+"use strict";
+// Printings that must not get a PokeInvest number, from Pot's reviewed catalog (built by build_printings.py).
+// A module, not JSON, so Next bundles it instead of copying it into the standalone output.
+module.exports = {"ambiguous":["en:BASE1:58/102",
 "en:DP3:1/132",
 "en:DP3:20/132",
 "en:DP4:6/106",
@@ -162,10 +163,8 @@
 "en:SWSH7:16/203",
 "en:SWSHP:SWSH178/307",
 "ja:PMCG4:62/65",
-"ja:PMCG6:72/98"
-],
-"edition_sets": [
-"en:BASE1",
+"ja:PMCG6:72/98"],
+"edition_sets":["en:BASE1",
 "en:BASE2",
 "en:BASE3",
 "en:BASE5",
@@ -192,6 +191,4 @@
 "ja:PCG8",
 "ja:PCG9",
 "ja:VS1",
-"ja:WEB1"
-]
-}
+"ja:WEB1"]};
