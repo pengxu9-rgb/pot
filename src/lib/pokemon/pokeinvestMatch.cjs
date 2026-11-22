@@ -32,6 +32,10 @@ const PLAIN = new Set(["normal", "holo", "standard"]);
 // #25 and none of the 18 behind Charmander #4 named a Poké Ball mirror. Only that pair, only that set.
 const MIX_ALLOWED = {"ja:SV2A": {normal: ["reverse_pokeball"]}};
 const mixAllowed = (setKey, variant, sibling) => !!MIX_ALLOWED[setKey]?.[variant]?.includes(sibling);
+// Other PokeInvest labels seen at the same number in a set, for printings Pot knows there (22 Nov search test:
+// Japanese 151 lists "[Master Ball]" and "[Reverse]" beside each plain common; that set has no ordinary reverse holo,
+// so "[Reverse]" is its Poké Ball mirror). They let the plain card through the label check; they price nothing.
+const SET_LABELS = {"ja:SV2A": ["Reverse"]};
 const REGION = {"アローラ": "Alolan", "ガラル": "Galarian", "ヒスイ": "Hisuian", "パルデア": "Paldean"};
 const SUFFIX = /^(.*?)(ex|EX|GX|V|VMAX|VSTAR)?$/;
 // The rule for showing a number (doc "Pot card value and price history", proposed minimum).
@@ -101,7 +105,12 @@ function lookupPlan(card, setName, detail) {
   if (!name) return {refused: "name_not_mapped"};
   const bracket = PRINTING[card.variant];
   // Popular names fill the 25 search results; the printing's own words reach its card ("Pikachu Master Ball 25").
-  return {query: `${name}${bracket ? " " + bracket : ""} ${number}`, fallbackQuery: bracket ? `${name} ${number}` : null, set, verifiedSet: Object.hasOwn(SET_NAMES, setKey), base: name, number, expectedName: `${name}${bracket ? ` [${bracket}]` : ""} #${number}`};
+  // Popular names fill the 25 search results; the set's own name narrows them to that set ("Pikachu 25 Japanese
+  // Scarlet & Violet 151" returned 3 cards, 22 Nov), and the printing's words reach its card ("Pikachu Master Ball 25").
+  // Searches run in this order until one finds the card; each is keyless.
+  const words = [`${name}${bracket ? " " + bracket : ""} ${number} ${set}`, ...(bracket ? [`${name} ${number} ${set}`] : []),
+    `${name}${bracket ? " " + bracket : ""} ${number}`, ...(bracket ? [`${name} ${number}`] : [])];
+  return {queries: words, query: words[0], set, setKey, verifiedSet: Object.hasOwn(SET_NAMES, setKey), base: name, number, expectedName: `${name}${bracket ? ` [${bracket}]` : ""} #${number}`};
 }
 
 const norm = s => String(s || "").toLowerCase().replace(/[’']/g, "'").replace(/\s+/g, " ").trim();
@@ -126,7 +135,8 @@ function pickCandidate(plan, candidates) {
     same.push({c, rest: m[1].slice(head.length).trim()});
   }
   const label = rest => rest === "" ? "" : /^\[[^\]]{1,40}\]$/.test(rest) ? rest.slice(1, -1) : null;
-  if (same.some(({rest}) => { const b = label(rest); return b === null || ![...KNOWN_BRACKETS].some(k => norm(k) === b); })) return {refused: "printing_ambiguous"};
+  const known = [...KNOWN_BRACKETS, ...(SET_LABELS[plan.setKey] || [])];
+  if (same.some(({rest}) => { const b = label(rest); return b === null || !known.some(k => norm(k) === b); })) return {refused: "printing_ambiguous"};
   const want = norm(plan.expectedName).replace(/\s*#[^#]*$/, "");
   const hits = same.filter(({c}) => norm(c.name).replace(/\s*#[^#]*$/, "") === want && /^pi_[0-9]{1,9}$/.test(c.id || "")).map(({c}) => c);
   if (hits.length === 1) return {id: hits[0].id};

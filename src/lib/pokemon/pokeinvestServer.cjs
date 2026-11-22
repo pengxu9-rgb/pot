@@ -76,9 +76,9 @@ async function read(card, {setName = null, detail = null, fetchImpl = fetch, env
   if (plan.refused) return remember(result(card, "no_match", {reason: plan.refused}, now));
   // Bound by its own time limit, not one shopper's request: a second shopper may be waiting on this answer.
   const search = q => get(`/api/search?${new URLSearchParams({q, limit: "25"})}`, {call: "search", fetchImpl, clock});
-  let pick = pickCandidate(plan, (await search(plan.query))?.cards);
-  // If the printing's words found nothing, the plain name and number may still reach it (both searches are keyless).
-  if (pick.refused === "not_found" && plan.fallbackQuery) pick = pickCandidate(plan, (await search(plan.fallbackQuery))?.cards);
+  // Narrowest search first; a later one runs only if the earlier found no such card (all keyless).
+  let pick = {refused: "not_found"};
+  for (const q of plan.queries) { pick = pickCandidate(plan, (await search(q))?.cards); if (pick.refused !== "not_found") break; }
   if (pick.refused) return remember(result(card, "no_match", {reason: pick.refused}, now));
   const today = new Date(now).toISOString().slice(0, 10);
   if (today !== day) { day = today; keyedToday = 0; }
