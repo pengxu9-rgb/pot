@@ -106,6 +106,8 @@ if (env.POKEMON_COMMERCE_EBAY_BROWSE_ENABLED !== "true") {
 }
 for (const key of Object.keys(sidecarEnv))
   if (key.startsWith("POT_EBAY_INVITE_OFFERS_") || key.startsWith("POT_EBAY_SEARCH_")) delete sidecarEnv[key];
+// Only Next reads PokeInvest; the Python sidecar never receives its key.
+delete sidecarEnv.POKEINVEST_API_KEY;
 const commerce = require("./commerce-sidecar.cjs").start(root, sidecarEnv);
 if (commerce) Object.assign(nextEnv, commerce.env);
 else if (beta?.readOnlyEbay) {

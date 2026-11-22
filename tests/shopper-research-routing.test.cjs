@@ -32,6 +32,7 @@ function harness(catalog){
     const moduleValue={exports:{}},compiled=ts.transpileModule(fs.readFileSync(filename,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020}}).outputText;
     vm.runInNewContext(compiled,{exports:moduleValue.exports,module:moduleValue,require(id){
       if(id==='./useShopifyCatalog')return require('./helpers/disabledShopifyHook.cjs');
+      if(id==='./useSoldReference')return require('./helpers/disabledSoldReferenceHook.cjs');
       if(id==='react')return React;
       if(id==='next/navigation')return{useRouter:()=>({replace(){}}),useSearchParams:()=>({get:()=>desired})};
       if(id==='../../pokemonClient')return{pokemonApi:api};

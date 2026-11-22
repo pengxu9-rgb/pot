@@ -236,7 +236,7 @@ function publicReadOperationAllowed(operation,env=process.env){
   if(["mercari_manual_readonly_v1","bns_sandbox_preview_v1"].includes(env.POKEMON_COMMERCE_BETA_CRAWL)&&["select","handoff"].includes(operation)){
     return privateBeta(env)&&env.POKEMON_COMMERCE_CRAWL_ENABLED==="true"&&env.POKEMON_COMMERCE_MANAGED_SIDECAR==="true";
   }
-  if(env.POKEMON_COMMERCE_BETA_CRAWL!==undefined)return BETA_READ_ONLY_CRAWLS.includes(env.POKEMON_COMMERCE_BETA_CRAWL)&&["research","read-certificate"].includes(operation);
+  if(env.POKEMON_COMMERCE_BETA_CRAWL!==undefined)return BETA_READ_ONLY_CRAWLS.includes(env.POKEMON_COMMERCE_BETA_CRAWL)&&["research","read-certificate","reference"].includes(operation);
   return !Object.hasOwn(env,"POKEMON_COMMERCE_PUBLIC_LISTING_URLS")||operation==="research";
 }
 module.exports = { validateCommerceRequest, validateCommerceResponse, commerceConfiguration, validateOffer, validatePsaVerification, validateCommerceMode, publicReadOperationAllowed };

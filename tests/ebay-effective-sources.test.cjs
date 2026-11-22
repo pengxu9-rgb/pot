@@ -50,6 +50,7 @@ async function pageProps(e){
    if(id==='@/lib/pokemon/betaScope.cjs')return {betaScope:()=>scope.betaScope(e)};
    if(id==='@/lib/pokemon/shopifyCatalogServer.cjs')return {enabled:()=>false};
    if(id==='@/lib/pokemon/shopifyBuyingServer.cjs')return {enabled:()=>false};
+   if(id==='@/lib/pokemon/pokeinvestServer.cjs')return {enabled:()=>false};
    if(id==='@/lib/pokemon/ebayInviteAccess.cjs')return {inviteOffersPageMode:headers=>require('../src/lib/pokemon/ebayInviteAccess.cjs').inviteOffersPageMode(headers,e)};
    throw Error('unexpected page dependency '+id);
   }});
@@ -67,7 +68,7 @@ test('actual server Page passes the validated source profile through to the mobi
  for(const mode of ['marketplaces_readonly_v1','snkrdunk_readonly_v1']){
   const e=env(mode),props=await pageProps(e);assert.equal(props.browsingBeta,true);assert.equal(props.readOnlyOffers,true);
   assert.deepEqual(props.readOnlySources,scope.betaScope(e).researchSources);
-  assert.equal(props.shopifyEnabled,false);assert.equal(props.shopifyBuyingEnabled,false);assert.equal(props.ebayInviteOffersAvailable,false);
+  assert.equal(props.shopifyEnabled,false);assert.equal(props.shopifyBuyingEnabled,false);assert.equal(props.soldReferenceEnabled,false);assert.equal(props.ebayInviteOffersAvailable,false);
  }
  const active=await pageProps(browseEnv(Date.now()+60000));
  assert.equal(active.browsingBeta,true);assert.equal(active.readOnlyOffers,true);
