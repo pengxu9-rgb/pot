@@ -4,6 +4,7 @@ import type {Offer, Research} from "@/lib/pokemon/commerceTypes";
 import type {PsaVerification} from "../live/PsaCertificate";
 import s from "./OfferEvidenceBoard.module.css";
 const {groupComparableOffers,offerEvidence,listingCoverage,comparableAskStats,canSelectForTarget}=require("@/lib/pokemon/offerEvidence.cjs");
+const {priceTags,askPosition}=require("@/lib/pokemon/priceExplanation.cjs");
 const {isEbay,purchaseDestination}=require("@/lib/pokemon/purchaseLink.cjs");
 const {money}=require("@/lib/pokemon/mobileAgent.cjs");
 const {photosAllowed,sourceReadAllowed}=require("@/lib/pokemon/sourceReadiness.cjs");
@@ -120,7 +121,7 @@ export default function OfferEvidenceBoard({offers,cardId,cardName,selectedId=""
         <h4>{gradeClaim(first)}</h4>
         <span>{first.currency||"Currency unknown"} · {first.lotQuantity===null?"Quantity unknown":first.lotLabel}</span>
       </header>
-      {stats&&stats.listingCount>1&&<p className={s.stats}>Price range <strong>{money(stats.minimum_minor,stats.currency)}–{money(stats.maximum_minor,stats.currency)}</strong> · median {Number.isInteger(stats.median_minor)?money(stats.median_minor,stats.currency):`about ${money(Math.round(stats.median_minor),stats.currency)}`} · {stats.listingCount} listings / {stats.sellerCount} reported sellers</p>}
+      {stats&&stats.listingCount>1&&<p className={s.stats}>Price range <strong>{money(stats.minimum_minor,stats.currency)}–{money(stats.maximum_minor,stats.currency)}</strong> · median {Number.isInteger(stats.median_minor)?money(stats.median_minor,stats.currency):`about ${money(Math.round(stats.median_minor),stats.currency)}`} · {stats.listingCount} listings / {stats.sellerCount} reported sellers · asking prices, not sales</p>}
       <div className={s.columnLabels} aria-hidden="true"><span>Seller</span><span>Item price</span><span>Card details</span><span>Stock</span><span>Next step</span></div>
       {group.offers.map(offer=>{
         const e=offerEvidence(offer,clock),record=certificateResults[offer.offer_id],cert=certState(offer,record,clock);
@@ -141,7 +142,7 @@ export default function OfferEvidenceBoard({offers,cardId,cardName,selectedId=""
         <div className={s.price}>
           <strong>{e.hasPrice?money(offer.price_minor,offer.currency):"Price unavailable"}</strong>
           <span>{offer.currency||"Unknown currency"} · item price</span>
-          {stats&&stats.listingCount>1&&offer.price_minor===stats.minimum_minor&&!cert.blocked&&<span className={s.lowest}>Lowest in this sample</span>}
+          {(()=>{const p=stats&&stats.listingCount>1&&!cert.blocked?askPosition(offer,group,{clock,certificateResults}):null;return p&&<span className={p.tone==="good"?s.lowest:p.tone==="caution"?s.caution:s.muted} role={p.tone==="caution"?"note":undefined}>{p.text}</span>;})()}
           {(()=>{const m=likely.byId.get(offer.offer_id);if(!m)return null;return <>
             {m.rank!=null&&<span className={m.lowest?s.likelyLowest:s.muted}>{m.lowest?`Lowest of ${likelySize(m.group)} likely matches`:`#${m.rank} of ${likelySize(m.group)} likely matches by price`} · not verified</span>}
             {m.cautions.length>0&&<span className={s.caution} role="note">Check before buying: {m.cautions.join("; ")}</span>}
@@ -165,6 +166,7 @@ export default function OfferEvidenceBoard({offers,cardId,cardName,selectedId=""
           {shopifyChoice(offer)}
           {action(offer)}
         </div>
+        <ul className={s.why} aria-label="Why this price">{priceTags(offer,{clock,certificate:cert,photos:{shown:photos.length,hidden:!photoAccess&&!!e.listingPhotos?.length}}).map((t:{kind:string;tone:string;text:string})=><li key={t.kind} className={t.tone==="good"?s.matched:t.tone==="danger"?s.danger:t.tone==="warning"?s.warning:undefined}>{t.text}</li>)}</ul>
         <details className={s.details}><summary>Listing details &amp; photos{photos.length?` · ${photos.length} ${photos.length===1?"photo":"photos"}`:""}</summary>
         <div className={s.detailsBody}>
           <p className={s.listingTitle}>{offer.title}</p>
