@@ -80,9 +80,9 @@ function lookupPlan(card, setName, detail) {
   const siblings = detail.variants_at_number.filter(v => v && v.card_id !== card.card_id && typeof v.variant === "string");
   if (siblings.some(v => Object.hasOwn(PRINTING, v.variant) && PRINTING[v.variant] === PRINTING[card.variant])) return {refused: "printing_ambiguous"};
   if (PLAIN.has(card.variant) && siblings.some(v => /1st_edition|shadowless/.test(v.variant))) return {refused: "edition_not_stated"};
-  // A lookalike PokeInvest doesn't price on its own (Poké Ball mirror, cosmos, stamps...) may be sold under the plain
-  // card, so the plain card's price could mix them in.
-  if (!PRINTING[card.variant] && siblings.some(v => !Object.hasOwn(PRINTING, v.variant))) return {refused: "lookalike_not_priced_separately"};
+  // A lookalike PokeInvest doesn't price on its own (Poké Ball mirror, cosmos, stamps...) may be sold under this card's
+  // price, plain or reverse. Only the Master Ball mirror is proven to have its own PokeInvest card (22 Nov trial).
+  if (card.variant !== "reverse_masterball" && siblings.some(v => !Object.hasOwn(PRINTING, v.variant))) return {refused: "lookalike_not_priced_separately"};
   const numerator = String(card.collector_number || "").split("/")[0];
   if (!/^[0-9]{1,4}$/.test(numerator)) return {refused: "number_not_supported"};
   const number = String(Number(numerator));
@@ -95,7 +95,8 @@ function lookupPlan(card, setName, detail) {
   } else if (/^[A-Za-z0-9 .'’:\-éÉ♀♂&]{1,60}$/.test(card.name || "")) name = card.name.trim().replace(/\s+/g, " ");
   if (!name) return {refused: "name_not_mapped"};
   const bracket = PRINTING[card.variant];
-  return {query: `${name} ${number}`, set, verifiedSet: Object.hasOwn(SET_NAMES, setKey), base: name, number, expectedName: `${name}${bracket ? ` [${bracket}]` : ""} #${number}`};
+  // Popular names fill the 25 search results; the printing's own words reach its card ("Pikachu Master Ball 25").
+  return {query: `${name}${bracket ? " " + bracket : ""} ${number}`, fallbackQuery: bracket ? `${name} ${number}` : null, set, verifiedSet: Object.hasOwn(SET_NAMES, setKey), base: name, number, expectedName: `${name}${bracket ? ` [${bracket}]` : ""} #${number}`};
 }
 
 const norm = s => String(s || "").toLowerCase().replace(/[’']/g, "'").replace(/\s+/g, " ").trim();
@@ -106,17 +107,30 @@ const KNOWN_BRACKETS = new Set(Object.values(PRINTING));
 const SEARCH_LIMIT = 25;
 function pickCandidate(plan, candidates) {
   if (!plan || plan.refused || !Array.isArray(candidates)) return {refused: plan?.refused || "no_candidates"};
-  const head = norm(plan.base), tail = " #" + plan.number;
-  const same = candidates.filter(c => c && c.set === plan.set && typeof c.name === "string" && (norm(c.name) + " ").startsWith(head + " ") && norm(c.name).endsWith(tail));
-  const brackets = same.map(c => { const rest = norm(c.name).slice(head.length, -tail.length).trim(); return rest === "" ? "" : /^\[[^\]]{1,40}\]$/.test(rest) ? rest.slice(1, -1) : null; });
-  if (brackets.some(b => b === null || ![...KNOWN_BRACKETS].some(k => norm(k) === b))) return {refused: "printing_ambiguous"};
-  if (!plan.verifiedSet && candidates.length >= SEARCH_LIMIT) return {refused: "search_incomplete"};
-  const hits = same.filter(c => norm(c.name) === norm(plan.expectedName) && /^pi_[0-9]{1,9}$/.test(c.id || ""));
+  // A full page may hide another printing of this card beyond it, in any set.
+  if (candidates.length >= SEARCH_LIMIT) return {refused: "search_incomplete"};
+  const head = norm(plan.base), same = [];
+  for (const c of candidates) {
+    if (!c || c.set !== plan.set || typeof c.name !== "string") continue;
+    const n = norm(c.name);
+    if (n !== head && !n.startsWith(head + " ")) continue;
+    // PokeInvest may write the number padded or with a denominator ("#095", "#95/203"): compare it like the catalog does.
+    const m = n.match(/^(.*?)\s*#\s*([0-9a-z\/\-]{1,20})$/);
+    if (!m) return {refused: "printing_ambiguous"};
+    if (numberKey(m[2]).split("/")[0] !== plan.number) continue;
+    same.push({c, rest: m[1].slice(head.length).trim()});
+  }
+  const label = rest => rest === "" ? "" : /^\[[^\]]{1,40}\]$/.test(rest) ? rest.slice(1, -1) : null;
+  if (same.some(({rest}) => { const b = label(rest); return b === null || ![...KNOWN_BRACKETS].some(k => norm(k) === b); })) return {refused: "printing_ambiguous"};
+  const want = norm(plan.expectedName).replace(/\s*#[^#]*$/, "");
+  const hits = same.filter(({c}) => norm(c.name).replace(/\s*#[^#]*$/, "") === want && /^pi_[0-9]{1,9}$/.test(c.id || "")).map(({c}) => c);
   if (hits.length === 1) return {id: hits[0].id};
   return {refused: hits.length ? "ambiguous" : "not_found"};
 }
-// The price answer must describe the card that was asked for.
-const sameCard = (plan, prices) => norm(prices?.name) === norm(plan.expectedName) && (prices?.set_name === undefined || prices.set_name === plan.set);
+
+// The price answer must describe the card that was asked for. Its price answers name the set with a "Pokemon " prefix that search results don't carry (seen in the 22 Nov trial).
+const sameCard = (plan, prices) => norm(prices?.name) === norm(plan.expectedName) &&
+  typeof prices?.set_name === "string" && [plan.set, "Pokemon " + plan.set].includes(prices.set_name);
 
 const cents = v => (typeof v === "number" && Number.isFinite(v) && v >= 0 && v < 1e7 ? Math.round(v * 100) : null);
 const count = v => (Number.isSafeInteger(v) && v >= 0 ? v : null);
