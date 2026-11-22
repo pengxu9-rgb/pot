@@ -7,6 +7,8 @@ const {ja: NAMES, dex: DEX} = require("./pokeinvestNames.json");
 // that also hold 1st edition or shadowless printings (there a plain "normal"/"holo" record says no edition).
 const PRINTINGS = require("./pokeinvestPrintings.json");
 const AMBIGUOUS = new Set(PRINTINGS.ambiguous), EDITION_SETS = new Set(PRINTINGS.edition_sets);
+// "058/102", "58/102" and "58" are one number.
+const numberKey = n => String(n || "").split("/").map(p => /^[0-9]+$/.test(p) ? String(Number(p)) : p).join("/");
 
 // PokeInvest set names, checked against its own search results in the 22 Nov trial. Japanese sets have no
 // automatic match: a set is added here only after its name is seen on PokeInvest.
@@ -48,32 +50,39 @@ function japaneseName(name) {
   return {name: out.join(" & "), species};
 }
 
-// The catalog's own review state for this card. Anything still under review gets no number.
+// The catalog's own review state for this card. Anything still under review, quarantined or overridden gets no number.
 function identityConfirmed(detail) {
-  if (!detail) return true;
-  if (detail.card && Object.hasOwn(detail.card, "title_review")) return false;
-  const status = detail.number_context?.observed_printed_number?.status;
-  return !["different_text_observed", "reading_hold"].includes(status);
+  const c = detail?.card;
+  if (!c) return false;
+  if (["title_review", "identity_review"].some(k => Object.hasOwn(c, k)) || c.variant_dimension_hold) return false;
+  if (["identity_hold", "held_source_scan_evidence"].includes(c.media_availability?.status)) return false;
+  if (detail.identity_exception) return false;
+  return !["different_text_observed", "reading_hold"].includes(detail.number_context?.observed_printed_number?.status);
 }
 const dexIds = detail => (Array.isArray(detail?.discovery_facets) ? detail.discovery_facets : [])
   .filter(f => f?.facet_type === "dex_id" && /^[0-9]{1,4}$/.test(f.value)).map(f => String(Number(f.value)));
 
 // What to look for, or why there is nothing to look for. `setName` is the catalog's set name (English cards only);
-// `detail` is the catalog card detail (review state and Pokédex facets), when the caller has it.
-function lookupPlan(card, setName = null, detail = null) {
+// `detail` is the catalog card detail (review state, Pokédex facets, printings at this number). It is required: without
+// it none of the live checks can run.
+function lookupPlan(card, setName, detail) {
   if (!card || !["ja", "en"].includes(card.language)) return {refused: "unsupported_language"};
+  if (!detail || detail.card?.card_id !== card.card_id || !Array.isArray(detail.variants_at_number)) return {refused: "catalog_detail_missing"};
   if (!identityConfirmed(detail)) return {refused: "catalog_identity_unconfirmed"};
   const setKey = `${card.language}:${card.set_code}`;
   const set = SET_NAMES[setKey] || (card.language === "en" && typeof setName === "string" && setName.trim() ? setName.trim() : null);
   if (!set) return {refused: "set_not_mapped"};
   if (!Object.hasOwn(PRINTING, card.variant)) return {refused: "printing_not_priced_separately"};
-  if (AMBIGUOUS.has(`${setKey}:${card.collector_number}`)) return {refused: "printing_ambiguous"};
+  if (AMBIGUOUS.has(`${setKey}:${numberKey(card.collector_number)}`)) return {refused: "printing_ambiguous"};
   if (EDITION_SETS.has(setKey) && PLAIN.has(card.variant)) return {refused: "edition_not_stated"};
   // The live catalog's own list of printings at this number decides too, so a printing added after the table was
   // built is still caught.
-  const siblings = Array.isArray(detail?.variants_at_number) ? detail.variants_at_number.filter(v => v && v.card_id !== card.card_id && typeof v.variant === "string") : [];
+  const siblings = detail.variants_at_number.filter(v => v && v.card_id !== card.card_id && typeof v.variant === "string");
   if (siblings.some(v => Object.hasOwn(PRINTING, v.variant) && PRINTING[v.variant] === PRINTING[card.variant])) return {refused: "printing_ambiguous"};
   if (PLAIN.has(card.variant) && siblings.some(v => /1st_edition|shadowless/.test(v.variant))) return {refused: "edition_not_stated"};
+  // A lookalike PokeInvest doesn't price on its own (Poké Ball mirror, cosmos, stamps...) may be sold under the plain
+  // card, so the plain card's price could mix them in.
+  if (!PRINTING[card.variant] && siblings.some(v => !Object.hasOwn(PRINTING, v.variant))) return {refused: "lookalike_not_priced_separately"};
   const numerator = String(card.collector_number || "").split("/")[0];
   if (!/^[0-9]{1,4}$/.test(numerator)) return {refused: "number_not_supported"};
   const number = String(Number(numerator));
@@ -81,19 +90,28 @@ function lookupPlan(card, setName = null, detail = null) {
   if (card.language === "ja") {
     const parsed = japaneseName(card.name), ids = dexIds(detail);
     // The Japanese name and the card's own Pokédex numbers must name the same species.
-    if (parsed && detail && (!ids.length || [...parsed.species].sort().join("|") !== ids.map(id => DEX[id] || "?").sort().join("|"))) return {refused: "name_not_mapped"};
+    if (parsed && (!ids.length || [...parsed.species].sort().join("|") !== ids.map(id => DEX[id] || "?").sort().join("|"))) return {refused: "name_not_mapped"};
     name = parsed?.name || null;
   } else if (/^[A-Za-z0-9 .'’:\-éÉ♀♂&]{1,60}$/.test(card.name || "")) name = card.name.trim().replace(/\s+/g, " ");
   if (!name) return {refused: "name_not_mapped"};
   const bracket = PRINTING[card.variant];
-  return {query: `${name} ${number}`, set, expectedName: `${name}${bracket ? ` [${bracket}]` : ""} #${number}`};
+  return {query: `${name} ${number}`, set, verifiedSet: Object.hasOwn(SET_NAMES, setKey), base: name, number, expectedName: `${name}${bracket ? ` [${bracket}]` : ""} #${number}`};
 }
 
 const norm = s => String(s || "").toLowerCase().replace(/[’']/g, "'").replace(/\s+/g, " ").trim();
-// Exactly one search candidate with the expected set and the expected name, bracket and number.
+// Exactly one search candidate with the expected set and the expected name, bracket and number. The other cards PokeInvest
+// lists for the same name and number in that set must all be lookalikes Pot knows; any other label ("[Holo]", "[Stamped]")
+// means the plain card may be a different printing. A full result page from a set Pot hasn't checked may hide one.
+const KNOWN_BRACKETS = new Set(Object.values(PRINTING));
+const SEARCH_LIMIT = 25;
 function pickCandidate(plan, candidates) {
   if (!plan || plan.refused || !Array.isArray(candidates)) return {refused: plan?.refused || "no_candidates"};
-  const hits = candidates.filter(c => c && c.set === plan.set && norm(c.name) === norm(plan.expectedName) && /^pi_[0-9]{1,9}$/.test(c.id || ""));
+  const head = norm(plan.base), tail = " #" + plan.number;
+  const same = candidates.filter(c => c && c.set === plan.set && typeof c.name === "string" && (norm(c.name) + " ").startsWith(head + " ") && norm(c.name).endsWith(tail));
+  const brackets = same.map(c => { const rest = norm(c.name).slice(head.length, -tail.length).trim(); return rest === "" ? "" : /^\[[^\]]{1,40}\]$/.test(rest) ? rest.slice(1, -1) : null; });
+  if (brackets.some(b => b === null || ![...KNOWN_BRACKETS].some(k => norm(k) === b))) return {refused: "printing_ambiguous"};
+  if (!plan.verifiedSet && candidates.length >= SEARCH_LIMIT) return {refused: "search_incomplete"};
+  const hits = same.filter(c => norm(c.name) === norm(plan.expectedName) && /^pi_[0-9]{1,9}$/.test(c.id || ""));
   if (hits.length === 1) return {id: hits[0].id};
   return {refused: hits.length ? "ambiguous" : "not_found"};
 }
@@ -123,4 +141,4 @@ function referenceValues(prices) {
   return out;
 }
 const PAGE = /^https:\/\/www\.pokeinvest\.io\/card\/[a-z0-9\-]{1,80}\/[a-z0-9\-]{1,120}$/;
-module.exports = {lookupPlan, pickCandidate, sameCard, referenceValues, japaneseName, identityConfirmed, SET_NAMES, PRINTING, MIN_SALES, MAX_WINDOW_DAYS, PAGE};
+module.exports = {numberKey, SEARCH_LIMIT, lookupPlan, pickCandidate, sameCard, referenceValues, japaneseName, identityConfirmed, SET_NAMES, PRINTING, MIN_SALES, MAX_WINDOW_DAYS, PAGE};

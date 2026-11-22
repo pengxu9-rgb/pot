@@ -7,6 +7,16 @@ const {betaScope} = require("../src/lib/pokemon/betaScope.cjs");
 
 const card = (card_id, name) => { const [language, set_code, collector_number, variant] = card_id.split(":"); return {card_id, language, set_code, collector_number, variant, name}; };
 const KEY = "pk_test_0123456789abcdef";
+const {dex: DEX} = require("../src/lib/pokemon/pokeinvestNames.json");
+const DEX_OF = Object.fromEntries(Object.entries(DEX).map(([id, name]) => [name, id]));
+// The catalog detail the route passes: review state clear, the card's own Pokédex numbers, and its printings at this number.
+function withDetail(c, {siblings = [], card: extraCard = {}, ...extra} = {}) {
+  const species = c.language === "ja" ? (match.japaneseName(c.name)?.species || []) : [];
+  return {card: {...c, ...extraCard}, number_context: {observed_printed_number: {status: "catalog_text_observed"}},
+    discovery_facets: species.map(n => ({facet_type: "dex_id", value: DEX_OF[n]})), identity_exception: null,
+    variants_at_number: [{card_id: c.card_id, variant: c.variant}, ...siblings.map(v => ({card_id: c.card_id.replace(/:[^:]+$/, ":" + v), variant: v}))], ...extra};
+}
+const lookup = (c, setName = null, d) => match.lookupPlan(c, setName, d === undefined ? withDetail(c) : d);
 
 test("lookup plans name the exact PokeInvest card for each printing", () => {
   const cases = [
@@ -23,15 +33,15 @@ test("lookup plans name the exact PokeInvest card for each printing", () => {
     [card("en:BASE1:004/102:holo_unlimited", "Charizard"), "Charizard #4", "Base Set"],
   ];
   for (const [c, name, set] of cases) {
-    const plan = match.lookupPlan(c);
+    const plan = lookup(c);
     assert.equal(plan.expectedName, name, c.card_id); assert.equal(plan.set, set, c.card_id);
   }
   // English sets outside the table use the catalog's own set name.
-  assert.equal(match.lookupPlan(card("en:SWSH6:056/198:normal", "Haunter"), "Chilling Reign").set, "Chilling Reign");
+  assert.equal(lookup(card("en:SWSH6:056/198:normal", "Haunter"), "Chilling Reign").set, "Chilling Reign");
 });
 
 test("anything that cannot be proved gives no lookup, never a near match", () => {
-  const refused = (c, setName) => match.lookupPlan(c, setName).refused;
+  const refused = (c, setName) => lookup(c, setName).refused;
   assert.equal(refused(card("ja:SV2A:025/165:reverse_pokeball", "ピカチュウ")), "printing_not_priced_separately");
   assert.equal(refused(card("en:SV03.5:025/165:reverse_cosmos", "Pikachu")), "printing_not_priced_separately");
   assert.equal(refused(card("en:BASE1:004/102:holo_1999_2000_copyright", "Charizard")), "printing_not_priced_separately");
@@ -47,42 +57,61 @@ test("anything that cannot be proved gives no lookup, never a near match", () =>
   assert.equal(refused(card("en:BASE1:058/102:normal_unlimited", "Pikachu")), "printing_ambiguous");
   // In a set with 1st edition or shadowless prints, a plain record says no edition.
   assert.equal(refused(card("en:BASE1:099/102:holo", "Pikachu")), "edition_not_stated");
-  assert.equal(refused(card("ja:E1:016/128:normal", "ピカチュウ")), match.lookupPlan(card("ja:E1:016/128:normal", "ピカチュウ")).refused);
+  assert.equal(refused(card("ja:E1:016/128:normal", "ピカチュウ")), "edition_not_stated");
+  assert.equal(refused({...card("en:BASE1:58/102:normal", "Pikachu"), collector_number: "58/102"}), "printing_ambiguous", "an unpadded number is the same number");
+  assert.equal(match.numberKey("058/102"), "58/102");
   // An English catalog name can't carry its own printing bracket or number.
   for (const name of ["Pikachu [Master Ball]", "Pikachu #25", "Pikachu (Reverse)"]) assert.equal(refused(card("en:SV03.5:025/165:normal", name)), "name_not_mapped", name);
   // The catalog's own review state and Pokédex numbers are checked when the route passes them.
-  const c = card("ja:SV2A:025/165:normal", "ピカチュウ"), facets = ids => ({card: c, number_context: {observed_printed_number: {status: "catalog_text_observed"}}, discovery_facets: ids.map(v => ({facet_type: "dex_id", value: v}))});
-  assert.equal(match.lookupPlan(c, null, facets(["25"])).expectedName, "Pikachu #25");
-  const at = (...variants) => ({...facets(["25"]), variants_at_number: [{card_id: c.card_id, variant: "normal"}, ...variants.map(v => ({card_id: "ja:SV2A:025/165:" + v, variant: v}))]});
-  assert.equal(match.lookupPlan(c, null, at("reverse_masterball", "reverse_pokeball")).expectedName, "Pikachu #25", "mirrors have their own brackets");
-  assert.equal(match.lookupPlan(c, null, at("holo")).refused, "printing_ambiguous", "a new sibling on the same bracket is caught live");
-  assert.equal(match.lookupPlan(c, null, at("normal_1st_edition")).refused, "edition_not_stated");
-  assert.equal(match.lookupPlan(c, null, facets(["26"])).refused, "name_not_mapped", "the name and the Pokédex number disagree");
-  assert.equal(match.lookupPlan(c, null, facets([])).refused, "name_not_mapped", "no Pokédex number, no Japanese name match");
-  assert.equal(match.lookupPlan(card("ja:SM12A:181/173:holo", "ブラッキー&ダークライGX"), null, facets(["491", "197"])).expectedName, "Umbreon & Darkrai GX #181");
-  assert.equal(match.lookupPlan(c, null, {...facets(["25"]), card: {...c, title_review: {status: "source_title_review_pending"}}}).refused, "catalog_identity_unconfirmed");
-  for (const status of ["different_text_observed", "reading_hold"]) assert.equal(match.lookupPlan(c, null, {...facets(["25"]), number_context: {observed_printed_number: {status}}}).refused, "catalog_identity_unconfirmed");
+  const c = card("ja:SV2A:025/165:normal", "ピカチュウ"), facets = ids => ({...withDetail(c), discovery_facets: ids.map(v => ({facet_type: "dex_id", value: v}))});
+  assert.equal(lookup(c, null, facets(["25"])).expectedName, "Pikachu #25");
+  const at = (...variants) => withDetail(c, {siblings: variants});
+  assert.equal(lookup(c, null, at("reverse_masterball")).expectedName, "Pikachu #25", "the Master Ball mirror has its own bracket");
+  assert.equal(lookup(c, null, at("reverse_masterball", "reverse_pokeball")).refused, "lookalike_not_priced_separately", "the Poké Ball mirror may be sold under the plain card");
+  assert.equal(lookup(card("ja:SV2A:025/165:reverse_masterball", "ピカチュウ"), null, withDetail(card("ja:SV2A:025/165:reverse_masterball", "ピカチュウ"), {siblings: ["normal", "reverse_pokeball"]})).expectedName, "Pikachu [Master Ball] #25");
+  assert.equal(lookup(c, null, at("holo")).refused, "printing_ambiguous", "a new sibling on the same bracket is caught live");
+  assert.equal(lookup(c, null, at("normal_1st_edition")).refused, "edition_not_stated");
+  assert.equal(lookup(c, null, facets(["26"])).refused, "name_not_mapped", "the name and the Pokédex number disagree");
+  assert.equal(lookup(c, null, facets([])).refused, "name_not_mapped", "no Pokédex number, no Japanese name match");
+  const tag = card("ja:SM12A:181/173:holo", "ブラッキー&ダークライGX");
+  assert.equal(lookup(tag, null, {...withDetail(tag), discovery_facets: [{facet_type: "dex_id", value: "491"}, {facet_type: "dex_id", value: "197"}]}).expectedName, "Umbreon & Darkrai GX #181", "tag teams compare species in any order");
+  assert.equal(lookup(c, null, {...facets(["25"]), card: {...c, title_review: {status: "source_title_review_pending"}}}).refused, "catalog_identity_unconfirmed");
+  for (const status of ["different_text_observed", "reading_hold"]) assert.equal(lookup(c, null, {...facets(["25"]), number_context: {observed_printed_number: {status}}}).refused, "catalog_identity_unconfirmed");
+  for (const hold of [{card: {variant_dimension_hold: {reason: "quarantine"}}}, {card: {identity_review: {}}}, {card: {media_availability: {status: "identity_hold"}}}, {identity_exception: {official_printing_type: "prism_star"}}])
+    assert.equal(lookup(c, null, withDetail(c, hold)).refused, "catalog_identity_unconfirmed", JSON.stringify(hold));
+  assert.equal(lookup(c, null, null).refused, "catalog_detail_missing");
+  assert.equal(lookup(c, null, {...withDetail(c), variants_at_number: undefined}).refused, "catalog_detail_missing");
+  assert.equal(lookup(c, null, withDetail(card("ja:SV2A:004/165:normal", "ヒトカゲ"))).refused, "catalog_detail_missing", "detail for another card");
 });
 
 test("the name tables hold plain species only", () => {
   const {ja, dex} = require("../src/lib/pokemon/pokeinvestNames.json");
-  for (const [k, v] of [["メタモン", "Ditto"], ["ポリゴンZ", "Porygon-Z"], ["ニョロトノ", "Politoed"], ["バリヤード", "Mr. Mime"], ["カモネギ", "Farfetch'd"], ["タイプ：ヌル", "Type: Null"], ["メガニウム", "Meganium"], ["ダークライ", "Darkrai"]]) assert.equal(ja[k], v, k);
+  for (const [k, v] of [["バドレックス", "Calyrex"], ["メタモン", "Ditto"], ["ポリゴンZ", "Porygon-Z"], ["ニョロトノ", "Politoed"], ["バリヤード", "Mr. Mime"], ["カモネギ", "Farfetch'd"], ["タイプ：ヌル", "Type: Null"], ["メガニウム", "Meganium"], ["ダークライ", "Darkrai"]]) assert.equal(ja[k], v, k);
   for (const form of ["同上", "政治", "メガアブソル", "メガドラミドロ", "ダークリザードン", "はくばバドレックス"]) assert.equal(ja[form], undefined, form);
   assert.ok(Object.keys(ja).every(k => /^[ァ-ヴー・♀♂2ZＺ：]{2,12}$/.test(k)));
   assert.equal(dex["25"], "Pikachu"); assert.equal(dex["422"], "Shellos"); assert.equal(dex["901"], "Ursaluna");
   const printings = require("../src/lib/pokemon/pokeinvestPrintings.json");
-  assert.ok(printings.edition_sets.includes("en:BASE1") && printings.ambiguous.includes("en:BASE1:058/102"));
+  assert.ok(printings.edition_sets.includes("en:BASE1") && printings.ambiguous.includes("en:BASE1:58/102"));
 });
 
 test("a candidate counts only with the expected set, name, printing and number, and only alone", () => {
-  const plan = match.lookupPlan(card("ja:SV2A:025/165:normal", "ピカチュウ"));
+  const plan = lookup(card("ja:SV2A:025/165:normal", "ピカチュウ"));
   const c = (id, name, set) => ({id, name, set});
   assert.deepEqual(match.pickCandidate(plan, [c("pi_1", "Pikachu #25", "Scarlet & Violet 151"), c("pi_2", "Pikachu [Master Ball] #25", "Japanese Scarlet & Violet 151"), c("pi_3", "Pikachu #25", "Japanese Scarlet & Violet 151"), c("pi_4", "Pikachu #25", "Korean Scarlet & Violet 151")]), {id: "pi_3"});
   assert.deepEqual(match.pickCandidate(plan, [c("pi_3", "Pikachu #25", "Japanese Scarlet & Violet 151"), c("pi_9", "PIKACHU  #25", "Japanese Scarlet & Violet 151")]), {refused: "ambiguous"});
   assert.deepEqual(match.pickCandidate(plan, [c("pi_2", "Pikachu [Master Ball] #25", "Japanese Scarlet & Violet 151")]), {refused: "not_found"});
   assert.deepEqual(match.pickCandidate(plan, [c("../x", "Pikachu #25", "Japanese Scarlet & Violet 151")]), {refused: "not_found"}, "ids are checked before they reach a URL");
-  const ex = match.lookupPlan(card("ja:SV2A:201/165:holo", "リザードンex"));
+  const ex = lookup(card("ja:SV2A:201/165:holo", "リザードンex"));
   assert.deepEqual(match.pickCandidate(ex, [c("pi_7", "Charizard EX #201", "Japanese Scarlet & Violet 151")]), {id: "pi_7"}, "case differs on PokeInvest");
+  // A label Pot doesn't know beside the plain card: the plain card may be the other printing.
+  const fallback = lookup(card("en:ECARD1:006/165:holo", "Charizard"), "Expedition Base Set");
+  assert.deepEqual(match.pickCandidate(fallback, [c("pi_1", "Charizard #6", "Expedition Base Set"), c("pi_2", "Charizard [Holo] #6", "Expedition Base Set")]), {refused: "printing_ambiguous"});
+  assert.deepEqual(match.pickCandidate(fallback, [c("pi_1", "Charizard #6", "Expedition Base Set"), c("pi_2", "Charizard [Reverse Holo] #6", "Expedition Base Set")]), {id: "pi_1"});
+  assert.deepEqual(match.pickCandidate(lookup(card("ja:SV2A:151/165:holo", "ミュウex")), [c("pi_5", "Mew ex #151", "Japanese Scarlet & Violet 151"), c("pi_6", "Mewtwo ex #151", "Japanese Scarlet & Violet 151")]), {id: "pi_5"}, "Mewtwo is another name, not a label");
+  // A full page from a set Pot hasn't checked may hide a label; a checked set may not.
+  const full = Array.from({length: match.SEARCH_LIMIT - 1}, (_, i) => c("pi_9" + i, "Charizard #" + (i + 100), "Other"));
+  assert.deepEqual(match.pickCandidate(fallback, [c("pi_1", "Charizard #6", "Expedition Base Set"), ...full]), {refused: "search_incomplete"});
+  assert.deepEqual(match.pickCandidate(plan, [c("pi_3", "Pikachu #25", "Japanese Scarlet & Violet 151"), ...full]), {id: "pi_3"});
 });
 
 test("a grade gets a number only with 5 or more sales inside 90 days", () => {
@@ -107,6 +136,7 @@ function stubFetch(routes) {
   return {calls, fetchImpl};
 }
 const env = {POKEMON_POKEINVEST_ENABLED: "true", POKEINVEST_API_KEY: KEY};
+const reference = (c, o = {}) => server.reference(c, {detail: withDetail(c), ...o});
 const search = {cards: [{id: "pi_62900", name: "Pikachu #25", set: "Japanese Scarlet & Violet 151"}, {id: "pi_28780", name: "Pikachu [Master Ball] #25", set: "Japanese Scarlet & Violet 151"}]};
 const prices = {pokeinvest_id: "pi_62900", name: "Pikachu #25", page_url: "https://www.pokeinvest.io/card/japanese-scarlet-and-violet-151/pikachu-25",
   ungraded: {median_usd: 0.5, sales: 20, window_days: 90}, graded: [{grader: "PSA", grade: "10", median_usd: 40, sales: 2, window_days: 365}]};
@@ -116,7 +146,7 @@ test("server reads search without the key, prices with it, and keeps the answer 
   const s = stubFetch([["/api/search?", 200, search], ["/api/prices/pi_62900", 200, prices]]);
   let now = Date.parse("2026-11-22T10:00:00Z");
   const c = card("ja:SV2A:025/165:normal", "ピカチュウ");
-  const r = await server.reference(c, {fetchImpl: s.fetchImpl, env, clock: () => now});
+  const r = await reference(c, {fetchImpl: s.fetchImpl, env, clock: () => now});
   assert.equal(r.status, "matched"); assert.equal(r.pokeinvest.id, "pi_62900"); assert.equal(r.source.attribution, "Prices by PokeInvest");
   assert.equal(r.values[0].median_minor, 50); assert.equal(r.values[1].enough, false);
   assert.equal(s.calls.length, 2);
@@ -124,30 +154,30 @@ test("server reads search without the key, prices with it, and keeps the answer 
   assert.equal(s.calls[0].headers["X-API-Key"], undefined, "search is keyless");
   assert.equal(s.calls[1].headers["X-API-Key"], KEY);
   assert.ok(s.calls.every(x => x.redirect === "error" && x.credentials === "omit" && !x.url.includes(KEY)));
-  now += 9 * 60000; await server.reference(c, {fetchImpl: s.fetchImpl, env, clock: () => now}); assert.equal(s.calls.length, 2);
-  now += 2 * 60000; await server.reference(c, {fetchImpl: s.fetchImpl, env, clock: () => now}); assert.equal(s.calls.length, 4);
+  now += 9 * 60000; await reference(c, {fetchImpl: s.fetchImpl, env, clock: () => now}); assert.equal(s.calls.length, 2);
+  now += 2 * 60000; await reference(c, {fetchImpl: s.fetchImpl, env, clock: () => now}); assert.equal(s.calls.length, 4);
 });
 
 test("no match is an answer, not an error, and makes no keyed call", async () => {
   server._reset();
   const s = stubFetch([["/api/search?", 200, {cards: [{id: "pi_1", name: "Pikachu #25", set: "Korean Scarlet & Violet 151"}]}]]);
-  const r = await server.reference(card("ja:SV2A:025/165:normal", "ピカチュウ"), {fetchImpl: s.fetchImpl, env});
+  const r = await reference(card("ja:SV2A:025/165:normal", "ピカチュウ"), {fetchImpl: s.fetchImpl, env});
   assert.equal(r.status, "no_match"); assert.equal(r.reason, "not_found"); assert.equal(r.values, undefined); assert.equal(s.calls.length, 1);
   const none = stubFetch([]);
-  const p = await server.reference(card("ja:SV2A:025/165:reverse_pokeball", "ピカチュウ"), {fetchImpl: none.fetchImpl, env});
+  const p = await reference(card("ja:SV2A:025/165:reverse_pokeball", "ピカチュウ"), {fetchImpl: none.fetchImpl, env});
   assert.equal(p.reason, "printing_not_priced_separately"); assert.equal(none.calls.length, 0);
 });
 
 test("the price answer must describe the requested card, and concurrent reads share one call", async () => {
   server._reset();
   const other = stubFetch([["/api/search?", 200, search], ["/api/prices/", 200, {...prices, name: "Pikachu [Master Ball] #25"}]]);
-  assert.equal((await server.reference(card("ja:SV2A:025/165:normal", "ピカチュウ"), {fetchImpl: other.fetchImpl, env})).status, "no_match");
+  assert.equal((await reference(card("ja:SV2A:025/165:normal", "ピカチュウ"), {fetchImpl: other.fetchImpl, env})).status, "no_match");
   server._reset();
   const wrongSet = stubFetch([["/api/search?", 200, search], ["/api/prices/", 200, {...prices, set_name: "Korean Scarlet & Violet 151"}]]);
-  assert.equal((await server.reference(card("ja:SV2A:025/165:normal", "ピカチュウ"), {fetchImpl: wrongSet.fetchImpl, env})).status, "no_match");
+  assert.equal((await reference(card("ja:SV2A:025/165:normal", "ピカチュウ"), {fetchImpl: wrongSet.fetchImpl, env})).status, "no_match");
   server._reset();
   const s = stubFetch([["/api/search?", 200, search], ["/api/prices/", 200, prices]]), c = card("ja:SV2A:025/165:normal", "ピカチュウ");
-  const all = await Promise.all([1, 2, 3].map(() => server.reference(c, {fetchImpl: s.fetchImpl, env})));
+  const all = await Promise.all([1, 2, 3].map(() => reference(c, {fetchImpl: s.fetchImpl, env})));
   assert.equal(s.calls.length, 2); assert.ok(all.every(r => r === all[0]));
 });
 
@@ -157,12 +187,12 @@ test("a rejected key switches reads off for the day, and a broken body is a logg
   try {
     const now = Date.parse("2026-11-22T10:00:00Z");
     const bad = stubFetch([["/api/search?", 200, search], ["/api/prices/", 401, {error: "Missing, unknown or exhausted key"}]]);
-    await assert.rejects(server.reference(card("ja:SV2A:025/165:normal", "ピカチュウ"), {fetchImpl: bad.fetchImpl, env, clock: () => now}), {code: "pokeinvest_unavailable"});
-    await assert.rejects(server.reference(card("ja:SV2A:004/165:normal", "ヒトカゲ"), {fetchImpl: stubFetch([["/api/search?", 200, {cards: [{id: "pi_62816", name: "Charmander #4", set: "Japanese Scarlet & Violet 151"}]}]]).fetchImpl, env, clock: () => now}), {code: "pokeinvest_unavailable"});
+    await assert.rejects(reference(card("ja:SV2A:025/165:normal", "ピカチュウ"), {fetchImpl: bad.fetchImpl, env, clock: () => now}), {code: "pokeinvest_unavailable"});
+    await assert.rejects(reference(card("ja:SV2A:004/165:normal", "ヒトカゲ"), {fetchImpl: stubFetch([["/api/search?", 200, {cards: [{id: "pi_62816", name: "Charmander #4", set: "Japanese Scarlet & Violet 151"}]}]]).fetchImpl, env, clock: () => now}), {code: "pokeinvest_unavailable"});
     assert.match(lines.join("\n"), /"outcome":"key_rejected"/);
     server._reset(); lines.length = 0;
     const broken = async () => new Response(new ReadableStream({start(c) { c.enqueue(new TextEncoder().encode("{")); c.error(Error("reset")); }}), {status: 200});
-    await assert.rejects(server.reference(card("ja:SV2A:025/165:normal", "ピカチュウ"), {fetchImpl: broken, env}), {code: "pokeinvest_unavailable"});
+    await assert.rejects(reference(card("ja:SV2A:025/165:normal", "ピカチュウ"), {fetchImpl: broken, env}), {code: "pokeinvest_unavailable"});
     assert.match(lines[0], /"outcome":"body"/);
   } finally { console.warn = warn; }
 });
@@ -172,19 +202,19 @@ test("refusals log status only, a foreign page link is dropped, and the daily ca
   const warn = console.warn, lines = []; console.warn = l => lines.push(l);
   try {
     const limited = stubFetch([["/api/search?", 429, {error: "secret body"}]]);
-    await assert.rejects(server.reference(card("ja:SV2A:025/165:normal", "ピカチュウ"), {fetchImpl: limited.fetchImpl, env}), {code: "pokeinvest_rate_limited"});
+    await assert.rejects(reference(card("ja:SV2A:025/165:normal", "ピカチュウ"), {fetchImpl: limited.fetchImpl, env}), {code: "pokeinvest_rate_limited"});
     assert.equal(lines.length, 1); assert.deepEqual(Object.keys(JSON.parse(lines[0])), ["kind", "call", "outcome", "http", "duration_ms"]);
     assert.ok(!lines[0].includes("secret body") && !lines[0].includes(KEY));
   } finally { console.warn = warn; }
   server._reset();
   const foreign = stubFetch([["/api/search?", 200, search], ["/api/prices/", 200, {...prices, page_url: "https://evil.example/x"}]]);
-  assert.equal((await server.reference(card("ja:SV2A:025/165:normal", "ピカチュウ"), {fetchImpl: foreign.fetchImpl, env})).pokeinvest.page_url, null);
+  assert.equal((await reference(card("ja:SV2A:025/165:normal", "ピカチュウ"), {fetchImpl: foreign.fetchImpl, env})).pokeinvest.page_url, null);
   server._reset();
   const many = stubFetch([["/api/search?", 200, {cards: [{id: "pi_62900", name: "Pikachu #25", set: "Japanese Scarlet & Violet 151"}]}], ["/api/prices/", 200, prices]]);
   const now = Date.parse("2026-11-22T10:00:00Z");
-  for (let i = 0; i < server.DAILY_KEYED; i++) await server.reference({...card("ja:SV2A:025/165:normal", "ピカチュウ"), card_id: "ja:SV2A:025/165:normal#" + i}, {fetchImpl: many.fetchImpl, env, clock: () => now});
-  await assert.rejects(server.reference({...card("ja:SV2A:025/165:normal", "ピカチュウ"), card_id: "ja:SV2A:025/165:normal#x"}, {fetchImpl: many.fetchImpl, env, clock: () => now}), {code: "pokeinvest_daily_limit"});
-  await server.reference({...card("ja:SV2A:025/165:normal", "ピカチュウ"), card_id: "ja:SV2A:025/165:normal#y"}, {fetchImpl: many.fetchImpl, env, clock: () => now + 86400000});
+  for (let i = 0; i < server.DAILY_KEYED; i++) await reference({...card("ja:SV2A:025/165:normal", "ピカチュウ"), card_id: "ja:SV2A:025/165:normal#" + i}, {fetchImpl: many.fetchImpl, env, clock: () => now});
+  await assert.rejects(reference({...card("ja:SV2A:025/165:normal", "ピカチュウ"), card_id: "ja:SV2A:025/165:normal#x"}, {fetchImpl: many.fetchImpl, env, clock: () => now}), {code: "pokeinvest_daily_limit"});
+  await reference({...card("ja:SV2A:025/165:normal", "ピカチュウ"), card_id: "ja:SV2A:025/165:normal#y"}, {fetchImpl: many.fetchImpl, env, clock: () => now + 86400000});
 });
 
 function betaEnv(extra = {}) {
@@ -265,6 +295,8 @@ test("the panel shows sold medians with their sale counts, says too few, and alw
   const none = panel({pending: false, error: "", reference: {...base, status: "no_match", reason: "printing_not_priced_separately"}});
   assert.match(none, /doesn’t price this printing separately/); assert.match(none, /Prices by PokeInvest/);
   assert.equal(panel({pending: false, error: "", reference: null}), "");
+  const src = fs.readFileSync(path.join(__dirname, "../src/components/creator/pokemon/shopper/SoldReferencePanel.tsx"), "utf8"), match_ = fs.readFileSync(path.join(__dirname, "../src/lib/pokemon/pokeinvestMatch.cjs"), "utf8");
+  for (const reason of new Set([...match_.matchAll(/refused: "([a-z_]+)"/g)].map(m => m[1]))) assert.ok(src.includes(reason + ":"), "the panel explains " + reason);
 });
 
 test("the real hook shows each card only its own answer, and an error only under the card that failed", async () => {
