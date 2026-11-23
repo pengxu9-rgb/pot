@@ -122,7 +122,7 @@ test('actual changed-evidence review visibly exposes certificate-only and grade-
   const controller={result:value,pending:'',error:'',hidden:false,clear(){},release(){},restore(){},recheck(){},confirm(){confirmed++;},direct(){},bns(){},guard(){return true;}};
   const ui=component('ShopifyBuyingPaths.tsx',{controller});t.after(()=>ui.dispose());const beforeConfirm=ui.html.split('Confirm changes')[0];
   const details=ui.find(n=>n.type==='details'&&n.props['aria-label']==='Current merchant evidence')[0];assert.equal(details.props.open,true);
-  assert.match(beforeConfirm,change==='certificate'?/87654321/:/BGS 9.5 · black label/);assert.match(beforeConfirm,/not verified with the grader/);assert.match(beforeConfirm,/Availability/);assert.match(beforeConfirm,/Card quantity/);assert.match(beforeConfirm,/Printing remains unverified/);assert.match(beforeConfirm,/actual-copy photos are not confirmed/);assert.match(beforeConfirm,/physical-copy connection unverified/);assert.match(beforeConfirm,/src="https:\/\/cdn\.shopify/);
+  assert.match(beforeConfirm,change==='certificate'?/87654321/:/BGS 9.5 · black label/);assert.match(beforeConfirm,/not verified with the grader/);assert.match(beforeConfirm,/Availability/);assert.match(beforeConfirm,/Card quantity/);assert.match(beforeConfirm,/Printing remains unverified/);assert.match(beforeConfirm,/actual-copy photos are not confirmed/);assert.match(beforeConfirm,/may not show this exact copy/);assert.doesNotMatch(beforeConfirm,/observed 20\d\d-|Source: /);assert.match(beforeConfirm,/src="https:\/\/cdn\.shopify/);
   ui.click('Confirm changes');assert.equal(confirmed,1);assert.doesNotMatch(ui.html,/Lowest in this sample|Authenticated copy|Certificate verified/);
  }
 });

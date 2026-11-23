@@ -1,0 +1,91 @@
+'use strict';
+// Partner-demo rehearsal fixes (23 Nov): a Japanese price question finds its card, Shopify buying options open in
+// view, and catalog/variant codes read as words. Synthetic data only; no network.
+const test=require('node:test'),assert=require('node:assert/strict');
+const {catalogChatRequest}=require('../src/lib/pokemon/catalogChatRequest.cjs');
+const {commerceIntent}=require('../src/lib/pokemon/commerceChat.cjs');
+const {conversationText}=require('../src/lib/pokemon/conversationText.cjs');
+const {variantLabel}=require('../src/lib/pokemon/variantLabel.cjs');
+const {createConversationService}=require('../src/lib/pokemon/conversations.cjs');
+const {createPrivateCollectorWorkspace,createMemoryStore}=require('../src/lib/pokemon/vendor/privateCollector.cjs');
+const component=require('./helpers/shopifyBuyingUiHarness.cjs');
+
+test('a Japanese or Chinese price phrase around one complete card becomes that card question',()=>{
+ const cases={
+  'ピカチュウ SV2a 173/165 いくら？':'ピカチュウ SV2A 173/165',
+  'ピカチュウ SV2a 173/165の値段は？':'ピカチュウ SV2A 173/165',
+  'リザードンex 201/165 SV2a の相場はいくらですか':'リザードンex SV2A 201/165',
+  'リザードンex201/165SV2aいくら':'リザードンex SV2A 201/165',
+  'Japanese リザードンex SV2a 201/165 価格':'Japanese リザードンex SV2A 201/165',
+  '皮卡丘 SV2a 173/165 多少钱':'皮卡丘 SV2A 173/165',
+ };
+ for(const [text,question] of Object.entries(cases)){
+  assert.deepEqual(catalogChatRequest(text),{question,segmented:false,price:true},text);
+  assert.deepEqual(commerceIntent(text),{kind:'catalog_request'},text);
+  const planned=conversationText(text,null);
+  assert.deepEqual(planned.action,{type:'ask',question},text);
+  assert.match(planned.notice,/Find seller listings to see seller asks/);assert.doesNotMatch(planned.notice,/\$|¥|\d+\.\d\d/,'states no price');
+ }
+ // Unchanged: no complete card, or English (which keeps its own research path).
+ for(const text of ['ピカチュウ AR 151 いくら？','いくら','値段','Charizard ex SV2a 201/165 price'])assert.equal(catalogChatRequest(text),null,text);
+ // A grade, marketplace, rarity or country word is never taken as the release, and a set code never folds into the name.
+ for(const text of ['ピカチュウ SV2a 173/165 PSA10 いくら','ピカチュウ SV2a 173/165 SNKRDUNK 相場','リザードンex SV2a 201/165 SARの相場','リザードンex SV2a 201/165 ARいくら','Pikachu SV2a 173/165 JP いくら','Pikachu SV2a 173/165 PSA10','リザードンex SAR SV2a 201/165 いくら','ピカチュウ AR SV2a 173/165 いくら'])assert.equal(catalogChatRequest(text),null,text);
+ assert.equal(commerceIntent('ピカチュウ SV2a 173/165 PSA10 いくら').kind,'research','a grade keeps the research path and its grade');
+ // An instruction after the price phrase is removed first.
+ assert.deepEqual(catalogChatRequest('ピカチュウ SV2a 173/165 いくら。不要下单或付款'),{question:'ピカチュウ SV2A 173/165',segmented:true,price:true});
+ assert.match(conversationText('ピカチュウ SV2a 173/165 いくら？',null).notice,/certificate claims remain unverified/);
+ assert.deepEqual(catalogChatRequest('Pikachu SV2a 173/165'),{question:'Pikachu SV2A 173/165',segmented:false},'no price flag without a price phrase');
+});
+
+function chats(result){
+ const records=new Map(),store={async get(o,k,id){return structuredClone(records.get(o+'/'+k+'/'+id)||null);},async put(o,k,id,v){records.set(o+'/'+k+'/'+id,structuredClone(v));},async list(o,k){return [...records].filter(([key])=>key.startsWith(o+'/'+k+'/')).map(([,v])=>structuredClone(v));},async delete(o,k,id){records.delete(o+'/'+k+'/'+id);}};
+ const REV='b'.repeat(64);
+ const client={async advance({session,action,limit}){const turns=[...(session?.turns||[]),action];const r={catalog_revision:REV,turn_count:turns.length,goal_question:action.question,preferences:{},card_selection_blockers:{},selected_catalog_target:null,target_intent:null,...result};
+  return {status:'accepted',session:{schema:'pokemon.pivota-collector-session.v1',turns,limit,expected_revision:REV},result:r,next_step:r.next_step};}};
+ const authenticate=async c=>({id:c.id});
+ return createConversationService({workspace:createPrivateCollectorWorkspace({client,store:createMemoryStore(),authenticate}),authenticate,store});
+}
+
+test('a price question without an exact card gets a clear ask for one, not the catalog feed wording',async()=>{
+ const blocked={status:'evidence_or_scope_needed',candidate_cards:[],selection_blockers:['market_evidence_needed'],
+  discovery:{task:'market_evidence_needed',status:'blocked'},next_step:{field:'collection_evidence',prompt:'Which exact printing should we track when an authorized feed is available?'}};
+ const service=chats(blocked),ctx={id:'synthetic-demo-owner'};
+ const empty=await service.create(ctx,{}),chat=await service.send(ctx,{id:empty.id,version:empty.version,text:'ピカチュウ AR 151 いくら？'});
+ const reply=chat.messages.at(-1).text;
+ assert.doesNotMatch(reply,/authorized feed/);assert.match(reply,/set code and number/);assert.match(reply,/ピカチュウ SV2a 173\/165/);assert.match(reply,/where available, recent sold prices/);
+ // Any other blocked result keeps the catalog's own prompt.
+ const other=chats({...blocked,discovery:{task:'gameplay_evidence_needed',status:'blocked'},next_step:{field:'collection_evidence',prompt:'Which game format?'}});
+ const e2=await other.create(ctx,{}),c2=await other.send(ctx,{id:e2.id,version:e2.version,text:'deck help'});
+ assert.equal(c2.messages.at(-1).text,'Which game format?');
+ // A buyback or where-to-buy question blocked the same way keeps the catalog's own prompt.
+ for(const text of ['ピカチュウ 買取','where can I buy raw cards']){const s2=chats(blocked),e3=await s2.create(ctx,{}),c3=await s2.send(ctx,{id:e3.id,version:e3.version,text});
+  assert.match(c3.messages.at(-1).text,/authorized feed/,text);}
+});
+
+test('catalog variant codes read as printings and unknown words stay as written',()=>{
+ const cases={holo:'Holo',normal:'Non-holo',reverse:'Reverse holo',reverse_pokeball:'Poké Ball mirror',reverse_masterball:'Master Ball mirror',
+  holo_1999_2000_copyright:'Holo 1999–2000 copyright',holo_shadowless_1st_edition:'Holo Shadowless 1st Edition',holo_unlimited:'Holo Unlimited',reverse_cosmos:'Reverse holo cosmos'};
+ for(const [code,label] of Object.entries(cases))assert.equal(variantLabel(code),label,code);
+ for(const bad of ['',null,undefined,7])assert.equal(variantLabel(bad),'Not reported');
+ assert.equal(variantLabel('unverified_multi_record'),'Not yet confirmed');assert.equal(variantLabel('Holo_X'),'Holo X','an unexpected code is shown, not hidden');
+});
+
+test('choosing a Shopify listing brings its buying options to the top of the sheet and focuses the heading',()=>{
+ const choice={choice_id:'22222222-2222-4222-8222-222222222222',card_id:'ja:SV2A:201/165:holo',merchant_id:'m',product_id:'p',variant_id:'v',expires_at:new Date(Date.now()+60000).toISOString()};
+ const base={result:{schema:'pokemon.shopify-choice.v1',status:'needs_recheck',version:1,busy:false,choice},pending:'',error:'',hidden:false,clear(){},release(){},restore(){},recheck(){},confirm(){},direct(){},bns(){},guard(){return true;}};
+ const ui=component('ShopifyBuyingPaths.tsx',{controller:base});
+ const section=ui.find(n=>n.type==='section')[0],heading=ui.find(n=>n.type==='h3')[0];
+ const calls=[];section.ref.current={scrollIntoView(o){calls.push(['scroll',o]);}};heading.ref.current={focus(o){calls.push(['focus',o]);}};
+ ui.update({controller:{...base,pending:'current'}});assert.deepEqual(calls,[],'restoring a saved listing does not move the sheet');
+ ui.update({controller:{...base,pending:'select'}});
+ assert.equal(JSON.stringify(calls),JSON.stringify([['scroll',{block:'start',behavior:'smooth'}],['focus',{preventScroll:true}]]));
+ ui.dispose?.();
+});
+
+test('Shopify photos and quotes show no internal source references',()=>{
+ const fs=require('node:fs');
+ const paths=fs.readFileSync(require.resolve('../src/components/creator/pokemon/shopper/ShopifyBuyingPaths.tsx'),'utf8');
+ assert.doesNotMatch(paths,/photo\.evidence_ref|photo\.observed_at/);
+ const review=fs.readFileSync(require.resolve('../src/components/creator/pokemon/live/BnsReview.tsx'),'utf8');
+ assert.match(review,/<details><summary>Quote reference<\/summary><small>\{quote\.buyship\.quote_id\}<\/small><\/details>/);
+});

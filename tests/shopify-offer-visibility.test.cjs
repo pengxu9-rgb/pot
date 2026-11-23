@@ -36,7 +36,7 @@ test('a new catalog target resets hidden view filters and shows its own unverifi
  const next={...card,card_id:'en:SV4A:349/190:holo',language:'en'},research=normalizeCatalog({products:[product({id:'3',language:'English'})]},next,{now:clock});
  h.update({offers:research.offers,research,cardId:next.card_id});assert.equal(h.find(n=>n.type==='article').length,1);assert.match(h.html,/Synthetic seller 1/);
  assert.equal(h.find(n=>n.type==='select'&&label(n)==='Offer status filter')[0].props.value,'all');assert.equal(h.find(n=>n.type==='select'&&label(n)==='Marketplace filter')[0].props.value,'all');
- assert.doesNotMatch(h.html,/#1<|#2</);assert.match(h.html,/#3</);assert.match(h.html,/Looking for PSA 10/);
+ assert.doesNotMatch(h.html,/listing [12],/);assert.match(h.html,/Shopify stores listing 3,/);assert.doesNotMatch(h.html,/#3</,'no Shopify variant number as visible text');assert.match(h.html,/Looking for PSA 10/);
 });
 
 test('each explicit reveal may navigate again; card changes and released or pending reads cancel delayed navigation',t=>{

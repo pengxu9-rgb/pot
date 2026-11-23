@@ -1,9 +1,10 @@
 "use client";
-import {useEffect, useState} from "react";
+import {useEffect, useRef, useState} from "react";
 import type {ShopifyChoiceController} from "./useShopifyChoice";
 import s from "./ShopifyBuyingPaths.module.css";
 
 const {money} = require("@/lib/pokemon/mobileAgent.cjs");
+const {absoluteTime: time} = require("@/lib/pokemon/displayTime.cjs");
 
 export default function ShopifyBuyingPaths({controller, disabled = false}: {
   controller: ShopifyChoiceController;
@@ -23,6 +24,15 @@ export default function ShopifyBuyingPaths({controller, disabled = false}: {
   const lotQuantity = offer && "lot_quantity" in offer ? offer.lot_quantity : undefined;
   useEffect(() => {setPath(null);}, [choice?.choice_id, choice?.merchant_id, choice?.variant_id]);
   useEffect(() => {setCopyStatus("");}, [result]);
+  // The panel sits above the listings. A choice made further down the sheet would otherwise open out of view and
+  // read as the button doing nothing, so bring the panel to the top of the sheet when the shopper chooses a listing.
+  const panel = useRef<HTMLElement>(null), heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    if (pending !== "select") return;
+    const reduced = typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    panel.current?.scrollIntoView?.({block: "start", behavior: reduced ? "auto" : "smooth"});
+    heading.current?.focus({preventScroll: true});
+  }, [pending]);
   const destination = {country, ...(country === "US" ? {state} : {})};
   function follow(event: {preventDefault: () => void}, action: "review" | "direct" | "bns" = "review") {
     if (!controller.guard(result, action, destination)) event.preventDefault();
@@ -41,8 +51,8 @@ export default function ShopifyBuyingPaths({controller, disabled = false}: {
   }
 
   if (!choice && !pending && !error && !result.busy) return null;
-  return <section className={s.panel} aria-label="Selected Shopify buying paths" aria-busy={!!pending}>
-    <header className={s.header}><div><span className={s.eyebrow}>SHOPIFY</span><h3>Buying options</h3></div>
+  return <section ref={panel} className={s.panel} aria-label="Selected Shopify buying paths" aria-busy={!!pending}>
+    <header className={s.header}><div><span className={s.eyebrow}>SHOPIFY</span><h3 ref={heading} tabIndex={-1}>Buying options</h3></div>
       {choice && <button type="button" className={s.textButton} disabled={busy} onClick={controller.clear}>Clear choice</button>}
     </header>
     <p className={s.warning}>Card version, grade, certificate and authenticity still need checking.</p>
@@ -73,10 +83,10 @@ export default function ShopifyBuyingPaths({controller, disabled = false}: {
           <div><dt>Merchant printing claims</dt><dd>Language: {claims?.language || "not reported"} · set: {claims?.set_code || "not reported"} · number: {claims?.collector_number || "not reported"} · finish: {claims?.finish || "not reported"} · edition: {claims?.edition || "not reported"}. Printing remains unverified.</dd></div>
           <div><dt>Photo and certificate disclosures</dt><dd>{offer.shopify_catalog?.stock_photo_disclosed ? "Merchant discloses stock photos." : "No stock-photo disclosure returned; actual-copy photos are not confirmed."} {offer.shopify_catalog?.certificate_varies ? "Merchant says certificate numbers may vary." : "No varying-certificate disclosure returned; the exact certificate is not confirmed."}</dd></div>
           <div><dt>Reported seller</dt><dd>{offer.seller?.display_name || "Name not reported"} · {offer.seller?.id || "Seller ID not reported"}. Source-reported identity, not a trust endorsement.</dd></div>
-          <div><dt>Fresh source</dt><dd><a href={offer.url} target="_blank" rel="noopener noreferrer" onClick={event => follow(event)}>{offer.url}</a><br/>Observed {offer.observed_at}. Prices, stock and evidence can change.</dd></div>
+          <div><dt>Fresh source</dt><dd><a href={offer.url} target="_blank" rel="noopener noreferrer" onClick={event => follow(event)}>{offer.url}</a><br/>Checked {time(offer.observed_at)}. Prices, stock and evidence can change.</dd></div>
         </dl>
         <div className={s.photoEvidence}><strong>Variant image evidence · exact copy unconfirmed</strong>
-          {offer.listing_photos?.length ? <ul>{offer.listing_photos.map((photo, index) => <li key={photo.url}><a href={photo.url} target="_blank" rel="noopener noreferrer" onClick={event => follow(event)}><img src={photo.url} alt={`Variant image ${index + 1}; physical copy unconfirmed`} loading="lazy" referrerPolicy="no-referrer"/>Open variant image {index + 1} ↗</a><span>Attached to this merchant listing; physical-copy connection unverified. Source: {photo.evidence_ref} · observed {photo.observed_at}.</span></li>)}</ul> : <p>No variant images supplied. Catalog art does not establish this copy.</p>}
+          {offer.listing_photos?.length ? <ul>{offer.listing_photos.map((photo, index) => <li key={photo.url}><a href={photo.url} target="_blank" rel="noopener noreferrer" onClick={event => follow(event)}><img src={photo.url} alt={`Store photo ${index + 1}; may not show this exact copy`} loading="lazy" referrerPolicy="no-referrer"/>Open store photo {index + 1} ↗</a><span>Store photo for this listing. It may not show this exact copy.</span></li>)}</ul> : <p>No variant images supplied. Catalog art does not establish this copy.</p>}
           {!!offer.shopify_catalog?.product_images.length && <><strong>Shared catalog images · merchant and copy unconfirmed</strong><ul>{offer.shopify_catalog.product_images.map((url, index) => <li key={url}><a href={url} target="_blank" rel="noopener noreferrer" onClick={event => follow(event)}><img src={url} alt={`Shared catalog reference ${index + 1}; merchant and copy unconfirmed`} loading="lazy" referrerPolicy="no-referrer"/>Open shared catalog image {index + 1} ↗</a><span>Product reference only; this is not additional variant or physical-copy evidence.</span></li>)}</ul></>}
         </div>
       </details>}

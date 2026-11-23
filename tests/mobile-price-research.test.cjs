@@ -28,7 +28,7 @@ function render({synthetic=false,forwarders=[],selected=true,expired=false,sheet
 test('no usable forwarder renders price research only with canonical selection review and a validated seller ID',()=>{
   for(const forwarders of [[],[{id:'buyship',label:'Buy & Ship',quote_available:false,manual_handoff_available:false}]]){
     const html=render({forwarders});assert.match(html,/Buying and PSA certificate lookup are unavailable here/);assert.match(html,/Selected for price review/);assert.match(html,/Seller fixture-seller-1/);assert.doesNotMatch(html,/Seller unreported/);
-    assert.match(html,/<input[^>]*aria-label="Selected canonical URL"[^>]*readonly=""[^>]*value="https:\/\/jp.mercari.com\/item\/m12345678901"/);
+    assert.match(html,/<input[^>]*aria-label="Listing link"[^>]*readonly=""[^>]*value="https:\/\/jp.mercari.com\/item\/m12345678901"/);
     assert.doesNotMatch(html,/aria-label="Buying path"|Listing-check destination|Prepare URL handoff|Check BNS quote|informational URL handoff|Look up a PSA certificate record|Check certificate record/);
   }
 });
@@ -41,11 +41,11 @@ test('ordinary live quote and manual forwarders retain their existing controls',
   for(const quote of [true,false]){
     const html=render({forwarders:[{id:'buyship',label:'Buy & Ship',quote_available:quote,manual_handoff_available:true}]});
     assert.match(html,/aria-label="Buying path"/);assert.match(html,/Listing-check destination/);assert.match(html,/Look up a PSA certificate record/);
-    assert.match(html,quote?/Check BNS quote/:/Prepare URL handoff/);assert.doesNotMatch(html,/Buying and PSA certificate lookup are unavailable here|Selected canonical URL/);
+    assert.match(html,quote?/Check BNS quote/:/Prepare URL handoff/);assert.doesNotMatch(html,/Buying and PSA certificate lookup are unavailable here|Listing link/);
   }
 });
 test('price-only empty and expired choices cannot be presented as current selected reviews',()=>{
-  const empty=render({selected:false});assert.match(empty,/No selection/);assert.doesNotMatch(empty,/Selected canonical URL|Selected for price review|Prepare URL handoff/);
+  const empty=render({selected:false});assert.match(empty,/No selection/);assert.doesNotMatch(empty,/Listing link|Selected for price review|Prepare URL handoff/);
   const expired=render({expired:true});assert.match(expired,/Selection expired · refresh listings/);assert.doesNotMatch(expired,/Selected for price review|Prepare URL handoff/);
 });
 test('typed provider commands in price-only mode open an explanatory fallback instead of an empty sheet',()=>{
