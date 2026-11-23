@@ -86,6 +86,8 @@ test('Shopify photos and quotes show no internal source references',()=>{
  const fs=require('node:fs');
  const paths=fs.readFileSync(require.resolve('../src/components/creator/pokemon/shopper/ShopifyBuyingPaths.tsx'),'utf8');
  assert.doesNotMatch(paths,/photo\.evidence_ref|photo\.observed_at/);
+ assert.doesNotMatch(paths,/Reported seller<\/dt><dd>[^<]*offer\.seller\?\.id/,'the shop ID stays under Listing references only');
+ assert.match(paths,/<dt>Merchant<\/dt><dd>\{choice\.merchant_id\}/);
  const review=fs.readFileSync(require.resolve('../src/components/creator/pokemon/live/BnsReview.tsx'),'utf8');
  assert.match(review,/<details><summary>Quote reference<\/summary><small>\{quote\.buyship\.quote_id\}<\/small><\/details>/);
 });
