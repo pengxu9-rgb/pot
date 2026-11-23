@@ -43,8 +43,10 @@ const QUESTION_PHRASES = /\b(?:gone|go|going|went)\s+(?:up|down)(?:\s+or\s+(?:up
 const QUESTION_WORDS = /\b(?:hi|hey|hello|thanks|thank|ok|okay|so|is|it|its|are|was|were|has|have|had|do|does|did|this|that|which|what|whats|how|much|should|lately|recently|history|historical|trend|trends|trending|cost|costs|worth|good|fair|deal|deals|cheap|cheaper|cheapest|expensive|lowest|highest|budget|looking|tell|know|want|need)\b/gi;
 // An asking price or budget ("11100 yen", "¥30,000", "$300", "1万円").
 const AMOUNTS = /(?:[¥$€£]\s*\d[\d,]*(?:\.\d+)?|\b\d[\d,]*(?:\.\d+)?\s*(?:yen|jpy|usd|hkd|dollars?|bucks)\b|\d[\d,]*(?:\.\d+)?\s*(?:万円|万|円))/gi;
+// The same question in Japanese or Chinese ("…PSA10 の相場は？", "…多少钱").
+const JA_ZH_PRICE_WORDS = /(?:の)?(?:値段|価格|相場)(?:は|って)?|(?:は|って)?いくら(?:ですか|でしょうか)?|(?:的)?(?:价格|价钱|多少钱)/gu;
 function questionlessQuery(text) {
-  return catalogQuery(String(text).replace(CONTRACTIONS, " ").replace(QUESTION_PHRASES, " ").replace(AMOUNTS, " ")
+  return catalogQuery(String(text).replace(CONTRACTIONS, " ").replace(QUESTION_PHRASES, " ").replace(AMOUNTS, " ").replace(JA_ZH_PRICE_WORDS, " ")
     // "the 173/165 one": the shopper's pointer at a printing already named by its number.
     .replace(/(\d{1,3}\/[a-z0-9-]{1,32})\s+one\b/gi, "$1"))
     .replace(QUESTION_WORDS, " ")

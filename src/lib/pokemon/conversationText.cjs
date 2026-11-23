@@ -46,7 +46,9 @@ function missingSubject(result) {
 function conversationText(text,result,previousUserText) {
   const interpreted=normalize(text,result?200:2000),value=interpreted.text;
   const request=catalogChatRequest(value);
-  const separationNotice=(request?.segmented?'I separated the complete card identity from comparison and safety instructions.':'I treated the complete card identity as a new catalog question.')+' Your original message is kept above. Choose the catalog printing separately; seller grade and certificate claims remain unverified.';
+  // A price question about one complete card: find the card, then say where its prices are. Pot states no price here.
+  const PRICE_NOTICE='I looked up the card in your price question. Choose its printing, then Find seller listings to see seller asks and, where available, recent sold prices. Your original message is kept above. Seller grade and certificate claims remain unverified.';
+  const separationNotice=request?.price?PRICE_NOTICE:(request?.segmented?'I separated the complete card identity from comparison and safety instructions.':'I treated the complete card identity as a new catalog question.')+' Your original message is kept above. Choose the catalog printing separately; seller grade and certificate claims remain unverified.';
   if (!result) return request&&(request.segmented||!standaloneCardGoal(value))
     ?{action:{type:'ask',question:request.question},notice:[interpreted.notice,separationNotice].filter(Boolean).join('\n\n')}
     :{action:{type:'ask',question:value},notice:interpreted.notice};
@@ -59,7 +61,7 @@ function conversationText(text,result,previousUserText) {
   // "New question:" followed by any complete card identity restarts from every state, in every form the bare
   // identity is understood in: set-first, number-first, compact Japanese, a digit in the name, trailing punctuation.
   const explicitRequest=explicit&&text.length<=200&&value.length<=200?catalogChatRequest(question):null;
-  if(explicitRequest)return {action:{type:'ask',question:explicitRequest.question},notice:interpreted.notice};
+  if(explicitRequest)return {action:{type:'ask',question:explicitRequest.question},notice:[interpreted.notice,explicitRequest.price?PRICE_NOTICE:''].filter(Boolean).join('\n\n')};
   const freshRequest=/^(?:please\s+)?(?:recommend|find|show(?:\s+me)?|search(?:\s+for)?)\s+/i.test(value);
   const restart=bounded&&((question&&standaloneCardGoal(question))||(!explicit&&(freshRequest||missingSubject(result))&&standaloneCardGoal(value)));
   if(restart)return {action:{type:'ask',question:question||value},notice:interpreted.notice};

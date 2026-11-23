@@ -46,7 +46,7 @@ export default function BnsReview({receipt,selectedOffer,selectionExpiresAt,cloc
       <p>International freight and destination charges may be finalized later using the actual package weight and service. A reported zero does not establish free shipping or exemption from duties.</p>
       <dl><div className={s.total}><dt>Provider-reported quote total</dt><dd>{amount(quote.buyship.grand_total)}</dd></div></dl>
       <p className={s.notice}>Service scope unconfirmed. This response does not establish whether the total covers purchase only or final delivery. Do not rank it as a delivered total or compare it with a quote of a different scope.</p>
-      <p>Quoted {when(quote.buyship.quoted_at)}<br/>Expires {when(quote.buyship.expires_at)}{selectionExpiresAt&&Date.parse(selectionExpiresAt)<Date.parse(quote.buyship.expires_at)?<><br/>Recheck selection by {when(selectionExpiresAt)}</>:null}</p><small>Quote {quote.buyship.quote_id}</small>
+      <p>Quoted {when(quote.buyship.quoted_at)}<br/>Expires {when(quote.buyship.expires_at)}{selectionExpiresAt&&Date.parse(selectionExpiresAt)<Date.parse(quote.buyship.expires_at)?<><br/>Recheck selection by {when(selectionExpiresAt)}</>:null}</p><details><summary>Quote reference</summary><small>{quote.buyship.quote_id}</small></details>
       <p className={s.notice}>This quote binds the selected URL, provider option, quantity and destination. It does not independently confirm the seller&apos;s identity. Card identity, seller grade, certificate and physical authenticity remain unverified.</p>
     </div>}
     {view.kind==="expired"&&onRefresh&&<button type="button" disabled={pending} onClick={onRefresh}>Research and choose again</button>}

@@ -98,6 +98,11 @@ export default function OfferEvidenceBoard({offers,cardId,cardName,selectedId=""
   // A pin is only an ID. Drop it with its row, so released Shopify IDs are not kept.
   useEffect(()=>{if(pinKey!==eligiblePinKey)setPins(pinned.map(o=>o.offer_id));},[shownKey,pinKey,eligiblePinKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const sameCohort=(rows:Offer[])=>allGroups.some(g=>g.priceComparable&&rows.every(o=>statusOf(o)==="available"&&g.offers.some(v=>v.offer_id===o.offer_id)));
+  // A Shopify variant number means nothing to a shopper, so it is shown only where it tells apart two listings from
+  // one store (raw and PSA 10, two conditions). SNKRDUNK and Mercari numbers match the seller's page and always show.
+  const storeListings=new Map<string,number>();
+  for(const o of all)if(o.source==="shopify"){const k=offerEvidence(o,clock).seller.label;storeListings.set(k,(storeListings.get(k)||0)+1);}
+  const listingRef=(o:Offer)=>o.source!=="shopify"||(storeListings.get(offerEvidence(o,clock).seller.label)||0)>1?`#${o.native_id}`:"";
   function mayPin(offer:Offer){return statusOf(offer)==="available"&&!isEbay(offer.source)&&pinned.length<2&&sameCohort([...pinned,offer]);}
   function togglePin(id:string){const offer=all.find(o=>o.offer_id===id);if(!offer)return;setPins(old=>old.includes(id)?old.filter(key=>key!==id):mayPin(offer)?[...pinned.map(o=>o.offer_id),id]:old);}
   function action(offer:Offer){const e=offerEvidence(offer,clock),canSelect=statusOf(offer)!=="excluded"&&sourceReadAllowed(research,offer.source)&&canSelectForTarget(offer,cardId,clock,certificateResults[offer.offer_id]),label=selectedId===offer.offer_id?"Selected":e.availability==="sold_out"?"Sold":!canSelect?"Unavailable for selection":e.priceComparable?"Select listing":"Select for review";return onSelect&&<button type="button" className={s.choose} disabled={busy||!canSelect} aria-label={`${label}: ${sourceName(offer.source)} listing ${offer.native_id}, ${e.seller.label}`} aria-pressed={selectedId===offer.offer_id} onClick={()=>{if(!busy&&canSelect)onSelect(offer.offer_id);}}>{label}</button>;}
@@ -138,7 +143,7 @@ export default function OfferEvidenceBoard({offers,cardId,cardName,selectedId=""
           <div className={s.photoThumb}>
             {photos[0]?(offer.source==="shopify"?<a href={offer.url} target="_blank" rel="noopener noreferrer"><img src={photos[0].url} alt="Merchant image. Exact copy unconfirmed." loading="lazy" referrerPolicy="no-referrer"/></a>:<img src={photoDisplayUrl(photos[0].url)} alt="Listing image. Exact copy unconfirmed." loading="lazy" referrerPolicy="no-referrer"/>):<span>No photo<br/>shown</span>}
           </div>
-          <div><strong className={s.sellerName}>{e.seller.label}</strong><span className={s.platform}>{sourceName(offer.source)} · #{offer.native_id}</span></div>
+          <div><strong className={s.sellerName}>{e.seller.label}</strong><span className={s.platform}>{sourceName(offer.source)}{listingRef(offer)?` · ${listingRef(offer)}`:""}</span></div>
         </div>
         <div className={s.price}>
           <strong>{e.hasPrice?money(offer.price_minor,offer.currency):"Price unavailable"}</strong>
@@ -217,7 +222,7 @@ export default function OfferEvidenceBoard({offers,cardId,cardName,selectedId=""
       <p><strong>{counts.available? `${counts.available} comparable`:"No comparable prices yet"}</strong>{counts.review>0&&` · ${counts.review} to check`}{counts.excluded>0&&` · ${counts.excluded} excluded`}{counts.sold>0&&` · ${counts.sold} sold or unavailable`}</p>
       {likely.groups.map(g=><div key={g.key} className={s.likelySummary}>
         <p><strong>Likely the same card, not verified:</strong> {g.count} listings ({g.gradeLabel}) from {money(g.minimum_minor,g.currency)} to {money(g.maximum_minor,g.currency)}.{g.cautioned>0&&` ${g.cautioned} left out with a warning.`} They match this card’s number; language, finish and edition are not confirmed.</p>
-        <ol aria-label={`Likely matches by price, ${g.gradeLabel}, ${g.currency}`}>{g.offer_ids.map(id=>{const o=likelyRow(id);return o?<li key={id}><strong>{money(o.price_minor,o.currency)}</strong> · {offerEvidence(o,clock).seller.label} <span className={s.muted}>#{o.native_id}</span></li>:null;})}</ol>
+        <ol aria-label={`Likely matches by price, ${g.gradeLabel}, ${g.currency}`}>{g.offer_ids.map(id=>{const o=likelyRow(id);return o?<li key={id}><strong>{money(o.price_minor,o.currency)}</strong> · {offerEvidence(o,clock).seller.label}{listingRef(o)?<> <span className={s.muted}>{listingRef(o)}</span></>:null}</li>:null;})}</ol>
       </div>)}
       {counts.review>0&&<p>Listings that need checking are shown without a price rank.</p>}
       {requestedPsaGrade&&<p>Looking for PSA {requestedPsaGrade} · seller claims shown separately</p>}
