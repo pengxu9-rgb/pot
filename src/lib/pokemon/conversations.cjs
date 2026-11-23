@@ -65,7 +65,7 @@ function assistantReply(workspace,action,now) {
   const marketQuestion=r?.discovery?.task==='market_evidence_needed'&&!(Array.isArray(r.candidate_cards)&&r.candidate_cards.length)
     &&/\b(?:prices?|cost|how much|cheapest|worth)\b|いくら|値段|価格|相場|多少钱|价格|价钱/iu.test(asked)&&!/買取|buyback|sell (?:my|it)/iu.test(asked);
   const prompt=unprovenSuffix?'No current catalog record matches all requested card details. Check the name, language, printed release code and collector number, then try again.'
-    :marketQuestion?'To check a price, name one exact card with its set code and number, for example “ピカチュウ SV2a 173/165” or “Charizard ex SV2a 201/165”. I’ll find it, then Find seller listings shows seller asks and, where available, recent sold prices.'
+    :marketQuestion?'To check a price, name one exact card by its name, set code and number, without a rarity mark such as AR or SAR, for example “ピカチュウ SV2a 173/165” or “Charizard ex SV2a 201/165”. I’ll find it, then Find seller listings shows seller asks and, where available, recent sold prices.'
     :r?.next_step?.prompt;
   const comparisonNeedsRefresh=action?.type==='preferences'&&!!r?.discovery?.comparison;
   if(!r)text=workspace.next_step?.prompt||'No catalog result was confirmed. Restate your card request to continue.';

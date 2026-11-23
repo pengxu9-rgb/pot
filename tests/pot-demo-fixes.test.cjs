@@ -29,7 +29,7 @@ test('a Japanese or Chinese price phrase around one complete card becomes that c
  // Unchanged: no complete card, or English (which keeps its own research path).
  for(const text of ['ピカチュウ AR 151 いくら？','いくら','値段','Charizard ex SV2a 201/165 price'])assert.equal(catalogChatRequest(text),null,text);
  // A grade, marketplace, rarity or country word is never taken as the release, and a set code never folds into the name.
- for(const text of ['ピカチュウ SV2a 173/165 PSA10 いくら','ピカチュウ SV2a 173/165 SNKRDUNK 相場','リザードンex SV2a 201/165 SARの相場','リザードンex SV2a 201/165 ARいくら','Pikachu SV2a 173/165 JP いくら','Pikachu SV2a 173/165 PSA10'])assert.equal(catalogChatRequest(text),null,text);
+ for(const text of ['ピカチュウ SV2a 173/165 PSA10 いくら','ピカチュウ SV2a 173/165 SNKRDUNK 相場','リザードンex SV2a 201/165 SARの相場','リザードンex SV2a 201/165 ARいくら','Pikachu SV2a 173/165 JP いくら','Pikachu SV2a 173/165 PSA10','リザードンex SAR SV2a 201/165 いくら','ピカチュウ AR SV2a 173/165 いくら'])assert.equal(catalogChatRequest(text),null,text);
  assert.equal(commerceIntent('ピカチュウ SV2a 173/165 PSA10 いくら').kind,'research','a grade keeps the research path and its grade');
  // An instruction after the price phrase is removed first.
  assert.deepEqual(catalogChatRequest('ピカチュウ SV2a 173/165 いくら。不要下单或付款'),{question:'ピカチュウ SV2A 173/165',segmented:true,price:true});

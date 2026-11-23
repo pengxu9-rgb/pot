@@ -19,6 +19,7 @@ const PRICE_SUFFIX = /\s*(?:(?:の)?(?:値段|価格|相場)(?:は|って)?(?:�
 const GRADE_OR_MARKET = /\b(?:psa|bgs|cgc|ars|pgc)\s*\d|\b(?:snkrdunk|mercari|ebay|shopify|yahoo)\b/iu;
 // Rarity marks and a market/country tag are never a release code ("…SARの相場", "…JP いくら").
 const NOT_RELEASE = /^(?:EX|GX|V|VMAX|VSTAR|BREAK|CARDS?|JAPANESE|ENGLISH|JA|EN|JP|US|AR|SAR|SR|UR|HR|RR|RRR|CHR|CSR|SSR|PR|TR|ACE|SEC)$/u;
+const RARITY_IN_NAME = /(?:^|\s)(?:AR|SAR|SR|UR|HR|RR|RRR|CHR|CSR|SSR|ACE|SEC|PR|TR)(?=\s|$)/u;
 // A token shaped like a set code ("SV2a", "S12a", "SM12A") inside the name means the words were read in the wrong order.
 const RELEASE_SHAPED = /(?:^|\s)[a-z]{1,5}\d{1,2}[a-z]?(?:\.\d)?(?=\s|$)/iu;
 const NUMBER = '\\d{1,3}/[a-z0-9-]{1,32}';
@@ -78,6 +79,9 @@ function catalogChatRequest(input) {
   else return null;
   name = name.trim();
   if (!SET_FIRST.test(identity) && RELEASE_SHAPED.test(name)) return null;
+  // "リザードンex SAR SV2a 201/165 いくら": a rarity mark would become a title word the catalog applies strictly. A price
+  // question keeps its earlier handling there (the catalog's own reply) rather than drop a word the shopper typed.
+  if (price && RARITY_IN_NAME.test(name)) return null;
   // A title suffix or genre word cannot double as the missing release. For
   // alphabetic codes require their explicit code form; arbitrary prose is not
   // a complete coordinate. The catalog still establishes whether it exists.
