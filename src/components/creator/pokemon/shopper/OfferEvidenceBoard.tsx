@@ -74,8 +74,9 @@ export default function OfferEvidenceBoard({offers,cardId,cardName,selectedId=""
   // Only listings whose seller states no grade at all: a title Pot read a grade from but could not trust ("PSA 10 or
   // PSA 9"), or one with grading words the parser does not read ("PSA GEM MT 10", "SGC 10"), is a claim to check and
   // stays with the claims.
-  const gradeAsked=!!requestedPsaGrade,statesNoGrade=(o:Offer)=>{const e=offerEvidence(o,clock);return e.gradeKind==="unknown"&&e.gradeEvidence==="no_grade_claim"&&!GRADING_WORDS.test(String(o.title||"").normalize("NFKC"));};
-  // Split per listing: one "Grade unknown" group can hold both a "PSA GEM MT 10" title and a bare one.
+  const gradeAsked=!!requestedPsaGrade,statesNoGrade=(o:Offer)=>{if(statusOf(o)==="excluded")return false;const e=offerEvidence(o,clock);return e.gradeKind==="unknown"&&e.gradeEvidence==="no_grade_claim"&&!GRADING_WORDS.test(String(o.title||"").normalize("NFKC"));};
+  // Split per listing: one "Grade unknown" group can hold both a "PSA GEM MT 10" title and a bare one. An excluded
+  // listing (a different printing named in its title, say) stays under Excluded with its reason, not in the fold.
   const split=sortedGroups.map(g=>gradeAsked?{kept:{...g,offers:g.offers.filter(o=>!statesNoGrade(o))},aside:{...g,key:g.key+":no-grade",offers:g.offers.filter(statesNoGrade)}}:{kept:g,aside:{...g,offers:[]}});
   const groups=split.map(x=>x.kept).filter(g=>g.offers.length>0),asideGroups=split.map(x=>x.aside).filter(g=>g.offers.length>0),asideRows=asideGroups.reduce((n,g)=>n+g.offers.length,0);
   // Once opened for a selected listing the fold stays open for that card; moving the selection out does not snap it
@@ -257,6 +258,7 @@ export default function OfferEvidenceBoard({offers,cardId,cardName,selectedId=""
     {shopifyFirst&&shopifySection}
     {sectionOrder.map(status=>{const inSection=restGroups.filter(g=>statusOf(g.offers[0])===status);return inSection.length>0&&<section ref={status===firstOtherSection?otherListings:undefined} tabIndex={status===firstOtherSection?-1:undefined} className={s.section} key={status} aria-label={sectionName[status]}><h3 className={s.sectionTitle}>{sectionName[status]} <span>{inSection.reduce((n,g)=>n+g.offers.length,0)}</span></h3>{inSection.map(renderGroup)}</section>;})}
     {!shopifyFirst&&shopifySection}
+    {groups.length>0&&asideRows>0&&!groups.some(g=>g.offers.some(o=>statusOf(o)!=="excluded"))&&<p className={s.empty}>No PSA {requestedPsaGrade} claims in this view.</p>}
     {!groups.length&&!released&&<p className={s.empty}>{asideRows?`No PSA ${requestedPsaGrade} claims in this view.`:all.length||returnedShopify?"No listings match these filters. Change your filters to see more listings.":"No listings to show yet. Check the sources above for updates."}</p>}
     {asideRows>0&&<details className={s.gradeAside} aria-label="Listings with no grade stated" open={asideOpenedFor.current===cardId||undefined}><summary>Grade not stated · {asideRows} {asideRows===1?"listing":"listings"}</summary><p>You asked for PSA {requestedPsaGrade}. These listings don’t state a grade and many are ungraded cards, so their prices are not PSA {requestedPsaGrade} prices.</p>{asideGroups.map(renderGroup)}</details>}
     <details className={s.about}><summary>About these prices</summary><div className={s.detailsBody}>
