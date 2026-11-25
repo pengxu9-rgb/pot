@@ -122,6 +122,9 @@ test('a grade claim Pot could not trust stays with the claims; only listings sta
  const rawId=research.offers.find(o=>o.price_minor===200).offer_id;
  const picked=board({offers:research.offers,research,cardId:card.card_id,clock:now,requestedPsaGrade:'10',selectedId:rawId});t.after(()=>picked.dispose());
  assert.match(picked.html,/<details[^>]*aria-label="Listings with no grade stated"[^>]*open=""/,'a selected listing inside the fold is shown');
+ picked.update({selectedId:''});assert.match(picked.html,/<details[^>]*aria-label="Listings with no grade stated"[^>]*open=""/,'stays open when the selection moves out');
+ const other={...card,card_id:'en:SV4A:349/190:holo'};picked.update({cardId:other.card_id});
+ assert.doesNotMatch(picked.html,/<details[^>]*aria-label="Listings with no grade stated"[^>]*open=""/,'a different card starts folded');
 });
 
 test('grading words the parser does not read keep a listing with the claims; folded Shopify rows still count and are pointed to',t=>{
