@@ -311,25 +311,6 @@ def _title_conflicts(title, claims):
     return result
 
 
-MIRROR_FINISHES = frozenset({"reverse_masterball", "reverse_pokeball"})
-
-
-def _title_target_finish_conflict(title, target_finish):
-    """A title naming one mirror pattern contradicts a target of another finish.
-
-    Negative evidence only: a title still never proves a printing. On 25 Nov a
-    SNKRDUNK "Pikachu C: Master Ball Mirror [SV2a 025/165]" PSA 10 at 250,000
-    yen sat among the plain SV2A 025/165 card's offers as a PSA 10 claim.
-    Two patterns, a negated mention, or a mention of the target's own finish
-    stay unresolved rather than conflicting.
-    """
-    if not target_finish or not title:
-        return False
-    found, negated = _finish_mentions(unicodedata.normalize("NFKC", title))
-    mirrors = found & MIRROR_FINISHES
-    return not negated and len(mirrors) == 1 and target_finish not in found
-
-
 def catalog_coordinate_match(reference, target):
     """Join reported platform coordinates to the server catalog, not the copy.
 
@@ -388,12 +369,6 @@ def identity_evidence(raw, source, listing_url, observed_at, target):
             conflicts.add(field)
         else:
             matched.append(field)
-    if target and _title_target_finish_conflict(raw.get("title", ""), target.get("finish")) and "finish" not in conflicts:
-        conflicts.add("finish")
-        if "finish" in matched:
-            matched.remove("finish")
-        if "finish" in missing:
-            missing.remove("finish")
     status = "conflict" if conflicts else "exact_match" if len(matched) == len(FIELDS) else "candidate"
     return {"status": status, "target_card_id": target_card_id, "target": target_value, "claims": claims,
             "matched_fields": matched, "missing_fields": missing, "conflicting_fields": sorted(conflicts),

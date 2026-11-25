@@ -51,13 +51,7 @@ const normalNumber=v=>v.replace(/[0-9]+/g,n=>String(Number(n)));
 function claimsFromTitle(title){
  const s=title.normalize("NFKC"),numbers=[...new Set([...s.matchAll(/\b([A-Z]?[0-9]{1,4}[A-Z]?\/[A-Z]?[0-9]{1,4}[A-Z]?)\b/gi)].map(m=>normalNumber(m[1].toUpperCase())))],sets=[...new Set([...s.matchAll(/\b(SV[0-9]{1,2}[A-Z]?|S[0-9]{1,2}[A-Z]?|XY[0-9]{1,2}|CP[0-9])\b/gi)].map(m=>m[1].toUpperCase()))];
  const ja=/\b(?:Japanese|JPN|JP)\b|日本語|日文/i.test(s),en=/\b(?:English|ENG)\b|英文/i.test(s),negated=/\b(?:not|no|non|except|excluding|without)\s+(?:Japanese|JPN|JP|English|ENG)\b|非日文|不是日文|日本語ではない|非英文/i.test(s),coordinateNegated=/\b(?:not|except|excluding|without)\s+(?:SV\d|S\d|XY\d|CP\d|[0-9]+\/)/i.test(s);
- // One mirror pattern named in the title is a finish claim that can contradict another finish (it never proves one:
- // title claims stay candidate evidence). Both patterns, or a negated one, claim nothing (live 25 Nov: a Master Ball
- // Mirror sat among a plain card's offers).
- const master=/master\s*ball|マスターボール|大师球/i.test(s),poke=/pok[eé]\s*ball|モンスターボール|精灵球/i.test(s);
- const mirrorNegated=/\b(?:not|no|non|without|except|excluding)\s+(?:a\s+|the\s+)?(?:master|pok[eé])\s*ball|(?:マスターボール|モンスターボール)(?:ミラー)?\s*(?:ではない|じゃない|なし|以外)|(?:非|不是)(?:大师球|精灵球)/i.test(s);
- const finish=!mirrorNegated&&master!==poke?(master?"reverse_masterball":"reverse_pokeball"):null;
- return {language:negated?null:ja&&!en?"ja":en&&!ja?"en":null,set_code:!coordinateNegated&&sets.length===1?sets[0]:null,collector_number:!coordinateNegated&&numbers.length===1?numbers[0]:null,finish,edition:null};
+ return {language:negated?null:ja&&!en?"ja":en&&!ja?"en":null,set_code:!coordinateNegated&&sets.length===1?sets[0]:null,collector_number:!coordinateNegated&&numbers.length===1?numbers[0]:null,finish:null,edition:null};
 }
 function gradeClaim(title){
  const found=[...title.normalize("NFKC").matchAll(/\b(PSA|BGS|CGC|ARS)\s*(10|[1-9](?:\.5)?)\b(?![.\d])/gi)].map(m=>[m[1].toUpperCase(),m[2]]),unique=[...new Set(found.map(v=>v.join(":")))];
