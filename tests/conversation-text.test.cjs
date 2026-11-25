@@ -179,3 +179,18 @@ test('"New question:" restarts from any state for every form a complete identity
  // The 200-character reply boundary still applies.
  assert.equal(ask('New question: '+'Charizard '.repeat(19)+'ex SV4A 349/190',filtered).type,'reply');
 });
+
+test('a bare character name answering "which character" is asked as that character\'s cards, not refused as a reply',async()=>{
+  const h=harness();let c=await h.chats.create(h.ctx,{});
+  c=await h.chats.action(h.ctx,{id:c.id,version:c.version,action:{type:'ask',question:'Update my collection preferences.'}});
+  assert.equal(c.workspace.result.discovery.task,'need_character_or_coordinates');
+  c=await send(h,c,'Pikachu');
+  assert.deepEqual(h.calls.at(-1),{type:'ask',question:'Pikachu cards'});assert.equal(c.messages.at(-1).cards.length,1);
+  assert.match(c.messages.at(-1).text,/source-backed option/);assert.doesNotMatch(c.messages.at(-1).text,/couldn’t use/);
+  for(const text of ['japanese','yes','not pikachu','pikachu psa 10','pikachu 025/165']){
+    const planned=conversationText(text,{status:'evidence_or_scope_needed',discovery:{task:'need_character_or_coordinates'},candidate_cards:[],selection_blockers:['supported_catalog_scope_needed'],next_step:{field:'collection_evidence',prompt:'Which character?'}});
+    assert.notDeepEqual(planned.action,{type:'ask',question:text+' cards'},text);
+  }
+  // Once results are on screen, a bare name stays a reply: it narrows, it does not restart.
+  assert.deepEqual(conversationText('pikachu',{status:'candidate_clarification_needed',discovery:{task:'character_cards'},candidate_cards:[{card_id:A}],next_step:{field:'language',prompt:'Which language?'}}).action,{type:'reply',text:'pikachu'});
+});

@@ -65,6 +65,15 @@ function conversationText(text,result,previousUserText) {
   const freshRequest=/^(?:please\s+)?(?:recommend|find|show(?:\s+me)?|search(?:\s+for)?)\s+/i.test(value);
   const restart=bounded&&((question&&standaloneCardGoal(question))||(!explicit&&(freshRequest||missingSubject(result))&&standaloneCardGoal(value)));
   if(restart)return {action:{type:'ask',question:question||value},notice:interpreted.notice};
+  // Pot just asked which character to search and the shopper typed only a name ("gengar", "Japanese Gengar",
+  // "ゲンガー"). As a reply the catalog cannot use it, and the shopper is told to restate everything. It is the answer
+  // to that question, so ask it as "<name> cards". Only for at most four words with no digits, and only when the
+  // same text with " cards" is a plain character goal by standaloneCardGoal's own rules (no grade, printing,
+  // market, negation or command words), so nothing the shopper typed is dropped or reinterpreted.
+  const bare=value.trim().replace(/[.!?。！？]+$/u,'');
+  const subjectGoal=bare+' cards';
+  if(bounded&&!explicit&&missingSubject(result)&&!/\d|\bcards?\b/iu.test(bare)&&bare.split(/\s+/u).length<=4&&standaloneCardGoal(subjectGoal))
+    return {action:{type:'ask',question:subjectGoal},notice:[interpreted.notice,`I searched for “${subjectGoal}”. Your original message is kept above.`].filter(Boolean).join('\n\n')};
   if(bounded&&request){
     let question=request.question;
     const requested=/^(?:please\s+)?(?:recommend|find|show(?:\s+me)?|search(?:\s+for)?|compare)\s+|^(?:比较|对比|查找|推荐)/iu.test(value);
