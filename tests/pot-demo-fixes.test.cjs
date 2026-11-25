@@ -143,3 +143,19 @@ test('grading words the parser does not read keep a listing with the claims; fol
  const all=board({offers:onlyRaw.offers,research:onlyRaw,cardId:card.card_id,clock:now,requestedPsaGrade:'10'});t.after(()=>all.dispose());
  assert.match(all.html,/aria-label="Shopify stores listings"/,'the Shopify section stays when every row folds');
 });
+
+test('a Shopify title naming one mirror pattern contradicts a card of another finish and leaves its comparison',t=>{
+ const board=require('./helpers/comparisonBoardHarness.cjs');
+ const {card,product}=require('./shopifyCatalogSamples.cjs'),{normalizeCatalog}=require('../src/lib/pokemon/shopifyCatalog.cjs');
+ const now=Date.now(),titled=(id,amount,title)=>{const p=product({id,shop:id,amount});p.title=p.variants[0].title=title;return p;};
+ const base='Synthetic Japanese Charizard ex SV4a 349/190';
+ const research=normalizeCatalog({products:[titled('1',30000,base+' PSA 10'),titled('2',250000,base+' Master Ball Mirror PSA 10')]},card,{now});
+ const byPrice=amount=>research.offers.find(o=>o.price_minor===amount);
+ assert.equal(byPrice(250000).identity_evidence.status,'conflict');assert.deepEqual(byPrice(250000).identity_evidence.conflicting_fields,['finish']);
+ assert.equal(byPrice(30000).identity_evidence.status,'candidate');
+ for(const title of [base+' not master ball PSA 10',base+' master ball poke ball PSA 10'])
+  assert.equal(normalizeCatalog({products:[titled('3',1000,title)]},card,{now}).offers[0].identity_evidence.status,'candidate',title);
+ const h=board({offers:research.offers,research,cardId:card.card_id,clock:now,requestedPsaGrade:'10'});t.after(()=>h.dispose());
+ const excluded=h.html.indexOf('Shopify stores · Excluded from comparison');
+ assert.ok(excluded>0,'an excluded section exists');assert.ok(h.html.indexOf('$2,500.00')>excluded,'the mirror listing sits in it');assert.ok(h.html.indexOf('$300.00')<excluded,'the PSA 10 claim for this card stays above');
+});
