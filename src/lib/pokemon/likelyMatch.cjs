@@ -117,4 +117,4 @@ function likelyMatches(offers,{cardId,cardName,clock=Date.now(),sectionOf}={}){
   result.sort((a,b)=>b.count-a.count||a.key.localeCompare(b.key));
   return {byId,groups:result};
 }
-module.exports={wordingCautions,likelyMatches,MIN_GROUP,LOW_RATIO,MAX_LOW_SHARE};
+module.exports={wordingCautions,likelyMatches,MIN_GROUP,LOW_RATIO,MAX_LOW_SHARE,GRADING_WORDS};

@@ -32,18 +32,18 @@ function standaloneCardGoal(text) {
   return !/^(?:(?:japanese|english|pokemon|pokémon|some|any|all|a|the|nice|good|new)\s*)+$/i.test(subject);
 }
 
-// A name typed alone, or null. At most four words, letters only (a period, apostrophe or hyphen inside a name such as
-// "Mr. Mime" or "Farfetch'd" stays); trailing punctuation and wrapping quotes are dropped.
-const SUBJECT_STOP=/^(?:ok|okay|sure|yeah|yep|yes|no|nope|nah|thanks?|thank|you|idk|help|cancel|skip|none|whatever|other|others|any|anything|something|else|both|all|them|more|less|again|stop|start|new|question|japanese|english|jp|ja|en|kr|cn|mint|nm|near|graded|raw|ungraded|sar|ar|sr|ur|hr|rr|rrr|sir|ir|chr|csr|ssr|ace|sec|pr|tr|listing|listings|price|prices|ebay|mercari|snkrdunk|shopify|yahoo|vintage|cheap|rare|random|hi|hello|hey|back|nevermind|never|mind|just|please|pls|maybe|later|done|nothing|none|same)$/iu;
-const SUBJECT_CJK_STOP=/以外|じゃない|ではない|不要|不是|日本語|英語|日版|英版|日文|英文|はい|いいえ|うん|ううん|大丈夫|ありがとう|謝謝|谢谢|好的|是的|随便|其他|全部|不用|没有|中文|韓国語|韓國語|한국어|아니요|네|예|감사/u;
+// A Pokémon name typed alone, or null: an optional "Japanese" or "English", one species name from the reviewed name
+// lists Pot already ships (English and Japanese), and an optional card-type suffix. Anything else (a chat word,
+// another language, a rarity, a marketplace, a negation in any script) is not in those lists and stays a reply.
+const {ja: JA_NAMES, dex: DEX_NAMES} = require('./pokeinvestNames.cjs');
+const nameKey = value => value.normalize('NFKC').toLowerCase().replace(/[’']/g, "'").replace(/\s+/g, ' ').trim();
+const SPECIES = new Set([...Object.values(DEX_NAMES), ...Object.keys(JA_NAMES)].map(nameKey));
 function bareSubject(value){
   if(typeof value!=='string')return null;
   const text=value.normalize('NFKC').trim().replace(/^["“'‘「]+|["”'’」]+$/gu,'').replace(/[.,!?…。、！？]+$/u,'').trim();
-  if(!text||/\d|\bcards?\b/iu.test(text)||SUBJECT_CJK_STOP.test(text)||hardQualifier(text)||RESTART_GUARD.test(text))return null;
-  const words=text.split(/\s+/u);
-  if(words.length>4||!words.every(w=>/^[\p{L}\p{M}][\p{L}\p{M}'’.\-]*$/u.test(w)))return null;
-  const rest=words.filter(w=>!/^(?:Japanese|English)$/iu.test(w));
-  if(!rest.length||rest.some(w=>SUBJECT_STOP.test(w.replace(/[.'’\-]+$/u,''))))return null;
+  if(!text||text.length>60||/\d/u.test(text))return null;
+  const match=/^(?:(Japanese|English)\s+)?(.+?)(?:\s*(?<![a-z])(ex|gx|v|vmax|vstar))?$/iu.exec(text);
+  if(!match||!SPECIES.has(nameKey(match[2])))return null;
   return text;
 }
 
@@ -92,7 +92,10 @@ function conversationText(text,result,previousUserText) {
   const plainGoal=/^(?:(?:please\s+)?(?:recommend|find|show(?:\s+me)?|search(?:\s+for)?)\s+)?(?:(?:some|any)\s+)?(?:(Japanese|English)\s+)?(?:pok[eé]mon\s+)?cards?[.!?]?$|^update my collection preferences\.?$|^$/iu.exec(goal);
   const goalLanguage=plainGoal?.[1]?plainGoal[1][0].toUpperCase()+plainGoal[1].slice(1).toLowerCase():'';
   const subjectLanguage=subject?(/\b(Japanese|English)\b/iu.exec(subject)?.[1]||'').toLowerCase():'';
-  if(bounded&&!explicit&&subject&&missingSubject(result)&&plainGoal&&!(goalLanguage&&subjectLanguage&&goalLanguage.toLowerCase()!==subjectLanguage)){
+  // A refinement already in force (a filter, a comparison) is scope a restart would drop.
+  const refinedScope=[result?.scope_filters,result?.requested_scope,result?.discovery?.scope_filters,result?.discovery?.requested_scope]
+    .some(scope=>scope!=null&&(typeof scope!=='object'||Array.isArray(scope)||Object.keys(scope).length>0))||!!result?.comparison||!!result?.discovery?.comparison;
+  if(bounded&&!explicit&&subject&&missingSubject(result)&&plainGoal&&!refinedScope&&!(goalLanguage&&subjectLanguage&&goalLanguage.toLowerCase()!==subjectLanguage)){
     const subjectGoal=(goalLanguage&&!subjectLanguage?goalLanguage+' ':'')+subject+' cards';
     if(standaloneCardGoal(subjectGoal))
       return {action:{type:'ask',question:subjectGoal},notice:[interpreted.notice,`I searched for “${subjectGoal}”. Your original message is kept above.`].filter(Boolean).join('\n\n')};

@@ -123,3 +123,20 @@ test('a grade claim Pot could not trust stays with the claims; only listings sta
  const picked=board({offers:research.offers,research,cardId:card.card_id,clock:now,requestedPsaGrade:'10',selectedId:rawId});t.after(()=>picked.dispose());
  assert.match(picked.html,/<details[^>]*aria-label="Listings with no grade stated"[^>]*open=""/,'a selected listing inside the fold is shown');
 });
+
+test('grading words the parser does not read keep a listing with the claims; folded Shopify rows still count and are pointed to',t=>{
+ const board=require('./helpers/comparisonBoardHarness.cjs');
+ const {card,product}=require('./shopifyCatalogSamples.cjs'),{normalizeCatalog}=require('../src/lib/pokemon/shopifyCatalog.cjs');
+ const now=Date.now(),titled=(id,amount,title)=>{const p=product({id,shop:id,amount});p.title=p.variants[0].title=title;return p;};
+ const base='Synthetic Japanese Charizard ex SV4a 349/190';
+ const research=normalizeCatalog({products:[titled('1',30000,base+' PSA GEM MT 10'),titled('2',31000,base+' SGC 10'),titled('3',32000,base+' PSA-10'),titled('4',200,base)]},card,{now});
+ const h=board({offers:research.offers,research,cardId:card.card_id,clock:now,requestedPsaGrade:'10'});t.after(()=>h.dispose());
+ const fold=h.html.indexOf('Grade not stated · 1 listing');
+ assert.ok(fold>0,'only the listing with no grading words folds');
+ for(const price of ['$300.00','$310.00','$320.00'])assert.ok(h.html.indexOf(price)>=0&&h.html.indexOf(price)<fold,price+' stays with the claims');
+ assert.match(h.html,/Shopify stores <span>4 listings/,'the header counts folded rows');
+ assert.match(h.html,/1 listing states no grade and is under Grade not stated below\./);
+ const onlyRaw=normalizeCatalog({products:[titled('5',200,base)]},card,{now});
+ const all=board({offers:onlyRaw.offers,research:onlyRaw,cardId:card.card_id,clock:now,requestedPsaGrade:'10'});t.after(()=>all.dispose());
+ assert.match(all.html,/aria-label="Shopify stores listings"/,'the Shopify section stays when every row folds');
+});
