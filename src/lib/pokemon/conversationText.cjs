@@ -32,6 +32,21 @@ function standaloneCardGoal(text) {
   return !/^(?:(?:japanese|english|pokemon|pokémon|some|any|all|a|the|nice|good|new)\s*)+$/i.test(subject);
 }
 
+// A name typed alone, or null. At most four words, letters only (a period, apostrophe or hyphen inside a name such as
+// "Mr. Mime" or "Farfetch'd" stays); trailing punctuation and wrapping quotes are dropped.
+const SUBJECT_STOP=/^(?:ok|okay|sure|yeah|yep|yes|no|nope|nah|thanks?|thank|you|idk|help|cancel|skip|none|whatever|other|others|any|anything|something|else|both|all|them|more|less|again|stop|start|new|question|japanese|english|jp|ja|en|kr|cn|mint|nm|near|graded|raw|ungraded|sar|ar|sr|ur|hr|rr|rrr|sir|ir|chr|csr|ssr|ace|sec|pr|tr|listing|listings|price|prices|ebay|mercari|snkrdunk|shopify|yahoo)$/iu;
+const SUBJECT_CJK_STOP=/以外|じゃない|ではない|不要|不是|日本語|英語|日版|英版|日文|英文|はい|いいえ|うん|ううん|大丈夫|ありがとう|謝謝|谢谢/u;
+function bareSubject(value){
+  if(typeof value!=='string')return null;
+  const text=value.normalize('NFKC').trim().replace(/^["“'‘「]+|["”'’」]+$/gu,'').replace(/[.,!?…。、！？]+$/u,'').trim();
+  if(!text||/\d|\bcards?\b/iu.test(text)||SUBJECT_CJK_STOP.test(text)||hardQualifier(text)||RESTART_GUARD.test(text))return null;
+  const words=text.split(/\s+/u);
+  if(words.length>4||!words.every(w=>/^[\p{L}\p{M}][\p{L}\p{M}'’.\-]*$/u.test(w)))return null;
+  const rest=words.filter(w=>!/^(?:Japanese|English)$/iu.test(w));
+  if(!rest.length||rest.some(w=>SUBJECT_STOP.test(w.replace(/[.'’\-]+$/u,''))))return null;
+  return text;
+}
+
 function missingSubject(result) {
   return result?.discovery?.task==='need_character_or_coordinates'
     && Array.isArray(result.candidate_cards)&&result.candidate_cards.length===0
@@ -67,13 +82,19 @@ function conversationText(text,result,previousUserText) {
   if(restart)return {action:{type:'ask',question:question||value},notice:interpreted.notice};
   // Pot just asked which character to search and the shopper typed only a name ("gengar", "Japanese Gengar",
   // "ゲンガー"). As a reply the catalog cannot use it, and the shopper is told to restate everything. It is the answer
-  // to that question, so ask it as "<name> cards". Only for at most four words with no digits, and only when the
-  // same text with " cards" is a plain character goal by standaloneCardGoal's own rules (no grade, printing,
-  // market, negation or command words), so nothing the shopper typed is dropped or reinterpreted.
-  const bare=value.trim().replace(/[.!?。！？]+$/u,'');
-  const subjectGoal=bare+' cards';
-  if(bounded&&!explicit&&missingSubject(result)&&!/\d|\bcards?\b/iu.test(bare)&&bare.split(/\s+/u).length<=4&&standaloneCardGoal(subjectGoal))
-    return {action:{type:'ask',question:subjectGoal},notice:[interpreted.notice,`I searched for “${subjectGoal}”. Your original message is kept above.`].filter(Boolean).join('\n\n')};
+  // to that question, so ask it as "<name> cards", keeping a language the first question named. Never when the first
+  // question carried other scope (grade, printing, market, negation): that stays a reply, as before. Never for chat
+  // words, languages, printings, rarities, markets or negations typed alone: those are not names.
+  const subject=bareSubject(value);
+  const goal=typeof result?.goal_question==='string'?result.goal_question.normalize('NFKC'):'';
+  const goalLanguage=[...goal.matchAll(/\b(Japanese|English)\b/giu)].map(m=>m[1][0].toUpperCase()+m[1].slice(1).toLowerCase());
+  const goalScoped=hardQualifier(goal.replace(/\b(?:Japanese|English)\b/giu,' '))||RESTART_GUARD.test(goal)||new Set(goalLanguage).size>1;
+  if(bounded&&!explicit&&subject&&missingSubject(result)&&!goalScoped){
+    const language=goalLanguage.length&&!/^(?:Japanese|English)\s/iu.test(subject)?goalLanguage[0]+' ':'';
+    const subjectGoal=language+subject+' cards';
+    if(standaloneCardGoal(subjectGoal))
+      return {action:{type:'ask',question:subjectGoal},notice:[interpreted.notice,`I searched for “${subjectGoal}”. Your original message is kept above.`].filter(Boolean).join('\n\n')};
+  }
   if(bounded&&request){
     let question=request.question;
     const requested=/^(?:please\s+)?(?:recommend|find|show(?:\s+me)?|search(?:\s+for)?|compare)\s+|^(?:比较|对比|查找|推荐)/iu.test(value);
