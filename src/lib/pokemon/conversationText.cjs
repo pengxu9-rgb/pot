@@ -34,8 +34,8 @@ function standaloneCardGoal(text) {
 
 // A name typed alone, or null. At most four words, letters only (a period, apostrophe or hyphen inside a name such as
 // "Mr. Mime" or "Farfetch'd" stays); trailing punctuation and wrapping quotes are dropped.
-const SUBJECT_STOP=/^(?:ok|okay|sure|yeah|yep|yes|no|nope|nah|thanks?|thank|you|idk|help|cancel|skip|none|whatever|other|others|any|anything|something|else|both|all|them|more|less|again|stop|start|new|question|japanese|english|jp|ja|en|kr|cn|mint|nm|near|graded|raw|ungraded|sar|ar|sr|ur|hr|rr|rrr|sir|ir|chr|csr|ssr|ace|sec|pr|tr|listing|listings|price|prices|ebay|mercari|snkrdunk|shopify|yahoo)$/iu;
-const SUBJECT_CJK_STOP=/以外|じゃない|ではない|不要|不是|日本語|英語|日版|英版|日文|英文|はい|いいえ|うん|ううん|大丈夫|ありがとう|謝謝|谢谢/u;
+const SUBJECT_STOP=/^(?:ok|okay|sure|yeah|yep|yes|no|nope|nah|thanks?|thank|you|idk|help|cancel|skip|none|whatever|other|others|any|anything|something|else|both|all|them|more|less|again|stop|start|new|question|japanese|english|jp|ja|en|kr|cn|mint|nm|near|graded|raw|ungraded|sar|ar|sr|ur|hr|rr|rrr|sir|ir|chr|csr|ssr|ace|sec|pr|tr|listing|listings|price|prices|ebay|mercari|snkrdunk|shopify|yahoo|vintage|cheap|rare|random|hi|hello|hey|back|nevermind|never|mind|just|please|pls|maybe|later|done|nothing|none|same)$/iu;
+const SUBJECT_CJK_STOP=/以外|じゃない|ではない|不要|不是|日本語|英語|日版|英版|日文|英文|はい|いいえ|うん|ううん|大丈夫|ありがとう|謝謝|谢谢|好的|是的|随便|其他|全部|不用|没有|中文|韓国語|韓國語|한국어|아니요|네|예|감사/u;
 function bareSubject(value){
   if(typeof value!=='string')return null;
   const text=value.normalize('NFKC').trim().replace(/^["“'‘「]+|["”'’」]+$/gu,'').replace(/[.,!?…。、！？]+$/u,'').trim();
@@ -86,12 +86,14 @@ function conversationText(text,result,previousUserText) {
   // question carried other scope (grade, printing, market, negation): that stays a reply, as before. Never for chat
   // words, languages, printings, rarities, markets or negations typed alone: those are not names.
   const subject=bareSubject(value);
-  const goal=typeof result?.goal_question==='string'?result.goal_question.normalize('NFKC'):'';
-  const goalLanguage=[...goal.matchAll(/\b(Japanese|English)\b/giu)].map(m=>m[1][0].toUpperCase()+m[1].slice(1).toLowerCase());
-  const goalScoped=hardQualifier(goal.replace(/\b(?:Japanese|English)\b/giu,' '))||RESTART_GUARD.test(goal)||new Set(goalLanguage).size>1;
-  if(bounded&&!explicit&&subject&&missingSubject(result)&&!goalScoped){
-    const language=goalLanguage.length&&!/^(?:Japanese|English)\s/iu.test(subject)?goalLanguage[0]+' ':'';
-    const subjectGoal=language+subject+' cards';
+  // Only after a first question that named no scope beyond an optional language ("Recommend Japanese cards", or a
+  // preferences or recommendation action): anything else there may be dropped by a restart, so it stays a reply.
+  const goal=typeof result?.goal_question==='string'?result.goal_question.normalize('NFKC').trim():'';
+  const plainGoal=/^(?:(?:please\s+)?(?:recommend|find|show(?:\s+me)?|search(?:\s+for)?)\s+)?(?:(?:some|any)\s+)?(?:(Japanese|English)\s+)?(?:pok[eé]mon\s+)?cards?[.!?]?$|^update my collection preferences\.?$|^$/iu.exec(goal);
+  const goalLanguage=plainGoal?.[1]?plainGoal[1][0].toUpperCase()+plainGoal[1].slice(1).toLowerCase():'';
+  const subjectLanguage=subject?(/\b(Japanese|English)\b/iu.exec(subject)?.[1]||'').toLowerCase():'';
+  if(bounded&&!explicit&&subject&&missingSubject(result)&&plainGoal&&!(goalLanguage&&subjectLanguage&&goalLanguage.toLowerCase()!==subjectLanguage)){
+    const subjectGoal=(goalLanguage&&!subjectLanguage?goalLanguage+' ':'')+subject+' cards';
     if(standaloneCardGoal(subjectGoal))
       return {action:{type:'ask',question:subjectGoal},notice:[interpreted.notice,`I searched for “${subjectGoal}”. Your original message is kept above.`].filter(Boolean).join('\n\n')};
   }

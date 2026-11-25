@@ -71,7 +71,9 @@ export default function OfferEvidenceBoard({offers,cardId,cardName,selectedId=""
   sortedGroups.sort((a,b)=>sectionOrder.indexOf(statusOf(a.offers[0]))-sectionOrder.indexOf(statusOf(b.offers[0])));
   // With a PSA grade asked for, a listing that states no grade is not a PSA claim, and most are ungraded cards: shown
   // among the claims, a $2 raw card read as a PSA 10 price (live, 25 Nov). They fold into one group below the claims.
-  const gradeAsked=!!requestedPsaGrade,noGradeStated=(g:Group)=>gradeAsked&&g.offers.every(o=>offerEvidence(o,clock).gradeKind==="unknown");
+  // Only listings whose seller states no grade at all: a title Pot read a grade from but could not trust ("PSA 10 or
+  // PSA 9") is a claim to check, and stays with the claims.
+  const gradeAsked=!!requestedPsaGrade,noGradeStated=(g:Group)=>gradeAsked&&g.offers.every(o=>{const e=offerEvidence(o,clock);return e.gradeKind==="unknown"&&e.gradeEvidence==="no_grade_claim";});
   const groups=sortedGroups.filter(g=>!noGradeStated(g)),asideGroups=sortedGroups.filter(noGradeStated),asideRows=asideGroups.reduce((n,g)=>n+g.offers.length,0);
   // Listings that only "need checking" get two view-time aids: a caution when the title or price is a warning sign, and a
   // price line-up of the rows that match this card's number in one currency and grade class. Both are labelled unverified.
@@ -249,8 +251,8 @@ export default function OfferEvidenceBoard({offers,cardId,cardName,selectedId=""
     {shopifyFirst&&shopifySection}
     {sectionOrder.map(status=>{const inSection=restGroups.filter(g=>statusOf(g.offers[0])===status);return inSection.length>0&&<section ref={status===firstOtherSection?otherListings:undefined} tabIndex={status===firstOtherSection?-1:undefined} className={s.section} key={status} aria-label={sectionName[status]}><h3 className={s.sectionTitle}>{sectionName[status]} <span>{inSection.reduce((n,g)=>n+g.offers.length,0)}</span></h3>{inSection.map(renderGroup)}</section>;})}
     {!shopifyFirst&&shopifySection}
-    {!groups.length&&!released&&<p className={s.empty}>{asideRows?`No listings claim PSA ${requestedPsaGrade}.`:all.length||returnedShopify?"No listings match these filters. Change your filters to see more listings.":"No listings to show yet. Check the sources above for updates."}</p>}
-    {asideRows>0&&<details className={s.gradeAside} aria-label="Listings with no grade stated"><summary>Grade not stated · {asideRows} {asideRows===1?"listing":"listings"}</summary><p>You asked for PSA {requestedPsaGrade}. These listings don’t state a grade and many are ungraded cards, so their prices are not PSA {requestedPsaGrade} prices.</p>{asideGroups.map(renderGroup)}</details>}
+    {!groups.length&&!released&&<p className={s.empty}>{asideRows?`No PSA ${requestedPsaGrade} claims in this view.`:all.length||returnedShopify?"No listings match these filters. Change your filters to see more listings.":"No listings to show yet. Check the sources above for updates."}</p>}
+    {asideRows>0&&<details className={s.gradeAside} aria-label="Listings with no grade stated" open={asideGroups.some(g=>g.offers.some(o=>o.offer_id===selectedId))||undefined}><summary>Grade not stated · {asideRows} {asideRows===1?"listing":"listings"}</summary><p>You asked for PSA {requestedPsaGrade}. These listings don’t state a grade and many are ungraded cards, so their prices are not PSA {requestedPsaGrade} prices.</p>{asideGroups.map(renderGroup)}</details>}
     <details className={s.about}><summary>About these prices</summary><div className={s.detailsBody}>
     <p>Prices are set by sellers. Shipping, taxes and buying service fees come separately.</p>
     <details className={s.details}><summary>How grades and certificate checks affect comparison</summary><div className={s.detailsBody}><p>Pot ranks single cards together when the card version, language, grade, label and currency match. PSA 10, PSA 9, BGS 10 and raw cards belong to separate groups; their scores are not interchangeable.</p><p>A seller grade claim stays a claim. A PSA lookup checks an existing certificate record, not the current condition or authenticity of the physical card or slab. Matching only the grade does not match the card identity. Missing, expired and mismatched evidence stays visible.</p></div></details>

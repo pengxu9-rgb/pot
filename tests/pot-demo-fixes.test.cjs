@@ -106,5 +106,20 @@ test('with PSA 10 asked for, a listing that states no grade folds below the PSA 
  assert.doesNotMatch(plain.html,/Grade not stated ·/,'no fold without a requested grade');
  const onlyRaw=normalizeCatalog({products:[raw]},card,{now});
  const none=board({offers:onlyRaw.offers,research:onlyRaw,cardId:card.card_id,clock:now,requestedPsaGrade:'10'});t.after(()=>none.dispose());
- assert.match(none.html,/No listings claim PSA 10\./);assert.match(none.html,/Grade not stated · 1 listing/);
+ assert.match(none.html,/No PSA 10 claims in this view\./);assert.match(none.html,/Grade not stated · 1 listing/);
+});
+
+test('a grade claim Pot could not trust stays with the claims; only listings stating no grade fold, and a selected one opens the fold',t=>{
+ const board=require('./helpers/comparisonBoardHarness.cjs');
+ const {card,product}=require('./shopifyCatalogSamples.cjs'),{normalizeCatalog}=require('../src/lib/pokemon/shopifyCatalog.cjs');
+ const now=Date.now(),raw=product({id:'2',shop:'2',amount:200}),vague=product({id:'3',shop:'3',amount:5000});
+ raw.title=raw.variants[0].title='Synthetic Japanese Charizard ex SV4a 349/190';
+ vague.title=vague.variants[0].title='Synthetic Japanese Charizard ex SV4a 349/190 PSA 10 or PSA 9';
+ const research=normalizeCatalog({products:[raw,vague]},card,{now});
+ const h=board({offers:research.offers,research,cardId:card.card_id,clock:now,requestedPsaGrade:'10'});t.after(()=>h.dispose());
+ const fold=h.html.indexOf('Grade not stated · 1 listing');
+ assert.ok(fold>0);assert.ok(h.html.indexOf('$50.00')<fold,'the untrusted claim is not folded');assert.ok(h.html.lastIndexOf('$2.00')>fold);
+ const rawId=research.offers.find(o=>o.price_minor===200).offer_id;
+ const picked=board({offers:research.offers,research,cardId:card.card_id,clock:now,requestedPsaGrade:'10',selectedId:rawId});t.after(()=>picked.dispose());
+ assert.match(picked.html,/<details[^>]*aria-label="Listings with no grade stated"[^>]*open=""/,'a selected listing inside the fold is shown');
 });
