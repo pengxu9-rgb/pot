@@ -9,6 +9,7 @@ const REASONS = {
   target_mismatch: "This listing refers to a different catalog card",
   target_dimensions_unknown: "The catalog variant cannot be interpreted safely for comparison",
   identity_conflict: "Printing or language evidence conflicts",
+  title_names_other_printing: "The listing title names a different printing of this card",
   certificate_conflict: "Certificate evidence blocks this listing",
   multiple_cards: "Multi-card listing excluded from single-card comparison; no unit price is inferred",
   grade_mismatch: "Seller grade claim differs from the requested PSA grade",
@@ -47,6 +48,29 @@ function targetCoordinates(cardId) {
 // This gate is narrower than informational selection. It admits single-card
 // asking prices only; a search hit, a title claim or a lot total cannot qualify.
 // Certificate matching is deliberately separate from a seller's grade claim.
+// A listing title that names one mirror pattern ("Master Ball Mirror", "モンボミラー") is a different printing from a card
+// of another finish. Live 25 Nov: SNKRDUNK "Pikachu C: Master Ball Mirror [SV2a 025/165]" PSA 10 at 250,000 yen sat
+// among the plain SV2A 025/165 card's offers. View-time negative evidence only: it never proves a printing and never
+// changes the listing's identity evidence. A ball name alone ("Poké Ball [SV2a 165/165]", a trainer card) is not a
+// pattern; both patterns, a negated mention or a generic reverse target stay as they were.
+// "Foil" is left out on purpose: sellers use it for an ordinary holo.
+const MIRROR_WORD = "(?:mirror|ミラー|미러|rev(?:erse)?\\.?(?:\\s*holo)?|\\brh\\b|リバース|pattern|柄|镜面|鏡面)";
+const BALL = {reverse_masterball: "(?:master[\\s-]*ball|マスターボール|マスボ|大师球|大師球|마스터볼)", reverse_pokeball: "(?:pok[eé][\\s-]*ball|monster[\\s-]*ball|モンスターボール|モンボ|精灵球|精靈球|몬스터볼)"};
+// A negation may sit before the whole phrase or before an "X or" list ("Not a Poké Ball or Master Ball mirror").
+const NEGATED_BEFORE = /(?:\b(?:not|no|non|without|except|excluding)\b[^.,;:/|()\[\]]{0,32}|\bnon-|非|不是)$/iu;
+const NEGATED_AFTER = /^\s*(?:ではない|じゃない|ではありません|なし|無し|以外|は除く)/u;
+function titleNamesOtherMirror(title, targetFinish) {
+  if (typeof title !== "string" || !targetFinish || targetFinish === "reverse") return false;
+  const text = title.normalize("NFKC"), found = new Set();
+  for (const [finish, ball] of Object.entries(BALL)) {
+    for (const match of text.matchAll(new RegExp(`${ball}\\s*${MIRROR_WORD}|${MIRROR_WORD}\\s*${ball}`, "giu"))) {
+      if (NEGATED_BEFORE.test(text.slice(Math.max(0, match.index - 24), match.index)) || NEGATED_AFTER.test(text.slice(match.index + match[0].length))) return false;
+      found.add(finish);
+    }
+  }
+  return found.size === 1 && !found.has(targetFinish);
+}
+
 function comparisonAssessment(offer, cardId, clock = Date.now(), certificateResult, requestedPsaGrade = "") {
   const e = offerEvidence(offer, clock), reasons = [];
   const add = code => { if (!reasons.includes(code)) reasons.push(code); };
@@ -59,6 +83,7 @@ function comparisonAssessment(offer, cardId, clock = Date.now(), certificateResu
   if (target && (e.cardId && e.cardId !== target || e.identityEvidence?.target_card_id && e.identityEvidence.target_card_id !== target)) add("target_mismatch");
   if (coordinates && e.identityEvidence?.target && Object.keys(coordinates).some(field =>
       e.identityEvidence.target[field] != null && e.identityEvidence.target[field] !== coordinates[field])) add("target_mismatch");
+  if (coordinates && titleNamesOtherMirror(offer?.title, coordinates.finish)) add("title_names_other_printing");
   if (certificateRecordView(offer, certificateResult, clock).blocked) add("certificate_conflict");
   if (e.lotQuantity !== null && e.lotQuantity !== 1) add("multiple_cards");
   const gradeRequested = requestedPsaGrade !== "" && requestedPsaGrade != null;
@@ -105,4 +130,4 @@ function qualityOffers(quality, {section = "available", source = "all", sort = "
     {sort: status === "available" ? sort : "source"}).flatMap(g => g.offers));
 }
 
-module.exports = {SECTIONS, REASONS, comparisonAssessment, comparisonQuality, qualityOffers};
+module.exports = {titleNamesOtherMirror, SECTIONS, REASONS, comparisonAssessment, comparisonQuality, qualityOffers};

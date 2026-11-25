@@ -147,7 +147,7 @@ export default function OfferEvidenceBoard({offers,cardId,cardName,selectedId=""
         const photos=offer.synthetic||mode==="synthetic_fixture"||!photoAccess?[]:e.listingPhotos||[];
         const isPinned=pinned.some(o=>o.offer_id===offer.offer_id),identity=(offer as any).identity_evidence;
         const purchase=purchaseDestination(offer),qualification=comparisonAssessment(offer,cardId,clock,record,requestedPsaGrade);
-        const versionConflict=qualification.reasons.includes("identity_conflict");
+        const versionConflict=qualification.reasons.includes("identity_conflict")||qualification.reasons.includes("title_names_other_printing");
         const wrongVersion=qualification.reasons.includes("target_mismatch");
         const cardMatch=versionConflict?"Card details conflict":wrongVersion?"Different card version":e.identityStatus==="exact_match"?"Catalog details match":"Card version needs checking";
         return <article key={offer.offer_id} className={s.offer+(selectedId===offer.offer_id?" "+s.selected:"")} aria-label={`${sourceName(offer.source)} listing ${offer.native_id}, ${e.seller.label}`}>

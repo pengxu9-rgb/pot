@@ -143,3 +143,25 @@ test('grading words the parser does not read keep a listing with the claims; fol
  const all=board({offers:onlyRaw.offers,research:onlyRaw,cardId:card.card_id,clock:now,requestedPsaGrade:'10'});t.after(()=>all.dispose());
  assert.match(all.html,/aria-label="Shopify stores listings"/,'the Shopify section stays when every row folds');
 });
+
+test('a title naming one mirror pattern leaves a card of another finish\'s comparison; identity evidence is unchanged',t=>{
+ const board=require('./helpers/comparisonBoardHarness.cjs'),{titleNamesOtherMirror}=require('../src/lib/pokemon/comparisonQuality.cjs');
+ const {card,product}=require('./shopifyCatalogSamples.cjs'),{normalizeCatalog}=require('../src/lib/pokemon/shopifyCatalog.cjs');
+ const now=Date.now(),titled=(id,amount,title)=>{const p=product({id,shop:id,amount});p.title=p.variants[0].title=title;return p;};
+ const base='Synthetic Japanese Charizard ex SV4a 349/190';
+ const research=normalizeCatalog({products:[titled('1',30000,base+' PSA 10'),titled('2',250000,base+' Master Ball Mirror PSA 10')]},card,{now});
+ assert.ok(research.offers.every(o=>o.identity_evidence.status==='candidate'),'no identity evidence is rewritten (the gateway validates it)');
+ const h=board({offers:research.offers,research,cardId:card.card_id,clock:now,requestedPsaGrade:'10'});t.after(()=>h.dispose());
+ const excluded=h.html.indexOf('Shopify stores · Excluded from comparison');
+ assert.ok(excluded>0);assert.ok(h.html.indexOf('$2,500.00')>excluded,'the mirror listing is excluded');assert.match(h.html,/The listing title names a different printing of this card/);assert.ok(h.html.indexOf('$300.00')<excluded,'the PSA 10 claim for this card stays');
+ // Live title (SNKRDUNK, 25 Nov) and the review's cases.
+ for(const [title,finish,expected] of [
+  ['Pikachu C: Master Ball Mirror[SV2a 025/165](Pokemon Card 151)','normal',true],['ピカチュウ マスボミラー','normal',true],['ピカチュウ モンボミラー','reverse_masterball',true],
+  ['Poké Ball Mirror Pikachu 025/165','normal',true],['Poke-Ball mirror pikachu','normal',true],['皮卡丘 大师球 镜面','normal',true],
+  ['Pikachu C: Master Ball Mirror[SV2a 025/165]','reverse_masterball',false],['Poke Ball [SV2a 165/165]','normal',false],['モンスターボール SV2a 165/165','normal',false],
+  ['マスターボール ACE SPEC SV5K 069/071','normal',false],['Pokemon Card 151 Master Ball set Pikachu','normal',false],['Pikachu not master ball mirror','normal',false],
+  ['Pikachu Master Ball Mirror ではない','normal',false],['Pikachu master ball mirror / poke ball mirror','normal',false],['Poke Ball Reverse Holo 164/165','reverse',false],['ピカチュウ ミラー','reverse_pokeball',false],
+  ['Master Ball Foil ACE SPEC TEF 153/162','holo',false],['Poké Ball Foil','normal',false],['Not a Poké Ball or Master Ball mirror','normal',false],['Non-Master Ball mirror','normal',false],
+  ['Pikachu Monster Ball Mirror 025/165','normal',true],['Pikachu Master Ball RH','normal',true],['피카츄 마스터볼 미러','normal',true]])
+  assert.equal(titleNamesOtherMirror(title,finish),expected,title+' / '+finish);
+});
