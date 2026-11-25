@@ -74,8 +74,9 @@ export default function OfferEvidenceBoard({offers,cardId,cardName,selectedId=""
   // Only listings whose seller states no grade at all: a title Pot read a grade from but could not trust ("PSA 10 or
   // PSA 9"), or one with grading words the parser does not read ("PSA GEM MT 10", "SGC 10"), is a claim to check and
   // stays with the claims.
-  const gradeAsked=!!requestedPsaGrade,statesNoGrade=(o:Offer)=>{const e=offerEvidence(o,clock);return e.gradeKind==="unknown"&&e.gradeEvidence==="no_grade_claim"&&!GRADING_WORDS.test(String(o.title||"").normalize("NFKC"));};
-  // Split per listing: one "Grade unknown" group can hold both a "PSA GEM MT 10" title and a bare one.
+  const gradeAsked=!!requestedPsaGrade,statesNoGrade=(o:Offer)=>{if(statusOf(o)==="excluded")return false;const e=offerEvidence(o,clock);return e.gradeKind==="unknown"&&e.gradeEvidence==="no_grade_claim"&&!GRADING_WORDS.test(String(o.title||"").normalize("NFKC"));};
+  // Split per listing: one "Grade unknown" group can hold both a "PSA GEM MT 10" title and a bare one. An excluded
+  // listing (a different printing named in its title, say) stays under Excluded with its reason, not in the fold.
   const split=sortedGroups.map(g=>gradeAsked?{kept:{...g,offers:g.offers.filter(o=>!statesNoGrade(o))},aside:{...g,key:g.key+":no-grade",offers:g.offers.filter(statesNoGrade)}}:{kept:g,aside:{...g,offers:[]}});
   const groups=split.map(x=>x.kept).filter(g=>g.offers.length>0),asideGroups=split.map(x=>x.aside).filter(g=>g.offers.length>0),asideRows=asideGroups.reduce((n,g)=>n+g.offers.length,0);
   // Once opened for a selected listing the fold stays open for that card; moving the selection out does not snap it

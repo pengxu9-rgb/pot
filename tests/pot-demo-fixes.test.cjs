@@ -165,3 +165,15 @@ test('a title naming one mirror pattern leaves a card of another finish\'s compa
   ['Pikachu Monster Ball Mirror 025/165','normal',true],['Pikachu Master Ball RH','normal',true],['피카츄 마스터볼 미러','normal',true]])
   assert.equal(titleNamesOtherMirror(title,finish),expected,title+' / '+finish);
 });
+
+test('an excluded listing that states no grade stays under Excluded with its reason, not in the grade fold',t=>{
+ const board=require('./helpers/comparisonBoardHarness.cjs');
+ const {card,product}=require('./shopifyCatalogSamples.cjs'),{normalizeCatalog}=require('../src/lib/pokemon/shopifyCatalog.cjs');
+ const now=Date.now(),titled=(id,amount,title)=>{const p=product({id,shop:id,amount});p.title=p.variants[0].title=title;return p;};
+ const base='Synthetic Japanese Charizard ex SV4a 349/190';
+ const research=normalizeCatalog({products:[titled('1',30000,base+' PSA 10'),titled('2',400,base+' Monster Ball Mirror'),titled('3',200,base)]},card,{now});
+ const h=board({offers:research.offers,research,cardId:card.card_id,clock:now,requestedPsaGrade:'10'});t.after(()=>h.dispose());
+ const excluded=h.html.indexOf('Shopify stores · Excluded from comparison'),fold=h.html.indexOf('Grade not stated · 1 listing');
+ assert.ok(excluded>0&&fold>0);assert.ok(h.html.indexOf('$4.00')>excluded&&h.html.indexOf('$4.00')<fold,'the mirror listing sits under Excluded');
+ assert.ok(h.html.lastIndexOf('$2.00')>fold,'the plain no-grade listing folds');
+});
