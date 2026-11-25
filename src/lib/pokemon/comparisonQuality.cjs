@@ -9,6 +9,7 @@ const REASONS = {
   target_mismatch: "This listing refers to a different catalog card",
   target_dimensions_unknown: "The catalog variant cannot be interpreted safely for comparison",
   identity_conflict: "Printing or language evidence conflicts",
+  title_names_other_printing: "The listing title names a different printing of this card",
   certificate_conflict: "Certificate evidence blocks this listing",
   multiple_cards: "Multi-card listing excluded from single-card comparison; no unit price is inferred",
   grade_mismatch: "Seller grade claim differs from the requested PSA grade",
@@ -52,9 +53,11 @@ function targetCoordinates(cardId) {
 // among the plain SV2A 025/165 card's offers. View-time negative evidence only: it never proves a printing and never
 // changes the listing's identity evidence. A ball name alone ("Poké Ball [SV2a 165/165]", a trainer card) is not a
 // pattern; both patterns, a negated mention or a generic reverse target stay as they were.
-const MIRROR_WORD = "(?:mirror|ミラー|reverse(?:\\s*holo)?|リバース|pattern|柄|foil|镜面|鏡面)";
-const BALL = {reverse_masterball: "(?:master[\\s-]*ball|マスターボール|マスボ|大师球|大師球)", reverse_pokeball: "(?:pok[eé][\\s-]*ball|モンスターボール|モンボ|精灵球|精靈球)"};
-const NEGATED_BEFORE = /(?:\b(?:not|no|non|without|except|excluding)\s+(?:a\s+|the\s+)?|非|不是)$/iu;
+// "Foil" is left out on purpose: sellers use it for an ordinary holo.
+const MIRROR_WORD = "(?:mirror|ミラー|미러|rev(?:erse)?\\.?(?:\\s*holo)?|\\brh\\b|リバース|pattern|柄|镜面|鏡面)";
+const BALL = {reverse_masterball: "(?:master[\\s-]*ball|マスターボール|マスボ|大师球|大師球|마스터볼)", reverse_pokeball: "(?:pok[eé][\\s-]*ball|monster[\\s-]*ball|モンスターボール|モンボ|精灵球|精靈球|몬스터볼)"};
+// A negation may sit before the whole phrase or before an "X or" list ("Not a Poké Ball or Master Ball mirror").
+const NEGATED_BEFORE = /(?:\b(?:not|no|non|without|except|excluding)\b[^.,;:/|()\[\]]{0,32}|\bnon-|非|不是)$/iu;
 const NEGATED_AFTER = /^\s*(?:ではない|じゃない|ではありません|なし|無し|以外|は除く)/u;
 function titleNamesOtherMirror(title, targetFinish) {
   if (typeof title !== "string" || !targetFinish || targetFinish === "reverse") return false;
@@ -80,7 +83,7 @@ function comparisonAssessment(offer, cardId, clock = Date.now(), certificateResu
   if (target && (e.cardId && e.cardId !== target || e.identityEvidence?.target_card_id && e.identityEvidence.target_card_id !== target)) add("target_mismatch");
   if (coordinates && e.identityEvidence?.target && Object.keys(coordinates).some(field =>
       e.identityEvidence.target[field] != null && e.identityEvidence.target[field] !== coordinates[field])) add("target_mismatch");
-  if (coordinates && titleNamesOtherMirror(offer?.title, coordinates.finish)) add("identity_conflict");
+  if (coordinates && titleNamesOtherMirror(offer?.title, coordinates.finish)) add("title_names_other_printing");
   if (certificateRecordView(offer, certificateResult, clock).blocked) add("certificate_conflict");
   if (e.lotQuantity !== null && e.lotQuantity !== 1) add("multiple_cards");
   const gradeRequested = requestedPsaGrade !== "" && requestedPsaGrade != null;
