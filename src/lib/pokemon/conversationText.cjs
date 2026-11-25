@@ -32,6 +32,21 @@ function standaloneCardGoal(text) {
   return !/^(?:(?:japanese|english|pokemon|pokémon|some|any|all|a|the|nice|good|new)\s*)+$/i.test(subject);
 }
 
+// A Pokémon name typed alone, or null: an optional "Japanese" or "English", one species name from the reviewed name
+// lists Pot already ships (English and Japanese), and an optional card-type suffix. Anything else (a chat word,
+// another language, a rarity, a marketplace, a negation in any script) is not in those lists and stays a reply.
+const {ja: JA_NAMES, dex: DEX_NAMES} = require('./pokeinvestNames.cjs');
+const nameKey = value => value.normalize('NFKC').toLowerCase().replace(/[’']/g, "'").replace(/\s+/g, ' ').trim();
+const SPECIES = new Set([...Object.values(DEX_NAMES), ...Object.keys(JA_NAMES)].map(nameKey));
+function bareSubject(value){
+  if(typeof value!=='string')return null;
+  const text=value.normalize('NFKC').trim().replace(/^["“'‘「]+|["”'’」]+$/gu,'').replace(/[.,!?…。、！？]+$/u,'').trim();
+  if(!text||text.length>60||/\d/u.test(text))return null;
+  const match=/^(?:(Japanese|English)\s+)?(.+?)(?:\s*(?<![a-z])(ex|gx|v|vmax|vstar))?$/iu.exec(text);
+  if(!match||!SPECIES.has(nameKey(match[2])))return null;
+  return text;
+}
+
 function missingSubject(result) {
   return result?.discovery?.task==='need_character_or_coordinates'
     && Array.isArray(result.candidate_cards)&&result.candidate_cards.length===0
@@ -65,6 +80,26 @@ function conversationText(text,result,previousUserText) {
   const freshRequest=/^(?:please\s+)?(?:recommend|find|show(?:\s+me)?|search(?:\s+for)?)\s+/i.test(value);
   const restart=bounded&&((question&&standaloneCardGoal(question))||(!explicit&&(freshRequest||missingSubject(result))&&standaloneCardGoal(value)));
   if(restart)return {action:{type:'ask',question:question||value},notice:interpreted.notice};
+  // Pot just asked which character to search and the shopper typed only a name ("gengar", "Japanese Gengar",
+  // "ゲンガー"). As a reply the catalog cannot use it, and the shopper is told to restate everything. It is the answer
+  // to that question, so ask it as "<name> cards", keeping a language the first question named. Never when the first
+  // question carried other scope (grade, printing, market, negation): that stays a reply, as before. Never for chat
+  // words, languages, printings, rarities, markets or negations typed alone: those are not names.
+  const subject=bareSubject(value);
+  // Only after a first question that named no scope beyond an optional language ("Recommend Japanese cards", or a
+  // preferences or recommendation action): anything else there may be dropped by a restart, so it stays a reply.
+  const goal=typeof result?.goal_question==='string'?result.goal_question.normalize('NFKC').trim():'';
+  const plainGoal=/^(?:(?:please\s+)?(?:recommend|find|show(?:\s+me)?|search(?:\s+for)?)\s+)?(?:(?:some|any)\s+)?(?:(Japanese|English)\s+)?(?:pok[eé]mon\s+)?cards?[.!?]?$|^update my collection preferences\.?$|^$/iu.exec(goal);
+  const goalLanguage=plainGoal?.[1]?plainGoal[1][0].toUpperCase()+plainGoal[1].slice(1).toLowerCase():'';
+  const subjectLanguage=subject?(/\b(Japanese|English)\b/iu.exec(subject)?.[1]||'').toLowerCase():'';
+  // A refinement already in force (a filter, a comparison) is scope a restart would drop.
+  const refinedScope=[result?.scope_filters,result?.requested_scope,result?.discovery?.scope_filters,result?.discovery?.requested_scope]
+    .some(scope=>scope!=null&&(typeof scope!=='object'||Array.isArray(scope)||Object.keys(scope).length>0))||!!result?.comparison||!!result?.discovery?.comparison;
+  if(bounded&&!explicit&&subject&&missingSubject(result)&&plainGoal&&!refinedScope&&!(goalLanguage&&subjectLanguage&&goalLanguage.toLowerCase()!==subjectLanguage)){
+    const subjectGoal=(goalLanguage&&!subjectLanguage?goalLanguage+' ':'')+subject+' cards';
+    if(standaloneCardGoal(subjectGoal))
+      return {action:{type:'ask',question:subjectGoal},notice:[interpreted.notice,`I searched for “${subjectGoal}”. Your original message is kept above.`].filter(Boolean).join('\n\n')};
+  }
   if(bounded&&request){
     let question=request.question;
     const requested=/^(?:please\s+)?(?:recommend|find|show(?:\s+me)?|search(?:\s+for)?|compare)\s+|^(?:比较|对比|查找|推荐)/iu.test(value);

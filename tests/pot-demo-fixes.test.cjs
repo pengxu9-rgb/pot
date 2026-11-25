@@ -91,3 +91,55 @@ test('Shopify photos and quotes show no internal source references',()=>{
  const review=fs.readFileSync(require.resolve('../src/components/creator/pokemon/live/BnsReview.tsx'),'utf8');
  assert.match(review,/<details><summary>Quote reference<\/summary><small>\{quote\.buyship\.quote_id\}<\/small><\/details>/);
 });
+
+test('with PSA 10 asked for, a listing that states no grade folds below the PSA 10 claims (live 25 Nov: $2 raw cards read as PSA 10 prices)',t=>{
+ const board=require('./helpers/comparisonBoardHarness.cjs');
+ const {card,product}=require('./shopifyCatalogSamples.cjs'),{normalizeCatalog}=require('../src/lib/pokemon/shopifyCatalog.cjs');
+ const now=Date.now(),raw=product({id:'2',shop:'2',amount:200});raw.title=raw.variants[0].title='Synthetic Japanese Charizard ex SV4a 349/190';
+ const research=normalizeCatalog({products:[product({amount:20000}),raw]},card,{now});
+ const asked=board({offers:research.offers,research,cardId:card.card_id,clock:now,requestedPsaGrade:'10'});t.after(()=>asked.dispose());
+ const html=asked.html,fold=html.indexOf('Grade not stated · 1 listing');
+ assert.ok(fold>0,'one folded group');assert.match(html,/These listings don’t state a grade and many are ungraded cards/);
+ assert.ok(html.indexOf('$200.00')<fold,'the PSA 10 claim stays above');assert.ok(html.lastIndexOf('$2.00')>fold,'the no-grade listing sits inside the fold');
+ assert.ok(!/<details[^>]*Listings with no grade stated[^>]*open/.test(html),'folded by default');
+ const plain=board({offers:research.offers,research,cardId:card.card_id,clock:now});t.after(()=>plain.dispose());
+ assert.doesNotMatch(plain.html,/Grade not stated ·/,'no fold without a requested grade');
+ const onlyRaw=normalizeCatalog({products:[raw]},card,{now});
+ const none=board({offers:onlyRaw.offers,research:onlyRaw,cardId:card.card_id,clock:now,requestedPsaGrade:'10'});t.after(()=>none.dispose());
+ assert.match(none.html,/No PSA 10 claims in this view\./);assert.match(none.html,/Grade not stated · 1 listing/);
+});
+
+test('a grade claim Pot could not trust stays with the claims; only listings stating no grade fold, and a selected one opens the fold',t=>{
+ const board=require('./helpers/comparisonBoardHarness.cjs');
+ const {card,product}=require('./shopifyCatalogSamples.cjs'),{normalizeCatalog}=require('../src/lib/pokemon/shopifyCatalog.cjs');
+ const now=Date.now(),raw=product({id:'2',shop:'2',amount:200}),vague=product({id:'3',shop:'3',amount:5000});
+ raw.title=raw.variants[0].title='Synthetic Japanese Charizard ex SV4a 349/190';
+ vague.title=vague.variants[0].title='Synthetic Japanese Charizard ex SV4a 349/190 PSA 10 or PSA 9';
+ const research=normalizeCatalog({products:[raw,vague]},card,{now});
+ const h=board({offers:research.offers,research,cardId:card.card_id,clock:now,requestedPsaGrade:'10'});t.after(()=>h.dispose());
+ const fold=h.html.indexOf('Grade not stated · 1 listing');
+ assert.ok(fold>0);assert.ok(h.html.indexOf('$50.00')<fold,'the untrusted claim is not folded');assert.ok(h.html.lastIndexOf('$2.00')>fold);
+ const rawId=research.offers.find(o=>o.price_minor===200).offer_id;
+ const picked=board({offers:research.offers,research,cardId:card.card_id,clock:now,requestedPsaGrade:'10',selectedId:rawId});t.after(()=>picked.dispose());
+ assert.match(picked.html,/<details[^>]*aria-label="Listings with no grade stated"[^>]*open=""/,'a selected listing inside the fold is shown');
+ picked.update({selectedId:''});assert.match(picked.html,/<details[^>]*aria-label="Listings with no grade stated"[^>]*open=""/,'stays open when the selection moves out');
+ const other={...card,card_id:'en:SV4A:349/190:holo'};picked.update({cardId:other.card_id});
+ assert.doesNotMatch(picked.html,/<details[^>]*aria-label="Listings with no grade stated"[^>]*open=""/,'a different card starts folded');
+});
+
+test('grading words the parser does not read keep a listing with the claims; folded Shopify rows still count and are pointed to',t=>{
+ const board=require('./helpers/comparisonBoardHarness.cjs');
+ const {card,product}=require('./shopifyCatalogSamples.cjs'),{normalizeCatalog}=require('../src/lib/pokemon/shopifyCatalog.cjs');
+ const now=Date.now(),titled=(id,amount,title)=>{const p=product({id,shop:id,amount});p.title=p.variants[0].title=title;return p;};
+ const base='Synthetic Japanese Charizard ex SV4a 349/190';
+ const research=normalizeCatalog({products:[titled('1',30000,base+' PSA GEM MT 10'),titled('2',31000,base+' SGC 10'),titled('3',32000,base+' PSA-10'),titled('4',200,base)]},card,{now});
+ const h=board({offers:research.offers,research,cardId:card.card_id,clock:now,requestedPsaGrade:'10'});t.after(()=>h.dispose());
+ const fold=h.html.indexOf('Grade not stated · 1 listing');
+ assert.ok(fold>0,'only the listing with no grading words folds');
+ for(const price of ['$300.00','$310.00','$320.00'])assert.ok(h.html.indexOf(price)>=0&&h.html.indexOf(price)<fold,price+' stays with the claims');
+ assert.match(h.html,/Shopify stores <span>4 listings/,'the header counts folded rows');
+ assert.match(h.html,/1 listing states no grade and is under Grade not stated below\./);
+ const onlyRaw=normalizeCatalog({products:[titled('5',200,base)]},card,{now});
+ const all=board({offers:onlyRaw.offers,research:onlyRaw,cardId:card.card_id,clock:now,requestedPsaGrade:'10'});t.after(()=>all.dispose());
+ assert.match(all.html,/aria-label="Shopify stores listings"/,'the Shopify section stays when every row folds');
+});

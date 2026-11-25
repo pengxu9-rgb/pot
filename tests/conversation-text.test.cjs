@@ -179,3 +179,31 @@ test('"New question:" restarts from any state for every form a complete identity
  // The 200-character reply boundary still applies.
  assert.equal(ask('New question: '+'Charizard '.repeat(19)+'ex SV4A 349/190',filtered).type,'reply');
 });
+
+test('a bare character name answering "which character" is asked as that character\'s cards, not refused as a reply',async()=>{
+  const h=harness();let c=await h.chats.create(h.ctx,{});
+  c=await h.chats.action(h.ctx,{id:c.id,version:c.version,action:{type:'ask',question:'Update my collection preferences.'}});
+  assert.equal(c.workspace.result.discovery.task,'need_character_or_coordinates');
+  c=await send(h,c,'Pikachu');
+  assert.deepEqual(h.calls.at(-1),{type:'ask',question:'Pikachu cards'});assert.equal(c.messages.at(-1).cards.length,1);
+  assert.match(c.messages.at(-1).text,/source-backed option/);assert.doesNotMatch(c.messages.at(-1).text,/couldn’t use/);
+  for(const text of ['japanese','yes','not pikachu','pikachu psa 10','pikachu 025/165','korean','Korean Pikachu','日本語','英語版','sealed','promo','first edition','shadowless','mint',
+    'pikachu SAR','pikachu jp','pikachu ebay','pikachu listings','pikachu vs mew','不要皮卡丘','ピカチュウ以外','ok','sure','nope','thanks','idk','help','others','any others','something else','both','all of them','はい','いいえ',
+    'vintage','cheap','rare','random','hi','hello','back','nevermind','just pikachu','pikachu please','好的','是的','随便','其他','全部','不用','没有','中文','韓国語','한국어','아니요',
+    'jpn','japan','日本','日语','韩版皮卡丘','除了皮卡丘','ゲンガーなし','ゲンガー抜き','빼고','besides gengar','but gengar','minus gengar','find gengar','what','thx','lol','full art','SARs','promos']){
+    const planned=conversationText(text,{status:'evidence_or_scope_needed',discovery:{task:'need_character_or_coordinates'},candidate_cards:[],selection_blockers:['supported_catalog_scope_needed'],next_step:{field:'collection_evidence',prompt:'Which character?'}});
+    assert.equal(planned.action.type,'reply',text);
+  }
+  const missing=goal=>({status:'evidence_or_scope_needed',discovery:{task:'need_character_or_coordinates'},candidate_cards:[],selection_blockers:['supported_catalog_scope_needed'],next_step:{field:'collection_evidence',prompt:'Which character?'},goal_question:goal});
+  // A language the first question named carries over; any other scope there keeps the name a reply, as before.
+  assert.deepEqual(conversationText('Gengar',missing('Recommend Japanese cards')).action,{type:'ask',question:'Japanese Gengar cards'});
+  assert.deepEqual(conversationText('Gengar',missing('')).action,{type:'ask',question:'Gengar cards'});
+  assert.deepEqual(conversationText('Gengar Japanese',missing('Recommend English cards')).action,{type:'reply',text:'Gengar Japanese'},'two languages stay a reply');
+  assert.deepEqual(conversationText('Gengar',{...missing('Recommend Japanese cards'),scope_filters:{grade:'10'}}).action,{type:'reply',text:'Gengar'},'a refinement in force stays a reply');
+  for(const goal of ['Japanese PSA 10 cards not holo under $50','Recommend Japanese and English cards','Recommend sealed Japanese cards','mint condition Japanese cards','cheap Japanese cards','Japanese SAR cards','raw Japanese cards','Japanese full art cards','Japanese promos','Japanese cards from 2016','日本語のカード','JP cards'])
+    assert.deepEqual(conversationText('Gengar',missing(goal)).action,{type:'reply',text:'Gengar'},goal);
+  for(const [text,question] of [['Gengar.','Gengar cards'],['"Gengar"','Gengar cards'],['ゲンガー','ゲンガー cards'],['Mr. Mime','Mr. Mime cards'],['Japanese Gengar','Japanese Gengar cards'],['charizard ex','charizard ex cards'],['リザードンex','リザードンex cards'],['Pikachu V','Pikachu V cards']])
+    assert.deepEqual(conversationText(text,missing('Update my collection preferences.')).action,{type:'ask',question},text);
+  // Once results are on screen, a bare name stays a reply: it narrows, it does not restart.
+  assert.deepEqual(conversationText('pikachu',{status:'candidate_clarification_needed',discovery:{task:'character_cards'},candidate_cards:[{card_id:A}],next_step:{field:'language',prompt:'Which language?'}}).action,{type:'reply',text:'pikachu'});
+});

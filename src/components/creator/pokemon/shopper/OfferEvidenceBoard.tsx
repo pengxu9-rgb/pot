@@ -14,7 +14,7 @@ const {shopifyCoverage}=require("@/lib/pokemon/shopifyCoverage.cjs");
 const {comparisonQuality,comparisonAssessment,qualityOffers}=require("@/lib/pokemon/comparisonQuality.cjs");
 const {sellerSummaryView}=require("@/lib/pokemon/sellerEvidence.cjs");
 const {mercariManualOfferAllowed,bnsSandboxListingAllowed}=require("@/lib/pokemon/bnsChatState.cjs");
-const {likelyMatches}=require("@/lib/pokemon/likelyMatch.cjs");
+const {likelyMatches,GRADING_WORDS}=require("@/lib/pokemon/likelyMatch.cjs");
 const coordinateLabel=(e:any)=>e.catalogCoordinates?.status==="coordinates_match"?"Set and card number match the catalog":e.catalogCoordinates?.status==="conflict"?"Set or card number conflicts with the catalog":"Set and card number not confirmed";
 const sourceName=(source:string)=>({shopify:"Shopify stores",snkrdunk:"SNKRDUNK",mercari:"Mercari",ebay_us:"eBay",ebay:"eBay"}[source]||source);
 const connectionLabel={not_configured:"Not connected",configured_offline:"Configured · live access off",enabled:"Connection enabled"};
@@ -67,8 +67,20 @@ export default function OfferEvidenceBoard({offers,cardId,cardName,selectedId=""
   const statusOf=(o:Offer)=>comparisonAssessment(o,cardId,clock,certificateResults[o.offer_id],requestedPsaGrade).section as Exclude<Section,"all">;
   const visible=qualityOffers(quality,{section,source,sort},cardId,clock) as Offer[];
   const sectionOrder=["available","review","excluded","sold"] as const;
-  const groups=sectionOrder.flatMap(status=>isolatedGroups(visible.filter(o=>statusOf(o)===status),cardId,clock,{sort:status==="available"?sort:"source"})) as Group[];
-  groups.sort((a,b)=>sectionOrder.indexOf(statusOf(a.offers[0]))-sectionOrder.indexOf(statusOf(b.offers[0])));
+  const sortedGroups=sectionOrder.flatMap(status=>isolatedGroups(visible.filter(o=>statusOf(o)===status),cardId,clock,{sort:status==="available"?sort:"source"})) as Group[];
+  sortedGroups.sort((a,b)=>sectionOrder.indexOf(statusOf(a.offers[0]))-sectionOrder.indexOf(statusOf(b.offers[0])));
+  // With a PSA grade asked for, a listing that states no grade is not a PSA claim, and most are ungraded cards: shown
+  // among the claims, a $2 raw card read as a PSA 10 price (live, 25 Nov). They fold into one group below the claims.
+  // Only listings whose seller states no grade at all: a title Pot read a grade from but could not trust ("PSA 10 or
+  // PSA 9"), or one with grading words the parser does not read ("PSA GEM MT 10", "SGC 10"), is a claim to check and
+  // stays with the claims.
+  const gradeAsked=!!requestedPsaGrade,statesNoGrade=(o:Offer)=>{const e=offerEvidence(o,clock);return e.gradeKind==="unknown"&&e.gradeEvidence==="no_grade_claim"&&!GRADING_WORDS.test(String(o.title||"").normalize("NFKC"));};
+  // Split per listing: one "Grade unknown" group can hold both a "PSA GEM MT 10" title and a bare one.
+  const split=sortedGroups.map(g=>gradeAsked?{kept:{...g,offers:g.offers.filter(o=>!statesNoGrade(o))},aside:{...g,key:g.key+":no-grade",offers:g.offers.filter(statesNoGrade)}}:{kept:g,aside:{...g,offers:[]}});
+  const groups=split.map(x=>x.kept).filter(g=>g.offers.length>0),asideGroups=split.map(x=>x.aside).filter(g=>g.offers.length>0),asideRows=asideGroups.reduce((n,g)=>n+g.offers.length,0);
+  // Once opened for a selected listing the fold stays open for that card; moving the selection out does not snap it
+  // shut. The board stays mounted across cards, so the flag is kept per card.
+  const asideOpenedFor=useRef<string|null>(null);if(asideGroups.some(g=>g.offers.some(o=>o.offer_id===selectedId)))asideOpenedFor.current=cardId;
   // Listings that only "need checking" get two view-time aids: a caution when the title or price is a warning sign, and a
   // price line-up of the rows that match this card's number in one currency and grade class. Both are labelled unverified.
   const likely=likelyMatches(offers,{cardId,cardName,clock,sectionOf:statusOf}) as {byId:Map<string,{cautions:string[];rank:number|null;lowest:boolean;group:string|null}>;groups:{key:string;currency:string;gradeLabel:string;count:number;minimum_minor:number;maximum_minor:number;cautioned:number;offer_ids:string[]}[]};
@@ -77,7 +89,7 @@ export default function OfferEvidenceBoard({offers,cardId,cardName,selectedId=""
   const pinCandidates=pins.map(id=>all.find(o=>o.offer_id===id&&!isEbay(o.source)&&statusOf(o)==="available")).filter((o):o is Offer=>!!o);
   const pinned=pinCandidates.reduce<Offer[]>((kept,o)=>kept.length<2&&allGroups.some(g=>g.priceComparable&&[...kept,o].every(v=>g.offers.some(row=>row.offer_id===v.offer_id)))?[...kept,o]:kept,[]),sources=[...new Set(all.map(o=>o.source==="ebay"?"ebay_us":o.source))];
   const selected=all.find(o=>o.offer_id===selectedId),selectionHidden=!!selected&&!visible.some(o=>o.offer_id===selectedId);
-  const restGroups=groups.filter(g=>channelClass(g.offers[0])!=="shopify"),shopGroups=groups.filter(g=>channelClass(g.offers[0])==="shopify"),shopRows=shopGroups.reduce((n,g)=>n+g.offers.length,0),shopCoverage=shopifyCoverage(visible,cardId,clock);
+  const restGroups=groups.filter(g=>channelClass(g.offers[0])!=="shopify"),shopGroups=groups.filter(g=>channelClass(g.offers[0])==="shopify"),shopShownRows=shopGroups.reduce((n,g)=>n+g.offers.length,0),asideShopRows=asideGroups.filter(g=>channelClass(g.offers[0])==="shopify").reduce((n,g)=>n+g.offers.length,0),shopRows=shopShownRows+asideShopRows,shopCoverage=shopifyCoverage(visible,cardId,clock);
   const returnedShopify=Math.max(shopRows,shopifyReturnedCount??all.filter(o=>o.source==="shopify").length),hiddenShopify=returnedShopify-shopRows;
   // Released Shopify rows leave a data-free placeholder of the same height, so
   // nothing the reader is looking at moves. Only a count and a pixel height remain.
@@ -198,9 +210,9 @@ export default function OfferEvidenceBoard({offers,cardId,cardName,selectedId=""
   const holding=!!released||shopifyPending&&shopHeight.current>0;
   const firstOtherSection=restGroups.length?statusOf(restGroups[0].offers[0]):null;
   const showOtherListings=restGroups.length>0&&<button type="button" onClick={()=>{const target=otherListings.current;if(target){target.scrollIntoView({block:"start",behavior:"auto"});target.focus({preventScroll:true});}}}>Show other listings</button>;
-  const shopifySection=(shopGroups.length>0||holding)&&<section ref={shopBlock} tabIndex={-1} className={s.section+" "+s.channelBlock+(holding&&shopHeight.current>0?" "+s.held:"")} aria-label="Shopify stores listings" aria-busy={shopifyPending||undefined} style={holding&&shopHeight.current?{minHeight:shopHeight.current}:undefined}>
+  const shopifySection=(shopGroups.length>0||asideShopRows>0||holding)&&<section ref={shopBlock} tabIndex={-1} className={s.section+" "+s.channelBlock+(holding&&shopHeight.current>0?" "+s.held:"")} aria-label="Shopify stores listings" aria-busy={shopifyPending||undefined} style={holding&&shopHeight.current?{minHeight:shopHeight.current}:undefined}>
     <h3 className={s.sectionTitle}>Shopify stores {shopRows>0&&<span>{shopRows} {shopRows===1?"listing":"listings"}{shopCoverage.reportedStores>0&&` · ${shopCoverage.reportedStores} ${shopCoverage.reportedStores===1?"store":"stores"}`}</span>}</h3>
-    {sectionOrder.map(status=>{const inSection=shopGroups.filter(g=>statusOf(g.offers[0])===status);return inSection.length>0&&<section className={s.section} key={status} aria-label={`Shopify stores · ${sectionName[status]}`}><h4>{sectionName[status]} · {inSection.reduce((n,g)=>n+g.offers.length,0)}</h4>{inSection.map(renderGroup)}</section>;})}
+    {asideShopRows>0&&<p className={s.scopeNote}>{asideShopRows} {asideShopRows===1?"listing states":"listings state"} no grade and {asideShopRows===1?"is":"are"} under Grade not stated below.</p>}{sectionOrder.map(status=>{const inSection=shopGroups.filter(g=>statusOf(g.offers[0])===status);return inSection.length>0&&<section className={s.section} key={status} aria-label={`Shopify stores · ${sectionName[status]}`}><h4>{sectionName[status]} · {inSection.reduce((n,g)=>n+g.offers.length,0)}</h4>{inSection.map(renderGroup)}</section>;})}
     {shopRows>0&&<details className={s.coverage}><summary>What Shopify shared</summary><p>{shopCoverage.listings} listings · {shopCoverage.reportedStores} reported stores · {shopCoverage.currentAvailable} available when checked.</p><p>{shopCoverage.variantImages} with variant images · {shopCoverage.sharedImagesOnly} with shared reference images only · {shopCoverage.missingImages} without images.</p><p>{shopCoverage.gradeClaims} with slab grade claims · {shopCoverage.certificateNumberClaims} with certificate number claims · {shopCoverage.quantityClaims} with explicit quantity claims.</p><p>{shopCoverage.identityConflicts} with identity conflicts · {shopCoverage.needsReview} need evidence review · {shopCoverage.coordinateClaims} with matching title coordinates · {shopCoverage.exactPrinting} exact printings verified · {shopCoverage.multiStoreCandidateGroups} candidate groups with multiple stores.</p><p>Matching title coordinates are language, set and card number only. Finish, edition and the physical copy remain unverified. Store counts are not trust scores; candidate groups are not best-price recommendations.</p></details>}
     {!released&&shopifyPending&&!shopRows&&<div className={s.released} role="status"><p>Checking Shopify listings…</p>{showOtherListings}</div>}
     {released&&<div className={s.released} role="status">
@@ -220,7 +232,7 @@ export default function OfferEvidenceBoard({offers,cardId,cardName,selectedId=""
     </div>}
     <section className={s.qualitySummary} aria-label="Comparison quality">
       <p><strong>{counts.available? `${counts.available} comparable`:"No comparable prices yet"}</strong>{counts.review>0&&` · ${counts.review} to check`}{counts.excluded>0&&` · ${counts.excluded} excluded`}{counts.sold>0&&` · ${counts.sold} sold or unavailable`}</p>
-      {likely.groups.map(g=><div key={g.key} className={s.likelySummary}>
+      {likely.groups.filter(g=>!(gradeAsked&&g.gradeLabel==="No grade stated")).map(g=><div key={g.key} className={s.likelySummary}>
         <p><strong>Likely the same card, not verified:</strong> {g.count} listings ({g.gradeLabel}) from {money(g.minimum_minor,g.currency)} to {money(g.maximum_minor,g.currency)}.{g.cautioned>0&&` ${g.cautioned} left out with a warning.`} They match this card’s number; language, finish and edition are not confirmed.</p>
         <ol aria-label={`Likely matches by price, ${g.gradeLabel}, ${g.currency}`}>{g.offer_ids.map(id=>{const o=likelyRow(id);return o?<li key={id}><strong>{money(o.price_minor,o.currency)}</strong> · {offerEvidence(o,clock).seller.label}{listingRef(o)?<> <span className={s.muted}>{listingRef(o)}</span></>:null}</li>:null;})}</ol>
       </div>)}
@@ -245,7 +257,8 @@ export default function OfferEvidenceBoard({offers,cardId,cardName,selectedId=""
     {shopifyFirst&&shopifySection}
     {sectionOrder.map(status=>{const inSection=restGroups.filter(g=>statusOf(g.offers[0])===status);return inSection.length>0&&<section ref={status===firstOtherSection?otherListings:undefined} tabIndex={status===firstOtherSection?-1:undefined} className={s.section} key={status} aria-label={sectionName[status]}><h3 className={s.sectionTitle}>{sectionName[status]} <span>{inSection.reduce((n,g)=>n+g.offers.length,0)}</span></h3>{inSection.map(renderGroup)}</section>;})}
     {!shopifyFirst&&shopifySection}
-    {!groups.length&&!released&&<p className={s.empty}>{all.length||returnedShopify?"No listings match these filters. Change your filters to see more listings.":"No listings to show yet. Check the sources above for updates."}</p>}
+    {!groups.length&&!released&&<p className={s.empty}>{asideRows?`No PSA ${requestedPsaGrade} claims in this view.`:all.length||returnedShopify?"No listings match these filters. Change your filters to see more listings.":"No listings to show yet. Check the sources above for updates."}</p>}
+    {asideRows>0&&<details className={s.gradeAside} aria-label="Listings with no grade stated" open={asideOpenedFor.current===cardId||undefined}><summary>Grade not stated · {asideRows} {asideRows===1?"listing":"listings"}</summary><p>You asked for PSA {requestedPsaGrade}. These listings don’t state a grade and many are ungraded cards, so their prices are not PSA {requestedPsaGrade} prices.</p>{asideGroups.map(renderGroup)}</details>}
     <details className={s.about}><summary>About these prices</summary><div className={s.detailsBody}>
     <p>Prices are set by sellers. Shipping, taxes and buying service fees come separately.</p>
     <details className={s.details}><summary>How grades and certificate checks affect comparison</summary><div className={s.detailsBody}><p>Pot ranks single cards together when the card version, language, grade, label and currency match. PSA 10, PSA 9, BGS 10 and raw cards belong to separate groups; their scores are not interchangeable.</p><p>A seller grade claim stays a claim. A PSA lookup checks an existing certificate record, not the current condition or authenticity of the physical card or slab. Matching only the grade does not match the card identity. Missing, expired and mismatched evidence stays visible.</p></div></details>
