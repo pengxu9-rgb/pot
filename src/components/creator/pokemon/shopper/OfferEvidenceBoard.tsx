@@ -67,8 +67,12 @@ export default function OfferEvidenceBoard({offers,cardId,cardName,selectedId=""
   const statusOf=(o:Offer)=>comparisonAssessment(o,cardId,clock,certificateResults[o.offer_id],requestedPsaGrade).section as Exclude<Section,"all">;
   const visible=qualityOffers(quality,{section,source,sort},cardId,clock) as Offer[];
   const sectionOrder=["available","review","excluded","sold"] as const;
-  const groups=sectionOrder.flatMap(status=>isolatedGroups(visible.filter(o=>statusOf(o)===status),cardId,clock,{sort:status==="available"?sort:"source"})) as Group[];
-  groups.sort((a,b)=>sectionOrder.indexOf(statusOf(a.offers[0]))-sectionOrder.indexOf(statusOf(b.offers[0])));
+  const sortedGroups=sectionOrder.flatMap(status=>isolatedGroups(visible.filter(o=>statusOf(o)===status),cardId,clock,{sort:status==="available"?sort:"source"})) as Group[];
+  sortedGroups.sort((a,b)=>sectionOrder.indexOf(statusOf(a.offers[0]))-sectionOrder.indexOf(statusOf(b.offers[0])));
+  // With a PSA grade asked for, a listing that states no grade is not a PSA claim, and most are ungraded cards: shown
+  // among the claims, a $2 raw card read as a PSA 10 price (live, 25 Nov). They fold into one group below the claims.
+  const gradeAsked=!!requestedPsaGrade,noGradeStated=(g:Group)=>gradeAsked&&g.offers.every(o=>offerEvidence(o,clock).gradeKind==="unknown");
+  const groups=sortedGroups.filter(g=>!noGradeStated(g)),asideGroups=sortedGroups.filter(noGradeStated),asideRows=asideGroups.reduce((n,g)=>n+g.offers.length,0);
   // Listings that only "need checking" get two view-time aids: a caution when the title or price is a warning sign, and a
   // price line-up of the rows that match this card's number in one currency and grade class. Both are labelled unverified.
   const likely=likelyMatches(offers,{cardId,cardName,clock,sectionOf:statusOf}) as {byId:Map<string,{cautions:string[];rank:number|null;lowest:boolean;group:string|null}>;groups:{key:string;currency:string;gradeLabel:string;count:number;minimum_minor:number;maximum_minor:number;cautioned:number;offer_ids:string[]}[]};
@@ -220,7 +224,7 @@ export default function OfferEvidenceBoard({offers,cardId,cardName,selectedId=""
     </div>}
     <section className={s.qualitySummary} aria-label="Comparison quality">
       <p><strong>{counts.available? `${counts.available} comparable`:"No comparable prices yet"}</strong>{counts.review>0&&` · ${counts.review} to check`}{counts.excluded>0&&` · ${counts.excluded} excluded`}{counts.sold>0&&` · ${counts.sold} sold or unavailable`}</p>
-      {likely.groups.map(g=><div key={g.key} className={s.likelySummary}>
+      {likely.groups.filter(g=>!(gradeAsked&&g.gradeLabel==="No grade stated")).map(g=><div key={g.key} className={s.likelySummary}>
         <p><strong>Likely the same card, not verified:</strong> {g.count} listings ({g.gradeLabel}) from {money(g.minimum_minor,g.currency)} to {money(g.maximum_minor,g.currency)}.{g.cautioned>0&&` ${g.cautioned} left out with a warning.`} They match this card’s number; language, finish and edition are not confirmed.</p>
         <ol aria-label={`Likely matches by price, ${g.gradeLabel}, ${g.currency}`}>{g.offer_ids.map(id=>{const o=likelyRow(id);return o?<li key={id}><strong>{money(o.price_minor,o.currency)}</strong> · {offerEvidence(o,clock).seller.label}{listingRef(o)?<> <span className={s.muted}>{listingRef(o)}</span></>:null}</li>:null;})}</ol>
       </div>)}
@@ -245,7 +249,8 @@ export default function OfferEvidenceBoard({offers,cardId,cardName,selectedId=""
     {shopifyFirst&&shopifySection}
     {sectionOrder.map(status=>{const inSection=restGroups.filter(g=>statusOf(g.offers[0])===status);return inSection.length>0&&<section ref={status===firstOtherSection?otherListings:undefined} tabIndex={status===firstOtherSection?-1:undefined} className={s.section} key={status} aria-label={sectionName[status]}><h3 className={s.sectionTitle}>{sectionName[status]} <span>{inSection.reduce((n,g)=>n+g.offers.length,0)}</span></h3>{inSection.map(renderGroup)}</section>;})}
     {!shopifyFirst&&shopifySection}
-    {!groups.length&&!released&&<p className={s.empty}>{all.length||returnedShopify?"No listings match these filters. Change your filters to see more listings.":"No listings to show yet. Check the sources above for updates."}</p>}
+    {!groups.length&&!released&&<p className={s.empty}>{asideRows?`No listings claim PSA ${requestedPsaGrade}.`:all.length||returnedShopify?"No listings match these filters. Change your filters to see more listings.":"No listings to show yet. Check the sources above for updates."}</p>}
+    {asideRows>0&&<details className={s.gradeAside} aria-label="Listings with no grade stated"><summary>Grade not stated · {asideRows} {asideRows===1?"listing":"listings"}</summary><p>You asked for PSA {requestedPsaGrade}. These listings don’t state a grade and many are ungraded cards, so their prices are not PSA {requestedPsaGrade} prices.</p>{asideGroups.map(renderGroup)}</details>}
     <details className={s.about}><summary>About these prices</summary><div className={s.detailsBody}>
     <p>Prices are set by sellers. Shipping, taxes and buying service fees come separately.</p>
     <details className={s.details}><summary>How grades and certificate checks affect comparison</summary><div className={s.detailsBody}><p>Pot ranks single cards together when the card version, language, grade, label and currency match. PSA 10, PSA 9, BGS 10 and raw cards belong to separate groups; their scores are not interchangeable.</p><p>A seller grade claim stays a claim. A PSA lookup checks an existing certificate record, not the current condition or authenticity of the physical card or slab. Matching only the grade does not match the card identity. Missing, expired and mismatched evidence stays visible.</p></div></details>
