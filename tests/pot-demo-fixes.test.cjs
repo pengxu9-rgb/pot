@@ -176,4 +176,10 @@ test('an excluded listing that states no grade stays under Excluded with its rea
  const excluded=h.html.indexOf('Shopify stores · Excluded from comparison'),fold=h.html.indexOf('Grade not stated · 1 listing');
  assert.ok(excluded>0&&fold>0);assert.ok(h.html.indexOf('$4.00')>excluded&&h.html.indexOf('$4.00')<fold,'the mirror listing sits under Excluded');
  assert.ok(h.html.lastIndexOf('$2.00')>fold,'the plain no-grade listing folds');
+ assert.match(h.html,/The listing title names a different printing of this card/,'the excluded listing keeps its reason');
+ assert.doesNotMatch(h.html,/No PSA 10 claims in this view/,'a PSA 10 claim is on screen');
+ // Only an excluded listing and a no-grade one: say plainly that no PSA 10 claim is left.
+ const onlyOthers=normalizeCatalog({products:[titled('4',400,base+' Monster Ball Mirror'),titled('5',200,base)]},card,{now});
+ const none=board({offers:onlyOthers.offers,research:onlyOthers,cardId:card.card_id,clock:now,requestedPsaGrade:'10'});t.after(()=>none.dispose());
+ assert.match(none.html,/No PSA 10 claims in this view\./);
 });
