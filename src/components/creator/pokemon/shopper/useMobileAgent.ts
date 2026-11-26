@@ -29,6 +29,8 @@ export default function useMobileAgent({browsingBeta=false,readOnlyOffers=false,
   const transportRunning=useRef(false);
   const transport=useConversationCommerce(thread,adopt,()=>setReady(false),busy=>{transportRunning.current=busy;setTransportPending(busy);});
   const ebayBrowseOnly=browsingBeta&&readOnlyOffers&&readOnlySources.length===1&&readOnlySources[0]==="ebay_us";
+  // Seller listings are off when only the catalog can be browsed: answers must not point at them.
+  const listings=!(browsingBeta&&!readOnlyOffers);
   const flow=useCommerceFlow({transport:ebayBrowseOnly?api:transport,canStart:()=>canAct(),manualMercariHandoff,bnsSandboxPreview});
   const shopify=useShopifyCatalog({enabled:shopifyEnabled});
   const soldReference=useSoldReference({enabled:soldReferenceEnabled});
@@ -36,7 +38,8 @@ export default function useMobileAgent({browsingBeta=false,readOnlyOffers=false,
   function hydrate(value:Conversation,syncGrade=false){
     const grade=shared.nativePsaGrade(value.workspace?.result?.preferences);
     // Empty conversation adoption during the first research must preserve its explicit grade.
-    if(syncGrade||grade!==nativeGrade.current)flow.setGrade(grade);nativeGrade.current=grade;
+    // A grade typed in this chat stays in force until preferences are saved or the chat changes.
+    if(syncGrade||grade!==nativeGrade.current)flow.setGrade(grade||typedGrade.current);nativeGrade.current=grade;
     const p=value.workspace?.result?.preferences;if(!p){setBudget(null);setBudgetCurrency(null);setGradePreference("");flow.setCountry("HK");flow.setRegion("");return;}
     const stored=shared.savedBudget(p);setBudget(stored.budget);setBudgetCurrency(stored.currency);setGradePreference(p.grade_company&&p.grade_value?`${p.grade_company} ${p.grade_value}`:"");
     if(p.destination)flow.setCountry(p.destination);
@@ -155,7 +158,7 @@ export default function useMobileAgent({browsingBeta=false,readOnlyOffers=false,
         try{const latest=await shared.boundedTurn({send:(s:AbortSignal)=>api<Conversation>("chat-get",{id},s),signal,deadlineMs:stalled?5000:15000});
           if(current()){adopt(latest);
             // The recorded chat is the truth: show this turn's answer without an error, or say the message never arrived.
-            if(stalled&&!latest.busy&&shared.recordsOwnTurn(before,text)(latest))return;
+            if(stalled&&!latest.busy&&shared.recordsOwnTurn(before,text)(latest)){answered=true;return;}
             if(stalled&&!latest.busy)throw Object.assign(new Error(shared.TURN_NOT_RECORDED_TEXT),{code:"turn_not_recorded"});}
         }catch(f){if((f as {code?:string})?.code==="turn_not_recorded")throw f;if(current())setReady(false);}}throw e;}
     });
@@ -173,7 +176,8 @@ export default function useMobileAgent({browsingBeta=false,readOnlyOffers=false,
     if(!canAct())return false;const q=shared.catalogQuery(text.normalize("NFKC")),toAgent=!urls.length;
     if(!q){if(toAgent&&shared.withoutPsaGrade(text))return true;clearCurrent();setError("Name the catalog printing before checking a product URL.");return false;}
     clearCurrent();
-    const grade=shared.requestedResearchGrade(text,threadRef.current?.workspace?.result?.preferences);flow.setGrade(grade);
+    // The message's own grade, else one typed earlier in this chat, else the saved preference.
+    const grade=shared.typedPsaGrade(text)||typedGrade.current||shared.nativePsaGrade(threadRef.current?.workspace?.result?.preferences);flow.setGrade(grade);
     let agent=false;
     await task("catalog",async(signal,current)=>{
       let result=await api<{cards:Card[]}>("catalog/search",{q,offset:0},signal),relaxed="";
@@ -189,9 +193,11 @@ export default function useMobileAgent({browsingBeta=false,readOnlyOffers=false,
   }
   // The question goes to the catalog agent, so it is answered and kept in the chat. A typed PSA grade is taken out
   // (the catalog stops at a grade it cannot verify) and kept for the seller-listing check of the card chosen next.
+  // Never when the message also says what it does not want or names another scale: see keptGrade.
   async function askAgent(text:string){
-    const grade=shared.typedPsaGrade(text),question=grade?shared.withoutPsaGrade(text):text;
-    if(await agentTurn(question)&&grade){typedGrade.current=grade;flow.setGrade(grade);setNotice(shared.gradeNotice(grade));}
+    const grade=shared.keptGrade(text),question=grade?shared.withoutPsaGrade(text):text;
+    if(grade){typedGrade.current=grade;flow.setGrade(grade);}
+    if(await agentTurn(question||text)&&grade)setNotice(shared.gradeNotice(grade,listings));
   }
   async function searchCatalog(query:string){
     clearCurrent();
@@ -236,20 +242,22 @@ export default function useMobileAgent({browsingBeta=false,readOnlyOffers=false,
     if(lookup){if(lookup.error){setError(lookup.error);return;}await searchCatalog(lookup.query);return;}
     // Price alerts, tracking and buying for the shopper are not available: say so plainly, and keep what is on screen.
     const unsupported=shared.unsupportedAsk(value);
-    if(unsupported){setError("");setNotice(shared.unsupportedNotice(unsupported,value));return;}
+    if(unsupported){setError("");setNotice(shared.unsupportedNotice(unsupported,value,listings));return;}
     // "Has it gone up lately?" about the card on screen: Pot has no price history; the listings already shown stay.
     if(card&&shared.asksPriceHistory(value)&&!shared.questionlessQuery(value.normalize("NFKC"))){setError("");setNotice(shared.PRICE_HISTORY_NOTE);return;}
     // A message that only changes the grade ("actually PSA 9 instead"): check the card on screen at that grade, or
     // keep the grade for the card chosen next.
-    const onlyGrade=shared.gradeOnlyChange(value);
+    // With a card on screen, a grade question naming nothing else ("how much is a PSA 9?", "PSA 10 price?") is the same.
+    const typed=shared.keptGrade(value);
+    const onlyGrade=shared.gradeOnlyChange(value)||(card&&typed&&!shared.questionlessQuery(shared.withoutPsaGrade(value))?typed:"");
     if(onlyGrade){
-      if(card&&!(browsingBeta&&!readOnlyOffers)){typedGrade.current=onlyGrade;await researchCard(card,undefined,onlyGrade);return;}
-      typedGrade.current=onlyGrade;flow.setGrade(onlyGrade);setError("");
-      setNotice(threadRef.current?.messages?.length?"Got it: PSA "+onlyGrade+". When you choose a card, Find seller listings looks for PSA "+onlyGrade+" copies."
-        :"Got it: PSA "+onlyGrade+". Which card or character are you looking for?");return;
+      typedGrade.current=onlyGrade;
+      if(card&&listings){await researchCard(card,undefined,onlyGrade);return;}
+      flow.setGrade(onlyGrade);if(draft)setDraft({...draft,grade:onlyGrade});setError("");
+      setNotice(shared.gradeOnlyNotice(onlyGrade,{listings,started:!!threadRef.current?.messages?.length||!!draft}));return;
     }
     const intent=shared.commerceIntent(value);
-    if(!intent){await askAgent(value);return;}
+    if(!intent){await agentTurn(value);return;}
     if(intent.kind==='catalog_request'){await agentTurn(value);return;}
     if(browsingBeta&&!readOnlyOffers){setSheet("offers");return;}
     if(readOnlyOffers&&intent.kind!=="research"){setSheet("compare");setError(manualMercariHandoff&&(intent.kind==="handoff"||intent.kind==="select")?"Choose Check with Buy&Ship HK on the Mercari listing you want to review.":bnsSandboxPreview&&(intent.kind==="handoff"||intent.kind==="select"||intent.kind==="variant")?"Choose Get a Buy&Ship sandbox quote on the SNKRDUNK or Mercari listing you want to check.":"BNS quotes, certificate lookups, orders and payments are disabled here.");return;}
