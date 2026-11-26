@@ -52,7 +52,10 @@ test('a price question without an exact card gets a clear ask for one, not the c
  const service=chats(blocked),ctx={id:'synthetic-demo-owner'};
  const empty=await service.create(ctx,{}),chat=await service.send(ctx,{id:empty.id,version:empty.version,text:'ピカチュウ AR 151 いくら？'});
  const reply=chat.messages.at(-1).text;
- assert.doesNotMatch(reply,/authorized feed/);assert.match(reply,/set code and number/);assert.match(reply,/ピカチュウ SV2a 173\/165/);assert.match(reply,/where available, recent sold prices/);
+ // A Japanese question gets the prompt in Japanese (replyLanguage.cjs, 2026-11-26); the example card stays as written.
+ assert.doesNotMatch(reply,/authorized feed/);assert.match(reply,/セット記号とカード番号|セット記号・カード番号/);assert.match(reply,/ピカチュウ SV2a 173\/165/);assert.match(reply,/最近の成約価格/);
+ const en=await service.create(ctx,{}),enChat=await service.send(ctx,{id:en.id,version:en.version,text:'how much is Pikachu AR 151?'});
+ assert.match(enChat.messages.at(-1).text,/set code and number/);assert.match(enChat.messages.at(-1).text,/where available, recent sold prices/);
  // Any other blocked result keeps the catalog's own prompt.
  const other=chats({...blocked,discovery:{task:'gameplay_evidence_needed',status:'blocked'},next_step:{field:'collection_evidence',prompt:'Which game format?'}});
  const e2=await other.create(ctx,{}),c2=await other.send(ctx,{id:e2.id,version:e2.version,text:'deck help'});

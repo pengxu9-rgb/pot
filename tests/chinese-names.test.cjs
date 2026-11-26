@@ -61,7 +61,8 @@ test('the chat keeps the shopper\'s Chinese words; the catalog is asked in Engli
   c=await h.chats.send(h.ctx,{id:c.id,version:c.version,text:'推荐一张日版喷火龙ex SV4A 349/190'});
   assert.equal(c.messages[0].text,'推荐一张日版喷火龙ex SV4A 349/190');assert.equal(c.messages[0].catalogText,'推荐一张日版 Charizard ex SV4A 349/190');
   assert.match(JSON.stringify(h.calls),/Charizard ex SV4A 349\/190/);assert.doesNotMatch(JSON.stringify(h.calls),/喷火龙/);
-  assert.match(c.messages.at(-1).text,/^I read “喷火龙” as Charizard for the catalog\./);
+  // The note is written in the shopper's language (replyLanguage.cjs).
+  assert.match(c.messages.at(-1).text,/^我在目录里把“喷火龙”当作 Charizard 来查。/);
 });
 test('a Chinese name with a kept grade: both are applied for the catalog, the chat keeps both',async()=>{
   const h=harness();let c=await h.chats.create(h.ctx,{});

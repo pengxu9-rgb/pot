@@ -1,0 +1,96 @@
+'use strict';
+// Live persona tests (2026-11-26): every reply was in English, even to Chinese and Japanese shoppers. Pot now writes
+// its own sentences in the shopper's language (replyLanguage.cjs). These tests keep the table true to the source and
+// check the real conversation service replies in the shopper's language.
+const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
+const {spawnSync}=require('node:child_process');
+const {messageLanguage,chatLanguage,localize,SENTENCES}=require('../src/lib/pokemon/replyLanguage.cjs');
+const {createConversationService}=require('../src/lib/pokemon/conversations.cjs');
+const {createPrivateCollectorWorkspace,createMemoryStore}=require('../src/lib/pokemon/vendor/privateCollector.cjs');
+const {createCollectorClient}=require('../src/lib/pokemon/vendor/collectorClient.cjs');
+const root=path.resolve(__dirname,'..');
+
+test('the message language: Simplified, Traditional, Japanese, English, or no sign of one',()=>{
+  for(const [text,lang] of [['推荐一张1500美元以内的PSA 9日版耿鬼','zh-Hans'],['推薦一張1500美元以內的PSA 9日版耿鬼','zh-Hant'],['耿鬼','zh-Hans'],
+    ['帮我买这张','zh-Hans'],['價格降到1200美元的時候提醒我','zh-Hant'],['噴火龍','zh-Hant'],['寶可夢卡','zh-Hant'],['有冇PSA 10嘅皮卡丘','zh-Hant'],
+    ['リザードン ex SAR 151 PSA10 いくら','ja'],['一番安いのはどれ？','ja'],['鑑定品 151','ja'],['未開封 BOX','ja'],['価格','ja'],['値段','ja'],['はい','ja'],
+    ['我想買リザードン','zh-Hant'],['推荐 ゲンガー','zh-Hans'],['我想要Pikachu PSA 10','zh-Hans'],['我要PSA10的Charizard ex SV4A 349/190','zh-Hans'],
+    ['Japanese Gengar PSA 9','en'],['https://jp.mercari.com/search?keyword=耿鬼','unknown'],['好','unknown'],['173/165','unknown'],['PSA 10','unknown'],['','unknown']])
+    assert.equal(messageLanguage(text),lang,text);
+});
+test('the chat language: the latest typed message with a sign of one; a button press keeps it',()=>{
+  assert.equal(chatLanguage([{role:'user',text:'推荐日版耿鬼',language:'zh-Hans'},{role:'assistant',text:'…'},{role:'user',text:'Set ja:S8B:271/184:holo as my current catalog target.'}]),'zh-Hans');
+  assert.equal(chatLanguage([{role:'user',text:'推荐日版耿鬼'},{role:'user',text:'Compare a and b.'},{role:'user',text:'173/165'}]),'zh-Hans','older chats without a stored language');
+  assert.equal(chatLanguage([{role:'user',text:'Show me Gengar'},{role:'user',text:'好'}]),'en');
+  assert.equal(chatLanguage([]),'en');
+});
+test('every English sentence in the table is still written by Pot or the catalog, word for word',()=>{
+  const dirs=[path.join(root,'src/lib/pokemon'),path.join(root,'commerce-backend/pokemon_index')];
+  // The phone chat builds some answers from parts, so their rendered forms count as source too.
+  const m=require('../src/lib/pokemon/mobileAgent.cjs');
+  const built=[m.unsupportedAnswer('alerts'),m.unsupportedAnswer('alerts',{sold:false}),m.unsupportedAnswer('buying'),m.unsupportedAnswer('buying',{buyingOptions:false}),
+    m.unsupportedAnswer('alerts',{listings:false}),m.unsupportedAnswer('buying',{listings:false}),m.priceHistoryNote(),m.priceHistoryNote({sold:false}),m.priceHistoryNote({listings:false}),
+    m.gradeNotice('9'),m.gradeNotice('9',false),m.gradeOnlyNotice('9',{started:true}),m.gradeOnlyNotice('9',{listings:false,started:true}),m.gradeOnlyNotice('9')];
+  const source=dirs.flatMap(d=>fs.readdirSync(d).filter(f=>/\.(cjs|py)$/.test(f)&&f!=='replyLanguage.cjs').map(f=>fs.readFileSync(path.join(d,f),'utf8'))).concat(built,
+    fs.readFileSync(path.join(root,'src/components/creator/pokemon/shopper/MobileAgent.tsx'),'utf8')).join('\n');
+  for(const [en] of SENTENCES)assert.ok(source.includes(en.trim()),'not in source any more: '+en.slice(0,70));
+});
+test('each row is complete, in the right script, and keeps button names and the New question command in English',()=>{
+  const SIMPLIFIED=/[这个张买卖价钱们说么吗进东还没对样书车门问间时实现发经过让给关开点从会来见边应该种类专业无优质颜级鉴评]/u;
+  const TRADITIONAL=/[這個張買賣價錢們說麼嗎進東還沒對樣書車門問間時實現發經過讓給關開點從會來見邊應該種類專業無優質顏級鑑評]/u;
+  for(const [en,hans,hant,ja] of SENTENCES){
+    assert.ok(hans&&hant&&ja,en);
+    assert.doesNotMatch(hans,TRADITIONAL,'Traditional character in Simplified: '+hans);
+    assert.doesNotMatch(hant,SIMPLIFIED,'Simplified character in Traditional: '+hant);
+    for(const kept of ['Find seller listings','Recent sales','Open original listing','Listing details & photos','Buying options','New question:','Details'])
+      if(en.includes(kept))for(const t of [hans,hant,ja])assert.ok(t.includes(kept),kept+' kept in: '+t);
+  }
+});
+test('templated sentences keep the card name, count, grade and the shopper\'s own words',()=>{
+  assert.equal(localize('I couldn’t use “一番安いのはどれ？” to narrow the current results, so they are unchanged.','ja'),'「一番安いのはどれ？」では今の結果を絞り込めなかったので、結果は変わっていません。');
+  assert.equal(localize('I read “耿鬼” as Gengar, “喷火龙” as Charizard for the catalog.','zh-Hans'),'我在目录里把“耿鬼”当作 Gengar，“喷火龙”当作 Charizard 来查。');
+  assert.match(localize('Here are 5 source-backed options for your collection. Save any you want to revisit, or tell me what to change.','zh-Hant'),/^這裡有 5 個/);
+  assert.match(localize('Here is one source-backed option for your collection. Save any you want to revisit, or tell me what to change.','ja'),/候補が 1 件/);
+  assert.equal(localize('Got it: PSA 9. When you choose a card, Find seller listings looks for PSA 9 copies.','zh-Hans'),'好的：PSA 9。选好卡后，“Find seller listings”会找 PSA 9 的卡。');
+  assert.match(localize('You’ve set ゲンガー as your current catalog target. Physical copy, price and availability remain unverified.','ja'),/^ゲンガー を現在の目標にしました/);
+});
+test('the shopper\'s quoted words and card names are never translated or re-spaced',()=>{
+  assert.equal(localize('I couldn’t use “Tell me what you would like to explore next.” to narrow the current results, so they are unchanged.','ja'),
+    '「Tell me what you would like to explore next.」では今の結果を絞り込めなかったので、結果は変わっていません。');
+  assert.match(localize('You’ve set “「ピカチュウ」 SV2a” as your current catalog target. Physical copy, price and availability remain unverified.','ja'),/^“「ピカチュウ」 SV2a” を/);
+  assert.equal(localize('I read “魔墙人偶” as Mr. Mime, “耿鬼” as Gengar for the catalog.','zh-Hans'),'我在目录里把“魔墙人偶”当作 Mr. Mime，“耿鬼”当作 Gengar 来查。');
+});
+test('English and unknown sentences are left exactly as written',()=>{
+  const text='I read “耿鬼” as Gengar for the catalog.\n\nA catalog prompt Pot has no translation for.';
+  assert.equal(localize(text,'en'),text);
+  assert.equal(localize(text,'zh-Hans'),'我在目录里把“耿鬼”当作 Gengar 来查。\n\nA catalog prompt Pot has no translation for.');
+});
+
+function python(value){
+  const r=spawnSync('python3',['-B','-m','tests.chat_identity_rehearsal'],{cwd:path.join(root,'commerce-backend'),input:JSON.stringify(value),encoding:'utf8',timeout:20000,maxBuffer:4*1024*1024});
+  assert.ifError(r.error);assert.equal(r.status,0,r.stderr);return JSON.parse(r.stdout);
+}
+function harness(){
+  const records=new Map(),authenticate=async c=>({id:c.id});
+  const client=createCollectorClient({baseUrl:'http://127.0.0.1',allowLoopback:true,maxAttempts:1,timeoutMs:30000,
+    fetchImpl:async(url,options)=>{const result=python({operation:'replay',request:JSON.parse(options.body)});
+      return new Response(JSON.stringify(result),{status:result.error?400:200,headers:{'content-type':'application/json'}});}});
+  const workspace=createPrivateCollectorWorkspace({client,authenticate,store:createMemoryStore()});
+  const store={async get(o,k,id){return structuredClone(records.get(o+'/'+k+'/'+id)||null);},async put(o,k,id,v){records.set(o+'/'+k+'/'+id,structuredClone(v));},async list(){return[];},async delete(o,k,id){records.delete(o+'/'+k+'/'+id);}};
+  return{chats:createConversationService({workspace,authenticate,store}),ctx:{id:'synthetic-reply-language-owner'}};
+}
+test('the conversation service replies in the shopper\'s language and keeps English for English',async()=>{
+  for(const [text,start,lang] of [['推荐一张日版喷火龙ex SV4A 349/190',/^我在目录里把“喷火龙”当作 Charizard 来查。/,'zh-Hans'],['推薦一張日版噴火龍ex SV4A 349/190',/^我在目錄裡把「噴火龍」當作 Charizard 來查。/,'zh-Hant'],
+    ['Japanese Charizard ex SV4A 349/190',/^(?!.*[我目])/u,'en']]){
+    const h=harness();let c=await h.chats.create(h.ctx,{});
+    c=await h.chats.send(h.ctx,{id:c.id,version:c.version,text});
+    assert.equal(c.messages[0].text,text);assert.equal(c.messages[0].language,lang);assert.match(c.messages.at(-1).text,start,c.messages.at(-1).text);
+  }
+});
+test('a follow-up with no sign of a language keeps the chat\'s language',async()=>{
+  const h=harness();let c=await h.chats.create(h.ctx,{});
+  c=await h.chats.send(h.ctx,{id:c.id,version:c.version,text:'推荐一张日版喷火龙ex SV4A 349/190'});
+  c=await h.chats.send(h.ctx,{id:c.id,version:c.version,text:'好'});
+  const user=c.messages.filter(m=>m.role==='user').at(-1),reply=c.messages.at(-1).text;
+  assert.equal(user.language,'zh-Hans');assert.match(reply,/^我没法用“好”来缩小当前结果/,reply);
+});
