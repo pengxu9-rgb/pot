@@ -25,7 +25,7 @@ export default function useMobileAgent({browsingBeta=false,readOnlyOffers=false,
     [history,setHistory]=useState<ConversationSummary[]>([]),[bookmarks,setBookmarks]=useState<Bookmark[]>([]),[bookmarkUnverified,setBookmarkUnverified]=useState(false),
     [draft,setDraft]=useState<CatalogDraft|null>(null),[card,setCard]=useState<Card|null>(null),[sheet,setSheet]=useState<Sheet>(null),[restoredResearchAnchor,setRestoredResearchAnchor]=useState(false),[certificate,setCertificate]=useState(""),[certificateOfferId,setCertificateOfferId]=useState(""),
     [certificateEvidenceOffer,setCertificateEvidenceOffer]=useState<Offer|null>(null),[budget,setBudget]=useState<number|null>(null),[boot,setBoot]=useState(0),[budgetCurrency,setBudgetCurrency]=useState<string|null>(null),[gradePreference,setGradePreference]=useState(""),[compareIds,setCompareIds]=useState<string[]>([]),[notice,setNotice]=useState("");
-  const generation=useRef(0),refreshRead=useRef(0),flight=useRef<AbortController|null>(null),running=useRef(false),loaded=useRef<string|null>(null),nativeGrade=useRef(""),researchUrlContext=useRef<{cardId:string;urls:string[]}|null>(null),threadRef=useRef(thread);threadRef.current=thread;
+  const generation=useRef(0),refreshRead=useRef(0),flight=useRef<AbortController|null>(null),running=useRef(false),loaded=useRef<string|null>(null),nativeGrade=useRef(""),typedGrade=useRef(""),researchUrlContext=useRef<{cardId:string;urls:string[]}|null>(null),threadRef=useRef(thread);threadRef.current=thread;
   const transportRunning=useRef(false);
   const transport=useConversationCommerce(thread,adopt,()=>setReady(false),busy=>{transportRunning.current=busy;setTransportPending(busy);});
   const ebayBrowseOnly=browsingBeta&&readOnlyOffers&&readOnlySources.length===1&&readOnlySources[0]==="ebay_us";
@@ -54,7 +54,7 @@ export default function useMobileAgent({browsingBeta=false,readOnlyOffers=false,
   useEffect(()=>{
     if(desired&&loaded.current===desired)return;
     const c=new AbortController(),mine=++generation.current;flight.current?.abort();flight.current=c;running.current=true;
-    setReady(false);setPending("");setError("");setThread(null);threadRef.current=null;clearCurrent();nativeGrade.current="";flow.setGrade("");
+    setReady(false);setPending("");setError("");setThread(null);threadRef.current=null;clearCurrent();nativeGrade.current="";typedGrade.current="";flow.setGrade("");
     void(async()=>{
       try{for(let attempt=0;;attempt++){
         // A failed attempt aborts its sibling reads so they stop contending for quota.
@@ -140,13 +140,13 @@ export default function useMobileAgent({browsingBeta=false,readOnlyOffers=false,
     }catch(e){if(current())setError(e instanceof Error?e.message:"Refresh this conversation before continuing.");}
     finally{if(current()){running.current=false;setPending("");}}
   }
-  async function agentTurn(text:string){
-    clearCurrent();
+  async function agentTurn(text:string):Promise<boolean>{
+    clearCurrent();let answered=false;
     await task("agent",async(signal,current)=>{
       let active=threadRef.current;
       try{const sent:Conversation=active??await shared.boundedTurn({send:(s:AbortSignal)=>api<Conversation>("chat-create",{},s),signal});
         active=sent;
-        const reply=await shared.boundedTurn({send:(s:AbortSignal)=>api<Conversation>("chat-send",{id:sent.id,version:sent.version,text},s),read:(s:AbortSignal)=>api<Conversation>("chat-get",{id:sent.id},s),sinceVersion:sent.version,accept:shared.recordsOwnTurn(sent,text),signal});if(current())adopt(reply,true);}
+        const reply=await shared.boundedTurn({send:(s:AbortSignal)=>api<Conversation>("chat-send",{id:sent.id,version:sent.version,text},s),read:(s:AbortSignal)=>api<Conversation>("chat-get",{id:sent.id},s),sinceVersion:sent.version,accept:shared.recordsOwnTurn(sent,text),signal});if(current()){adopt(reply,true);answered=true;}}
       catch(e){if(active&&current()){const id=active.id,before=active;
         // A new chat that has not been shown yet becomes the page's now, so Refresh after a stalled reply opens it.
         if(!threadRef.current)adopt(active);
@@ -159,6 +159,7 @@ export default function useMobileAgent({browsingBeta=false,readOnlyOffers=false,
             if(stalled&&!latest.busy)throw Object.assign(new Error(shared.TURN_NOT_RECORDED_TEXT),{code:"turn_not_recorded"});}
         }catch(f){if((f as {code?:string})?.code==="turn_not_recorded")throw f;if(current())setReady(false);}}throw e;}
     });
+    return answered;
   }
   async function catalogAction(action:CollectorAction){
     const active=threadRef.current;if(!canAct()||!active?.workspace)return;
@@ -166,28 +167,42 @@ export default function useMobileAgent({browsingBeta=false,readOnlyOffers=false,
     // An action's stored message text is built on the server, so its recovery cannot be confirmed here: only the limit.
     await task("agent",async(signal,current)=>{try{const value=await shared.boundedTurn({send:(s:AbortSignal)=>api<Conversation>("chat-action",{id:active.id,version:active.version,action},s),signal});if(current())adopt(value,true);}catch(e){try{const latest=await shared.boundedTurn({send:(s:AbortSignal)=>api<Conversation>("chat-get",{id:active.id},s),signal,deadlineMs:5000});if(current())adopt(latest,true);}catch{if(current())setReady(false);}throw e;}});
   }
-  async function findCatalog(text:string,urls:string[]=[]){
-    if(!canAct())return;clearCurrent();const q=shared.catalogQuery(text.normalize("NFKC"));
-    if(!q){setError("Name the catalog printing before checking a product URL.");return;}
+  // Returns true when the question should go to the catalog agent instead: no URL, and the catalog search found no
+  // printing for it. A search box saying "No catalog match" was a dead end that the chat never recorded.
+  async function findCatalog(text:string,urls:string[]=[]):Promise<boolean>{
+    if(!canAct())return false;const q=shared.catalogQuery(text.normalize("NFKC")),toAgent=!urls.length;
+    if(!q){if(toAgent&&shared.withoutPsaGrade(text))return true;clearCurrent();setError("Name the catalog printing before checking a product URL.");return false;}
+    clearCurrent();
     const grade=shared.requestedResearchGrade(text,threadRef.current?.workspace?.result?.preferences);flow.setGrade(grade);
+    let agent=false;
     await task("catalog",async(signal,current)=>{
       let result=await api<{cards:Card[]}>("catalog/search",{q,offset:0},signal),relaxed="";
       // Nothing matched every word: try once more without the question's own words, and say so beside the choices.
+      // Without a URL, that second try is used only when it still names a printing by its number.
       if(!result.cards.length&&current()){const q2=shared.questionlessQuery(text.normalize("NFKC"));
-        if(q2&&q2!==q){const second=await api<{cards:Card[]}>("catalog/search",{q:q2,offset:0},signal);if(second.cards.length){result=second;relaxed=q2;}}}
-      if(current())setDraft({text,cards:result.cards.slice(0,12),product_urls:urls,grade,...(relaxed?{relaxed}:{})});
+        if(q2&&q2!==q&&(!toAgent||shared.relaxedNamesPrinting(q2))){const second=await api<{cards:Card[]}>("catalog/search",{q:q2,offset:0},signal);if(second.cards.length){result=second;relaxed=q2;}}}
+      if(!current())return;
+      if(!result.cards.length&&toAgent){agent=true;return;}
+      setDraft({text,cards:result.cards.slice(0,12),product_urls:urls,grade,...(relaxed?{relaxed}:{})});
     });
+    return agent;
+  }
+  // The question goes to the catalog agent, so it is answered and kept in the chat. A typed PSA grade is taken out
+  // (the catalog stops at a grade it cannot verify) and kept for the seller-listing check of the card chosen next.
+  async function askAgent(text:string){
+    const grade=shared.typedPsaGrade(text),question=grade?shared.withoutPsaGrade(text):text;
+    if(await agentTurn(question)&&grade){typedGrade.current=grade;flow.setGrade(grade);setNotice(shared.gradeNotice(grade));}
   }
   async function searchCatalog(query:string){
     clearCurrent();
     await task("catalog",async(signal,current)=>{const result=await api<{cards:Card[];total:number}>("catalog/search",{q:query,offset:0},signal);if(current())setDraft({text:query,cards:result.cards.slice(0,12),product_urls:[],grade:"",catalogOnly:true,total:result.total});});
   }
-  async function researchCard(value:Card,urls?:string[],requestedGrade?:"10"){
+  async function researchCard(value:Card,urls?:string[],requestedGrade?:string){
     if(browsingBeta&&!readOnlyOffers){setSheet("offers");return;}
     if(!canAct())return;
     const productUrls=shared.urlsForResearch({cardId:value.card_id,explicit:urls,draft,active:researchUrlContext.current});
     researchUrlContext.current={cardId:value.card_id,urls:productUrls};
-    const grade=requestedGrade??shared.gradeForResearch({cardId:value.card_id,draft,currentCardId:card?.card_id,researchCardId:flow.research?.card_id,currentGrade:flow.grade,restored:restoredResearchAnchor,preferences:threadRef.current?.workspace?.result?.preferences});
+    const grade=requestedGrade??shared.gradeForResearch({cardId:value.card_id,draft,currentCardId:card?.card_id,researchCardId:flow.research?.card_id,currentGrade:flow.grade,restored:restoredResearchAnchor,preferences:threadRef.current?.workspace?.result?.preferences,typedGrade:typedGrade.current});
     flow.setGrade(grade);setRestoredResearchAnchor(false);setDraft(null);setCard(value);setCertificate("");setSheet("compare");setError("");
     const query=shared.cardResearchQuery(value,grade?`PSA ${grade}`:"");
     shopify.reset();
@@ -219,8 +234,22 @@ export default function useMobileAgent({browsingBeta=false,readOnlyOffers=false,
     const value=text.trim();if(!value||!canAct())return;setNotice("");
     const lookup=browsingBeta?shared.catalogSearchCommand(value):null;
     if(lookup){if(lookup.error){setError(lookup.error);return;}await searchCatalog(lookup.query);return;}
+    // Price alerts, tracking and buying for the shopper are not available: say so plainly, and keep what is on screen.
+    const unsupported=shared.unsupportedAsk(value);
+    if(unsupported){setError("");setNotice(shared.unsupportedNotice(unsupported,value));return;}
+    // "Has it gone up lately?" about the card on screen: Pot has no price history; the listings already shown stay.
+    if(card&&shared.asksPriceHistory(value)&&!shared.questionlessQuery(value.normalize("NFKC"))){setError("");setNotice(shared.PRICE_HISTORY_NOTE);return;}
+    // A message that only changes the grade ("actually PSA 9 instead"): check the card on screen at that grade, or
+    // keep the grade for the card chosen next.
+    const onlyGrade=shared.gradeOnlyChange(value);
+    if(onlyGrade){
+      if(card&&!(browsingBeta&&!readOnlyOffers)){typedGrade.current=onlyGrade;await researchCard(card,undefined,onlyGrade);return;}
+      typedGrade.current=onlyGrade;flow.setGrade(onlyGrade);setError("");
+      setNotice(threadRef.current?.messages?.length?"Got it: PSA "+onlyGrade+". When you choose a card, Find seller listings looks for PSA "+onlyGrade+" copies."
+        :"Got it: PSA "+onlyGrade+". Which card or character are you looking for?");return;
+    }
     const intent=shared.commerceIntent(value);
-    if(!intent){await agentTurn(value);return;}
+    if(!intent){await askAgent(value);return;}
     if(intent.kind==='catalog_request'){await agentTurn(value);return;}
     if(browsingBeta&&!readOnlyOffers){setSheet("offers");return;}
     if(readOnlyOffers&&intent.kind!=="research"){setSheet("compare");setError(manualMercariHandoff&&(intent.kind==="handoff"||intent.kind==="select")?"Choose Check with Buy&Ship HK on the Mercari listing you want to review.":bnsSandboxPreview&&(intent.kind==="handoff"||intent.kind==="select"||intent.kind==="variant")?"Choose Get a Buy&Ship sandbox quote on the SNKRDUNK or Mercari listing you want to check.":"BNS quotes, certificate lookups, orders and payments are disabled here.");return;}
@@ -230,7 +259,7 @@ export default function useMobileAgent({browsingBeta=false,readOnlyOffers=false,
       const sameCard=!!card&&!intent.product_urls?.length&&!/\bPSA\s*\d/i.test(value.normalize("NFKC"))&&shared.refersToCard(shared.questionlessQuery(value.normalize("NFKC")),card);
       if(/^(?:refresh|refresh offers|check again)[.!]?$/i.test(value)&&card)await researchCard(card);
       else if(sameCard&&card){await researchCard(card);if(shared.asksPriceHistory(value))setNotice(shared.PRICE_HISTORY_NOTE);}
-      else await findCatalog(value,intent.product_urls||[]);
+      else if(await findCatalog(value,intent.product_urls||[]))await askAgent(value);
     }else if(intent.kind==="select"){
       // Visible board filters and sorting are local presentation state. Never
       // interpret a numeric chat choice against a different source-order array.
@@ -255,9 +284,10 @@ export default function useMobileAgent({browsingBeta=false,readOnlyOffers=false,
   async function updatePreferences(nextBudget:number,currency:string,grade:string,country:string,region:string){
     if(!canAct())return;
     if(!threadRef.current?.workspace){setError("Ask a collecting question before sending preferences to the catalog agent.");return;}
-    await catalogAction({type:"preferences",preferences:preferencePatch(nextBudget,currency,grade,country)});flow.setRegion(region);
+    // Saved preferences replace a grade typed earlier in this chat.
+    typedGrade.current="";await catalogAction({type:"preferences",preferences:preferencePatch(nextBudget,currency,grade,country)});flow.setRegion(region);
   }
-  function newChat(){if(running.current||flow.running.current||shopify.running.current||psaPending||transportRunning.current)return;if(desired){running.current=true;setReady(false);}generation.current++;flight.current?.abort();loaded.current=null;setThread(null);threadRef.current=null;clearCurrent();nativeGrade.current="";flow.setGrade("");setBudget(null);setBudgetCurrency(null);setGradePreference("");flow.setCountry("HK");flow.setRegion("");setError("");router.replace(ROOT,{scroll:false});}
+  function newChat(){if(running.current||flow.running.current||shopify.running.current||psaPending||transportRunning.current)return;if(desired){running.current=true;setReady(false);}generation.current++;flight.current?.abort();loaded.current=null;setThread(null);threadRef.current=null;clearCurrent();nativeGrade.current="";typedGrade.current="";flow.setGrade("");setBudget(null);setBudgetCurrency(null);setGradePreference("");flow.setCountry("HK");flow.setRegion("");setError("");router.replace(ROOT,{scroll:false});}
   function resume(id:string){if(running.current||flow.running.current||shopify.running.current||psaPending||transportRunning.current)return;setSheet(null);if(id!==thread?.id)router.replace(ROOT+"?conversation="+encodeURIComponent(id),{scroll:false});}
   function toggleCompare(id:string){if(!canAct())return;setCompareIds(prev=>prev.includes(id)?prev.filter(v=>v!==id):prev.length<2?[...prev,id]:[prev[1],id]);}
   const messages=thread?.messages||[],cards=[...new Map([...messages.flatMap(m=>m.cards||[]),...(draft?.cards||[]),...bookmarks.map(b=>b.card),...(card?[card]:[])].map(c=>[c.card_id,c])).values()].slice(0,100),

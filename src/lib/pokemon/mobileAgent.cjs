@@ -71,10 +71,11 @@ function researchResumeContext(conversation){
   const w=conversation.workspace,t=conversation.target;
   return !w?.busy&&w?.needs_reconfirmation===false&&t?.transaction_ready===false&&validId(t.card_id)&&w.saved_decision?.card_id===t.card_id&&w.result?.selected_catalog_target?.card_id===t.card_id?{cardId:t.card_id,grade:legacyGrade}:null;
 }
-function gradeForResearch({cardId,draft,currentCardId,researchCardId,currentGrade,preferences,restored=false}){
+function gradeForResearch({cardId,draft,currentCardId,researchCardId,currentGrade,preferences,restored=false,typedGrade=""}){
   if(draft?.cards.some(card=>card.card_id===cardId))return draft.grade;
   if(currentCardId===cardId&&(researchCardId===cardId||restored))return currentGrade;
-  return nativePsaGrade(preferences);
+  // A grade the shopper typed in this chat is newer than the saved preference.
+  return typedGrade||nativePsaGrade(preferences);
 }
 function urlsForResearch({cardId,explicit,draft,active}){
   if(Array.isArray(explicit))return [...explicit];
@@ -196,6 +197,59 @@ function recordsOwnTurn(before, text) {
 // a good price for the 173/165?") is about that card. Every remaining word must be that card's own number, set code,
 // language or name; a bare "the other one", a name alone or any other word goes to the catalog search instead.
 const PRICE_HISTORY_NOTE = "Pot doesn't record price history yet. Current seller listings are the closest guide.";
+// A PSA grade typed in a chat message ("PSA 9", "psa10", "推荐psa10的皮卡丘"). Latin-letter lookarounds, not \b, so a
+// grade written against CJK text is still found. Only PSA: it is the one scale seller listings are compared on here.
+const TYPED_GRADE = /(?<![a-z])psa\s*(\d{1,2}(?:\.5)?)(?![\d.])/giu;
+function typedPsaGrade(text) {
+  const grades = [...String(text ?? "").normalize("NFKC").matchAll(TYPED_GRADE)].map(m => m[1]);
+  // Two different grades ("PSA 9 or 10") are a choice the shopper still has to make: none is applied.
+  return grades.length && new Set(grades).size === 1 && Number(grades[0]) >= 1 && Number(grades[0]) <= 10 ? grades[0] : "";
+}
+// The message without its PSA grade, for the catalog agent: the catalog lists card printings, not graded copies, and
+// stops at a grade it cannot verify. The grade is kept by Pot for the seller-listing check instead.
+function withoutPsaGrade(text) {
+  return String(text ?? "").normalize("NFKC").replace(TYPED_GRADE, " ").replace(/\s+([,，、.。!?！？])/gu, "$1")
+    // No space is left between Chinese or Japanese characters where the grade was ("以内的PSA 9日版" → "以内的日版").
+    .replace(/(?<=[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}ー])\s+(?=[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}ー])/gu, "")
+    .replace(/\s+/g, " ").replace(/^[\s,，、]+|[\s,，、]+$/gu, "").trim();
+}
+// A message that only changes the grade ("PSA 9", "actually PSA 9 instead", "改成PSA 9", "PSA9にして"): the grade,
+// or "". Anything that also names a card or asks something else is not only a grade change.
+const GRADE_ONLY = /^(?:(?:actually|ok(?:ay)?|then|now|please|instead|rather|make\s+it|switch\s+to|change\s+(?:it\s+)?to|show(?:\s+me)?|try|what\s+about|how\s+about|i\s+want|i'?d\s+like|just|only)[\s,]+)*(?:a\s+)?psa\s*(\d{1,2}(?:\.5)?)(?:[\s,]+(?:instead|please|then|copies|copy|only|cards?|one|listings?))*\s*[.!?]*$/iu;
+const GRADE_ONLY_CJK = /^(?:改成|换成|换|要|看|看看|只要|那)?\s*psa\s*(\d{1,2}(?:\.5)?)\s*(?:的|吧|呢|で|に|にして|ください|がいい)?\s*[。！？!?]*$/iu;
+function gradeOnlyChange(text) {
+  const value = String(text ?? "").normalize("NFKC").trim(), grade = (GRADE_ONLY.exec(value) || GRADE_ONLY_CJK.exec(value))?.[1];
+  return grade && Number(grade) >= 1 && Number(grade) <= 10 ? grade : "";
+}
+// Requests Pot cannot do yet: price alerts or tracking, and buying on the shopper's behalf. They get a plain answer
+// instead of a catalog search: a search for "track this price" or "buy this one" matched unrelated card names
+// (Treasure Tracker; Cottonee for "I to one") in the live persona test, 2026-11-26. "I want to buy a PSA 10 Pikachu"
+// names a card to find and is not one of these: buying is matched only with a pointer at a card ("this", "it") or
+// "for me".
+const ALERT_ASK = /(?<![a-z])(?:track(?:ing)?|alerts?|notify|notifications?|remind(?:er)?|watch\s*list)(?![a-z])|\blet\s+me\s+know\s+when\b|\bwhen\s+(?:it|the\s+price|prices?)\s+(?:drops?|falls?|goes\s+(?:down|below|under))\b|提醒|通知|盯(?:一下|着|住)|追踪|跟踪|监控|アラート|お知らせ|値下がり(?:したら|時)|追跡|ウォッチ/iu;
+const BUY_ASK = /\b(?:buy|purchase|order)\s+(?:it|this|that|these|them|this\s+one|that\s+one)\b|\b(?:buy|purchase|order)\s+(?:\S+\s+){0,4}for\s+me\b|\bplace\s+(?:an?\s+|the\s+|my\s+)?order\b|\bcheck\s*out\b|\bbuy\s+now\b|\badd\s+(?:it|this|that)\s+to\s+(?:my\s+)?cart\b|帮我(?:买|购买|下单)|我要买(?:这|那|它)|买(?:这|那)(?:张|个|一张)|下单|これ(?:を)?(?:買|購入)|買って|注文して/iu;
+const UNSUPPORTED_TEXT = Object.freeze({
+  alerts: "Pot can't track prices or send alerts yet. To see where a card stands today, choose it and then Find seller listings: you'll see current seller asks and, where available, recent sold prices.",
+  buying: "Pot can't buy a card for you yet, and no orders or payments happen here. Under Find seller listings, each listing links to the seller's own page, where you can buy it yourself.",
+});
+function unsupportedAsk(text) {
+  const value = String(text ?? "").normalize("NFKC");
+  return ALERT_ASK.test(value) ? "alerts" : BUY_ASK.test(value) ? "buying" : null;
+}
+// The answer shown for such a request, naming what was asked: the message is not sent anywhere, so it is not in the chat.
+function unsupportedNotice(kind, text) {
+  const asked = Array.from(String(text ?? "").trim()).slice(0, 80).join("");
+  return "“" + asked + "”: " + UNSUPPORTED_TEXT[kind];
+}
+function gradeNotice(grade) {
+  return "I asked the catalog for the card without the grade: it lists card printings, not graded copies. When you choose a card, Find seller listings looks for PSA " + grade + " copies.";
+}
+// A catalog search that matched nothing in full is tried once more without the question's own words. That second try
+// is used only when it still names a printing by its collector number ("173/165"): without one, it matched any card
+// sharing a leftover word, so the question goes to the catalog agent instead.
+function relaxedNamesPrinting(query) {
+  return /\d{1,3}\s*\/\s*[a-z0-9-]{1,32}/iu.test(String(query ?? ""));
+}
 function refersToCard(query, card) {
   if (!card || typeof query !== "string") return false;
   const own = new Set([card.collector_number, card.set_code, card.language, ...String(card.name || "").split(/\s+/)]
@@ -208,4 +262,4 @@ function refersToCard(query, card) {
 function clearSettling(message) {
   return typeof message === "string" && /still settling/.test(message) ? "" : message;
 }
-module.exports = { boundedTurn, recordsOwnTurn, abortableSleep, TURN_TIMEOUT_TEXT, TURN_NOT_RECORDED_TEXT, clearSettling, settleConversation, refersToCard, asksPriceHistory, questionlessQuery, PRICE_HISTORY_NOTE, WELCOME_RESEARCH, previewScope, researchResumeContext, researchShortcutCard, catalogSearchCommand, savedBudget, hasBudget, budgetFormDraft, budgetMinorFromDraft, nativePsaGrade, requestedResearchGrade, gradeForResearch, urlsForResearch, mutationReady, visibleOffers, money, selectionRequest, sameEvidence, commerceIntent, catalogQuery, cardResearchQuery };
+module.exports = { typedPsaGrade, withoutPsaGrade, gradeOnlyChange, unsupportedAsk, unsupportedNotice, UNSUPPORTED_TEXT, gradeNotice, relaxedNamesPrinting, boundedTurn, recordsOwnTurn, abortableSleep, TURN_TIMEOUT_TEXT, TURN_NOT_RECORDED_TEXT, clearSettling, settleConversation, refersToCard, asksPriceHistory, questionlessQuery, PRICE_HISTORY_NOTE, WELCOME_RESEARCH, previewScope, researchResumeContext, researchShortcutCard, catalogSearchCommand, savedBudget, hasBudget, budgetFormDraft, budgetMinorFromDraft, nativePsaGrade, requestedResearchGrade, gradeForResearch, urlsForResearch, mutationReady, visibleOffers, money, selectionRequest, sameEvidence, commerceIntent, catalogQuery, cardResearchQuery };
