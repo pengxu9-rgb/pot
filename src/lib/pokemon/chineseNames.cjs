@@ -2,8 +2,8 @@
 // Chinese Pokémon names for the catalog. The catalog knows species by their English and Japanese names only, so
 // "推荐一张日版耿鬼" found nothing (live persona test, 2026-11-26). The conversation service asks the catalog with each
 // Chinese species name replaced by its English name; the chat keeps the shopper's own words. Names come from PokeAPI
-// (pokemon-species-names-zh-v1.json, Simplified and Traditional), the same source as the English/Japanese list.
-const {records}=require('./pokemon-species-names-zh-v1.json');
+// (pokemonSpeciesNamesZh.cjs, Simplified and Traditional), the same source as the English/Japanese list.
+const {records}=require('./pokemonSpeciesNamesZh.cjs');
 const NAMES=new Map();
 for(const [,english,hans,hant] of records)for(const name of [hans,hant])NAMES.set(name.normalize('NFKC'),english);
 // Longest first, so 月亮伊布 (Umbreon) is read before 伊布 (Eevee) and 超梦 (Mewtwo) is not split.
