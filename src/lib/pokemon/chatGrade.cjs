@@ -1,30 +1,75 @@
 'use strict';
-// Shared by the phone chat and the conversation service: which PSA grade a chat message asks for, and the message
-// without it for the catalog agent. The chat keeps the shopper's own words; only the catalog request drops the grade.
-// A PSA grade typed in a chat message ("PSA 9", "psa10", "PSA 10.0", "推荐psa10的皮卡丘"). Latin-letter lookarounds, not \b,
-// so a grade written against CJK text is still found. Only PSA: it is the one scale seller listings are compared on here.
-const TYPED_GRADE = /(?<![a-z])psa\s*(\d{1,2})(?:\.([05]))?(?![\d.])/giu;
-function typedPsaGrade(text) {
-  const grades = [...String(text ?? "").normalize("NFKC").matchAll(TYPED_GRADE)].map(m => m[1] + (m[2] === "5" ? ".5" : ""));
-  // Two different grades ("PSA 9 or 10") are a choice the shopper still has to make: none is applied.
-  return grades.length && new Set(grades).size === 1 && Number(grades[0]) >= 1 && Number(grades[0]) <= 10 ? grades[0] : "";
+// PSA can touch CJK text. A final full stop is punctuation, while a decimal
+// followed by unsupported digits must never be read as a shorter grade.
+const TYPED_GRADE = /(?<![a-z])psa\s*(\d{1,2})(?:\.([05]))?(?![a-z\d]|\.\d)/giu;
+const URL_PARTS = /((?:https?:\/\/|www\.)[^\s<>]+)/giu;
+function prose(text) {
+  return String(text ?? '').split(URL_PARTS).filter((_, i) => i % 2 === 0).join(' ').normalize('NFKC');
 }
-// The message without its PSA grade and the grading words beside it ("slab", "graded", 鑑定), for the catalog agent:
-// the catalog lists card printings, not graded copies, and stops at any grading word. Pot keeps the grade for the
-// seller-listing check instead. Only for a message whose grade is kept: see keptGrade.
+function typedPsaGrade(text) {
+  const grades = [...prose(text).matchAll(TYPED_GRADE)].map(m => String(Number(m[1]) + (m[2] === '5' ? 0.5 : 0)));
+  return grades.length && new Set(grades).size === 1 && Number(grades[0]) >= 1 && Number(grades[0]) <= 10 ? grades[0] : '';
+}
+
 const GRADING_WORDS = /(?<![a-z])(?:graded|slabs?|slabbed)(?![a-z])|鑑定(?:済み?|品)?|鉴定|评级|評級|スラブ/giu;
 function withoutPsaGrade(text) {
-  return String(text ?? "").normalize("NFKC").replace(TYPED_GRADE, " ").replace(GRADING_WORDS, " ").replace(/\s+([,，、.。!?！？])/gu, "$1")
-    // No space is left between Chinese or Japanese characters where the grade was ("以内的PSA 9日版" → "以内的日版").
-    .replace(/(?<=[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}ー])\s+(?=[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}ー])/gu, "")
-    .replace(/\s+/g, " ").replace(/^[\s,，、]+|[\s,，、]+$/gu, "").trim();
+  // Only ordinary text is normalized and stripped. URL paths and queries are
+  // identifiers even when they contain a grade-shaped segment.
+  const remaining = String(text ?? '').split(URL_PARTS).map((part, i) => i % 2 ? part :
+    part.normalize('NFKC').replace(TYPED_GRADE, ' ').replace(GRADING_WORDS, ' ')
+      .replace(/\s+([,，、.。!?！？])/gu, '$1')
+      .replace(/(?<=[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}ー])\s+(?=[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}ー])/gu, '')
+      .replace(/\s+/g, ' ')
+  ).join('').replace(/^[\s,，、]+|[\s,，、]+$/gu, '').trim();
+  return /^[\p{P}\s]*$/u.test(remaining) ? '' : remaining;
 }
-// The grade to take out of a message and keep, or "": never when the message also names another grading scale or
-// says what it does not want, since taking the grade out would change or reverse what was asked ("not PSA 10").
-const NEGATION = /\b(?:not|no|never|without|except|instead|rather|avoid|exclude\w*|don['’]?t|do\s+not)\b|不要|不是|不想|(?:别|別)(?=[买買要选選找看给給推用拿帮幫])|除了|排除|除外|以外|じゃない|ではない|以外で|なし|말고|제외/iu;
+
+const NEGATION = /\b(?:not|no|never|without|except|instead|rather|avoid|exclude\w*|don['’]?t|do\s+not)\b|不要|不是|不想|唔(?:好|要|想|係)|(?:别|別)(?=[买買要选選找看给給推用拿帮幫])|除了|排除|除外|以外|じゃない|ではない|以外で|なし|말고|제외/iu;
 const OTHER_SCALE = /(?<![a-z])(?:bgs|cgc|ars|pgc|tag|ace|beckett)(?![a-z])/iu;
-function keptGrade(text) {
-  const value = String(text ?? "").normalize("NFKC");
-  return NEGATION.test(value) || OTHER_SCALE.test(value) ? "" : typedPsaGrade(value);
+// Listings take one exact grade. Keep alternatives, ranges and comparisons in
+// the catalog question, including forms that omit PSA before the second value.
+const LOWER_OR_UPPER = /(?:\b(?:at\s+(?:least|most)|between|above|below|under|over|minimum|maximum)(?:\s+(?:a|of))?|[<>≤≥]|至少|最多|高[于於]|低[于於])\s*$/iu;
+const OPEN_END = /^\s*(?:\+(?!\s*\d)|以上|以下|未満|(?:or|and|&)\s+(?:better|worse|higher|lower|up|down|above|below)\b)/iu;
+const JOIN = String.raw`(?:\b(?:or|and|to|versus|vs|through)\b\.?|[&/〜～~–—-]|或者?|至|到)`;
+const NUMBER = String.raw`(?:10(?:\.0)?|[1-9](?:\.[05])?)`;
+const RIGHT_CHOICE = new RegExp(String.raw`^[\s,，]*${JOIN}\s*(?:psa\s*)?${NUMBER}(?![a-z\d]|\.\d)`, 'iu');
+const LEFT_CHOICE = new RegExp(String.raw`(?<![a-z\d./])${NUMBER}\s*${JOIN}\s*$`, 'iu');
+const AMOUNT_OR_NUMBER = /^\s*(?:\/\s*[a-z\d]|(?:usd|eur|gbp|hkd|jpy|cad|aud|sgd|krw|cny|rmb|yen|yuan|dollars?|bucks|pounds?|euros?)\b|[円元蚊¥￥$€£])/iu;
+const AMOUNT_PREFIX = /(?:[¥￥$€£/]|\b(?:usd|eur|gbp|hkd|jpy|cad|aud|sgd|krw|cny|rmb))\s*$/iu;
+// An additive count with its own copy unit supplies a quantity alongside the grade.
+const COPY_COUNT = /^[\s,，]*(?:and\b|&)\s*\d+\s+cop(?:y|ies)\b/iu;
+const COMPARES_GRADES = /\b(?:both|compar(?:e|ing|ison)|contrast|difference|side\s+by\s+side)\b|比较|比較|对比|對比/iu;
+function gradeRange(text) {
+  const value = prose(text);
+  for (const grade of value.matchAll(TYPED_GRADE)) {
+    const before = value.slice(0, grade.index), after = value.slice(grade.index + grade[0].length);
+    if (LOWER_OR_UPPER.test(before) || OPEN_END.test(after)) return true;
+    const right = RIGHT_CHOICE.exec(after);
+    if (right) {
+      const copyCount = COPY_COUNT.test(after) && !COMPARES_GRADES.test(value);
+      if (!copyCount && !AMOUNT_OR_NUMBER.test(after.slice(right[0].length))) return true;
+    }
+    const left = LEFT_CHOICE.exec(before);
+    if (left && !AMOUNT_PREFIX.test(before.slice(0, left.index))) return true;
+  }
+  return false;
 }
-module.exports = { typedPsaGrade, withoutPsaGrade, keptGrade, NEGATION };
+function keptGrade(text) {
+  const value = prose(text);
+  return NEGATION.test(value) || OTHER_SCALE.test(value) || gradeRange(value) ? '' : typedPsaGrade(value);
+}
+// Scope a withdrawal to the grade itself. A negative instruction about a
+// purchase or another card need not erase an existing preference.
+const DECLINES_GRADE = /(?:\b(?:not|except|avoid|exclude|without|no|(?:don['’]?t|do\s+not|no\s+longer)\s+want)|不要|不想要|排除|[别別][买買]|唔要|唔想要?)\s*(?:(?:a|any|the)\s+)?psa\s*\d+(?:\.\d+)?/iu;
+const POSTPOSED_EXCLUSION = /psa\s*\d+(?:\.\d+)?\s*(?:じゃない|ではない|以外|除外|말고|제외)/iu;
+// A price or accessory can be the object of “don't want”. The grade itself
+// must finish the object, optionally with a card noun and an ending.
+const GRADE_OBJECT_END = /^\s*(?:cards?|cop(?:y|ies)|slabs?|listings?|(?:的|嘅)?卡(?:牌)?)?\s*(?:any\s?more|again|please|了|啦)?\s*(?:$|[,.;!?，。！？；]|but\b)/iu;
+function withdrawsGrade(text, grade) {
+  if (!grade || typedPsaGrade(text) !== grade) return false;
+  const value = prose(text);
+  const declined = DECLINES_GRADE.exec(value);
+  if (declined && GRADE_OBJECT_END.test(value.slice(declined.index + declined[0].length))) return true;
+  return POSTPOSED_EXCLUSION.test(value);
+}
+module.exports = { typedPsaGrade, withoutPsaGrade, keptGrade, withdrawsGrade, gradeRange, NEGATION };

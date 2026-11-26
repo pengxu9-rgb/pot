@@ -3,7 +3,7 @@ const family = require('./sourceFamilyAdvisory.cjs');
 const commerceHistory=require('./commerceHistory.cjs');
 const {chatSummary}=require('./conversationNavigation.cjs');
 const {comparisonRecords}=require('./comparisonRecords.cjs');
-const {conversationText}=require('./conversationText.cjs');
+const {conversationText,explicitQuestion,titleSpecies}=require('./conversationText.cjs');
 const {keptGrade,withoutPsaGrade}=require('./chatGrade.cjs');
 const {catalogNames,namesNotice}=require('./chineseNames.cjs');
 const {catalogChatRequest}=require('./catalogChatRequest.cjs');
@@ -18,6 +18,32 @@ const exact=(v,keys)=>v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).
 const uuid=v=>typeof v==='string'&&/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(v);
 const fail=code=>{throw new CollectorCallError(code);};
 const copy=v=>structuredClone(v);
+// Keep the shopper's wording in history. Only the question used by the catalog
+// drops a retained grade and translates a recognized species.
+function catalogWording(typed, gradeKept) {
+  const base = gradeKept ? withoutPsaGrade(typed) : typed;
+  const unchanged = {text: base, names: []};
+  let named = catalogNames(typed);
+  if (gradeKept && !named.names.length) named = catalogNames(base);
+  if (!named.names.length) return unchanged;
+  let text = gradeKept ? withoutPsaGrade(named.text) : named.text;
+
+  // Compact CJK coordinates can lose their token boundaries when the species
+  // becomes Latin text. Space the number from the original complete parse and
+  // require the translated identity to parse too, preserving any surrounding command.
+  const readIdentity = value => catalogChatRequest(explicitQuestion(value) || value);
+  const original = readIdentity(base);
+  if (original && !readIdentity(text)) {
+    const number = original.question.split(' ').at(-1);
+    const normalized = text.normalize('NFKC');
+    const at = normalized.indexOf(number);
+    if (at < 0) return unchanged;
+    text = [normalized.slice(0, at).trimEnd(), number, normalized.slice(at + number.length).trimStart()].filter(Boolean).join(' ');
+    if (!readIdentity(text)) return unchanged;
+  }
+  if (text.length > 2000 || (base.length <= 200 && text.length > 200)) return unchanged;
+  return {text, names: named.names};
+}
 function cardForMessage(message,id){
   const card=message?.cards?.find(c=>c.card_id===id);if(card)return card;
   for(const side of ['left','right'])for(const record of comparisonRecords(message?.comparison,side))if(record.card_id===id)return record;
@@ -83,7 +109,7 @@ function assistantReply(workspace,action,now,shown) {
     // The hint uses the explicit "New question:" form because it restarts from every state, including one where a
     // filter is in force and a bare card identity is deliberately kept as a reply.
     ?['I couldn’t use “'+Array.from(shown??action.text).slice(0,80).join('')+'” to narrow the current results, so they are unchanged.',prompt,
-      'To look up a different card, type “New question:” followed by its name, set code and number (for example “New question: Pikachu SV2a 025/165”), or start a new chat.'].filter(Boolean).join(' ')
+      NEW_CARD_HINT].filter(Boolean).join(' ')
     :prompt;
   else if(comparisonNeedsRefresh)text='I’ve updated your preferences. Your saved cards stay in place. '+(prompt||'Refresh the comparison before inspecting a side and setting a target again.');
   else if(r?.discovery?.comparison)text='Here are the recorded differences between these two cards. Open Details to inspect an exact record before deciding.';
@@ -100,6 +126,51 @@ function assistantReply(workspace,action,now,shown) {
     reasons:Object.fromEntries((r?.candidate_cards||[]).map(c=>[c.card_id,recommendationReasons(r,c.card_id)])),
     comparison:copy(r?.discovery?.comparison||null),comparisonNeedsRefresh,coverage:copy(r?.discovery?.coverage||null),
     blockers:copy(r?.card_selection_blockers||{}),selectionAllowed:r?.selection_allowed===true};
+}
+const NEW_CARD_HINT='To look up a different card, type “New question:” followed by its name, set code and number (for example “New question: Pikachu SV2a 025/165”), or start a new chat.';
+function previousCatalogAnswer(messages){
+  return messages.findLast(message=>message.role==='assistant'&&message.status==='accepted'&&!message.commerce);
+}
+// Discovery can decline a whole-species refinement and return its earlier page.
+// Keep that source result intact for the catalog journey. Narrow only the
+// shopper's presentation to titles which identify a different species.
+function applyDeclinedSpecies(current,excluded){
+  const r=current?.result;
+  if(!r||!excluded.length)return false;
+  const allowed=card=>{
+    const species=titleSpecies(card?.name);
+    return species&&!excluded.includes(species);
+  };
+  const cards=r.candidate_cards.filter(allowed);
+  const comparison=r.discovery?.comparison;
+  const hideComparison=comparison&&['left','right'].some(side=>{
+    const records=comparisonRecords(comparison,side);
+    return !records.length||records.some(card=>!allowed(card));
+  });
+  const hideTarget=r.selected_catalog_target&&!allowed(r.selected_catalog_target);
+  const discoveryCards=r.discovery?.cards?.filter(allowed);
+  if(cards.length===r.candidate_cards.length&&!hideComparison&&!hideTarget&&
+     discoveryCards?.length===r.discovery?.cards?.length)return false;
+  const ids=new Set(cards.map(card=>card.card_id));
+  r.candidate_cards=cards;
+  r.card_selection_blockers=Object.fromEntries(Object.entries(r.card_selection_blockers||{}).filter(([id])=>ids.has(id)));
+  r.selection_allowed=r.selection_allowed&&cards.some(card=>!r.card_selection_blockers[card.card_id]?.length);
+  if(r.discovery){
+    if(discoveryCards)r.discovery.cards=discoveryCards;
+    r.discovery.coverage=null;
+    if(hideComparison)r.discovery.comparison=null;
+  }
+  if(r.inventory)r.inventory.missing_catalog_records=cards;
+  if(hideTarget){
+    r.selected_catalog_target=null;r.target_intent=null;
+    current.saved_decision=null;current.needs_reconfirmation=true;
+  }
+  if(!cards.length&&!r.selected_catalog_target&&!r.discovery?.comparison){
+    r.status='followup_clarification_needed';
+    r.next_step={field:'scope_or_new_question',prompt:NEW_CARD_HINT};
+    current.next_step=r.next_step;
+  }
+  return true;
 }
 function actionText(action) {
   if(action.type==='reply')return action.text;
@@ -139,6 +210,7 @@ function createConversationService({workspace,authenticate,store,now=Date.now,re
     current=copy(current);
     if(current&&(busy||doc.pending)){current.result=null;current.saved_decision=null;current.needs_reconfirmation=true;}
     else if(current&&doc.requiresReconfirmation){current.saved_decision=null;current.needs_reconfirmation=true;}
+    applyDeclinedSpecies(current,previousCatalogAnswer(doc.messages)?.declinedSpecies||[]);
     const researchResume=!busy?commerceHistory.resumeContext(doc):null;
     return {...(researchResume?{research_resume:researchResume}:{}),id:doc.id,version:doc.version,title:doc.title,createdAt:doc.createdAt,updatedAt:doc.updatedAt,expiresAt:doc.expiresAt,
       messages:commerceHistory.publicMessages(copy(doc.messages)),busy,workspace:current,requiresRestart:!busy&&!current?.result&&!!doc.workspaceId,
@@ -163,13 +235,8 @@ function createConversationService({workspace,authenticate,store,now=Date.now,re
     // stops at a grade it cannot verify). The chat records the shopper's own words; only the catalog request drops the
     // grade, and only where taking it out keeps the meaning (checked here again, not taken from the page).
     if(gradeKept&&(payload.grade_kept!==true||!keptGrade(payload.text)||!withoutPsaGrade(payload.text)))fail('invalid_chat_request');
-    // Chinese species names are asked as their English names: the catalog knows English and Japanese names only.
-    // Kept as typed where the English name would change how the message is read: a complete card identity the
-    // grammar no longer recognises (compact "耿鬼173/165SV2a"), or a reply pushed past the 200-character reply limit.
-    const base=textMode?(gradeKept?withoutPsaGrade(payload.text):payload.text.trim()):null;
-    const zh=textMode?catalogNames(base):null;
-    const named=zh&&zh.names.length&&!(catalogChatRequest(base)&&!catalogChatRequest(zh.text))&&!(zh.text.length>200&&base.length<=200)?zh:{text:base,names:[]};
-    const catalogText=textMode?named.text:null;
+    const named=textMode?catalogWording(payload.text.trim(),gradeKept):null;
+    const catalogText=named?.text;
     const translatedNotice=named?.names.length?namesNotice(named.names):'';
     if(!textMode&&(!payload.action||!['ask','reply','select','compare','choose_comparison','preferences','refine','page','feedback','clear_target','inventory','resolve_owned'].includes(payload.action.type)))fail('invalid_chat_request');
     if(!textMode&&payload.action.type==='reply'&&(typeof payload.action.text!=='string'||!payload.action.text.trim()||payload.action.text.length>2000))fail('invalid_chat_request');
@@ -183,11 +250,17 @@ function createConversationService({workspace,authenticate,store,now=Date.now,re
       const action=interpreted?interpreted.action:copy(payload.action);notice=[translatedNotice,interpreted?.notice].filter(Boolean).join('\n\n');
       if(action.type==='reply'&&action.text.length>200)fail('chat_reply_too_long');
       const text=textMode?payload.text.trim():actionText(action);
+      const excluded=action.type==='ask'?[]:[...(previousCatalogAnswer(doc.messages)?.declinedSpecies||[])];
+      if(excluded.length&&action.type==='select'){
+        const card=current?.result?.candidate_cards?.find(card=>card.card_id===action.card_id);
+        const species=titleSpecies(card?.name);
+        if(!species||excluded.includes(species))fail('catalog_rejected_action');
+      }
       const time=now();doc={...doc,version:doc.version+1,updatedAt:time,title:doc.messages.length?doc.title:text.slice(0,100),requiresReconfirmation:true,pending:true,pendingTextNotice:notice||null,commerceAnchor:null,researchResume:null,
         // A message asked differently (grade kept, Chinese names) also records what the catalog was asked, for the next
         // turn's reading of this one.
         messages:[...doc.messages,{id:randomUUID(),role:'user',status:'submitted',text,...(textMode&&catalogText!==text?{catalogText}:{}),
-          ...(textMode?{language:(lang=>lang==='unknown'?chatLanguage(doc.messages):lang)(messageLanguage(text))}:{}),createdAt:time}]};
+          ...(textMode?{language:messageLanguage(text,chatLanguage(doc.messages))}:{}),createdAt:time}]};
       // The pending marker survives a process interruption and never confers target authority.
       await putCatalogChat(user,doc);
       if(held.controller.signal.aborted)fail('catalog_cancelled');
@@ -196,7 +269,17 @@ function createConversationService({workspace,authenticate,store,now=Date.now,re
       if(action.type==='select')current=await workspace.save(context,{id:current.id,version:current.version},{signal:held.controller.signal});
       current=await workspace.get(context,current.id);
       if(held.controller.signal.aborted)fail('catalog_cancelled');
-      const reply=assistantReply(current,action,now(),textMode&&catalogText!==text?text:undefined);if(notice)reply.text=notice+'\n\n'+reply.text;
+      if(interpreted?.speciesExclusion&&current.result?.status==='followup_clarification_needed'&&!excluded.includes(interpreted.speciesExclusion)){
+        excluded.push(interpreted.speciesExclusion);
+      }
+      const displayed=excluded.length?copy(current):current;
+      const narrowed=applyDeclinedSpecies(displayed,excluded);
+      const reply=assistantReply(displayed,action,now(),textMode?text:undefined);
+      if(excluded.length)reply.declinedSpecies=excluded;
+      if(narrowed&&!reply.cards.length&&!reply.comparison&&displayed.result.status==='followup_clarification_needed'){
+        reply.text=action.type==='preferences'?'I’ve updated your preferences. Your saved cards stay in place. '+NEW_CARD_HINT:NEW_CARD_HINT;
+      }
+      if(notice)reply.text=notice+'\n\n'+reply.text;
       // Pot's own sentences in the shopper's language (replyLanguage.cjs); anything else stays as written.
       reply.text=localize(reply.text,chatLanguage(doc.messages));
       doc={...doc,version:doc.version+1,updatedAt:now(),pending:null,pendingTextNotice:null,requiresReconfirmation:action.type!=='select'||current.needs_reconfirmation,

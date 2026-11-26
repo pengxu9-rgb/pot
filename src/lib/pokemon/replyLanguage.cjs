@@ -9,8 +9,8 @@ const URL = /https?:\/\/\S+|www\.\S+/giu;
 const HIRAGANA = /\p{Script=Hiragana}/u;
 const KATAKANA = /\p{Script=Katakana}/u;
 const HAN = /\p{Script=Han}/gu;
-// Kanji forms and words only Japanese writes (Chinese writes 价/價, 卖/賣, 发/發, 对/對, 战/戰, 值…): 価格, 値段, 発送.
-const JAPANESE_ONLY = /[価値売発対戦円図気変済様黒拡駅楽辺検験読込鉄営単]|鑑定品|未開封|買取|美品|最安/u;
+// Common signs of Japanese in kanji-only shopping questions. Some terms are shared with Chinese.
+const JAPANESE_SHOPPING = /[価値売発対戦円図気変済様黒拡駅楽辺検験読込鉄営単]|鑑定品|未開封|買取|美品|最安|相場|購入/u;
 // Characters written one way in Simplified and another in Traditional Chinese, common in shopping messages. Japanese
 // shares some of the Traditional forms (時, 買, 鑑), so these decide only between the two Chinese scripts.
 const SIMPLIFIED = /[这个张买卖价钱们说么吗进东还没对样将书车门问间时实现发经过让给关开点从会来见边应该种类专业无优质颜级鉴评龙宝梦录闪画图铺结选择号码荐]/u;
@@ -19,37 +19,63 @@ const SIMPLIFIED_NOT_JA = /[这个张买卖价钱们说么吗进东还没对样�
 const TRADITIONAL = /[這個張買賣價錢們說麼嗎進東還沒對樣將書車門問間時實現發經過讓給關開點從會來見邊應該種類專業無優質顏級鑑評龍寶夢錄閃畫圖鋪結選擇號碼]|[冇嘅咗啲喺嗰唔係嘢]/u;
 // Words only Chinese uses, which settle a message that also holds a katakana card name ("我想買リザードン").
 const CHINESE_WORDS = /[我你吗嗎呢吧帮幫的这這么麼个個张張]|有没有|有沒有|有冇/u;
-const GRADE_WORDS = /\b(?:psa|bgs|cgc|ars|pgc|ex|gx|v|vmax|vstar|sar|ar|sr|ur)\b/giu;
+const CANTONESE = /[冇嘅咗啲喺嗰唔嘢]/u;
+const QUOTED = /「[^」]*」|『[^』]*』|“[^”]*”|"[^"]*"/gu;
+const CATALOG_TOKENS = /\b(?:psa|bgs|cgc|ars|pgc)(?:\s*\d+(?:\.\d+)?)?\b|\b(?:ex|gx|v|vmax|vstar|sar|ar|sr|ur)\b|\b[a-z]{1,5}\d{1,3}[a-z]?(?:\.\d)?\b/giu;
 
-// 'ja', 'zh-Hans', 'zh-Hant', 'en', or 'unknown' when the message gives no sign (好, はい alone is Japanese; 173/165,
-// PSA 10): the caller then keeps the chat's earlier language. Hiragana, or a Japanese-only kanji form, means
-// Japanese. Katakana means Japanese unless a Chinese-only word or character is there too. Han means Chinese when there
-// are at least as many Han characters as Latin words, or a Chinese function word; Traditional when a Traditional-only
-// character (or a Cantonese one) appears and no Simplified-only one does.
-function messageLanguage(value) {
-  const text = String(value ?? '').replace(URL, ' ');
-  if (HIRAGANA.test(text) || JAPANESE_ONLY.test(text)) return 'ja';
-  const chinese = CHINESE_WORDS.test(text);
+function chineseScript(text, previous) {
+  if (SIMPLIFIED.test(text)) return 'zh-Hans';
+  if (TRADITIONAL.test(text)) return 'zh-Hant';
+  return previous === 'zh-Hant' ? previous : 'zh-Hans';
+}
+
+function detectLanguage(text, previous) {
+  if (HIRAGANA.test(text)) return 'ja';
+  const chinese = CHINESE_WORDS.test(text) || CANTONESE.test(text);
+  if (KATAKANA.test(text) || JAPANESE_SHOPPING.test(text))
+    return chinese || SIMPLIFIED_NOT_JA.test(text) ? chineseScript(text, previous) : 'ja';
   const han = (text.match(HAN) || []).length;
-  const words = (text.replace(GRADE_WORDS, ' ').match(/[A-Za-z]{2,}/g) || []).length;
-  if (KATAKANA.test(text)) return chinese || SIMPLIFIED_NOT_JA.test(text) ? script(text) : 'ja';
-  if (han >= 2 && (han >= words || chinese)) return script(text);
-  if (han === 1 && !words) return 'unknown';
+  const words = (text.replace(CATALOG_TOKENS, ' ').match(/[A-Za-z]{2,}/g) || []).length;
+  if (han >= 2 && (han >= words || chinese)) return chineseScript(text, previous);
   return words ? 'en' : 'unknown';
 }
-function script(text) { return TRADITIONAL.test(text) && !SIMPLIFIED.test(text) ? 'zh-Hant' : 'zh-Hans'; }
+
+function messageLanguage(value, previous = 'unknown') {
+  const text = String(value ?? '').normalize('NFKC').replace(URL, ' ');
+  // The sentence surrounding a quoted foreign title establishes the shopper's language.
+  const surrounding = text.replace(QUOTED, ' ');
+  if (surrounding !== text) {
+    const language = detectLanguage(surrounding, previous);
+    if (language !== 'unknown') return language;
+  }
+  const language = detectLanguage(text, previous);
+  return language === 'unknown' ? previous : language;
+}
 
 // The language of a chat: its latest typed message with a known language. Text a button wrote for the shopper
 // ("Set … as my current catalog target.", "Compare … and …") is not typed and does not change it.
 const BUTTON_TEXT = /^(?:Set \S.* as my current catalog target\.|Compare \S.* and \S.*\.|View details for \S.*\.|I like this option: |Dismiss this option: |Clear my feedback for |Update my collection preferences\.|Use this release: |Show another page of options\.|Clear my current target\.|Apply the catalog records I say I own\.|Confirm the catalog identity of my supplied record\.|Update this collection conversation\.|Inspect catalog record )/u;
-function chatLanguage(messages) {
-  for (const message of [...(messages || [])].reverse()) {
-    if (message?.role !== 'user' || message.commerce) continue;
-    const lang = typeof message.language === 'string' ? message.language
-      : BUTTON_TEXT.test(String(message.text || '')) ? 'unknown' : messageLanguage(message.text);
-    if (lang !== 'unknown') return lang;
+// Replay newly read shopper turns against the language on this device. A bare
+// card code or a name shared by both Chinese scripts then inherits the local
+// context, while an explicit language change from another tab takes effect.
+function languageAfterRefresh(language, before, messages) {
+  const known = new Set((before || []).map(message => message.id));
+  for (const message of messages || []) {
+    if (!known.has(message.id) && message.role === 'user' && !message.commerce
+      && (message.language || !BUTTON_TEXT.test(message.text))) {
+      language = messageLanguage(message.text, language);
+    }
   }
-  return 'en';
+  return language;
+}
+function chatLanguage(messages) {
+  let language = 'en';
+  for (const message of messages || []) {
+    if (message?.role !== 'user' || message.commerce) continue;
+    if (typeof message.language === 'string' && message.language !== 'unknown') language = message.language;
+    else if (!BUTTON_TEXT.test(String(message.text || ''))) language = messageLanguage(message.text, language);
+  }
+  return language;
 }
 
 // [English, Simplified, Traditional, Japanese]. Whole sentences, exactly as Pot or the catalog writes them.
@@ -147,6 +173,10 @@ const SENTENCES = [
     '之前问题里的条件都没有带过来；如果需要，请为这张卡注明语言（如日版）。', '之前問題裡的條件都沒有帶過來；如果需要，請為這張卡註明語言（如日版）。',
     'このチャットの前の質問の条件は引き継いでいません。必要なら言語を付けてください。'],
   // The phone chat's own answers (mobileAgent.cjs).
+  ['For this printing, compare listings in the same grade and check the seller’s photos and description before deciding.',
+    '比较这个版本的卖家报价时，请选择评级相同的卡，并在决定前查看卖家的照片和说明。',
+    '比較這個版本的賣家報價時，請選擇評級相同的卡，並在決定前查看賣家的照片和說明。',
+    'このバージョンで同じグレードの出品を比較し、出品者の写真と説明を確認してから決めてください。'],
   ["Pot can't track prices or send alerts yet. To see where a card stands today, choose it and then Find seller listings: you'll see current seller asks and, where available, recent sold prices.",
     'Pot 目前还不能追踪价格或发送提醒。想看一张卡现在的行情，请先选择它，再点“Find seller listings”：可以看到当前卖家报价，有数据时也会显示近期成交价。',
     'Pot 目前還不能追蹤價格或發送提醒。想看一張卡現在的行情，請先選擇它，再點「Find seller listings」：可以看到目前賣家報價，有資料時也會顯示近期成交價。',
@@ -206,6 +236,10 @@ const TEMPLATES = [
       'zh-Hant': `這裡有 ${n} 個有來源依據的選項。想之後再看的可以儲存，或者告訴我要改什麼。`,
       ja: `出典に基づく候補が ${n} 件あります。あとで見たいものは保存するか、変えたい点を教えてください。`})[lang];
   }],
+  [/I interpreted “([^”]+)” as “Pikachu” for this catalog query\. Your original message is kept above\./gu, (lang, m, k) => ({
+    'zh-Hans': `这次查目录时，我把“${k(m[1])}”理解为“Pikachu”。你的原话保留在上面。`,
+    'zh-Hant': `這次查目錄時，我把「${k(m[1])}」理解為「Pikachu」。你的原話保留在上面。`,
+    ja: `今回のカタログ検索では「${k(m[1])}」を「Pikachu」と読み替えました。元のメッセージは上に残っています。`})[lang]],
   [/I searched for “(.+?)”\. Your original message is kept above\./gu, (lang, m, k) => ({
     'zh-Hans': `我搜索了“${k(m[1])}”。你的原话保留在上面。`, 'zh-Hant': `我搜尋了「${k(m[1])}」。你的原話保留在上面。`,
     ja: `「${k(m[1])}」で検索しました。元のメッセージは上に残っています。`})[lang]],
@@ -242,4 +276,4 @@ function localize(value, lang) {
   return text.replace(new RegExp(KEEP + '(\\d+)' + KEEP, 'gu'), (_, i) => kept[Number(i)]);
 }
 
-module.exports = {messageLanguage, chatLanguage, localize, SENTENCES};
+module.exports = { languageAfterRefresh, messageLanguage, chatLanguage, localize, SENTENCES};

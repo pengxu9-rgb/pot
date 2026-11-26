@@ -1,5 +1,5 @@
 "use strict";
-const { commerceIntent, catalogQuery, questionlessQuery, cardResearchQuery, researchGradeFilter, asksPriceHistory } = require("./commerceChat.cjs");
+const { commerceIntent, catalogQuery, questionlessQuery, cardResearchQuery, researchGradeFilter, asksPriceHistory, asksCurrentPriceHistory } = require("./commerceChat.cjs");
 const { catalogChatRequest } = require("./catalogChatRequest.cjs");
 function catalogSearchCommand(value){
   if(typeof value!=="string")return null;
@@ -72,11 +72,11 @@ function researchResumeContext(conversation){
   const w=conversation.workspace,t=conversation.target;
   return !w?.busy&&w?.needs_reconfirmation===false&&t?.transaction_ready===false&&validId(t.card_id)&&w.saved_decision?.card_id===t.card_id&&w.result?.selected_catalog_target?.card_id===t.card_id?{cardId:t.card_id,grade:legacyGrade}:null;
 }
-function gradeForResearch({cardId,draft,currentCardId,researchCardId,currentGrade,preferences,restored=false,typedGrade=""}){
+function gradeForResearch({cardId,draft,currentCardId,researchCardId,currentGrade,preferences,restored=false,typedGrade=null}){
   if(draft?.cards.some(card=>card.card_id===cardId))return draft.grade;
   if(currentCardId===cardId&&(researchCardId===cardId||restored))return currentGrade;
   // A grade the shopper typed in this chat is newer than the saved preference.
-  return typedGrade||nativePsaGrade(preferences);
+  return typedGrade??nativePsaGrade(preferences);
 }
 function urlsForResearch({cardId,explicit,draft,active}){
   if(Array.isArray(explicit))return [...explicit];
@@ -200,22 +200,24 @@ function recordsOwnTurn(before, text) {
 // Pot keeps no price history of its own. Find seller listings does show recent sold prices where a source has them,
 // so the note points there rather than saying no past prices exist (live persona rerun, 2026-11-26).
 const PRICE_HISTORY_NOTE = priceHistoryNote();
-const { typedPsaGrade, withoutPsaGrade, keptGrade, NEGATION } = require("./chatGrade.cjs");
+const { typedPsaGrade, withoutPsaGrade, keptGrade, withdrawsGrade, gradeRange, NEGATION } = require("./chatGrade.cjs");
 const { messageLanguage, chatLanguage, localize } = require("./replyLanguage.cjs");
 // A message that only changes the grade ("PSA 9", "actually PSA 9 instead", "go with PSA 9", "改成PSA 9", "PSA9にして",
 // "PSA 9 instead of 10"): the grade, or "". Anything that also names a card or asks something else is not only that.
-const GRADE_ONLY = /^(?:(?:actually|ok(?:ay)?|then|now|please|instead|rather|make\s+it|switch\s+to|change\s+(?:it\s+)?to|show(?:\s+me)?|check|try|use|go\s+with|what\s+about|how\s+about|i\s+want|i'?d\s+like|just|only)[\s,]+)*(?:a\s+)?psa\s*(\d{1,2}(?:\.5)?)(?:[\s,]+(?:instead(?:\s+of\s+(?:psa\s*)?\d{1,2}(?:\.5)?)?|please|then|copies|copy|only|cards?|one|listings?|is\s+fine|is\s+ok(?:ay)?|works))*\s*[.!?]*$/iu;
-const GRADE_ONLY_CJK = /^(?:改成|换成|换|要|看|看看|只要|只看|那|就)?\s*psa\s*(\d{1,2}(?:\.5)?)\s*(?:的|吧|呢|就行|就好|的吧|で|に|にして|ください|がいい|のみ|だけ|でお願い(?:します)?)*\s*[。！？!?]*$/iu;
+const GRADE_ONLY = /^(?:(?:actually|ok(?:ay)?|then|now|please|instead|rather|make\s+it|switch\s+to|change\s+(?:it\s+)?to|show(?:\s+me)?|check|try|use|go\s+with|what\s+about|how\s+about|i\s+want|i'?d\s+like|just|only)[\s,]+)*(?:a\s+)?psa\s*(\d{1,2}(?:\.[05])?)(?:[\s,]+(?:instead(?:\s+of\s+(?:psa\s*)?\d{1,2}(?:\.5)?)?|please|then|copies|copy|only|cards?|one|listings?|is\s+fine|is\s+ok(?:ay)?|works))*\s*[.!?]*$/iu;
+const GRADE_ONLY_CJK = /^(?:改成|换成|換成|换|換|要|看|看看|只要|只看|那|就)?\s*psa\s*(\d{1,2}(?:\.[05])?)\s*(?:的|吧|呢|就行|就好|的吧|で|に|にして|ください|がいい|のみ|だけ|でお願い(?:します)?)*\s*[。！？!?]*$/iu;
 function gradeOnlyChange(text) {
   const value = String(text ?? "").normalize("NFKC").trim(), grade = (GRADE_ONLY.exec(value) || GRADE_ONLY_CJK.exec(value))?.[1];
-  return grade && Number(grade) >= 1 && Number(grade) <= 10 ? grade : "";
+  return grade && Number(grade) >= 1 && Number(grade) <= 10 ? String(Number(grade)) : "";
 }
 // Requests Pot cannot do yet: price alerts or tracking, and buying on the shopper's behalf. They get a plain answer
 // instead of a catalog search: a search for "track this price" or "buy this one" matched unrelated card names
 // (Treasure Tracker; Cottonee for "I to one") in the live persona test, 2026-11-26. Narrow on purpose: a card search
 // ("I want to buy a PSA 10 Pikachu"), advice ("should I buy this?"), a sort ("order them by price"), shipment tracking,
 // a pasted listing link and a "no orders" instruction are not these requests.
-const ALERT_ASK = /\btrack(?:ing)?\s+(?:the\s+|this\s+|its\s+|that\s+|my\s+)?(?:prices?|it|this|that)\b(?!\s+down)|\bprice\s+(?:alerts?|tracking|tracker|watch)\b|\bkeep\s+track\s+of\s+(?:the\s+|its\s+)?prices?\b|(?<![a-z])(?:alert|notify)\s+me\b|\bset\s+(?:up\s+)?(?:an?\s+)?(?:price\s+)?alert\b|\bremind\s+me\s+(?:when|if)\b|\b(?:let\s+me\s+know|tell\s+me)\s+(?:when|if)\s+(?:it|the\s+price|prices?)\s+(?:drops?|falls?|goes\s+(?:down|below|under)|gets?\s+cheaper)\b|\bwhen\s+(?:it|the\s+price)\s+(?:drops?|falls?)\s+(?:below|under|to)\b|\bkeep\s+an\s+eye\s+on\s+(?:it|this|that|the\s+price)\b|\bwatch\s+(?:it|this|that)(?:\s+card)?\s+for\s+me\b|提醒我|通知我|(?:降价|降價|降到|跌到|便宜了|便宜到)[^。！？]{0,12}(?:告诉|告訴|通知|提醒)|盯(?:一下|着|著|住)|(?:追踪|追蹤|跟踪|跟蹤|监控|監控)(?:一下)?(?:价格|價格|价钱|價錢|这张|這張)|(?:价格|價格)(?:追踪|追蹤|跟踪|跟蹤|监控|監控|提醒)|アラート|値下がり(?:したら|時)|安くなったら(?:教えて|通知|知らせて)|価格を?(?:追跡|ウォッチ)/iu;
+const ALERT_ASK = /\btrack(?:ing)?\s+(?:the\s+|this\s+|its\s+|that\s+|my\s+)?(?:prices?|it|this|that)\b(?!\s+down)|\bprice\s+(?:alerts?|tracking|tracker|watch)\b|\bkeep\s+track\s+of\s+(?:the\s+|its\s+)?prices?\b|(?<![a-z])(?:alert|notify)\s+me\b|\bset\s+(?:up\s+)?(?:an?\s+)?(?:price\s+)?alert\b|\bremind\s+me\s+(?:when|if)\b|\b(?:let\s+me\s+know|tell\s+me)\s+(?:when|if)\s+(?:it|the\s+price|prices?)\s+(?:drops?|falls?|goes\s+(?:down|below|under)|gets?\s+cheaper)\b|\bwhen\s+(?:it|the\s+price)\s+(?:drops?|falls?)\s+(?:below|under|to)\b|\bkeep\s+an\s+eye\s+on\s+(?:it|this|that|the\s+price)\b|\bwatch\s+(?:it|this|that)(?:\s+card)?\s+for\s+me\b|(?:降价|降價|降到|跌到|便宜了|便宜到)[^。！？]{0,12}(?:告诉|告訴|通知|提醒)|盯(?:一下|着|著|住)|(?:追踪|追蹤|跟踪|跟蹤|监控|監控)(?:一下)?(?:价格|價格|价钱|價錢|这张|這張)|(?:价格|價格)(?:追踪|追蹤|跟踪|跟蹤|监控|監控|提醒)|アラート|値下がり(?:したら|時)|安くなったら(?:教えて|通知|知らせて)|価格を?(?:追跡|ウォッチ)/iu;
+const ALERT_TRIGGER = /[补補到][货貨]|(?:如果|一旦|一)有[货貨]|有[货貨](?:的?[时時]候|[时時就便再後后了]|嗰陣)|返[货貨]|重新上架|平咗|平啲|跌[價价咗]|降[价價]|[降跌涨漲升]到|便宜[了到]|[低高][于於过過]|跌[破穿]/u;
+const NOTIFY_SHOPPER = /通知我|提醒我|話[俾畀]我知/u;
 const BUY_ASK = /\b(?:buy|purchase)\s+(?:it|this|that|these|them|this\s+one|that\s+one)\s+for\s+me\b|\b(?:can|could|would)\s+you\s+(?:please\s+)?(?:buy|purchase|order|get)\s+(?:it|this|that|these|them|this\s+one|that\s+one|one)\b|\bplease\s+(?:buy|purchase|order)\b|\bi\s+(?:want|would\s+like|'d\s+like)\s+to\s+(?:buy|purchase|order)\s+(?:it|this|that|these|them|this\s+one|that\s+one)\b|\bbuy\s+me\s+(?:it|this|that|one)\b|\bget\s+(?:it|this|that|this\s+one|that\s+one)\s+for\s+me\b|\b(?:buy|purchase|order)\s+(?:\S+\s+){0,3}for\s+me\b|\bplace\s+(?:an?\s+|the\s+|my\s+)?order\b|\b(?:go\s+to|proceed\s+to)\s+checkout\b|\badd\s+(?:it|this|that)\s+to\s+(?:my\s+)?cart\b|(?:帮我|幫我)(?:买|買|购买|購買|下单|下單|拍下)|(?:给我|給我)(?:买|買|下单|下單)|我要(?:买|買)(?:这|這|那|它)|代购|代購|これ(?:を)?(?:買いたい|購入したい|買います)|買って(?:ください|ほしい|くれ|もらえ)|注文して(?:ください|ほしい)?/iu;
 // Advice and comparison questions about buying ("should I buy this?", "买这张划算吗") are questions, not purchases.
 const BUY_QUESTION = /\b(?:should|worth|would\s+you\s+buy|is\s+it\s+(?:a\s+)?good)\b|划算|值得|值不值|吗|嗎|哪张|哪張|哪个|哪個|哪家|比较好|比較好|建议|建議|べき|お得/iu;
@@ -227,12 +229,26 @@ const UNSUPPORTED_TEXT_NO_LISTINGS = Object.freeze({
   alerts: "Pot can't track prices or send alerts yet, and seller listings are off in this preview.",
   buying: "Pot can't buy a card for you yet, and seller listings are off in this preview. No orders or payments happen here.",
 });
+// Only use the selected printing when the shopper points to it and names no
+// other card, price or seller. More specific questions keep their own scope.
+const BUYING_ADVICE = "For this printing, compare listings in the same grade and check the seller’s photos and description before deciding.";
+function currentPrintingReminder(text) {
+  return /^(?:(?:提醒我(?:一下)?[, ]*)?(?:这张|這張)(?:卡)?是(?:哪一版|哪个版本|哪個版本)|(?:呢張)(?:卡)?係邊(?:一)?版|(?:remind me[, ]+)?(?:which|what) (?:set|printing|version) (?:is this(?: card)?|this (?:is|was)(?: from)?)|このカードはどの版(?:ですか)?)[?!.。]*$/iu.test(text.normalize('NFKC').trim());
+}
+function buyingAdviceAboutCard(text) {
+  return /^(?:should i buy (?:it|this|that)(?: (?:one|card))?|would you buy (?:it|this|that)(?: (?:one|card))?|is (?:it|this(?: card)?|that(?: card)?) worth buying|(?:这张|這張|呢張)(?:卡)?(?:值得买|值得買|抵買)(?:吗|嗎|呀)?|(?:これ|このカード)(?:を|は)?買うべき(?:ですか)?)[?？!.。]*$/iu.test(text.normalize('NFKC').trim());
+}
 function unsupportedAsk(text) {
   const raw = String(text ?? "").normalize("NFKC");
   // A pasted listing link is a product to check; a complete card question goes to the catalog as before.
   if (PASTED_URL.test(raw) || catalogChatRequest(raw)) return null;
   if (NEGATION.test(raw)) return null;
-  return ALERT_ASK.test(raw) ? "alerts" : BUY_ASK.test(raw) && !BUY_QUESTION.test(raw) ? "buying" : null;
+  if (ALERT_ASK.test(raw) || raw.split(/[。！？!?;；\n]/u).some(part => ALERT_TRIGGER.test(part) && NOTIFY_SHOPPER.test(part))) return "alerts";
+  if (!BUY_ASK.test(raw)) return null;
+  // A polite delegation can end in 嗎 or start with “would you”. Restrict
+  // the exception to a complete request so it cannot swallow buying advice.
+  const delegates = /^(?:would you (?:please )?(?:buy|purchase|order) (?:it|this|that)(?: one)? for me|(?:可[以否]|能不能|可不可以|可唔可以|能否|能)(?:請|请)?你?(?:帮我|幫我)(?:买|買)(?:这张|這張|那张|那張|呢張)(?:卡)?(?:吗|嗎)?)[?？!.。]*$/iu;
+  return delegates.test(raw.trim()) || !BUY_QUESTION.test(raw) ? "buying" : null;
 }
 // The answer to such a request. The page shows it beside the shopper's message; neither is sent or saved. It names
 // only what this page shows: Recent sales needs the sold-price reference, Buying options needs Shopify buying.
@@ -272,4 +288,4 @@ function refersToCard(query, card) {
 function clearSettling(message) {
   return typeof message === "string" && /still settling/.test(message) ? "" : message;
 }
-module.exports = { messageLanguage, chatLanguage, localize, typedPsaGrade, withoutPsaGrade, keptGrade, gradeOnlyChange, unsupportedAsk, unsupportedAnswer, priceHistoryNote, UNSUPPORTED_TEXT, UNSUPPORTED_TEXT_NO_LISTINGS, gradeNotice, gradeOnlyNotice, relaxedNamesPrinting, boundedTurn, recordsOwnTurn, abortableSleep, TURN_TIMEOUT_TEXT, TURN_NOT_RECORDED_TEXT, clearSettling, settleConversation, refersToCard, asksPriceHistory, questionlessQuery, PRICE_HISTORY_NOTE, WELCOME_RESEARCH, previewScope, researchResumeContext, researchShortcutCard, catalogSearchCommand, savedBudget, hasBudget, budgetFormDraft, budgetMinorFromDraft, nativePsaGrade, requestedResearchGrade, gradeForResearch, urlsForResearch, mutationReady, visibleOffers, money, selectionRequest, sameEvidence, commerceIntent, catalogQuery, cardResearchQuery };
+module.exports = { messageLanguage, chatLanguage, localize, typedPsaGrade, withoutPsaGrade, keptGrade, gradeOnlyChange, unsupportedAsk, unsupportedAnswer, priceHistoryNote, BUYING_ADVICE, buyingAdviceAboutCard, currentPrintingReminder, withdrawsGrade, gradeRange, UNSUPPORTED_TEXT, UNSUPPORTED_TEXT_NO_LISTINGS, gradeNotice, gradeOnlyNotice, relaxedNamesPrinting, boundedTurn, recordsOwnTurn, abortableSleep, TURN_TIMEOUT_TEXT, TURN_NOT_RECORDED_TEXT, clearSettling, settleConversation, refersToCard, asksPriceHistory, asksCurrentPriceHistory, questionlessQuery, PRICE_HISTORY_NOTE, WELCOME_RESEARCH, previewScope, researchResumeContext, researchShortcutCard, catalogSearchCommand, savedBudget, hasBudget, budgetFormDraft, budgetMinorFromDraft, nativePsaGrade, requestedResearchGrade, gradeForResearch, urlsForResearch, mutationReady, visibleOffers, money, selectionRequest, sameEvidence, commerceIntent, catalogQuery, cardResearchQuery };

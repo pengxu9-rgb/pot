@@ -1,0 +1,52 @@
+diff --git a/tests/frame-client-hook.test.cjs b/tests/frame-client-hook.test.cjs
+index dbf7f93..674639c 100644
+--- a/tests/frame-client-hook.test.cjs
++++ b/tests/frame-client-hook.test.cjs
+@@ -114,3 +114,18 @@ test('flag off: the same hook keeps today\'s routing, runs the reads together, a
+   await h.transports.sold('commerce/reference', { card_id: 'en:SV1:025/198:n' });
+   assert.deepEqual(h.requests.at(-1).payload, { card_id: 'en:SV1:025/198:n' });
+ });
++
++test('a typed grade reaches the seller check after a frame printing is chosen', async () => {
++  const h = harness({ frame: true });
++  h.render();
++  await h.settle();
++  await h.value.send('Pikachu PSA 9');
++  await h.settle();
++  let request;
++  h.value.flow.researchOffers = async payload => { request = payload; };
++  await h.value.researchCard({
++    card_id: 'en:SV1:025/198:n', name: 'Pikachu', language: 'en',
++    set_code: 'SV1', collector_number: '025/198',
++  }, []);
++  assert.match(request.query, /PSA 9/i);
++});
+diff --git a/catalog-backend/pokemon_index/frame_journey/tests/test_crosscheck_recipients.py b/catalog-backend/pokemon_index/frame_journey/tests/test_crosscheck_recipients.py
+new file mode 100644
+index 0000000..1decd0e
+--- /dev/null
++++ b/catalog-backend/pokemon_index/frame_journey/tests/test_crosscheck_recipients.py
+@@ -0,0 +1,23 @@
++"""A recipient phrase must preserve an explicitly wanted subject."""
++import unittest
++
++from . import support
++from .test_as_worded import run, want
++
++
++@support.require
++class GiftRecipient(unittest.TestCase):
++    def test_recipient_with_modifier(self):
++        for text in ['gift for my best friend Pikachu', 'Pikachu for my younger sister']:
++            with self.subTest(text=text):
++                result = run([want(text, 'Pikachu', 'character', intent='recommend')])
++                self.assertEqual(result['status'], 'results')
++                self.assertGreater(result['counts']['shown'], 0)
++                self.assertIn('Pikachu (#25)', [c['text'] for c in result['chips'] if c['state'] == 'applied'])
++
++    def test_birthday_pronoun_does_not_claim_a_card(self):
++        for text in ['Pikachu for my son, for his birthday', 'Pikachu for my son for his birthday']:
++            with self.subTest(text=text):
++                result = run([want(text, 'Pikachu', 'character', intent='recommend')])
++                self.assertEqual(result['status'], 'results')
++                self.assertGreater(result['counts']['shown'], 0)
