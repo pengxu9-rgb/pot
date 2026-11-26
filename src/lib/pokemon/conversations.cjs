@@ -7,6 +7,9 @@ const {conversationText}=require('./conversationText.cjs');
 const {keptGrade,withoutPsaGrade}=require('./chatGrade.cjs');
 const {catalogNames,namesNotice}=require('./chineseNames.cjs');
 const {catalogChatRequest}=require('./catalogChatRequest.cjs');
+const {messageLanguage,localize}=require('./replyLanguage.cjs');
+// The language of the shopper's latest typed message in a chat ('en' when there is none): a button press keeps it.
+const chatLanguage=messages=>messageLanguage([...(messages||[])].reverse().find(m=>m.role==='user'&&!m.commerce)?.text);
 const fs=require('node:fs/promises');
 const path=require('node:path');
 const {randomUUID,createHash}=require('node:crypto');
@@ -193,13 +196,15 @@ function createConversationService({workspace,authenticate,store,now=Date.now,re
       current=await workspace.get(context,current.id);
       if(held.controller.signal.aborted)fail('catalog_cancelled');
       const reply=assistantReply(current,action,now(),textMode&&catalogText!==text?text:undefined);if(notice)reply.text=notice+'\n\n'+reply.text;
+      // Pot's own sentences in the shopper's language (replyLanguage.cjs); anything else stays as written.
+      reply.text=localize(reply.text,chatLanguage(doc.messages));
       doc={...doc,version:doc.version+1,updatedAt:now(),pending:null,pendingTextNotice:null,requiresReconfirmation:action.type!=='select'||current.needs_reconfirmation,
         messages:[...doc.messages,reply]};
       await putCatalogChat(user,doc);return view(await read(user,doc.id),current);
     } catch(error) {
       if(doc?.pending){
         doc={...doc,version:doc.version+1,updatedAt:now(),pending:null,pendingTextNotice:null,requiresReconfirmation:true,
-          messages:[...doc.messages,{id:randomUUID(),role:'assistant',status:'failed',text:(notice?notice+'\n\n':'')+(FAILURE_TEXT[error.code]||'This turn could not finish. Your saved cards remain available. Review the current conversation before setting a target.'),createdAt:now(),cards:[],reasons:{},comparison:null}]};
+          messages:[...doc.messages,{id:randomUUID(),role:'assistant',status:'failed',text:localize((notice?notice+'\n\n':'')+(FAILURE_TEXT[error.code]||'This turn could not finish. Your saved cards remain available. Review the current conversation before setting a target.'),chatLanguage(doc.messages)),createdAt:now(),cards:[],reasons:{},comparison:null}]};
         await putCatalogChat(user,doc);
       }
       throw error;
@@ -211,7 +216,7 @@ function createConversationService({workspace,authenticate,store,now=Date.now,re
     const held=lock(user,id);
     try{
       let doc=await read(user,id);const recovered=commerceHistory.expire(doc,now());if(recovered!==doc){await putCommerceChat(user,recovered);doc=recovered;}
-      if(doc.pending){doc={...doc,version:doc.version+1,pending:null,pendingTextNotice:null,requiresReconfirmation:true,messages:[...doc.messages,{id:randomUUID(),role:'assistant',status:'failed',text:(doc.pendingTextNotice?doc.pendingTextNotice+'\n\n':'')+FAILURE_TEXT.catalog_cancelled,createdAt:now(),cards:[],reasons:{},comparison:null}]};await putCatalogChat(user,doc);doc=await read(user,id);}
+      if(doc.pending){doc={...doc,version:doc.version+1,pending:null,pendingTextNotice:null,requiresReconfirmation:true,messages:[...doc.messages,{id:randomUUID(),role:'assistant',status:'failed',text:localize((doc.pendingTextNotice?doc.pendingTextNotice+'\n\n':'')+FAILURE_TEXT.catalog_cancelled,chatLanguage(doc.messages)),createdAt:now(),cards:[],reasons:{},comparison:null}]};await putCatalogChat(user,doc);doc=await read(user,id);}
       const current=doc.workspaceId?await workspace.get(context,doc.workspaceId):null;return view(doc,current,!!doc.commercePending);
     }finally{release(user,held);}
   }

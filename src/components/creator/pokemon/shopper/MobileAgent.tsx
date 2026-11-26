@@ -17,7 +17,7 @@ import OfferJourney from "./OfferJourney";
 import useShopifyChoice from "./useShopifyChoice";
 import ShopifyBuyingPaths from "./ShopifyBuyingPaths";
 import s from "./MobileAgent.module.css";
-const {money,mutationReady,hasBudget,budgetFormDraft,budgetMinorFromDraft,visibleOffers,WELCOME_RESEARCH,previewScope}=require("@/lib/pokemon/mobileAgent.cjs");
+const {money,mutationReady,hasBudget,budgetFormDraft,budgetMinorFromDraft,visibleOffers,WELCOME_RESEARCH,previewScope,localize,messageLanguage}=require("@/lib/pokemon/mobileAgent.cjs");
 const {comparisonChannels}=require("@/lib/pokemon/comparisonChannels.cjs");
 const {handoffView,mercariManualHandoffAvailable,bnsSandboxAvailable}=require("@/lib/pokemon/bnsChatState.cjs");
 const {sellerView}=require("@/lib/pokemon/sellerEvidence.cjs");
@@ -148,7 +148,7 @@ export default function MobileAgent({browsingBeta=false,readOnlyOffers=false,rea
         {a.restoredResearchAnchor&&a.card&&<section className={s.evidenceNotice} aria-label="Restored research printing"><strong>{a.card.name} · {a.card.collector_number}</strong><p>Check this card for current seller listings.</p><button className={s.secondary} disabled={!canMutate} onClick={()=>void a.researchCard(a.card!)}>Check fresh listings</button></section>}
         {a.thread?.target&&<p className={s.evidenceNotice}>Catalog target: {a.thread.target.catalog_target.name}. Physical card, seller price and availability remain unverified.</p>}
         {busy&&<div className={s.typing} role="status"><Avatar small/><span>{busyText[a.pending]||"Checking…"}</span></div>}
-        {a.localTurn&&!busy&&<><div className={s.userMessage}><p>{a.localTurn.asked}</p></div><div className={s.agentMessage}><div className={s.messageByline}><Avatar small/><span>Pot</span><small>Not saved to this chat</small></div><p>{a.localTurn.answer}</p></div></>}
+        {a.localTurn&&!busy&&<><div className={s.userMessage}><p>{a.localTurn.asked}</p></div><div className={s.agentMessage}><div className={s.messageByline}><Avatar small/><span>Pot</span><small>{localize("Not saved to this chat",messageLanguage(a.localTurn.asked))}</small></div><p>{a.localTurn.answer}</p></div></>}
         {a.notice&&!busy&&<p className={s.evidenceNotice} role="status">{a.notice}</p>}
         {a.thread?.busy&&!busy&&<div className={s.evidenceNotice}>An earlier check is still pending. <button onClick={()=>void a.refreshConversation()}>Refresh conversation</button></div>}
         {a.error&&!a.sheet&&<div className={s.error} role="alert">{a.error}<button className={s.secondary} disabled={busy} onClick={()=>void a.refreshConversation()}>{a.thread?"Refresh conversation":"Try again"}</button></div>}

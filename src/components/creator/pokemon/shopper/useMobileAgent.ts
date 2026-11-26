@@ -57,6 +57,8 @@ export default function useMobileAgent({browsingBeta=false,readOnlyOffers=false,
     // Next's native-history wrapper keeps useSearchParams in sync without a fetch.
     if(desired!==value.id&&typeof window!=="undefined")window.history.replaceState(null,"",ROOT+"?conversation="+encodeURIComponent(value.id));
   }
+  // The shopper's line and Pot's answer, written in the shopper's language (replyLanguage.cjs).
+  const said=(asked:string,answer:string)=>({asked,answer:shared.localize(answer,shared.messageLanguage(asked))});
   function keepTypedGrade(grade:string){typedGrade.current=grade;setTypedGradeShown(grade);}
   function clearCurrent(){setNotice("");setLocalTurn(null);setRestoredResearchAnchor(false);setCertificateEvidenceOffer(null);shopify.reset();soldReference.reset();flow.reset();researchUrlContext.current=null;setCard(null);setDraft(null);setCertificate("");setCertificateOfferId("");setSheet(null);setCompareIds([]);}
   useEffect(()=>{
@@ -204,7 +206,7 @@ export default function useMobileAgent({browsingBeta=false,readOnlyOffers=false,
   async function askAgent(text:string){
     const grade=shared.keptGrade(text)&&shared.withoutPsaGrade(text)?shared.keptGrade(text):"";
     if(grade){keepTypedGrade(grade);flow.setGrade(grade);}
-    if(await agentTurn(text,!!grade)&&grade)setNotice(shared.gradeNotice(grade,listings));
+    if(await agentTurn(text,!!grade)&&grade)setNotice(shared.localize(shared.gradeNotice(grade,listings),shared.messageLanguage(text)));
   }
   async function searchCatalog(query:string){
     clearCurrent();
@@ -250,9 +252,9 @@ export default function useMobileAgent({browsingBeta=false,readOnlyOffers=false,
     if(lookup){if(lookup.error){setError(lookup.error);return;}await searchCatalog(lookup.query);return;}
     // Price alerts, tracking and buying for the shopper are not available: say so plainly, and keep what is on screen.
     const unsupported=shared.unsupportedAsk(value);
-    if(unsupported){setError("");setLocalTurn({asked:value,answer:shared.unsupportedAnswer(unsupported,answerFlags)});return;}
+    if(unsupported){setError("");setLocalTurn(said(value,shared.unsupportedAnswer(unsupported,answerFlags)));return;}
     // "Has it gone up lately?" about the card on screen: Pot has no price history; the listings already shown stay.
-    if(card&&shared.asksPriceHistory(value)&&!shared.questionlessQuery(value.normalize("NFKC"))){setError("");setLocalTurn({asked:value,answer:shared.priceHistoryNote(answerFlags)});return;}
+    if(card&&shared.asksPriceHistory(value)&&!shared.questionlessQuery(value.normalize("NFKC"))){setError("");setLocalTurn(said(value,shared.priceHistoryNote(answerFlags)));return;}
     // A message that only changes the grade ("actually PSA 9 instead"): check the card on screen at that grade, or
     // keep the grade for the card chosen next.
     // With a card on screen, a grade question naming nothing else ("how much is a PSA 9?", "PSA 10 price?") is the same.
@@ -260,9 +262,9 @@ export default function useMobileAgent({browsingBeta=false,readOnlyOffers=false,
     const onlyGrade=shared.gradeOnlyChange(value)||(card&&typed&&!shared.questionlessQuery(shared.withoutPsaGrade(value))?typed:"");
     if(onlyGrade){
       keepTypedGrade(onlyGrade);
-      if(card&&listings){await researchCard(card,undefined,onlyGrade,{asked:value,answer:"The seller listings for this card are now filtered to PSA "+onlyGrade+" claims."});return;}
+      if(card&&listings){await researchCard(card,undefined,onlyGrade,said(value,"The seller listings for this card are now filtered to PSA "+onlyGrade+" claims."));return;}
       flow.setGrade(onlyGrade);if(draft)setDraft({...draft,grade:onlyGrade});setError("");
-      setLocalTurn({asked:value,answer:shared.gradeOnlyNotice(onlyGrade,{listings,started:!!threadRef.current?.messages?.length||!!draft})});return;
+      setLocalTurn(said(value,shared.gradeOnlyNotice(onlyGrade,{listings,started:!!threadRef.current?.messages?.length||!!draft})));return;
     }
     const intent=shared.commerceIntent(value);
     if(!intent){await agentTurn(value);return;}
@@ -274,7 +276,7 @@ export default function useMobileAgent({browsingBeta=false,readOnlyOffers=false,
       // request keeps its own path (PSA 10 rechecks the conversation first), and a URL is a new product to check.
       const sameCard=!!card&&!intent.product_urls?.length&&!/\bPSA\s*\d/i.test(value.normalize("NFKC"))&&shared.refersToCard(shared.questionlessQuery(value.normalize("NFKC")),card);
       if(/^(?:refresh|refresh offers|check again)[.!]?$/i.test(value)&&card)await researchCard(card);
-      else if(sameCard&&card)await researchCard(card,undefined,undefined,shared.asksPriceHistory(value)?{asked:value,answer:shared.priceHistoryNote(answerFlags)}:undefined);
+      else if(sameCard&&card)await researchCard(card,undefined,undefined,shared.asksPriceHistory(value)?said(value,shared.priceHistoryNote(answerFlags)):undefined);
       else if(await findCatalog(value,intent.product_urls||[]))await askAgent(value);
     }else if(intent.kind==="select"){
       // Visible board filters and sorting are local presentation state. Never

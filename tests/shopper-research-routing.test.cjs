@@ -118,7 +118,8 @@ test('a first message with a grade that the catalog search cannot match goes to 
     assert.equal(shared.withoutPsaGrade(text),agent,text);assert.equal(h.value.draft,null,text+': no "No catalog match" box');
     assert.equal(h.value.typedGrade,shared.typedPsaGrade(text),text+': the header shows the grade');
     assert.equal(h.value.flow.grade,shared.typedPsaGrade(text),text+': the grade is kept for the listing check');
-    assert.match(h.value.notice,new RegExp('looks for PSA '+shared.typedPsaGrade(text).replace('.','\\.')+' copies'),text);
+    // In the shopper's language: Chinese and Japanese messages get the note in Chinese or Japanese.
+    assert.equal(h.value.notice,shared.localize(shared.gradeNotice(shared.typedPsaGrade(text)),shared.messageLanguage(text)),text);
   }
 });
 test('the kept grade is used when the shopper then checks seller listings for a card',async()=>{
@@ -143,7 +144,7 @@ test('alerts, tracking and buying get a plain answer and search nothing; the car
     assert.deepEqual(h.searches(),[],text);assert.deepEqual(h.agent(),[],text);assert.deepEqual(h.checks(),[AR.card_id],text);
     assert.equal(h.value.card?.card_id,AR.card_id,text+': the card on screen stays');
     // Shown as the shopper's line and Pot's answer (fields compared: the hook runs in its own VM context).
-    assert.equal(h.value.localTurn?.asked,text,text);assert.equal(h.value.localTurn?.answer,shared.unsupportedAnswer(kind,{sold:false,buyingOptions:false}),text);
+    assert.equal(h.value.localTurn?.asked,text,text);assert.equal(h.value.localTurn?.answer,shared.localize(shared.unsupportedAnswer(kind,{sold:false,buyingOptions:false}),shared.messageLanguage(text)),text);
   }
 });
 test('a buying word that names a card to find is still a search',async()=>{
@@ -255,4 +256,14 @@ test('a typed grade in an exact printing question shows in the header',async()=>
   const h=harness({'pikachu SV2A 173/165':[AR]});await h.settle();
   await h.value.send('pikachu SV2A 173/165 PSA 9 price');await h.settle();
   assert.equal(h.value.draft.grade,'9');assert.equal(h.value.typedGrade,'9');
+});
+
+test('the answer pair is written in the shopper\'s language: Chinese and Japanese answers, English stays English',async()=>{
+  for(const [text,start] of [['帮我买这张',/^Pot 目前还不能帮你买卡/],['幫我買這張',/^Pot 目前還不能幫你買卡/],['値下がりしたら教えて',/^Pot はまだ価格の追跡/],['I want to buy this one',/^Pot can't buy a card/]]){
+    const h=harness({});await h.settle();await onScreen(h);
+    await h.value.send(text);await h.settle();
+    assert.match(h.value.localTurn.answer,start,text);
+  }
+  const g=harness({});await g.settle();await onScreen(g);
+  await g.value.send('改成PSA 9');await g.settle();assert.match(g.value.localTurn.answer,/^这张卡的卖家报价现在只显示标注 PSA 9 的。$/);
 });
