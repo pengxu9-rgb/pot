@@ -4,6 +4,7 @@ const commerceHistory=require('./commerceHistory.cjs');
 const {chatSummary}=require('./conversationNavigation.cjs');
 const {comparisonRecords}=require('./comparisonRecords.cjs');
 const {conversationText}=require('./conversationText.cjs');
+const {keptGrade,withoutPsaGrade}=require('./chatGrade.cjs');
 const fs=require('node:fs/promises');
 const path=require('node:path');
 const {randomUUID,createHash}=require('node:crypto');
@@ -149,8 +150,14 @@ function createConversationService({workspace,authenticate,store,now=Date.now,re
   }
   async function operate(context,payload,{signal}={},textMode=false){
     const user=await owner(context);
-    if(!exact(payload,textMode?['id','version','text']:['id','version','action'])||!Number.isInteger(payload.version))fail('invalid_chat_request');
+    const gradeKept=textMode&&Object.hasOwn(payload||{},'grade_kept');
+    if(!exact(payload,textMode?['id','version','text',...(gradeKept?['grade_kept']:[])]:['id','version','action'])||!Number.isInteger(payload.version))fail('invalid_chat_request');
     if(textMode&&(typeof payload.text!=='string'||!payload.text.trim()||payload.text.length>2000))fail('invalid_chat_request');
+    // The phone chat keeps a typed PSA grade for its seller-listing check and asks the catalog without it (the catalog
+    // stops at a grade it cannot verify). The chat records the shopper's own words; only the catalog request drops the
+    // grade, and only where taking it out keeps the meaning (checked here again, not taken from the page).
+    if(gradeKept&&(payload.grade_kept!==true||!keptGrade(payload.text)||!withoutPsaGrade(payload.text)))fail('invalid_chat_request');
+    const catalogText=gradeKept?withoutPsaGrade(payload.text):textMode?payload.text.trim():null;
     if(!textMode&&(!payload.action||!['ask','reply','select','compare','choose_comparison','preferences','refine','page','feedback','clear_target','inventory','resolve_owned'].includes(payload.action.type)))fail('invalid_chat_request');
     if(!textMode&&payload.action.type==='reply'&&(typeof payload.action.text!=='string'||!payload.action.text.trim()||payload.action.text.length>2000))fail('invalid_chat_request');
     if(!textMode&&payload.action.type==='ask'&&(typeof payload.action.question!=='string'||!payload.action.question.trim()||payload.action.question.length>2000))fail('invalid_chat_request');
@@ -159,7 +166,7 @@ function createConversationService({workspace,authenticate,store,now=Date.now,re
     try {
       doc=await read(user,payload.id);if(doc.commercePending)fail('logical_turn_in_progress');if(doc.version!==payload.version)fail('chat_version_conflict');
       current=doc.workspaceId?await workspace.get(context,doc.workspaceId):null;
-      const interpreted=textMode?conversationText(payload.text.trim(),current?.result,[...doc.messages].reverse().find(message=>message.role==='user'&&!message.commerce)?.text):null;
+      const interpreted=textMode?conversationText(catalogText,current?.result,[...doc.messages].reverse().find(message=>message.role==='user'&&!message.commerce)?.text):null;
       const action=interpreted?interpreted.action:copy(payload.action);notice=interpreted?.notice||'';
       if(action.type==='reply'&&action.text.length>200)fail('chat_reply_too_long');
       const text=textMode?payload.text.trim():actionText(action);

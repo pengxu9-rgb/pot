@@ -197,33 +197,10 @@ function recordsOwnTurn(before, text) {
 // A research question that names the card already on screen by its collector number and nothing else ("is 11100 yen
 // a good price for the 173/165?") is about that card. Every remaining word must be that card's own number, set code,
 // language or name; a bare "the other one", a name alone or any other word goes to the catalog search instead.
-const PRICE_HISTORY_NOTE = "Pot doesn't record price history yet. Current seller listings are the closest guide.";
-// A PSA grade typed in a chat message ("PSA 9", "psa10", "PSA 10.0", "推荐psa10的皮卡丘"). Latin-letter lookarounds, not \b,
-// so a grade written against CJK text is still found. Only PSA: it is the one scale seller listings are compared on here.
-const TYPED_GRADE = /(?<![a-z])psa\s*(\d{1,2})(?:\.([05]))?(?![\d.])/giu;
-function typedPsaGrade(text) {
-  const grades = [...String(text ?? "").normalize("NFKC").matchAll(TYPED_GRADE)].map(m => m[1] + (m[2] === "5" ? ".5" : ""));
-  // Two different grades ("PSA 9 or 10") are a choice the shopper still has to make: none is applied.
-  return grades.length && new Set(grades).size === 1 && Number(grades[0]) >= 1 && Number(grades[0]) <= 10 ? grades[0] : "";
-}
-// The message without its PSA grade and the grading words beside it ("slab", "graded", 鑑定), for the catalog agent:
-// the catalog lists card printings, not graded copies, and stops at any grading word. Pot keeps the grade for the
-// seller-listing check instead. Only for a message whose grade is kept: see keptGrade.
-const GRADING_WORDS = /(?<![a-z])(?:graded|slabs?|slabbed)(?![a-z])|鑑定(?:済み?|品)?|鉴定|评级|評級|スラブ/giu;
-function withoutPsaGrade(text) {
-  return String(text ?? "").normalize("NFKC").replace(TYPED_GRADE, " ").replace(GRADING_WORDS, " ").replace(/\s+([,，、.。!?！？])/gu, "$1")
-    // No space is left between Chinese or Japanese characters where the grade was ("以内的PSA 9日版" → "以内的日版").
-    .replace(/(?<=[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}ー])\s+(?=[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}ー])/gu, "")
-    .replace(/\s+/g, " ").replace(/^[\s,，、]+|[\s,，、]+$/gu, "").trim();
-}
-// The grade to take out of a message and keep, or "": never when the message also names another grading scale or
-// says what it does not want, since taking the grade out would change or reverse what was asked ("not PSA 10").
-const NEGATION = /\b(?:not|no|never|without|except|instead|rather|avoid|exclude\w*|don['’]?t|do\s+not)\b|不要|不是|不想|别|除了|排除|除外|以外|じゃない|ではない|以外で|なし|말고|제외/iu;
-const OTHER_SCALE = /(?<![a-z])(?:bgs|cgc|ars|pgc|tag|ace|beckett)(?![a-z])/iu;
-function keptGrade(text) {
-  const value = String(text ?? "").normalize("NFKC");
-  return NEGATION.test(value) || OTHER_SCALE.test(value) ? "" : typedPsaGrade(value);
-}
+// Pot keeps no price history of its own. Find seller listings does show recent sold prices where a source has them,
+// so the note points there rather than saying no past prices exist (live persona rerun, 2026-11-26).
+const PRICE_HISTORY_NOTE = "Pot doesn't keep its own price history yet. In Find seller listings, Recent sales shows recent sold prices where available, next to current seller asks.";
+const { typedPsaGrade, withoutPsaGrade, keptGrade, NEGATION } = require("./chatGrade.cjs");
 // A message that only changes the grade ("PSA 9", "actually PSA 9 instead", "go with PSA 9", "改成PSA 9", "PSA9にして",
 // "PSA 9 instead of 10"): the grade, or "". Anything that also names a card or asks something else is not only that.
 const GRADE_ONLY = /^(?:(?:actually|ok(?:ay)?|then|now|please|instead|rather|make\s+it|switch\s+to|change\s+(?:it\s+)?to|show(?:\s+me)?|check|try|use|go\s+with|what\s+about|how\s+about|i\s+want|i'?d\s+like|just|only)[\s,]+)*(?:a\s+)?psa\s*(\d{1,2}(?:\.5)?)(?:[\s,]+(?:instead(?:\s+of\s+(?:psa\s*)?\d{1,2}(?:\.5)?)?|please|then|copies|copy|only|cards?|one|listings?|is\s+fine|is\s+ok(?:ay)?|works))*\s*[.!?]*$/iu;
@@ -244,7 +221,7 @@ const BUY_QUESTION = /\b(?:should|worth|would\s+you\s+buy|is\s+it\s+(?:a\s+)?goo
 const PASTED_URL = /https?:\/\/|www\./iu;
 const UNSUPPORTED_TEXT = Object.freeze({
   alerts: "Pot can't track prices or send alerts yet. To see where a card stands today, choose it and then Find seller listings: you'll see current seller asks and, where available, recent sold prices.",
-  buying: "Pot can't buy a card for you yet, and no orders or payments happen here. Under Find seller listings, each listing links to the seller's own page, where you can buy it yourself.",
+  buying: "Pot can't buy a card for you or take payment yet. To buy, use Open original listing in Find seller listings to go to the seller's own page; for a Shopify store, Buying options helps you review its checkout before you go there.",
 });
 // Where seller listings are off (catalog browsing only), the answers cannot point at them.
 const UNSUPPORTED_TEXT_NO_LISTINGS = Object.freeze({
@@ -258,10 +235,9 @@ function unsupportedAsk(text) {
   if (NEGATION.test(raw)) return null;
   return ALERT_ASK.test(raw) ? "alerts" : BUY_ASK.test(raw) && !BUY_QUESTION.test(raw) ? "buying" : null;
 }
-// The answer shown for such a request, naming what was asked: the message is not sent anywhere, so it is not in the chat.
-function unsupportedNotice(kind, text, listings = true) {
-  const asked = Array.from(String(text ?? "").trim()).slice(0, 80).join("");
-  return "“" + asked + "”: " + (listings ? UNSUPPORTED_TEXT : UNSUPPORTED_TEXT_NO_LISTINGS)[kind];
+// The answer to such a request. The page shows it beside the shopper's message; neither is sent or saved.
+function unsupportedAnswer(kind, listings = true) {
+  return (listings ? UNSUPPORTED_TEXT : UNSUPPORTED_TEXT_NO_LISTINGS)[kind];
 }
 function gradeNotice(grade, listings = true) {
   return "I asked the catalog for the card without the grade: it lists card printings, not graded copies." +
@@ -289,4 +265,4 @@ function refersToCard(query, card) {
 function clearSettling(message) {
   return typeof message === "string" && /still settling/.test(message) ? "" : message;
 }
-module.exports = { typedPsaGrade, withoutPsaGrade, keptGrade, gradeOnlyChange, unsupportedAsk, unsupportedNotice, UNSUPPORTED_TEXT, UNSUPPORTED_TEXT_NO_LISTINGS, gradeNotice, gradeOnlyNotice, relaxedNamesPrinting, boundedTurn, recordsOwnTurn, abortableSleep, TURN_TIMEOUT_TEXT, TURN_NOT_RECORDED_TEXT, clearSettling, settleConversation, refersToCard, asksPriceHistory, questionlessQuery, PRICE_HISTORY_NOTE, WELCOME_RESEARCH, previewScope, researchResumeContext, researchShortcutCard, catalogSearchCommand, savedBudget, hasBudget, budgetFormDraft, budgetMinorFromDraft, nativePsaGrade, requestedResearchGrade, gradeForResearch, urlsForResearch, mutationReady, visibleOffers, money, selectionRequest, sameEvidence, commerceIntent, catalogQuery, cardResearchQuery };
+module.exports = { typedPsaGrade, withoutPsaGrade, keptGrade, gradeOnlyChange, unsupportedAsk, unsupportedAnswer, UNSUPPORTED_TEXT, UNSUPPORTED_TEXT_NO_LISTINGS, gradeNotice, gradeOnlyNotice, relaxedNamesPrinting, boundedTurn, recordsOwnTurn, abortableSleep, TURN_TIMEOUT_TEXT, TURN_NOT_RECORDED_TEXT, clearSettling, settleConversation, refersToCard, asksPriceHistory, questionlessQuery, PRICE_HISTORY_NOTE, WELCOME_RESEARCH, previewScope, researchResumeContext, researchShortcutCard, catalogSearchCommand, savedBudget, hasBudget, budgetFormDraft, budgetMinorFromDraft, nativePsaGrade, requestedResearchGrade, gradeForResearch, urlsForResearch, mutationReady, visibleOffers, money, selectionRequest, sameEvidence, commerceIntent, catalogQuery, cardResearchQuery };
