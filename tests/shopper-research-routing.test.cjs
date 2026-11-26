@@ -8,8 +8,8 @@ const shared=require('../src/lib/pokemon/mobileAgent.cjs');
 const AR={card_id:'ja:SV2A:173/165:holo',language:'ja',set_code:'SV2A',collector_number:'173/165',variant:'holo',name:'ピカチュウ',rarity:'Illustration rare'};
 const conversation=()=>({id:'current-chat',version:1,title:'Pikachu',createdAt:1,updatedAt:2,expiresAt:Date.now()+60000,busy:false,messages:[],workspace:null});
 
-function harness(catalog,extra={}){
-  const cells=[],effects=[],requests=[],modules=new Map();let cursor=0,dirty=true,value,desired=null,thread=null;
+function harness(catalog,extra={},savedThread=null){
+  const cells=[],effects=[],requests=[],modules=new Map();let cursor=0,dirty=true,value,desired=savedThread?.id||null,thread=savedThread;
   const React={
     useState(initial){const i=cursor++;if(!cells[i])cells[i]={value:typeof initial==='function'?initial():initial};return[cells[i].value,next=>{cells[i].value=typeof next==='function'?next(cells[i].value):next;dirty=true;}];},
     useRef(initial){const i=cursor++;if(!cells[i])cells[i]={current:initial};return cells[i];},
@@ -460,4 +460,65 @@ test('an instruction to purchase the same selected printing gets the local buyin
   assert.equal(h.value.localTurn?.answer, shared.unsupportedAnswer('buying', {buyingOptions: false}));
   assert.equal(h.value.card?.card_id, card.card_id);
   assert.equal(h.requests.length, before);
+});
+
+
+test('a reminder about the selected printing shows its catalog facts without another lookup', async () => {
+  const {h, card} = await selectPrintingFromSearch();
+  const before = h.requests.length;
+  await h.value.send('提醒我一下，這張是哪一版？');
+  await h.settle();
+  assert.equal(h.value.localTurn?.answer, [card.name, card.set_code, card.collector_number, 'Holo'].join(' · '));
+  assert.equal(h.value.card?.card_id, card.card_id);
+  assert.equal(h.requests.length, before);
+});
+
+test('a withdrawal overrides the saved grade in the header and next listing query for this chat', async () => {
+  const saved = {...conversation(), workspace: {version: 1, result: {preferences: {grade_company: 'PSA', grade_value: '9'}}}};
+  const h = harness({}, {}, saved);
+  await h.settle();
+  assert.equal(h.value.gradeBrief, 'PSA 9');
+  await h.value.send('not PSA 9');
+  await h.settle();
+  assert.equal(h.value.gradeBrief, 'Any grade · this chat');
+  assert.equal(h.value.gradePreference, 'PSA 9', 'the saved preference is still available in settings');
+  await h.value.researchCard(AR);
+  await h.settle();
+  assert.doesNotMatch(h.researchQueries().at(-1), /PSA 9/);
+});
+
+
+test('a price or collector number beside an exact grade never becomes the other end of a grade range', async () => {
+  for (const text of ['Pikachu SV2A 173/165 PSA 9 and 1500 yen max', 'Pikachu PSA 9 and 5 USD max',
+    'Sample card PSA 9 or 5/165', 'Sample card 3/5 or PSA 9']) {
+    const h = harness({});
+    await h.settle();
+    await h.value.send(text);
+    await h.settle();
+    assert.equal(h.value.typedGrade, '9', text);
+    assert.deepEqual(h.gradeKept(), [true], text);
+  }
+  for (const text of ['PSA 9 or 10', 'PSA 9 and 5', '8.5 to PSA 9', 'PSA 9 或 10']) {
+    assert.equal(shared.keptGrade(text), '', text);
+  }
+});
+
+test('asking for history at a grade keeps the selected card and makes no listing request', async () => {
+  const h = harness({});
+  await h.settle();
+  await onScreen(h);
+  const before = h.requests.length;
+  await h.value.send('PSA 9 price history?');
+  await h.settle();
+  assert.equal(h.value.localTurn?.answer, shared.priceHistoryNote({sold: false}));
+  assert.equal(h.value.card?.card_id, AR.card_id);
+  assert.equal(h.requests.length, before);
+});
+
+test('a selection phrase next to a product URL retains the research link', () => {
+  const {productUrl} = require('./commerceSamples.cjs');
+  for (const command of ['select 1', 'pick variant 2']) {
+    const text = command + ' ' + productUrl;
+    assert.deepEqual(shared.commerceIntent(text), {kind: 'research', text, product_urls: [productUrl]});
+  }
 });

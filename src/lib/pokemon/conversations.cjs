@@ -3,7 +3,7 @@ const family = require('./sourceFamilyAdvisory.cjs');
 const commerceHistory=require('./commerceHistory.cjs');
 const {chatSummary}=require('./conversationNavigation.cjs');
 const {comparisonRecords}=require('./comparisonRecords.cjs');
-const {conversationText}=require('./conversationText.cjs');
+const {conversationText,explicitQuestion}=require('./conversationText.cjs');
 const {keptGrade,withoutPsaGrade}=require('./chatGrade.cjs');
 const {catalogNames,namesNotice}=require('./chineseNames.cjs');
 const {catalogChatRequest}=require('./catalogChatRequest.cjs');
@@ -18,6 +18,32 @@ const exact=(v,keys)=>v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).
 const uuid=v=>typeof v==='string'&&/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(v);
 const fail=code=>{throw new CollectorCallError(code);};
 const copy=v=>structuredClone(v);
+// Keep the shopper's wording in history. Only the question used by the catalog
+// drops a retained grade and translates a recognized species.
+function catalogWording(typed, gradeKept) {
+  const base = gradeKept ? withoutPsaGrade(typed) : typed;
+  const unchanged = {text: base, names: []};
+  let named = catalogNames(typed);
+  if (gradeKept && !named.names.length) named = catalogNames(base);
+  if (!named.names.length) return unchanged;
+  let text = gradeKept ? withoutPsaGrade(named.text) : named.text;
+
+  // Compact CJK coordinates can lose their token boundaries when the species
+  // becomes Latin text. Space the number from the original complete parse and
+  // require the translated identity to parse too, preserving any surrounding command.
+  const readIdentity = value => catalogChatRequest(explicitQuestion(value) || value);
+  const original = readIdentity(base);
+  if (original && !readIdentity(text)) {
+    const number = original.question.split(' ').at(-1);
+    const normalized = text.normalize('NFKC');
+    const at = normalized.indexOf(number);
+    if (at < 0) return unchanged;
+    text = [normalized.slice(0, at).trimEnd(), number, normalized.slice(at + number.length).trimStart()].filter(Boolean).join(' ');
+    if (!readIdentity(text)) return unchanged;
+  }
+  if (text.length > 2000 || (base.length <= 200 && text.length > 200)) return unchanged;
+  return {text, names: named.names};
+}
 function cardForMessage(message,id){
   const card=message?.cards?.find(c=>c.card_id===id);if(card)return card;
   for(const side of ['left','right'])for(const record of comparisonRecords(message?.comparison,side))if(record.card_id===id)return record;
@@ -163,13 +189,8 @@ function createConversationService({workspace,authenticate,store,now=Date.now,re
     // stops at a grade it cannot verify). The chat records the shopper's own words; only the catalog request drops the
     // grade, and only where taking it out keeps the meaning (checked here again, not taken from the page).
     if(gradeKept&&(payload.grade_kept!==true||!keptGrade(payload.text)||!withoutPsaGrade(payload.text)))fail('invalid_chat_request');
-    // Chinese species names are asked as their English names: the catalog knows English and Japanese names only.
-    // Kept as typed where the English name would change how the message is read: a complete card identity the
-    // grammar no longer recognises (compact "耿鬼173/165SV2a"), or a reply pushed past the 200-character reply limit.
-    const base=textMode?(gradeKept?withoutPsaGrade(payload.text):payload.text.trim()):null;
-    const zh=textMode?catalogNames(base):null;
-    const named=zh&&zh.names.length&&!(catalogChatRequest(base)&&!catalogChatRequest(zh.text))&&!(zh.text.length>200&&base.length<=200)?zh:{text:base,names:[]};
-    const catalogText=textMode?named.text:null;
+    const named=textMode?catalogWording(payload.text.trim(),gradeKept):null;
+    const catalogText=named?.text;
     const translatedNotice=named?.names.length?namesNotice(named.names):'';
     if(!textMode&&(!payload.action||!['ask','reply','select','compare','choose_comparison','preferences','refine','page','feedback','clear_target','inventory','resolve_owned'].includes(payload.action.type)))fail('invalid_chat_request');
     if(!textMode&&payload.action.type==='reply'&&(typeof payload.action.text!=='string'||!payload.action.text.trim()||payload.action.text.length>2000))fail('invalid_chat_request');
@@ -187,7 +208,7 @@ function createConversationService({workspace,authenticate,store,now=Date.now,re
         // A message asked differently (grade kept, Chinese names) also records what the catalog was asked, for the next
         // turn's reading of this one.
         messages:[...doc.messages,{id:randomUUID(),role:'user',status:'submitted',text,...(textMode&&catalogText!==text?{catalogText}:{}),
-          ...(textMode?{language:(lang=>lang==='unknown'?chatLanguage(doc.messages):lang)(messageLanguage(text))}:{}),createdAt:time}]};
+          ...(textMode?{language:messageLanguage(text,chatLanguage(doc.messages))}:{}),createdAt:time}]};
       // The pending marker survives a process interruption and never confers target authority.
       await putCatalogChat(user,doc);
       if(held.controller.signal.aborted)fail('catalog_cancelled');
@@ -196,7 +217,12 @@ function createConversationService({workspace,authenticate,store,now=Date.now,re
       if(action.type==='select')current=await workspace.save(context,{id:current.id,version:current.version},{signal:held.controller.signal});
       current=await workspace.get(context,current.id);
       if(held.controller.signal.aborted)fail('catalog_cancelled');
-      const reply=assistantReply(current,action,now(),textMode&&catalogText!==text?text:undefined);if(notice)reply.text=notice+'\n\n'+reply.text;
+      const reply=assistantReply(current,action,now(),textMode?text:undefined);
+      if(interpreted?.speciesExclusion && current.result?.status==='followup_clarification_needed'){
+        // The original cards remain in history. A refused exclusion must not re-offer them in its answer.
+        Object.assign(reply,{cards:[],reasons:{},blockers:{},coverage:null,comparison:null,selectionAllowed:false});
+      }
+      if(notice)reply.text=notice+'\n\n'+reply.text;
       // Pot's own sentences in the shopper's language (replyLanguage.cjs); anything else stays as written.
       reply.text=localize(reply.text,chatLanguage(doc.messages));
       doc={...doc,version:doc.version+1,updatedAt:now(),pending:null,pendingTextNotice:null,requiresReconfirmation:action.type!=='select'||current.needs_reconfirmation,

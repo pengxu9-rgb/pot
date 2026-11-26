@@ -3,6 +3,7 @@
 // A small request grammar, not a title/alias matcher. Only completely consumed
 // instructions may be separated from one complete card identity. Unknown text
 // stays with the catalog's existing strict interpretation and clarification.
+const CATALOG_COMMAND = /^(?:(?:please\s+)?(?:recommend|find|show(?:\s+me)?|search(?:\s+for)?|compare)\s+|(?:比较|比較|对比|對比|查找|推荐|推薦)\s*(?:一[张張]\s*)?)/iu;
 const AUXILIARY = [
   /^(?:please\s+)?keep (?:printing and grade|printing, language and grade|printing, language, grade and currency) groups separate$/i,
   /^(?:please\s+)?show seller grade claims and certificate evidence$/i,
@@ -13,7 +14,7 @@ const AUXILIARY = [
 const IDENTITY_NEGATION = /\b(?:not|no|except|avoid|exclude|without|never|instead|rather|don[’']t|do not|cannot|can[’']t|same|more|another|other|these|those|this|that|and|or|vs|versus)\b|不要|不是|排除|除外|ではない|말고|제외/iu;
 const COPY_OR_ACTION = /\b(?:psa|bgs|cgc|ars|pgc|grade[ds]?|grading|cert(?:ificate)?s?|authentic\w*|verify|verified|seller|merchant|stores?|offers?|listings?|price[sd]?|shipping|payment|checkout|budget|buy|purchase|select|choose|confirm|holo\w*|reverse|foil|normal|master\s*ball|pok[eé]\s*ball)\b/iu;
 // Whole trailing phrases only: "の値段は", "の相場はいくらですか", "はいくら", "いくら", "的价格", "多少钱".
-const PRICE_SUFFIX = /\s*(?:(?:の)?(?:値段|価格|相場)(?:は|って)?(?:いくら)?|(?:は|って)?いくら)(?:ですか|でしょうか|ですかね)?$|\s*(?:的)?(?:价格|价钱|多少钱)(?:是多少)?(?:呢)?$/u;
+const PRICE_SUFFIX = /\s*(?:(?:の)?(?:値段|価格|相場)(?:は|って)?(?:いくら)?|(?:は|って)?いくら)(?:ですか|でしょうか|ですかね)?$|\s*(?:的)?(?:价格|價格|价钱|價錢|多少钱|多少錢)(?:是多少)?(?:呢)?$/u;
 // A grade written without a space ("PSA10") and a marketplace name are scope, not part of a card's identity; the word
 // boundary in COPY_OR_ACTION misses the first. Either one keeps the message on its existing research path.
 const GRADE_OR_MARKET = /\b(?:psa|bgs|cgc|ars|pgc)\s*\d|\b(?:snkrdunk|mercari|ebay|shopify|yahoo)\b/iu;
@@ -54,8 +55,7 @@ function catalogChatRequest(input) {
   }
   // "…いくら。不要下单或付款": the price phrase is last only once the instruction is removed.
   if (!price) stripPrice();
-  const command = /^(?:(?:please\s+)?(?:recommend|find|show(?:\s+me)?|search(?:\s+for)?|compare)\s+|(?:比较|对比|查找|推荐)\s*)/iu;
-  identity = identity.replace(command, '');
+  identity = identity.replace(CATALOG_COMMAND, '');
   // Consume a complete, recognized market-action wrapper, never isolated words.
   const before = identity;
   identity = identity.replace(/^(?:seller|merchant) (?:listings|offers) for\s+/iu, '')
@@ -96,4 +96,4 @@ function catalogChatRequest(input) {
 // True when text carries a negation, a physical-copy qualifier or a market action: scope that a restart would drop.
 const hardQualifier = text => typeof text === 'string' && (IDENTITY_NEGATION.test(text.normalize('NFKC')) || COPY_OR_ACTION.test(text.normalize('NFKC')) || GRADE_OR_MARKET.test(text.normalize('NFKC')));
 
-module.exports = {catalogChatRequest, hardQualifier};
+module.exports = {catalogChatRequest, hardQualifier, CATALOG_COMMAND};

@@ -1,5 +1,23 @@
 # Pot shopper cross-check · 26 November 2026
 
+## Verified local fixes
+
+All 35 previously failing shopper cases now pass on `codex/verify-20261126`. The release evidence below describes `2937ad35`. The fixes and tests are local.
+
+| Shopper request | Verified result after the fix |
+|---|---|
+| `日版喷火龙ex349/190SV4A` or a Traditional Chinese price question about that printing | Both return the same two Japanese printings as the English control. The shopper’s original words remain in chat. All 1,696 shipped Chinese species spellings round-trip in the lookup test. |
+| `不要皮卡丘`, `唔要皮卡丘`, `ピカチュウじゃないカード` or `Anything except Pikachu` | The shopping chat uses the catalog’s whole-species exclusion. When an exact-printing follow-up requires clarification, the new answer contains no excluded cards and the earlier turn retains its history. |
+| `PSA 9` followed by `not PSA 9` | The next listing request drops the rejected grade. Ranges and grades inside URLs leave the exact filter unset. A price or collector number beside an explicit grade preserves the requested grade. |
+| A purchase request, buying advice, a price-history question or a reminder about the printing on screen | Each reaches its intended response with the same printing selected. The printing reminder names the set, collector number and finish without a second lookup. |
+| A short follow-up after Cantonese, Traditional Chinese or Japanese | Printing codes inherit the chat language. A quoted Japanese card title preserves the surrounding Chinese language. The spelling-correction notice is localized. |
+
+**Final offline checks.** The full Node suite passed **1,266/1,266** with zero failures, skips or cancellations. The shopper-routing file also passed **53/53** in a separate run. TypeScript passed with zero diagnostics. ESLint had zero errors and 7 existing warnings. The standalone build listed 25 routes, generated all 6 static pages and produced its server with no traced `src/lib` directory. The configured Python acceptance suite passed **790/790** across eight groups, plus **10/10** embedded adapter tests. All six final commands left both network-guard logs empty.
+
+One earlier test expected compact Chinese identities to be sent untranslated. Its updated assertions check the preserved shopper text, the exact outgoing English identity and the existing 200-character reply boundary. The independent question-frame findings remain open on the read-only future branch. Production behavior and live seller inventory are **unsure**.
+
+## Original release cross-check
+
 **Three failures matter most for outside testers.** A fully specified Chinese card request can return zero printings where the English equivalent returns two. Excluding Pikachu can return a list containing only Pikachu. A shopper who rejects PSA 10 can still get an outgoing seller query restricted to PSA 10. Each reproduced offline using the release code. The table below distinguishes a wrong catalog result from a wrong request observed at the UI boundary.
 
 ## Scope and results

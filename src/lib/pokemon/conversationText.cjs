@@ -1,5 +1,6 @@
 'use strict';
-const {catalogChatRequest,hardQualifier}=require('./catalogChatRequest.cjs');
+const {catalogChatRequest,hardQualifier,CATALOG_COMMAND}=require('./catalogChatRequest.cjs');
+const {catalogNames}=require('./chineseNames.cjs');
 
 // This is a bounded chat interpretation, not a catalog alias or fuzzy matcher.
 // Never rewrite identifiers/links, and retain the original text in the message.
@@ -47,6 +48,21 @@ function bareSubject(value){
   return text;
 }
 
+// The catalog has a whole-species exclusion operation. Recognize only a complete
+// exclusion here: a qualifier, a coordinate or another subject needs its own scope.
+function excludedSpecies(value) {
+  const text = value.trim().replace(/[.!?。！？]+$/u, '').trim();
+  const before = /^(?:anything (?:except|but)|everything except|exclude|except|avoid|no)\s+(.+?)(?:\s+cards?)?$/iu.exec(text)
+    || /^(?:我)?(?:不要|不想要|唔要|唔想要|排除)\s*(.+?)(?:\s*(?:的|嘅)?卡(?:牌)?)?$/u.exec(text);
+  const after = /^(.+?)\s*(?:じゃない|ではない|以外の)カード$/u.exec(text);
+  const name = (before?.[1] || after?.[1] || '').trim();
+  if (!name) return null;
+  if (SPECIES.has(nameKey(name))) return name;
+  // An everyday Chinese word can be unambiguous as the entire species argument.
+  const translated = catalogNames(name).text;
+  return SPECIES.has(nameKey(translated)) ? translated : null;
+}
+
 function missingSubject(result) {
   return result?.discovery?.task==='need_character_or_coordinates'
     && Array.isArray(result.candidate_cards)&&result.candidate_cards.length===0
@@ -58,28 +74,48 @@ function missingSubject(result) {
     && ['collection_evidence','collection_scope','scope_or_new_question'].includes(result.next_step?.field);
 }
 
+function explicitQuestion(value) {
+  const match=/^[“"'‘]?(?:new\s+(?:collection\s+)?question)(?:\s*[:：]\s*[”"'’]?\s*|[”"'’]?\s+)(.+)$/i.exec(value);
+  return match?.[1].trim();
+}
+
 function conversationText(text,result,previousUserText) {
   const interpreted=normalize(text,result?200:2000),value=interpreted.text;
+  // A recommendation reply refines the current goal. A discovery reply keeps
+  // its original text and asks for clarification if that goal cannot be refined.
+  const excluded = (!result || text.length <= 200) && excludedSpecies(value);
+  if (excluded) {
+    const clause = 'exclude ' + excluded;
+    const action = result
+      ? {type:'reply', text: result.recommendation ? clause : value}
+      : {type:'ask', question:'Recommend cards, ' + clause};
+    return {action, notice:interpreted.notice, speciesExclusion:true};
+  }
   const request=catalogChatRequest(value);
   // A price question about one complete card: find the card, then say where its prices are. Pot states no price here.
   const PRICE_NOTICE='I looked up the card in your price question. Choose its printing, then Find seller listings to see seller asks and, where available, recent sold prices. Your original message is kept above. Seller grade and certificate claims remain unverified.';
   const separationNotice=request?.price?PRICE_NOTICE:(request?.segmented?'I separated the complete card identity from comparison and safety instructions.':'I treated the complete card identity as a new catalog question.')+' Your original message is kept above. Choose the catalog printing separately; seller grade and certificate claims remain unverified.';
+  // A localized language prefix is part of the printing identity. Use the parsed
+  // language even when the original also fits the loose standalone-title grammar.
+  const localizedCommand = /^\p{Script=Han}/u.test(value) && CATALOG_COMMAND.test(value);
+  const languageAlias = request && /^(Japanese|English) /.test(request.question)
+    && !/\b(?:Japanese|English)\b/iu.test(value);
+  const goalText = request && (localizedCommand || languageAlias) ? request.question : value;
   if (!result) return request&&(request.segmented||!standaloneCardGoal(value))
     ?{action:{type:'ask',question:request.question},notice:[interpreted.notice,separationNotice].filter(Boolean).join('\n\n')}
-    :{action:{type:'ask',question:value},notice:interpreted.notice};
+    :{action:{type:'ask',question:goalText},notice:interpreted.notice};
   // Keep the existing reply length boundary, including after correction. A new
   // question never provides an implicit way around the 200-character limit.
   const bounded=text.length<=200&&value.length<=200;
   // The quotes are accepted because the hint shows the phrase in quotes and people copy it.
-  const explicit=/^[“"'‘]?(?:new\s+(?:collection\s+)?question)(?:\s*[:：]\s*[”"'’]?\s*|[”"'’]?\s+)(.+)$/i.exec(value);
-  const question=explicit?.[1].trim();
+  const question=explicitQuestion(value);
   // "New question:" followed by any complete card identity restarts from every state, in every form the bare
   // identity is understood in: set-first, number-first, compact Japanese, a digit in the name, trailing punctuation.
-  const explicitRequest=explicit&&text.length<=200&&value.length<=200?catalogChatRequest(question):null;
+  const explicitRequest=question&&text.length<=200&&value.length<=200?catalogChatRequest(question):null;
   if(explicitRequest)return {action:{type:'ask',question:explicitRequest.question},notice:[interpreted.notice,explicitRequest.price?PRICE_NOTICE:''].filter(Boolean).join('\n\n')};
   const freshRequest=/^(?:please\s+)?(?:recommend|find|show(?:\s+me)?|search(?:\s+for)?)\s+/i.test(value);
-  const restart=bounded&&((question&&standaloneCardGoal(question))||(!explicit&&(freshRequest||missingSubject(result))&&standaloneCardGoal(value)));
-  if(restart)return {action:{type:'ask',question:question||value},notice:interpreted.notice};
+  const restart=bounded&&((question&&standaloneCardGoal(question))||(!question&&(freshRequest||missingSubject(result))&&standaloneCardGoal(value)));
+  if(restart)return {action:{type:'ask',question:question||goalText},notice:interpreted.notice};
   // Pot just asked which character to search and the shopper typed only a name ("gengar", "Japanese Gengar",
   // "ゲンガー"). As a reply the catalog cannot use it, and the shopper is told to restate everything. It is the answer
   // to that question, so ask it as "<name> cards", keeping a language the first question named. Never when the first
@@ -95,14 +131,14 @@ function conversationText(text,result,previousUserText) {
   // A refinement already in force (a filter, a comparison) is scope a restart would drop.
   const refinedScope=[result?.scope_filters,result?.requested_scope,result?.discovery?.scope_filters,result?.discovery?.requested_scope]
     .some(scope=>scope!=null&&(typeof scope!=='object'||Array.isArray(scope)||Object.keys(scope).length>0))||!!result?.comparison||!!result?.discovery?.comparison;
-  if(bounded&&!explicit&&subject&&missingSubject(result)&&plainGoal&&!refinedScope&&!(goalLanguage&&subjectLanguage&&goalLanguage.toLowerCase()!==subjectLanguage)){
+  if(bounded&&!question&&subject&&missingSubject(result)&&plainGoal&&!refinedScope&&!(goalLanguage&&subjectLanguage&&goalLanguage.toLowerCase()!==subjectLanguage)){
     const subjectGoal=(goalLanguage&&!subjectLanguage?goalLanguage+' ':'')+subject+' cards';
     if(standaloneCardGoal(subjectGoal))
       return {action:{type:'ask',question:subjectGoal},notice:[interpreted.notice,`I searched for “${subjectGoal}”. Your original message is kept above.`].filter(Boolean).join('\n\n')};
   }
   if(bounded&&request){
     let question=request.question;
-    const requested=/^(?:please\s+)?(?:recommend|find|show(?:\s+me)?|search(?:\s+for)?|compare)\s+|^(?:比较|对比|查找|推荐)/iu.test(value);
+    const requested=CATALOG_COMMAND.test(value);
     // A bare correction may replace the polluted prose of a fully understood
     // prior question, not silently discard hard language/grade/other scope.
     // Script/native spelling alone never establishes a printing's language.
@@ -140,4 +176,4 @@ function conversationText(text,result,previousUserText) {
   return {action:{type:'reply',text:value},notice:interpreted.notice};
 }
 
-module.exports={conversationText};
+module.exports={conversationText,explicitQuestion};

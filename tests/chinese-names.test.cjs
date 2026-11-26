@@ -61,6 +61,7 @@ test('the chat keeps the shopper\'s Chinese words; the catalog is asked in Engli
   c=await h.chats.send(h.ctx,{id:c.id,version:c.version,text:'推荐一张日版喷火龙ex SV4A 349/190'});
   assert.equal(c.messages[0].text,'推荐一张日版喷火龙ex SV4A 349/190');assert.equal(c.messages[0].catalogText,'推荐一张日版 Charizard ex SV4A 349/190');
   assert.match(JSON.stringify(h.calls),/Charizard ex SV4A 349\/190/);assert.doesNotMatch(JSON.stringify(h.calls),/喷火龙/);
+  assert.deepEqual(c.messages.at(-1).cards.map(card=>card.card_id).sort(),['ja:SV4A:349/190:holo','ja:SV4A:349/190:normal']);
   // The note is written in the shopper's language (replyLanguage.cjs).
   assert.match(c.messages.at(-1).text,/^我在目录里把“喷火龙”当作 Charizard 来查。/);
 });
@@ -71,13 +72,35 @@ test('a Chinese name with a kept grade: both are applied for the catalog, the ch
   assert.doesNotMatch(JSON.stringify(h.calls),/PSA\s*10|喷火龙/);
 });
 
-test('a compact card identity and a long reply are asked as typed, so they are read as before',async()=>{
+test('compact Chinese coordinates keep the printing identity, and translation respects the reply length limit',async()=>{
   const {catalogChatRequest}=require('../src/lib/pokemon/catalogChatRequest.cjs');
   assert.ok(catalogChatRequest('耿鬼173/165SV2a'));assert.equal(catalogChatRequest(catalogNames('耿鬼173/165SV2a').text),null,'the English form is not a compact identity');
   const h=harness();let c=await h.chats.create(h.ctx,{});
   c=await h.chats.send(h.ctx,{id:c.id,version:c.version,text:'喷火龙349/190SV4A'});
-  assert.equal(c.messages[0].catalogText,undefined,'asked as typed');assert.doesNotMatch(c.messages.at(-1).text,/I read/);
+  assert.equal(c.messages[0].text,'喷火龙349/190SV4A');
+  assert.equal(h.calls[0].turns[0].question,'Charizard SV4A 349/190');
+  assert.match(c.messages.at(-1).text,/Charizard/);
   const long='只要日版的'+'耿鬼、喷火龙、皮卡丘、'.repeat(9)+'最好是近几年的卡';assert.ok(long.length<=200&&catalogNames(long).text.length>200);
   c=await h.chats.send(h.ctx,{id:c.id,version:c.version,text:long});
   assert.equal(c.messages.at(-2).text,long);assert.equal(c.messages.at(-2).catalogText,undefined,'not lengthened past the reply limit');
+});
+
+test('Traditional Chinese recommendation and compact restart keep the exact printing', async () => {
+  const h=harness();
+  let chat=await h.chats.create(h.ctx,{});
+  for (const text of ['推薦一張日版噴火龍ex SV4A 349/190','New question: 日版噴火龍ex３４９／１９０ＳＶ４Ａ 的價格是多少？']) {
+    chat=await h.chats.send(h.ctx,{id:chat.id,version:chat.version,text});
+    assert.equal(chat.messages.at(-2).text,text);
+    assert.deepEqual(chat.messages.at(-1).cards.map(card=>card.card_id).sort(),['ja:SV4A:349/190:holo','ja:SV4A:349/190:normal']);
+  }
+  assert.match(chat.messages.at(-1).text,/Find seller listings/);
+});
+
+test('a Chinese recommendation without a printing language includes all matching languages', async () => {
+  const h=harness();
+  let chat=await h.chats.create(h.ctx,{});
+  chat=await h.chats.send(h.ctx,{id:chat.id,version:chat.version,text:'推薦一張噴火龍ex SV4A 349/190'});
+  assert.deepEqual(chat.messages.at(-1).cards.map(card=>card.card_id).sort(),[
+    'en:SV4A:349/190:holo','ja:SV4A:349/190:holo','ja:SV4A:349/190:normal'
+  ]);
 });

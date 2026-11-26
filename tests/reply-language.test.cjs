@@ -186,3 +186,58 @@ test('the spelling correction note is localized while the original and corrected
   assert.match(note, /\p{Script=Han}/u);
   assert.doesNotMatch(note, /I interpreted|Your original message/);
 });
+
+test('whole-species exclusion forms retain the named exclusion', async () => {
+  for (const text of ['No Pikachu cards', '不要皮卡丘卡', '我唔要皮卡丘嘅卡', 'ピカチュウ以外のカード']) {
+    const {chats, ctx} = harness();
+    let chat = await chats.create(ctx, {});
+    chat = await chats.send(ctx, {id: chat.id, version: chat.version, text});
+    assert.equal(chat.messages.at(-2).text, text);
+    assert.deepEqual(chat.workspace.result.preferences.collecting.excluded_dex_ids, [25]);
+    assert.deepEqual(printingIds(chat.messages), []);
+  }
+});
+
+test('a plain species exclusion uses the catalog exclusion while preserving the recommendation goal', async () => {
+  const {chats, ctx} = harness();
+  const goal = 'Recommend Japanese Pikachu cards';
+  let chat = await chats.create(ctx, {});
+  chat = await chats.send(ctx, {id: chat.id, version: chat.version, text: goal});
+  assert.deepEqual(printingIds(chat.messages), ['ja:SV4A:348/190:holo']);
+  const text = 'Anything except Pikachu';
+  chat = await chats.send(ctx, {id: chat.id, version: chat.version, text});
+  assert.equal(chat.messages.at(-2).text, text);
+  assert.equal(chat.workspace.result.goal_question, goal);
+  assert.deepEqual(chat.workspace.result.preferences.collecting.excluded_dex_ids, [25]);
+  assert.deepEqual(printingIds(chat.messages), []);
+});
+
+test('an exclusion after exact coordinates keeps the printing scope and asks for clarification', async () => {
+  const {chats, ctx} = harness();
+  const goal = 'Japanese Pikachu SV4A 348/190';
+  let chat = await chats.create(ctx, {});
+  chat = await chats.send(ctx, {id: chat.id, version: chat.version, text: goal});
+  assert.deepEqual(printingIds(chat.messages), ['ja:SV4A:348/190:holo']);
+  chat = await chats.send(ctx, {id: chat.id, version: chat.version, text: 'Anything except Pikachu'});
+  assert.equal(chat.workspace.result.goal_question, goal);
+  assert.equal(chat.workspace.result.status, 'followup_clarification_needed');
+  assert.equal(chat.workspace.result.selection_allowed, false);
+  assert.deepEqual(printingIds(chat.messages), []);
+  assert.deepEqual(chat.messages[1].cards.map(card => card.card_id), ['ja:SV4A:348/190:holo']);
+  assert.match(chat.messages.at(-1).text, /I couldn’t use “Anything except Pikachu”/);
+});
+
+test('positive species wording and an ambiguous list do not set a species exclusion', async () => {
+  const {chats, ctx} = harness();
+  for (const text of ['Japanese Pikachu cards', 'Anything except Pikachu or Charizard']) {
+    let chat = await chats.create(ctx, {});
+    chat = await chats.send(ctx, {id: chat.id, version: chat.version, text});
+    assert.equal(chat.workspace.result.goal_question, text);
+    assert.equal(chat.workspace.result.preferences.collecting?.excluded_dex_ids, undefined);
+    if (text === 'Japanese Pikachu cards') {
+      assert.deepEqual(printingIds(chat.messages), ['ja:SV4A:348/190:holo']);
+    } else {
+      assert.deepEqual(printingIds(chat.messages), []);
+    }
+  }
+});
