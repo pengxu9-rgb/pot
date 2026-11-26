@@ -5,7 +5,7 @@
 const test=require('node:test'),assert=require('node:assert/strict'),path=require('node:path');
 const {spawnSync}=require('node:child_process');
 const {catalogNames,namesNotice}=require('../src/lib/pokemon/chineseNames.cjs');
-const data=require('../src/lib/pokemon/pokemon-species-names-zh-v1.json');
+const data=require('../src/lib/pokemon/pokemonSpeciesNamesZh.cjs');
 const {createConversationService}=require('../src/lib/pokemon/conversations.cjs');
 const {createPrivateCollectorWorkspace,createMemoryStore}=require('../src/lib/pokemon/vendor/privateCollector.cjs');
 const {createCollectorClient}=require('../src/lib/pokemon/vendor/collectorClient.cjs');
