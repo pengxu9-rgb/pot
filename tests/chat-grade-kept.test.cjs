@@ -1,0 +1,57 @@
+'use strict';
+// Live persona rerun (2026-11-26): the phone chat took "PSA 9" out of the shopper's message before sending it, so the
+// chat showed words the shopper never typed. The chat now records the shopper's own words, and the conversation
+// service asks the catalog without the grade only when the page says it keeps the grade and taking it out keeps the
+// meaning (checked here again). Real conversation service and catalog journey; only transport is a local JSON pipe.
+const test=require('node:test'),assert=require('node:assert/strict'),path=require('node:path');
+const {spawnSync}=require('node:child_process');
+const {createConversationService}=require('../src/lib/pokemon/conversations.cjs');
+const {createPrivateCollectorWorkspace,createMemoryStore}=require('../src/lib/pokemon/vendor/privateCollector.cjs');
+const {createCollectorClient}=require('../src/lib/pokemon/vendor/collectorClient.cjs');
+const root=path.resolve(__dirname,'..');
+function python(value){
+  const r=spawnSync('python3',['-B','-m','tests.chat_identity_rehearsal'],{cwd:path.join(root,'commerce-backend'),input:JSON.stringify(value),encoding:'utf8',timeout:20000,maxBuffer:4*1024*1024});
+  assert.ifError(r.error);assert.equal(r.status,0,r.stderr);return JSON.parse(r.stdout);
+}
+function harness(){
+  const calls=[],records=new Map(),authenticate=async c=>({id:c.id});
+  const client=createCollectorClient({baseUrl:'http://127.0.0.1',allowLoopback:true,maxAttempts:1,timeoutMs:30000,
+    fetchImpl:async(url,options)=>{const request=JSON.parse(options.body);calls.push(request);const result=python({operation:'replay',request});
+      return new Response(JSON.stringify(result),{status:result.error?400:200,headers:{'content-type':'application/json'}});}});
+  const workspace=createPrivateCollectorWorkspace({client,authenticate,store:createMemoryStore()});
+  const store={async get(o,k,id){return structuredClone(records.get(o+'/'+k+'/'+id)||null);},async put(o,k,id,v){records.set(o+'/'+k+'/'+id,structuredClone(v));},async list(){return[];},async delete(o,k,id){records.delete(o+'/'+k+'/'+id);}};
+  return{calls,chats:createConversationService({workspace,authenticate,store}),ctx:{id:'synthetic-grade-kept-owner'}};
+}
+const asked=calls=>JSON.stringify(calls);
+
+test('the chat keeps the shopper\'s own words; the catalog is asked without the kept grade',async()=>{
+  const h=harness();let c=await h.chats.create(h.ctx,{});
+  c=await h.chats.send(h.ctx,{id:c.id,version:c.version,text:'Japanese Charizard ex SV4A 349/190 PSA 10',grade_kept:true});
+  assert.equal(c.messages[0].role,'user');assert.equal(c.messages[0].text,'Japanese Charizard ex SV4A 349/190 PSA 10');
+  assert.ok(h.calls.length>0);assert.doesNotMatch(asked(h.calls),/PSA\s*10/i,'no grade reaches the catalog');
+  assert.match(asked(h.calls),/Charizard ex SV4A 349\/190/);
+  assert.equal(c.messages.at(-1).role,'assistant');assert.equal(c.messages.at(-1).status,'accepted');
+  assert.equal(c.messages[0].catalogText,'Japanese Charizard ex SV4A 349/190','what the catalog was asked is kept for the next turn');
+  assert.equal(c.title,'Japanese Charizard ex SV4A 349/190 PSA 10');
+});
+test('a reply the catalog cannot use quotes the shopper\'s own words, grade included',async()=>{
+  const h=harness();let c=await h.chats.create(h.ctx,{});
+  c=await h.chats.send(h.ctx,{id:c.id,version:c.version,text:'Japanese Charizard ex SV4A 349/190'});
+  c=await h.chats.send(h.ctx,{id:c.id,version:c.version,text:'the shiny one with nice centering PSA 10',grade_kept:true});
+  const reply=c.messages.at(-1).text;
+  assert.match(reply,/I couldn’t use “the shiny one with nice centering PSA 10”/,reply);
+});
+test('without the flag, the message reaches the catalog as typed',async()=>{
+  const h=harness();let c=await h.chats.create(h.ctx,{});
+  c=await h.chats.send(h.ctx,{id:c.id,version:c.version,text:'Japanese Charizard ex SV4A 349/190 PSA 10'});
+  assert.match(asked(h.calls),/PSA 10/);
+});
+test('the flag is refused where taking the grade out would change the meaning, or with no grade at all',async()=>{
+  for(const text of ['Umbreon but not PSA 10','BGS 9.5 or PSA 10 Umbreon','Japanese Charizard ex SV4A 349/190','PSA 10']){
+    const h=harness();const c=await h.chats.create(h.ctx,{});
+    await assert.rejects(h.chats.send(h.ctx,{id:c.id,version:c.version,text,grade_kept:true}),e=>e.code==='invalid_chat_request',text);
+    assert.equal(h.calls.length,0,text);
+  }
+  const h=harness();const c=await h.chats.create(h.ctx,{});
+  await assert.rejects(h.chats.send(h.ctx,{id:c.id,version:c.version,text:'Gengar PSA 9',grade_kept:'yes'}),e=>e.code==='invalid_chat_request');
+});

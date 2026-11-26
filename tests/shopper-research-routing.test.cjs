@@ -55,8 +55,9 @@ function harness(catalog,extra={}){
   const searches=()=>requests.filter(r=>r.operation==='catalog/search').map(r=>r.payload.q);
   const checks=()=>requests.filter(r=>r.operation==='commerce/research').map(r=>r.payload.card_id);
   const agent=()=>requests.filter(r=>r.operation==='chat-send').map(r=>r.payload.text);
+  const gradeKept=()=>requests.filter(r=>r.operation==='chat-send').map(r=>r.payload.grade_kept===true);
   const researchQueries=()=>requests.filter(r=>r.operation==='commerce/research').map(r=>r.payload.query);
-  return{requests,searches,checks,agent,researchQueries,settle,get value(){return value;}};
+  return{requests,searches,checks,agent,gradeKept,researchQueries,settle,get value(){return value;}};
 }
 async function onScreen(h){
   // The shopper opened seller listings for the AR: that card is now on screen.
@@ -81,8 +82,8 @@ test('a follow-up naming the card on screen by its number checks that card, and 
   const h=harness({});await h.settle();await onScreen(h);
   await h.value.send('the 173/165 one. has the price gone up or down lately?');await h.settle();
   assert.deepEqual(h.checks(),[AR.card_id,AR.card_id]);assert.deepEqual(h.searches(),[]);
-  assert.match(h.value.notice,/doesn't record price history/);
-  h.value.newChat();await h.settle();assert.equal(h.value.notice,'','New Chat clears the note');
+  assert.match(h.value.localTurn.answer,/doesn't keep its own price history/);assert.equal(h.value.localTurn.asked,'the 173/165 one. has the price gone up or down lately?');
+  h.value.newChat();await h.settle();assert.equal(h.value.localTurn,null,'New Chat clears the answer');
   const again=harness({});await again.settle();await onScreen(again);
   await again.value.send('is 11100 yen a good price for the 173/165? which listing is the best deal?');await again.settle();
   assert.deepEqual(again.checks(),[AR.card_id,AR.card_id]);assert.equal(again.value.notice,'','not a history question');
@@ -93,7 +94,7 @@ test('anything else goes to the catalog search, not the card on screen: another 
   // without its PSA grade.
   for(const [text,searches,agent] of [['price of the other one',['of other one'],'price of the other one'],
     ['prices for pikachu SV2A 025/165',['pikachu SV2A 025/165'],'prices for pikachu SV2A 025/165'],
-    ['PSA 10 price for the 173/165',['173/165'],'price for the 173/165']]){
+    ['PSA 10 price for the 173/165',['173/165'],'PSA 10 price for the 173/165']]){
     const h=harness({});await h.settle();await onScreen(h);
     await h.value.send(text);await h.settle();
     assert.deepEqual(h.searches(),searches,text);assert.deepEqual(h.checks(),[AR.card_id],text+': no second check of the card on screen');
@@ -104,14 +105,18 @@ test('anything else goes to the catalog search, not the card on screen: another 
 // Live persona test (2026-11-26): a first message with a grade, a price or a buying word went to the catalog search
 // box. When it matched nothing, the shopper saw "No catalog match" and the chat kept nothing; when the search dropped
 // words, it showed unrelated cards (Treasure Tracker for "track this price", Cottonee for "I want to buy this one").
-test('a first message with a grade that the catalog search cannot match goes to the catalog agent, without the grade',async()=>{
+test('a first message with a grade that the catalog search cannot match goes to the catalog agent; the grade is kept for listings',async()=>{
+  // The chat records the shopper's own words; the server asks the catalog without the grade (grade_kept). The second
+  // column is what the server sends the catalog (chatGrade.withoutPsaGrade).
   for(const [text,agent] of [['Japanese Gengar PSA 9 under $1500, any art is fine','Japanese Gengar under $1500, any art is fine'],
     ['推荐一张1500美元以内的PSA 9日版耿鬼','推荐一张1500美元以内的日版耿鬼'],['Moonbreon PSA 10','Moonbreon'],
     ['Umbreon VMAX alt art PSA 10 Evolving Skies','Umbreon VMAX alt art Evolving Skies'],['リザードン ex SAR 151 PSA10 いくら','リザードン ex SAR 151 いくら'],
     ['Moonbreon PSA 10 slab price','Moonbreon price']]){
     const h=harness({});await h.settle();
     await h.value.send(text);await h.settle();
-    assert.deepEqual(h.agent(),[agent],text);assert.equal(h.value.draft,null,text+': no "No catalog match" box');
+    assert.deepEqual(h.agent(),[text],text+': the shopper\'s own words');assert.deepEqual(h.gradeKept(),[true],text);
+    assert.equal(shared.withoutPsaGrade(text),agent,text);assert.equal(h.value.draft,null,text+': no "No catalog match" box');
+    assert.equal(h.value.typedGrade,shared.typedPsaGrade(text),text+': the header shows the grade');
     assert.equal(h.value.flow.grade,shared.typedPsaGrade(text),text+': the grade is kept for the listing check');
     assert.match(h.value.notice,new RegExp('looks for PSA '+shared.typedPsaGrade(text).replace('.','\\.')+' copies'),text);
   }
@@ -137,7 +142,8 @@ test('alerts, tracking and buying get a plain answer and search nothing; the car
     await h.value.send(text);await h.settle();
     assert.deepEqual(h.searches(),[],text);assert.deepEqual(h.agent(),[],text);assert.deepEqual(h.checks(),[AR.card_id],text);
     assert.equal(h.value.card?.card_id,AR.card_id,text+': the card on screen stays');
-    assert.ok(h.value.notice.includes(shared.UNSUPPORTED_TEXT[kind]),text);assert.ok(h.value.notice.startsWith('“'+text.slice(0,20)),text);
+    // Shown as the shopper's line and Pot's answer (fields compared: the hook runs in its own VM context).
+    assert.equal(h.value.localTurn?.asked,text,text);assert.equal(h.value.localTurn?.answer,shared.unsupportedAnswer(kind,{sold:false,buyingOptions:false}),text);
   }
 });
 test('a buying word that names a card to find is still a search',async()=>{
@@ -147,7 +153,7 @@ test('a buying word that names a card to find is still a search',async()=>{
 test('"has it gone up lately?" about the card on screen gets the price-history note and no new check',async()=>{
   const h=harness({});await h.settle();await onScreen(h);
   await h.value.send('has it gone up lately?');await h.settle();
-  assert.deepEqual(h.checks(),[AR.card_id]);assert.deepEqual(h.agent(),[]);assert.match(h.value.notice,/doesn't record price history/);
+  assert.deepEqual(h.checks(),[AR.card_id]);assert.deepEqual(h.agent(),[]);assert.match(h.value.localTurn.answer,/doesn't keep its own price history/);assert.equal(h.value.localTurn.asked,'has it gone up lately?');
 });
 test('a message that only changes the grade rechecks the card on screen at that grade',async()=>{
   for(const text of ['actually PSA 9 instead','PSA 9','改成PSA 9','PSA9にして']){
@@ -159,7 +165,7 @@ test('a message that only changes the grade rechecks the card on screen at that 
   const none=harness({});await none.settle();
   await none.value.send('PSA 10');await none.settle();
   assert.deepEqual(none.searches(),[]);assert.deepEqual(none.agent(),[]);assert.equal(none.value.flow.grade,'10');
-  assert.match(none.value.notice,/Which card or character/);
+  assert.match(none.value.localTurn.answer,/Which card or character/);assert.equal(none.value.typedGrade,'10');
   for(const text of ['PSA 9 or 10','PSA 9 Gengar','psa 10 pikachu please'])assert.equal(shared.gradeOnlyChange(text),'',text);
 });
 
@@ -187,7 +193,7 @@ test('a grade is never taken out of a message that says what it does not want or
   for(const text of ['Show me Umbreon but not PSA 10','BGS 9.5 or PSA 10 Umbreon','PSA 10 皮卡丘 排除 SAR']){
     const h=harness({});await h.settle();
     await h.value.send(text);await h.settle();
-    assert.deepEqual(h.agent(),[text],text);assert.equal(h.value.flow.grade,'',text);assert.doesNotMatch(h.value.notice,/looks for PSA/,text);
+    assert.deepEqual(h.agent(),[text],text);assert.deepEqual(h.gradeKept(),[false],text);assert.equal(h.value.flow.grade,'',text);assert.doesNotMatch(h.value.notice,/looks for PSA/,text);
   }
 });
 test('a typed grade reaches the printing choice on screen, and the next printing choice',async()=>{
@@ -206,7 +212,7 @@ test('the same grade typed twice stays in force',async()=>{
   const h=harness({});await h.settle();
   await h.value.send('Japanese Gengar PSA 9');await h.settle();
   await h.value.send('Gengar PSA 9 under $1500');await h.settle();
-  assert.equal(h.value.flow.grade,'9');assert.deepEqual(h.agent(),['Japanese Gengar','Gengar under $1500']);
+  assert.equal(h.value.flow.grade,'9');assert.deepEqual(h.agent(),['Japanese Gengar PSA 9','Gengar PSA 9 under $1500']);assert.deepEqual(h.gradeKept(),[true,true]);
 });
 test('a grade question about the card on screen that names nothing else rechecks it at that grade',async()=>{
   for(const text of ['how much is a PSA 9?','PSA 9 price?','PSA 9 instead of 10','check PSA 9 instead','只看PSA 9','PSA9でお願い']){
@@ -218,8 +224,35 @@ test('a grade question about the card on screen that names nothing else rechecks
 test('where seller listings are off, the answers do not point at them',async()=>{
   const h=harness({},{readOnlyOffers:false});await h.settle();
   await h.value.send('track this price for me');await h.settle();
-  assert.ok(h.value.notice.includes(shared.UNSUPPORTED_TEXT_NO_LISTINGS.alerts));assert.doesNotMatch(h.value.notice,/Find seller listings/);
+  assert.equal(h.value.localTurn.answer,shared.UNSUPPORTED_TEXT_NO_LISTINGS.alerts);
   await h.value.send('Japanese Gengar');await h.settle();
   await h.value.send('PSA 9');await h.settle();
-  assert.match(h.value.notice,/Seller listings are off/);assert.doesNotMatch(h.value.notice,/Find seller listings/);
+  assert.match(h.value.localTurn.answer,/Seller listings are off/);assert.doesNotMatch(h.value.localTurn.answer,/Find seller listings/);
+});
+
+test('the next message clears an earlier answer pair, and New Chat clears the typed grade from the header',async()=>{
+  const h=harness({});await h.settle();await onScreen(h);
+  await h.value.send('track this price for me');await h.settle();assert.ok(h.value.localTurn);
+  await h.value.send('PSA 9');await h.settle();
+  assert.equal(h.value.localTurn.asked,'PSA 9');assert.match(h.value.localTurn.answer,/filtered to PSA 9 claims/);assert.equal(h.value.typedGrade,'9');
+  h.value.newChat();await h.settle();assert.equal(h.value.localTurn,null);assert.equal(h.value.typedGrade,'');
+});
+
+test('the answers name only what the page shows: Recent sales and Buying options when enabled',()=>{
+  assert.doesNotMatch(shared.unsupportedAnswer('buying',{sold:false,buyingOptions:false}),/Buying options/);
+  assert.match(shared.unsupportedAnswer('buying'),/Buying options/);assert.match(shared.unsupportedAnswer('buying'),/Listing details & photos/);
+  assert.doesNotMatch(shared.unsupportedAnswer('alerts',{sold:false}),/sold prices/);assert.match(shared.unsupportedAnswer('alerts'),/recent sold prices/);
+  assert.doesNotMatch(shared.priceHistoryNote({sold:false}),/Recent sales/);assert.match(shared.priceHistoryNote(),/Recent sales/);
+  assert.doesNotMatch(shared.priceHistoryNote({listings:false}),/Find seller listings/);
+});
+test('a new seller-listing check clears an older answer pair',async()=>{
+  const h=harness({});await h.settle();await onScreen(h);
+  await h.value.send('track this price for me');await h.settle();assert.ok(h.value.localTurn);
+  await h.value.researchCard(AR);await h.settle();
+  assert.equal(h.value.localTurn,null,'Find seller listings again clears the earlier answer');
+});
+test('a typed grade in an exact printing question shows in the header',async()=>{
+  const h=harness({'pikachu SV2A 173/165':[AR]});await h.settle();
+  await h.value.send('pikachu SV2A 173/165 PSA 9 price');await h.settle();
+  assert.equal(h.value.draft.grade,'9');assert.equal(h.value.typedGrade,'9');
 });

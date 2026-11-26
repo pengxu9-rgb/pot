@@ -4,6 +4,7 @@ const commerceHistory=require('./commerceHistory.cjs');
 const {chatSummary}=require('./conversationNavigation.cjs');
 const {comparisonRecords}=require('./comparisonRecords.cjs');
 const {conversationText}=require('./conversationText.cjs');
+const {keptGrade,withoutPsaGrade}=require('./chatGrade.cjs');
 const fs=require('node:fs/promises');
 const path=require('node:path');
 const {randomUUID,createHash}=require('node:crypto');
@@ -47,7 +48,8 @@ function recommendationReasons(result,cardId) {
     r.field==='language_set_coordinate'?'Matches your release preference.':
     r.field==='character_name_affiliation'?'Matches a source-bound character-name affiliation; the source does not assert a Pokédex ID.':'Source-backed catalog preference match.');
 }
-function assistantReply(workspace,action,now) {
+// shown: the shopper's own words when the catalog was asked without the grade, so a reply quotes what they typed.
+function assistantReply(workspace,action,now,shown) {
   const r=workspace.result;let text;
   // The catalog's suffix filter can receive an already-empty identity scope.
   // Its zero-result message therefore does not establish which condition failed.
@@ -75,7 +77,7 @@ function assistantReply(workspace,action,now) {
   else if(r?.status==='followup_clarification_needed')text=action?.type==='reply'&&typeof action.text==='string'
     // The hint uses the explicit "New question:" form because it restarts from every state, including one where a
     // filter is in force and a bare card identity is deliberately kept as a reply.
-    ?['I couldn’t use “'+Array.from(action.text).slice(0,80).join('')+'” to narrow the current results, so they are unchanged.',prompt,
+    ?['I couldn’t use “'+Array.from(shown??action.text).slice(0,80).join('')+'” to narrow the current results, so they are unchanged.',prompt,
       'To look up a different card, type “New question:” followed by its name, set code and number (for example “New question: Pikachu SV2a 025/165”), or start a new chat.'].filter(Boolean).join(' ')
     :prompt;
   else if(comparisonNeedsRefresh)text='I’ve updated your preferences. Your saved cards stay in place. '+(prompt||'Refresh the comparison before inspecting a side and setting a target again.');
@@ -149,8 +151,14 @@ function createConversationService({workspace,authenticate,store,now=Date.now,re
   }
   async function operate(context,payload,{signal}={},textMode=false){
     const user=await owner(context);
-    if(!exact(payload,textMode?['id','version','text']:['id','version','action'])||!Number.isInteger(payload.version))fail('invalid_chat_request');
+    const gradeKept=textMode&&Object.hasOwn(payload||{},'grade_kept');
+    if(!exact(payload,textMode?['id','version','text',...(gradeKept?['grade_kept']:[])]:['id','version','action'])||!Number.isInteger(payload.version))fail('invalid_chat_request');
     if(textMode&&(typeof payload.text!=='string'||!payload.text.trim()||payload.text.length>2000))fail('invalid_chat_request');
+    // The phone chat keeps a typed PSA grade for its seller-listing check and asks the catalog without it (the catalog
+    // stops at a grade it cannot verify). The chat records the shopper's own words; only the catalog request drops the
+    // grade, and only where taking it out keeps the meaning (checked here again, not taken from the page).
+    if(gradeKept&&(payload.grade_kept!==true||!keptGrade(payload.text)||!withoutPsaGrade(payload.text)))fail('invalid_chat_request');
+    const catalogText=gradeKept?withoutPsaGrade(payload.text):textMode?payload.text.trim():null;
     if(!textMode&&(!payload.action||!['ask','reply','select','compare','choose_comparison','preferences','refine','page','feedback','clear_target','inventory','resolve_owned'].includes(payload.action.type)))fail('invalid_chat_request');
     if(!textMode&&payload.action.type==='reply'&&(typeof payload.action.text!=='string'||!payload.action.text.trim()||payload.action.text.length>2000))fail('invalid_chat_request');
     if(!textMode&&payload.action.type==='ask'&&(typeof payload.action.question!=='string'||!payload.action.question.trim()||payload.action.question.length>2000))fail('invalid_chat_request');
@@ -159,12 +167,13 @@ function createConversationService({workspace,authenticate,store,now=Date.now,re
     try {
       doc=await read(user,payload.id);if(doc.commercePending)fail('logical_turn_in_progress');if(doc.version!==payload.version)fail('chat_version_conflict');
       current=doc.workspaceId?await workspace.get(context,doc.workspaceId):null;
-      const interpreted=textMode?conversationText(payload.text.trim(),current?.result,[...doc.messages].reverse().find(message=>message.role==='user'&&!message.commerce)?.text):null;
+      const interpreted=textMode?conversationText(catalogText,current?.result,(previous=>previous?.catalogText??previous?.text)([...doc.messages].reverse().find(message=>message.role==='user'&&!message.commerce))):null;
       const action=interpreted?interpreted.action:copy(payload.action);notice=interpreted?.notice||'';
       if(action.type==='reply'&&action.text.length>200)fail('chat_reply_too_long');
       const text=textMode?payload.text.trim():actionText(action);
       const time=now();doc={...doc,version:doc.version+1,updatedAt:time,title:doc.messages.length?doc.title:text.slice(0,100),requiresReconfirmation:true,pending:true,pendingTextNotice:notice||null,commerceAnchor:null,researchResume:null,
-        messages:[...doc.messages,{id:randomUUID(),role:'user',status:'submitted',text,createdAt:time}]};
+        // A grade-kept message also records what the catalog was asked, for the next turn's reading of this one.
+        messages:[...doc.messages,{id:randomUUID(),role:'user',status:'submitted',text,...(gradeKept?{catalogText}:{}),createdAt:time}]};
       // The pending marker survives a process interruption and never confers target authority.
       await putCatalogChat(user,doc);
       if(held.controller.signal.aborted)fail('catalog_cancelled');
@@ -173,7 +182,7 @@ function createConversationService({workspace,authenticate,store,now=Date.now,re
       if(action.type==='select')current=await workspace.save(context,{id:current.id,version:current.version},{signal:held.controller.signal});
       current=await workspace.get(context,current.id);
       if(held.controller.signal.aborted)fail('catalog_cancelled');
-      const reply=assistantReply(current,action,now());if(notice)reply.text=notice+'\n\n'+reply.text;
+      const reply=assistantReply(current,action,now(),gradeKept?text:undefined);if(notice)reply.text=notice+'\n\n'+reply.text;
       doc={...doc,version:doc.version+1,updatedAt:now(),pending:null,pendingTextNotice:null,requiresReconfirmation:action.type!=='select'||current.needs_reconfirmation,
         messages:[...doc.messages,reply]};
       await putCatalogChat(user,doc);return view(await read(user,doc.id),current);
