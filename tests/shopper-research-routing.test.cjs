@@ -278,3 +278,186 @@ test('Traditional Chinese buying and alert requests get the answer; advice, sort
   for(const text of ['別のカードでPSA 10','特別イラストのピカチュウ PSA 10','特別版的PSA 10皮卡丘','PSA 10 别的版本'])assert.equal(shared.keptGrade(text),'10',text);
   assert.equal(shared.keptGrade('别买 PSA 10'),'');
 });
+
+// Cross-check the outbound listing query as well as the header. A catalog miss
+// can otherwise leave a filter behind even when chat-send preserved the words.
+for (const text of ['别买 PSA 10', 'PSA 10じゃないカード', '唔要 PSA 10 嘅卡',
+  '卡号 173/165，PSA 9 或 10', 'PSA 9 or better under $100',
+  'What does https://cards.example.invalid/item/PSA10 mean?']) {
+  test('no exact grade is selected from ' + text, async () => {
+    const h = harness({});
+    await h.settle();
+    await h.value.send(text);
+    await h.settle();
+    const header = h.value.typedGrade;
+    await h.value.researchCard(AR);
+    await h.settle();
+    assert.deepEqual({
+      header,
+      kept: h.gradeKept().includes(true),
+      sellerGrade: h.researchQueries().some(query => /PSA \d/.test(query)),
+    }, {header: '', kept: false, sellerGrade: false});
+  });
+}
+
+test('explicitly withdrawing the last grade stops the next seller check using it', async () => {
+  const h = harness({});
+  await h.settle();
+  await h.value.send('PSA 9');
+  await h.settle();
+  await h.value.send('not PSA 9');
+  await h.settle();
+  await h.value.researchCard(AR);
+  await h.settle();
+  assert.doesNotMatch(h.researchQueries().at(-1), /PSA 9/);
+});
+
+test('a sentence-final period leaves the requested grade available for listings', async () => {
+  const h = harness({});
+  await h.settle();
+  await h.value.send('English card PSA 9.');
+  await h.settle();
+  assert.equal(h.value.typedGrade, '9');
+});
+
+test('a decimal whole grade starts a conversation the same way as the integer grade', async () => {
+  const h = harness({});
+  await h.settle();
+  await h.value.send('PSA 9.0');
+  await h.settle();
+  assert.deepEqual([h.value.error, h.value.typedGrade, h.value.localTurn?.asked], ['', '9', 'PSA 9.0']);
+});
+
+for (const text of ['可以幫我買這張嗎？', 'would you buy it for me?']) {
+  test('polite purchase request answers in place: ' + text, async () => {
+    const h = harness({});
+    await h.settle();
+    await onScreen(h);
+    await h.value.send(text);
+    await h.settle();
+    assert.equal(h.value.localTurn?.answer, shared.localize(
+      shared.unsupportedAnswer('buying', {buyingOptions: false}), shared.messageLanguage(text)));
+    assert.equal(h.value.card?.card_id, AR.card_id);
+    assert.deepEqual(h.searches(), []);
+    assert.deepEqual(h.agent(), []);
+  });
+}
+
+for (const [text, kind] of [['提醒我一下，這張是哪一版？', 'alerts'], ['唔好幫我買呢張', 'buying']]) {
+  test('preserve the request without an unrelated capability answer: ' + text, async () => {
+    const h = harness({});
+    await h.settle();
+    await onScreen(h);
+    await h.value.send(text);
+    await h.settle();
+    assert.notEqual(h.value.localTurn?.answer, shared.localize(
+      shared.unsupportedAnswer(kind, {buyingOptions: false, sold: false}), shared.messageLanguage(text)));
+  });
+}
+
+test('a neutral grade reply inherits Traditional Chinese from the preceding local message', async () => {
+  const h = harness({});
+  await h.settle();
+  await h.value.send('幫我買這張');
+  await h.settle();
+  assert.equal(h.value.localTurn.lang, 'zh-Hant');
+  await h.value.send('PSA 9');
+  await h.settle();
+  assert.equal(h.value.localTurn.lang, 'zh-Hant');
+});
+
+test('a card question with a grade still reaches the catalog when seller listings are off', async () => {
+  const h = harness({}, {readOnlyOffers: false});
+  await h.settle();
+  await h.value.send('English card PSA 9');
+  await h.settle();
+  assert.deepEqual(h.agent(), ['English card PSA 9']);
+  assert.equal(h.value.sheet, null);
+  assert.deepEqual(h.checks(), []);
+});
+
+for (const text of ['這張卡的價格走勢如何？', 'このカードの価格は上がった？']) {
+  test('price history about the card on screen gets the local history answer: ' + text, async () => {
+    const h = harness({});
+    await h.settle();
+    await onScreen(h);
+    await h.value.send(text);
+    await h.settle();
+    assert.equal(h.value.localTurn?.answer,
+      shared.localize(shared.priceHistoryNote({sold: false}), shared.messageLanguage(text)));
+    assert.equal(h.value.card?.card_id, AR.card_id);
+  });
+}
+
+test('Cantonese conditional price alert keeps the card and receives the Traditional answer', async () => {
+  const h = harness({});
+  await h.settle();
+  await onScreen(h);
+  await h.value.send('如果平咗就通知我');
+  await h.settle();
+  assert.equal(h.value.localTurn.answer, shared.localize(shared.unsupportedAnswer('alerts', {sold: false}), 'zh-Hant'));
+  assert.equal(h.value.card?.card_id, AR.card_id);
+  assert.deepEqual(h.agent(), []);
+});
+
+test('nickname and budget remain intact in a mixed first message with an explicit grade', async () => {
+  const text = 'Moonbreon PSA 9 under $80';
+  const h = harness({});
+  await h.settle();
+  await h.value.send(text);
+  await h.settle();
+  assert.deepEqual(h.agent(), [text]);
+  assert.deepEqual(h.gradeKept(), [true]);
+  assert.equal(shared.withoutPsaGrade(text), 'Moonbreon under $80');
+});
+
+for (const text of ['not PSA 10', '不要 PSA 10']) {
+  test('a fresh exclusion leaves the listing grade empty: ' + text, async () => {
+    const h = harness({});
+    await h.settle();
+    await h.value.send(text);
+    await h.settle();
+    assert.deepEqual(h.agent(), [text]);
+    assert.deepEqual(h.gradeKept(), [false]);
+    assert.equal(h.value.typedGrade, '');
+  });
+}
+
+async function selectPrintingFromSearch() {
+  const query = 'Sample card XA1 173/165';
+  const card = {...AR, name: 'Sample card', set_code: 'XA1', card_id: 'ja:XA1:173/165:holo'};
+  const h = harness({[query]: [card]});
+  await h.settle();
+  await h.value.send(query + ' price');
+  await h.settle();
+  assert.equal(h.value.thread, null);
+  await h.value.researchCard(h.value.draft.cards[0]);
+  await h.settle();
+  h.value.setSheet(null);
+  await h.settle();
+  assert.equal(h.value.card?.card_id, card.card_id);
+  assert.equal(h.value.thread?.workspace, null);
+  return {h, card};
+}
+
+test('buying advice about the selected printing retains a printing reference', async () => {
+  const {h, card} = await selectPrintingFromSearch();
+  const before = h.requests.length;
+  await h.value.send('should I buy this?');
+  await h.settle();
+  const operations = h.requests.slice(before);
+  const referencesPrinting = operations.some(({payload}) =>
+    JSON.stringify(payload).includes(card.card_id) || JSON.stringify(payload).includes(card.collector_number));
+  assert.ok(referencesPrinting || h.value.card?.card_id === card.card_id,
+    'the advice turn lost the selected printing in both the UI and its requests');
+});
+
+test('an instruction to purchase the same selected printing gets the local buying answer', async () => {
+  const {h, card} = await selectPrintingFromSearch();
+  const before = h.requests.length;
+  await h.value.send('please buy it for me');
+  await h.settle();
+  assert.equal(h.value.localTurn?.answer, shared.unsupportedAnswer('buying', {buyingOptions: false}));
+  assert.equal(h.value.card?.card_id, card.card_id);
+  assert.equal(h.requests.length, before);
+});

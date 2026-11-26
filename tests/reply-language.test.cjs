@@ -94,3 +94,95 @@ test('a follow-up with no sign of a language keeps the chat\'s language',async()
   const user=c.messages.filter(m=>m.role==='user').at(-1),reply=c.messages.at(-1).text;
   assert.equal(user.language,'zh-Hans');assert.match(reply,/^我没法用“好”来缩小当前结果/,reply);
 });
+
+async function shopperMessages(...texts) {
+  const {chats, ctx} = harness();
+  let chat = await chats.create(ctx, {});
+  for (const text of texts) chat = await chats.send(ctx, {id: chat.id, version: chat.version, text});
+  return chat.messages;
+}
+
+const japanesePrintings = ['ja:SV4A:349/190:holo', 'ja:SV4A:349/190:normal'];
+function printingIds(messages) {
+  return messages.at(-1).cards.map(card => card.card_id).sort();
+}
+
+test('an explicit Japanese printing resolves when its name and language are written in Chinese', async () => {
+  const control = await shopperMessages('Japanese Charizard ex SV4A 349/190');
+  assert.deepEqual(printingIds(control), japanesePrintings);
+  const messages = await shopperMessages('日版喷火龙ex SV4A 349/190');
+  assert.deepEqual(printingIds(messages), japanesePrintings);
+});
+
+test('an exact price question resolves the same two printings in both Chinese scripts', async () => {
+  const simplified = await shopperMessages('日版喷火龙ex SV4A 349/190 的价格是多少？');
+  assert.deepEqual(printingIds(simplified), japanesePrintings);
+  const traditional = await shopperMessages('日版噴火龍ex SV4A 349/190 的價格是多少？');
+  assert.deepEqual(printingIds(traditional), japanesePrintings);
+  assert.match(traditional.at(-1).text, /Find seller listings/);
+});
+
+test('every distinct spelling in the shipped name table resolves to its full species', () => {
+  const {records} = require('../src/lib/pokemon/pokemonSpeciesNamesZh.cjs');
+  const {catalogNames} = require('../src/lib/pokemon/chineseNames.cjs');
+  const wrong = [];
+  for (const [, expected, simplified, traditional] of records) {
+    for (const spelling of new Set([simplified, traditional])) {
+      const translated = catalogNames(spelling);
+      if (translated.text !== expected || translated.names.length !== 1 ||
+          translated.names[0][0] !== spelling || translated.names[0][1] !== expected) {
+        wrong.push({spelling, expected, actual: translated.text});
+      }
+    }
+  }
+  assert.deepEqual(wrong, []);
+});
+
+for (const text of ['不要皮卡丘', '唔要皮卡丘', 'ピカチュウじゃないカード', 'Anything except Pikachu']) {
+  test('a species exclusion cannot recommend the excluded cards: ' + text, async () => {
+    const messages = await shopperMessages(text);
+    const excludedCards = printingIds(messages).filter(id =>
+      ['en:BASE1:058/102:normal', 'ja:SV4A:348/190:holo'].includes(id));
+    assert.deepEqual(excludedCards, [], messages.at(-1).text);
+  });
+}
+
+for (const [text, language, script] of [
+  ['有冇未開封嘅卡？', 'zh-Hant', /哪個|目錄/],
+  ['我想收藏「ひかるコイキング」', 'zh-Hans', /哪个|目录/],
+  ['相場', 'ja', /価格/],
+]) {
+  test('reply language follows the language of the question: ' + text, async () => {
+    const messages = await shopperMessages(text);
+    assert.equal(messages[0].language, language);
+    assert.match(messages.at(-1).text, script);
+  });
+}
+
+for (const text of ['SV4A 349/190', '耿鬼']) {
+  test('script-neutral shopping identifiers preserve an established Traditional chat: ' + text, async () => {
+    const messages = await shopperMessages('我想睇噴火龍嘅卡', text);
+    assert.ok(messages[1].cards.length > 0);
+    assert.equal(messages[0].language, 'zh-Hant');
+    assert.equal(messages[2].language, 'zh-Hant');
+    assert.match(messages.at(-1).text, /選|沒|縮|這|範圍|目錄/);
+  });
+}
+
+test('a Cantonese shopper can reuse the English restart command to reach the requested card', async () => {
+  const text = 'New question: 日版皮卡丘 SV4A 348/190';
+  const messages = await shopperMessages('我想睇噴火龍嘅卡', text);
+  assert.equal(messages.at(-2).text, text);
+  assert.deepEqual(printingIds(messages), ['ja:SV4A:348/190:holo']);
+});
+
+test('the spelling correction note is localized while the original and corrected names stay intact', async () => {
+  const text = '我想找 pikacu 的卡';
+  const messages = await shopperMessages(text);
+  assert.equal(messages.at(-2).text, text);
+  const note = messages.at(-1).text.split('\n\n')[0];
+  assert.match(note, /pikacu/i);
+  assert.match(note, /Pikachu/);
+  assert.match(note, /\p{Script=Han}/u);
+  assert.doesNotMatch(note, /I interpreted|Your original message/);
+});
