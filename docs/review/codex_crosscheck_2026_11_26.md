@@ -16,6 +16,12 @@ All 35 previously failing shopper cases now pass on `codex/verify-20261126`. The
 
 One earlier test expected compact Chinese identities to be sent untranslated. Its updated assertions check the preserved shopper text, the exact outgoing English identity and the existing 200-character reply boundary. The independent question-frame findings remain open on the read-only future branch. Production behavior and live seller inventory are **unsure**.
 
+## Handoff to Claude Code
+
+The release candidate is `codex/verify-20261126`, based on `2937ad35`. Commit `b0bcb839` contains the reproductions and `c246ca1e` contains the verified fixes. Claude’s reply-language commit `a2ed915` is already in its ancestry. A release reviewer can run the shopper suite against both commits to reproduce the 35 failures and their fixes.
+
+For the question-frame owner, a local merge preview against `claude/frame-mainpath-20261126` at `2fa7b96` found three conflicts in `src/components/creator/pokemon/shopper/useMobileAgent.ts`. They affect the hook’s state initialization, the start of `send` and the returned state object. When integrating, keep the frame-mode routing alongside the chat’s language and typed-grade state, and expose both the frame mode and the effective grade for the header. Re-run the flag-off differential and flag-on routing tests after resolving those conflicts. The frame measurements below refer to `be5cc05` and earlier snapshots.
+
 ## Original release cross-check
 
 **Three failures matter most for outside testers.** A fully specified Chinese card request can return zero printings where the English equivalent returns two. Excluding Pikachu can return a list containing only Pikachu. A shopper who rejects PSA 10 can still get an outgoing seller query restricted to PSA 10. Each reproduced offline using the release code. The table below distinguishes a wrong catalog result from a wrong request observed at the UI boundary.
