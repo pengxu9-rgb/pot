@@ -5,6 +5,7 @@ const {chatSummary}=require('./conversationNavigation.cjs');
 const {comparisonRecords}=require('./comparisonRecords.cjs');
 const {conversationText}=require('./conversationText.cjs');
 const {keptGrade,withoutPsaGrade}=require('./chatGrade.cjs');
+const {catalogNames,namesNotice}=require('./chineseNames.cjs');
 const fs=require('node:fs/promises');
 const path=require('node:path');
 const {randomUUID,createHash}=require('node:crypto');
@@ -158,7 +159,10 @@ function createConversationService({workspace,authenticate,store,now=Date.now,re
     // stops at a grade it cannot verify). The chat records the shopper's own words; only the catalog request drops the
     // grade, and only where taking it out keeps the meaning (checked here again, not taken from the page).
     if(gradeKept&&(payload.grade_kept!==true||!keptGrade(payload.text)||!withoutPsaGrade(payload.text)))fail('invalid_chat_request');
-    const catalogText=gradeKept?withoutPsaGrade(payload.text):textMode?payload.text.trim():null;
+    // Chinese species names are asked as their English names: the catalog knows English and Japanese names only.
+    const named=textMode?catalogNames(gradeKept?withoutPsaGrade(payload.text):payload.text.trim()):null;
+    const catalogText=textMode?(named.names.length?named.text:gradeKept?withoutPsaGrade(payload.text):payload.text.trim()):null;
+    const translatedNotice=named?.names.length?namesNotice(named.names):'';
     if(!textMode&&(!payload.action||!['ask','reply','select','compare','choose_comparison','preferences','refine','page','feedback','clear_target','inventory','resolve_owned'].includes(payload.action.type)))fail('invalid_chat_request');
     if(!textMode&&payload.action.type==='reply'&&(typeof payload.action.text!=='string'||!payload.action.text.trim()||payload.action.text.length>2000))fail('invalid_chat_request');
     if(!textMode&&payload.action.type==='ask'&&(typeof payload.action.question!=='string'||!payload.action.question.trim()||payload.action.question.length>2000))fail('invalid_chat_request');
@@ -168,12 +172,13 @@ function createConversationService({workspace,authenticate,store,now=Date.now,re
       doc=await read(user,payload.id);if(doc.commercePending)fail('logical_turn_in_progress');if(doc.version!==payload.version)fail('chat_version_conflict');
       current=doc.workspaceId?await workspace.get(context,doc.workspaceId):null;
       const interpreted=textMode?conversationText(catalogText,current?.result,(previous=>previous?.catalogText??previous?.text)([...doc.messages].reverse().find(message=>message.role==='user'&&!message.commerce))):null;
-      const action=interpreted?interpreted.action:copy(payload.action);notice=interpreted?.notice||'';
+      const action=interpreted?interpreted.action:copy(payload.action);notice=[translatedNotice,interpreted?.notice].filter(Boolean).join('\n\n');
       if(action.type==='reply'&&action.text.length>200)fail('chat_reply_too_long');
       const text=textMode?payload.text.trim():actionText(action);
       const time=now();doc={...doc,version:doc.version+1,updatedAt:time,title:doc.messages.length?doc.title:text.slice(0,100),requiresReconfirmation:true,pending:true,pendingTextNotice:notice||null,commerceAnchor:null,researchResume:null,
-        // A grade-kept message also records what the catalog was asked, for the next turn's reading of this one.
-        messages:[...doc.messages,{id:randomUUID(),role:'user',status:'submitted',text,...(gradeKept?{catalogText}:{}),createdAt:time}]};
+        // A message asked differently (grade kept, Chinese names) also records what the catalog was asked, for the next
+        // turn's reading of this one.
+        messages:[...doc.messages,{id:randomUUID(),role:'user',status:'submitted',text,...(textMode&&catalogText!==text?{catalogText}:{}),createdAt:time}]};
       // The pending marker survives a process interruption and never confers target authority.
       await putCatalogChat(user,doc);
       if(held.controller.signal.aborted)fail('catalog_cancelled');
@@ -182,7 +187,7 @@ function createConversationService({workspace,authenticate,store,now=Date.now,re
       if(action.type==='select')current=await workspace.save(context,{id:current.id,version:current.version},{signal:held.controller.signal});
       current=await workspace.get(context,current.id);
       if(held.controller.signal.aborted)fail('catalog_cancelled');
-      const reply=assistantReply(current,action,now(),gradeKept?text:undefined);if(notice)reply.text=notice+'\n\n'+reply.text;
+      const reply=assistantReply(current,action,now(),textMode&&catalogText!==text?text:undefined);if(notice)reply.text=notice+'\n\n'+reply.text;
       doc={...doc,version:doc.version+1,updatedAt:now(),pending:null,pendingTextNotice:null,requiresReconfirmation:action.type!=='select'||current.needs_reconfirmation,
         messages:[...doc.messages,reply]};
       await putCatalogChat(user,doc);return view(await read(user,doc.id),current);
