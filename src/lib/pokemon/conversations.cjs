@@ -3,7 +3,7 @@ const family = require('./sourceFamilyAdvisory.cjs');
 const commerceHistory=require('./commerceHistory.cjs');
 const {chatSummary}=require('./conversationNavigation.cjs');
 const {comparisonRecords}=require('./comparisonRecords.cjs');
-const {conversationText,explicitQuestion}=require('./conversationText.cjs');
+const {conversationText,explicitQuestion,titleSpecies}=require('./conversationText.cjs');
 const {keptGrade,withoutPsaGrade}=require('./chatGrade.cjs');
 const {catalogNames,namesNotice}=require('./chineseNames.cjs');
 const {catalogChatRequest}=require('./catalogChatRequest.cjs');
@@ -109,7 +109,7 @@ function assistantReply(workspace,action,now,shown) {
     // The hint uses the explicit "New question:" form because it restarts from every state, including one where a
     // filter is in force and a bare card identity is deliberately kept as a reply.
     ?['I couldn’t use “'+Array.from(shown??action.text).slice(0,80).join('')+'” to narrow the current results, so they are unchanged.',prompt,
-      'To look up a different card, type “New question:” followed by its name, set code and number (for example “New question: Pikachu SV2a 025/165”), or start a new chat.'].filter(Boolean).join(' ')
+      NEW_CARD_HINT].filter(Boolean).join(' ')
     :prompt;
   else if(comparisonNeedsRefresh)text='I’ve updated your preferences. Your saved cards stay in place. '+(prompt||'Refresh the comparison before inspecting a side and setting a target again.');
   else if(r?.discovery?.comparison)text='Here are the recorded differences between these two cards. Open Details to inspect an exact record before deciding.';
@@ -126,6 +126,51 @@ function assistantReply(workspace,action,now,shown) {
     reasons:Object.fromEntries((r?.candidate_cards||[]).map(c=>[c.card_id,recommendationReasons(r,c.card_id)])),
     comparison:copy(r?.discovery?.comparison||null),comparisonNeedsRefresh,coverage:copy(r?.discovery?.coverage||null),
     blockers:copy(r?.card_selection_blockers||{}),selectionAllowed:r?.selection_allowed===true};
+}
+const NEW_CARD_HINT='To look up a different card, type “New question:” followed by its name, set code and number (for example “New question: Pikachu SV2a 025/165”), or start a new chat.';
+function previousCatalogAnswer(messages){
+  return messages.findLast(message=>message.role==='assistant'&&message.status==='accepted'&&!message.commerce);
+}
+// Discovery can decline a whole-species refinement and return its earlier page.
+// Keep that source result intact for the catalog journey. Narrow only the
+// shopper's presentation to titles which identify a different species.
+function applyDeclinedSpecies(current,excluded){
+  const r=current?.result;
+  if(!r||!excluded.length)return false;
+  const allowed=card=>{
+    const species=titleSpecies(card?.name);
+    return species&&!excluded.includes(species);
+  };
+  const cards=r.candidate_cards.filter(allowed);
+  const comparison=r.discovery?.comparison;
+  const hideComparison=comparison&&['left','right'].some(side=>{
+    const records=comparisonRecords(comparison,side);
+    return !records.length||records.some(card=>!allowed(card));
+  });
+  const hideTarget=r.selected_catalog_target&&!allowed(r.selected_catalog_target);
+  const discoveryCards=r.discovery?.cards?.filter(allowed);
+  if(cards.length===r.candidate_cards.length&&!hideComparison&&!hideTarget&&
+     discoveryCards?.length===r.discovery?.cards?.length)return false;
+  const ids=new Set(cards.map(card=>card.card_id));
+  r.candidate_cards=cards;
+  r.card_selection_blockers=Object.fromEntries(Object.entries(r.card_selection_blockers||{}).filter(([id])=>ids.has(id)));
+  r.selection_allowed=r.selection_allowed&&cards.some(card=>!r.card_selection_blockers[card.card_id]?.length);
+  if(r.discovery){
+    if(discoveryCards)r.discovery.cards=discoveryCards;
+    r.discovery.coverage=null;
+    if(hideComparison)r.discovery.comparison=null;
+  }
+  if(r.inventory)r.inventory.missing_catalog_records=cards;
+  if(hideTarget){
+    r.selected_catalog_target=null;r.target_intent=null;
+    current.saved_decision=null;current.needs_reconfirmation=true;
+  }
+  if(!cards.length&&!r.selected_catalog_target&&!r.discovery?.comparison){
+    r.status='followup_clarification_needed';
+    r.next_step={field:'scope_or_new_question',prompt:NEW_CARD_HINT};
+    current.next_step=r.next_step;
+  }
+  return true;
 }
 function actionText(action) {
   if(action.type==='reply')return action.text;
@@ -165,6 +210,7 @@ function createConversationService({workspace,authenticate,store,now=Date.now,re
     current=copy(current);
     if(current&&(busy||doc.pending)){current.result=null;current.saved_decision=null;current.needs_reconfirmation=true;}
     else if(current&&doc.requiresReconfirmation){current.saved_decision=null;current.needs_reconfirmation=true;}
+    applyDeclinedSpecies(current,previousCatalogAnswer(doc.messages)?.declinedSpecies||[]);
     const researchResume=!busy?commerceHistory.resumeContext(doc):null;
     return {...(researchResume?{research_resume:researchResume}:{}),id:doc.id,version:doc.version,title:doc.title,createdAt:doc.createdAt,updatedAt:doc.updatedAt,expiresAt:doc.expiresAt,
       messages:commerceHistory.publicMessages(copy(doc.messages)),busy,workspace:current,requiresRestart:!busy&&!current?.result&&!!doc.workspaceId,
@@ -204,6 +250,12 @@ function createConversationService({workspace,authenticate,store,now=Date.now,re
       const action=interpreted?interpreted.action:copy(payload.action);notice=[translatedNotice,interpreted?.notice].filter(Boolean).join('\n\n');
       if(action.type==='reply'&&action.text.length>200)fail('chat_reply_too_long');
       const text=textMode?payload.text.trim():actionText(action);
+      const excluded=action.type==='ask'?[]:[...(previousCatalogAnswer(doc.messages)?.declinedSpecies||[])];
+      if(excluded.length&&action.type==='select'){
+        const card=current?.result?.candidate_cards?.find(card=>card.card_id===action.card_id);
+        const species=titleSpecies(card?.name);
+        if(!species||excluded.includes(species))fail('catalog_rejected_action');
+      }
       const time=now();doc={...doc,version:doc.version+1,updatedAt:time,title:doc.messages.length?doc.title:text.slice(0,100),requiresReconfirmation:true,pending:true,pendingTextNotice:notice||null,commerceAnchor:null,researchResume:null,
         // A message asked differently (grade kept, Chinese names) also records what the catalog was asked, for the next
         // turn's reading of this one.
@@ -217,10 +269,15 @@ function createConversationService({workspace,authenticate,store,now=Date.now,re
       if(action.type==='select')current=await workspace.save(context,{id:current.id,version:current.version},{signal:held.controller.signal});
       current=await workspace.get(context,current.id);
       if(held.controller.signal.aborted)fail('catalog_cancelled');
-      const reply=assistantReply(current,action,now(),textMode?text:undefined);
-      if(interpreted?.speciesExclusion && current.result?.status==='followup_clarification_needed'){
-        // The original cards remain in history. A refused exclusion must not re-offer them in its answer.
-        Object.assign(reply,{cards:[],reasons:{},blockers:{},coverage:null,comparison:null,selectionAllowed:false});
+      if(interpreted?.speciesExclusion&&current.result?.status==='followup_clarification_needed'&&!excluded.includes(interpreted.speciesExclusion)){
+        excluded.push(interpreted.speciesExclusion);
+      }
+      const displayed=excluded.length?copy(current):current;
+      const narrowed=applyDeclinedSpecies(displayed,excluded);
+      const reply=assistantReply(displayed,action,now(),textMode?text:undefined);
+      if(excluded.length)reply.declinedSpecies=excluded;
+      if(narrowed&&!reply.cards.length&&!reply.comparison&&displayed.result.status==='followup_clarification_needed'){
+        reply.text=action.type==='preferences'?'I’ve updated your preferences. Your saved cards stay in place. '+NEW_CARD_HINT:NEW_CARD_HINT;
       }
       if(notice)reply.text=notice+'\n\n'+reply.text;
       // Pot's own sentences in the shopper's language (replyLanguage.cjs); anything else stays as written.

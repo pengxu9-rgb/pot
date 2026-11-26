@@ -98,3 +98,30 @@ test('compact Chinese coordinates resolve the same printings as the English coor
   assert.deepEqual(spaced, ['ja:SV4A:349/190:holo', 'ja:SV4A:349/190:normal']);
   assert.deepEqual(await resolve('日版喷火龙ex349/190SV4A'), spaced);
 });
+
+test('a requested copy count after an exact grade stays in the catalog question', async () => {
+  const h = harness();
+  let chat = await h.chats.create(h.ctx, {});
+  const text = 'Please find Pikachu PSA 9 and 2 copies if possible';
+  chat = await h.chats.send(h.ctx, {id: chat.id, version: chat.version, text, grade_kept: true});
+  assert.equal(chat.messages[0].text, text);
+  assert.equal(h.calls[0].turns[0].question, 'Please find Pikachu and 2 copies if possible');
+  const {keptGrade, gradeRange} = require('../src/lib/pokemon/chatGrade.cjs');
+  for (const text of ['PSA 9 and PSA 10 copies', 'PSA 9 or 10 copies', 'PSA 9 and 8.5',
+    'Compare PSA 9 and 10 copies', 'Show me both PSA 9 and 10 copies']) {
+    assert.equal(keptGrade(text), '', text);
+    assert.equal(gradeRange(text), true, text);
+  }
+});
+
+test('a negative preference withdraws only the grade it directly rejects', () => {
+  const {withdrawsGrade} = require('../src/lib/pokemon/chatGrade.cjs');
+  for (const text of ["I don't want PSA 9 anymore", 'I no longer want a PSA 9', '我不想要 PSA 9', '我唔想要 PSA 9', 'Avoid PSA 9 copies', '唔要 PSA 9 嘅卡']) {
+    assert.equal(withdrawsGrade(text, '9'), true, text);
+    assert.equal(withdrawsGrade(text, '10'), false, text);
+  }
+  for (const text of ["I don't want a sleeve for PSA 9", "I don't want PSA 9 prices to go up", '我不想等 PSA 9 降价', '我不想要 PSA 9 的卡套',
+    '不要 PSA 9 的价格', '唔要 PSA 9 嘅價錢', 'Avoid PSA 9 prices, they are too high']) {
+    assert.equal(withdrawsGrade(text, '9'), false, text);
+  }
+});

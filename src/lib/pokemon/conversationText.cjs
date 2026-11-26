@@ -38,13 +38,22 @@ function standaloneCardGoal(text) {
 // another language, a rarity, a marketplace, a negation in any script) is not in those lists and stays a reply.
 const {ja: JA_NAMES, dex: DEX_NAMES} = require('./pokeinvestNames.cjs');
 const nameKey = value => value.normalize('NFKC').toLowerCase().replace(/[’']/g, "'").replace(/\s+/g, ' ').trim();
-const SPECIES = new Set([...Object.values(DEX_NAMES), ...Object.keys(JA_NAMES)].map(nameKey));
+// A catalog title can identify a single named species for presentation. Compound,
+// unknown or qualified titles stay ambiguous when the catalog declined an exclusion.
+const speciesByName=new Map(Object.values(DEX_NAMES).map(name=>[nameKey(name),name]));
+for(const [alias,name] of Object.entries(JA_NAMES))speciesByName.set(nameKey(alias),name);
+function titleSpecies(title){
+  if(typeof title!=='string')return null;
+  const key=nameKey(title);
+  return speciesByName.get(key)||speciesByName.get(key.replace(/\s*(?:vmax|vstar|ex|gx|v)$/iu,'').trimEnd())||null;
+}
+
 function bareSubject(value){
   if(typeof value!=='string')return null;
   const text=value.normalize('NFKC').trim().replace(/^["“'‘「]+|["”'’」]+$/gu,'').replace(/[.,!?…。、！？]+$/u,'').trim();
   if(!text||text.length>60||/\d/u.test(text))return null;
   const match=/^(?:(Japanese|English)\s+)?(.+?)(?:\s*(?<![a-z])(ex|gx|v|vmax|vstar))?$/iu.exec(text);
-  if(!match||!SPECIES.has(nameKey(match[2])))return null;
+  if(!match||!speciesByName.has(nameKey(match[2])))return null;
   return text;
 }
 
@@ -57,10 +66,10 @@ function excludedSpecies(value) {
   const after = /^(.+?)\s*(?:じゃない|ではない|以外の)カード$/u.exec(text);
   const name = (before?.[1] || after?.[1] || '').trim();
   if (!name) return null;
-  if (SPECIES.has(nameKey(name))) return name;
+  if (speciesByName.has(nameKey(name))) return name;
   // An everyday Chinese word can be unambiguous as the entire species argument.
   const translated = catalogNames(name).text;
-  return SPECIES.has(nameKey(translated)) ? translated : null;
+  return speciesByName.has(nameKey(translated)) ? translated : null;
 }
 
 function missingSubject(result) {
@@ -89,7 +98,7 @@ function conversationText(text,result,previousUserText) {
     const action = result
       ? {type:'reply', text: result.recommendation ? clause : value}
       : {type:'ask', question:'Recommend cards, ' + clause};
-    return {action, notice:interpreted.notice, speciesExclusion:true};
+    return {action, notice:interpreted.notice, speciesExclusion:speciesByName.get(nameKey(excluded))};
   }
   const request=catalogChatRequest(value);
   // A price question about one complete card: find the card, then say where its prices are. Pot states no price here.
@@ -176,4 +185,4 @@ function conversationText(text,result,previousUserText) {
   return {action:{type:'reply',text:value},notice:interpreted.notice};
 }
 
-module.exports={conversationText,explicitQuestion};
+module.exports={conversationText,explicitQuestion,titleSpecies};

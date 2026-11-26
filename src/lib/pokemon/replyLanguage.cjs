@@ -55,6 +55,19 @@ function messageLanguage(value, previous = 'unknown') {
 // The language of a chat: its latest typed message with a known language. Text a button wrote for the shopper
 // ("Set … as my current catalog target.", "Compare … and …") is not typed and does not change it.
 const BUTTON_TEXT = /^(?:Set \S.* as my current catalog target\.|Compare \S.* and \S.*\.|View details for \S.*\.|I like this option: |Dismiss this option: |Clear my feedback for |Update my collection preferences\.|Use this release: |Show another page of options\.|Clear my current target\.|Apply the catalog records I say I own\.|Confirm the catalog identity of my supplied record\.|Update this collection conversation\.|Inspect catalog record )/u;
+// Replay newly read shopper turns against the language on this device. A bare
+// card code or a name shared by both Chinese scripts then inherits the local
+// context, while an explicit language change from another tab takes effect.
+function languageAfterRefresh(language, before, messages) {
+  const known = new Set((before || []).map(message => message.id));
+  for (const message of messages || []) {
+    if (!known.has(message.id) && message.role === 'user' && !message.commerce
+      && (message.language || !BUTTON_TEXT.test(message.text))) {
+      language = messageLanguage(message.text, language);
+    }
+  }
+  return language;
+}
 function chatLanguage(messages) {
   let language = 'en';
   for (const message of messages || []) {
@@ -263,4 +276,4 @@ function localize(value, lang) {
   return text.replace(new RegExp(KEEP + '(\\d+)' + KEEP, 'gu'), (_, i) => kept[Number(i)]);
 }
 
-module.exports = {messageLanguage, chatLanguage, localize, SENTENCES};
+module.exports = { languageAfterRefresh, messageLanguage, chatLanguage, localize, SENTENCES};

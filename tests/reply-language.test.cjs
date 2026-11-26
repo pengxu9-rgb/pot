@@ -224,7 +224,7 @@ test('an exclusion after exact coordinates keeps the printing scope and asks for
   assert.equal(chat.workspace.result.selection_allowed, false);
   assert.deepEqual(printingIds(chat.messages), []);
   assert.deepEqual(chat.messages[1].cards.map(card => card.card_id), ['ja:SV4A:348/190:holo']);
-  assert.match(chat.messages.at(-1).text, /I couldn’t use “Anything except Pikachu”/);
+  assert.match(chat.messages.at(-1).text, /New question:/);
 });
 
 test('positive species wording and an ambiguous list do not set a species exclusion', async () => {
@@ -240,4 +240,39 @@ test('positive species wording and an ambiguous list do not set a species exclus
       assert.deepEqual(printingIds(chat.messages), []);
     }
   }
+});
+
+test('excluding another species keeps both unrelated exact printings visible', async () => {
+  const {chats,ctx}=harness();
+  let chat=await chats.create(ctx,{});
+  for(const text of ['Japanese Charizard ex SV4A 349/190','Anything except Pikachu']) {
+    chat=await chats.send(ctx,{id:chat.id,version:chat.version,text});
+    assert.deepEqual(printingIds(chat.messages),japanesePrintings);
+  }
+});
+
+test('a declined exclusion survives clarification and finish replies and clears on a fresh goal', async () => {
+  const {chats,ctx}=harness();
+  let chat=await chats.create(ctx,{});
+  const exact='Japanese Pikachu SV4A 348/190';
+  const send=async text=>{ chat=await chats.send(ctx,{id:chat.id,version:chat.version,text}); };
+  await send(exact);
+  for(const text of ['Anything except Pikachu','Which one?','holo']) {
+    await send(text);
+    assert.deepEqual(printingIds(chat.messages),[],text);
+    assert.match(chat.messages.at(-1).text,/New question:/,text);
+    assert.deepEqual(chat.workspace.result.candidate_cards,[],text);
+    assert.equal(chat.workspace.result.selection_allowed,false,text);
+  }
+  chat=await chats.action(ctx,{id:chat.id,version:chat.version,action:{type:'preferences',preferences:{budget_minor:3500,currency:'USD'}}});
+  assert.equal(chat.workspace.result.preferences.budget_minor,3500);
+  assert.equal(chat.workspace.result.preferences.currency,'USD');
+  assert.match(chat.messages.at(-1).text,/updated your preferences/);
+  assert.deepEqual(printingIds(chat.messages),[]);
+  chat=await chats.action(ctx,{id:chat.id,version:chat.version,action:{type:'clear_target'}});
+  chat=await chats.get(ctx,{id:chat.id});
+  assert.deepEqual(chat.workspace.result.candidate_cards,[]);
+  await assert.rejects(chats.action(ctx,{id:chat.id,version:chat.version,action:{type:'select',card_id:'ja:SV4A:348/190:holo'}}));
+  await send('New question: '+exact);
+  assert.deepEqual(printingIds(chat.messages),['ja:SV4A:348/190:holo']);
 });

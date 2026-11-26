@@ -216,6 +216,8 @@ function gradeOnlyChange(text) {
 // ("I want to buy a PSA 10 Pikachu"), advice ("should I buy this?"), a sort ("order them by price"), shipment tracking,
 // a pasted listing link and a "no orders" instruction are not these requests.
 const ALERT_ASK = /\btrack(?:ing)?\s+(?:the\s+|this\s+|its\s+|that\s+|my\s+)?(?:prices?|it|this|that)\b(?!\s+down)|\bprice\s+(?:alerts?|tracking|tracker|watch)\b|\bkeep\s+track\s+of\s+(?:the\s+|its\s+)?prices?\b|(?<![a-z])(?:alert|notify)\s+me\b|\bset\s+(?:up\s+)?(?:an?\s+)?(?:price\s+)?alert\b|\bremind\s+me\s+(?:when|if)\b|\b(?:let\s+me\s+know|tell\s+me)\s+(?:when|if)\s+(?:it|the\s+price|prices?)\s+(?:drops?|falls?|goes\s+(?:down|below|under)|gets?\s+cheaper)\b|\bwhen\s+(?:it|the\s+price)\s+(?:drops?|falls?)\s+(?:below|under|to)\b|\bkeep\s+an\s+eye\s+on\s+(?:it|this|that|the\s+price)\b|\bwatch\s+(?:it|this|that)(?:\s+card)?\s+for\s+me\b|(?:降价|降價|降到|跌到|便宜了|便宜到)[^。！？]{0,12}(?:告诉|告訴|通知|提醒)|盯(?:一下|着|著|住)|(?:追踪|追蹤|跟踪|跟蹤|监控|監控)(?:一下)?(?:价格|價格|价钱|價錢|这张|這張)|(?:价格|價格)(?:追踪|追蹤|跟踪|跟蹤|监控|監控|提醒)|アラート|値下がり(?:したら|時)|安くなったら(?:教えて|通知|知らせて)|価格を?(?:追跡|ウォッチ)/iu;
+const ALERT_TRIGGER = /[补補到][货貨]|(?:如果|一旦|一)有[货貨]|有[货貨](?:的?[时時]候|[时時就便再後后了]|嗰陣)|返[货貨]|重新上架|平咗|平啲|跌[價价咗]|降[价價]|[降跌涨漲升]到|便宜[了到]|[低高][于於过過]|跌[破穿]/u;
+const NOTIFY_SHOPPER = /通知我|提醒我|話[俾畀]我知/u;
 const BUY_ASK = /\b(?:buy|purchase)\s+(?:it|this|that|these|them|this\s+one|that\s+one)\s+for\s+me\b|\b(?:can|could|would)\s+you\s+(?:please\s+)?(?:buy|purchase|order|get)\s+(?:it|this|that|these|them|this\s+one|that\s+one|one)\b|\bplease\s+(?:buy|purchase|order)\b|\bi\s+(?:want|would\s+like|'d\s+like)\s+to\s+(?:buy|purchase|order)\s+(?:it|this|that|these|them|this\s+one|that\s+one)\b|\bbuy\s+me\s+(?:it|this|that|one)\b|\bget\s+(?:it|this|that|this\s+one|that\s+one)\s+for\s+me\b|\b(?:buy|purchase|order)\s+(?:\S+\s+){0,3}for\s+me\b|\bplace\s+(?:an?\s+|the\s+|my\s+)?order\b|\b(?:go\s+to|proceed\s+to)\s+checkout\b|\badd\s+(?:it|this|that)\s+to\s+(?:my\s+)?cart\b|(?:帮我|幫我)(?:买|買|购买|購買|下单|下單|拍下)|(?:给我|給我)(?:买|買|下单|下單)|我要(?:买|買)(?:这|這|那|它)|代购|代購|これ(?:を)?(?:買いたい|購入したい|買います)|買って(?:ください|ほしい|くれ|もらえ)|注文して(?:ください|ほしい)?/iu;
 // Advice and comparison questions about buying ("should I buy this?", "买这张划算吗") are questions, not purchases.
 const BUY_QUESTION = /\b(?:should|worth|would\s+you\s+buy|is\s+it\s+(?:a\s+)?good)\b|划算|值得|值不值|吗|嗎|哪张|哪張|哪个|哪個|哪家|比较好|比較好|建议|建議|べき|お得/iu;
@@ -241,7 +243,7 @@ function unsupportedAsk(text) {
   // A pasted listing link is a product to check; a complete card question goes to the catalog as before.
   if (PASTED_URL.test(raw) || catalogChatRequest(raw)) return null;
   if (NEGATION.test(raw)) return null;
-  if (ALERT_ASK.test(raw) || /(?:平咗|平啲|跌價|跌价|跌咗).{0,16}(?:通知我|提醒我|話[俾畀]我知)|(?:提醒我|通知我).{0,16}(?:降[价價]|降到|跌到|平咗)/u.test(raw)) return "alerts";
+  if (ALERT_ASK.test(raw) || raw.split(/[。！？!?;；\n]/u).some(part => ALERT_TRIGGER.test(part) && NOTIFY_SHOPPER.test(part))) return "alerts";
   if (!BUY_ASK.test(raw)) return null;
   // A polite delegation can end in 嗎 or start with “would you”. Restrict
   // the exception to a complete request so it cannot swallow buying advice.

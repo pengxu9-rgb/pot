@@ -9,6 +9,7 @@ import useConversationCommerce from "../live/useConversationCommerce";
 import type {Offer} from "@/lib/pokemon/commerceTypes";
 import type {Card,Conversation,ConversationSummary,Bookmark,CollectorAction} from "@/lib/pokemon/types";
 const shared=require("@/lib/pokemon/mobileAgent.cjs");
+const {languageAfterRefresh}=require("@/lib/pokemon/replyLanguage.cjs");
 const {variantLabel}=require("@/lib/pokemon/variantLabel.cjs");
 const {changeBookmark}=require("@/lib/pokemon/bookmarkChange.cjs");
 const {preferencePatch}=require("@/lib/pokemon/bnsChatState.cjs");
@@ -50,7 +51,10 @@ export default function useMobileAgent({browsingBeta=false,readOnlyOffers=false,
     if(p.destination)flow.setCountry(p.destination);
   }
   function adopt(value:Conversation,syncGrade=false){
-    const old=threadRef.current;threadRef.current=value;setThread(value);loaded.current=value.id;
+    const old=threadRef.current;
+    if(lastLanguage.current!=="unknown")
+      lastLanguage.current=languageAfterRefresh(lastLanguage.current,old?.messages,value.messages);
+    threadRef.current=value;setThread(value);loaded.current=value.id;
     if(syncGrade||old?.id!==value.id||old?.workspace?.version!==value.workspace?.version)hydrate(value,syncGrade);
     setHistory(prev=>[{id:value.id,title:value.title,updatedAt:value.updatedAt,expiresAt:value.expiresAt},...prev.filter(h=>h.id!==value.id)].sort((a,b)=>b.updatedAt-a.updatedAt));
     // The reply is already loaded. Updating its address must not request a new
@@ -179,10 +183,27 @@ export default function useMobileAgent({browsingBeta=false,readOnlyOffers=false,
     return answered;
   }
   async function catalogAction(action:CollectorAction){
-    const active=threadRef.current;if(!canAct()||!active?.workspace)return;
+    const active=threadRef.current;if(!canAct()||!active?.workspace)return false;
     clearCurrent();
-    // An action's stored message text is built on the server, so its recovery cannot be confirmed here: only the limit.
-    await task("agent",async(signal,current)=>{try{const value=await shared.boundedTurn({send:(s:AbortSignal)=>api<Conversation>("chat-action",{id:active.id,version:active.version,action},s),signal});if(current())adopt(value,true);}catch(e){try{const latest=await shared.boundedTurn({send:(s:AbortSignal)=>api<Conversation>("chat-get",{id:active.id},s),signal,deadlineMs:5000});if(current())adopt(latest,true);}catch{if(current())setReady(false);}throw e;}});
+    let accepted=false;
+    // An action's stored message text is built on the server. A recovery read refreshes the
+    // chat, but cannot prove which tab submitted the action.
+    await task("agent",async(signal,current)=>{
+      try{
+        const value=await shared.boundedTurn({send:(s:AbortSignal)=>api<Conversation>("chat-action",{id:active.id,version:active.version,action},s),signal});
+        if(current()){
+          if(action.type==="preferences")keepTypedGrade(null);
+          adopt(value,true);accepted=true;
+        }
+      }catch(e){
+        try{
+          const latest=await shared.boundedTurn({send:(s:AbortSignal)=>api<Conversation>("chat-get",{id:active.id},s),signal,deadlineMs:5000});
+          if(current())adopt(latest,true);
+        }catch{if(current())setReady(false);}
+        throw e;
+      }
+    });
+    return accepted;
   }
   // Returns true when the question should go to the catalog agent instead: no URL, and the catalog search found no
   // printing for it. A search box saying "No catalog match" was a dead end that the chat never recorded.
@@ -330,7 +351,7 @@ export default function useMobileAgent({browsingBeta=false,readOnlyOffers=false,
     if(!canAct())return;
     if(!threadRef.current?.workspace){setError("Ask a collecting question before sending preferences to the catalog agent.");return;}
     // Saved preferences replace a grade typed earlier in this chat.
-    keepTypedGrade(null);await catalogAction({type:"preferences",preferences:preferencePatch(nextBudget,currency,grade,country)});flow.setRegion(region);
+    if(await catalogAction({type:"preferences",preferences:preferencePatch(nextBudget,currency,grade,country)}))flow.setRegion(region);
   }
   function newChat(){if(running.current||flow.running.current||shopify.running.current||psaPending||transportRunning.current)return;if(desired){running.current=true;setReady(false);}generation.current++;flight.current?.abort();loaded.current=null;setThread(null);threadRef.current=null;clearCurrent();nativeGrade.current="";lastLanguage.current="unknown";keepTypedGrade(null);flow.setGrade("");setBudget(null);setBudgetCurrency(null);setGradePreference("");flow.setCountry("HK");flow.setRegion("");setError("");router.replace(ROOT,{scroll:false});}
   function resume(id:string){if(running.current||flow.running.current||shopify.running.current||psaPending||transportRunning.current)return;setSheet(null);if(id!==thread?.id)router.replace(ROOT+"?conversation="+encodeURIComponent(id),{scroll:false});}

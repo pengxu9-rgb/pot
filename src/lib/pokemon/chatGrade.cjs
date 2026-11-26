@@ -36,13 +36,19 @@ const RIGHT_CHOICE = new RegExp(String.raw`^[\s,，]*${JOIN}\s*(?:psa\s*)?${NUMB
 const LEFT_CHOICE = new RegExp(String.raw`(?<![a-z\d./])${NUMBER}\s*${JOIN}\s*$`, 'iu');
 const AMOUNT_OR_NUMBER = /^\s*(?:\/\s*[a-z\d]|(?:usd|eur|gbp|hkd|jpy|cad|aud|sgd|krw|cny|rmb|yen|yuan|dollars?|bucks|pounds?|euros?)\b|[円元蚊¥￥$€£])/iu;
 const AMOUNT_PREFIX = /(?:[¥￥$€£/]|\b(?:usd|eur|gbp|hkd|jpy|cad|aud|sgd|krw|cny|rmb))\s*$/iu;
+// An additive count with its own copy unit supplies a quantity alongside the grade.
+const COPY_COUNT = /^[\s,，]*(?:and\b|&)\s*\d+\s+cop(?:y|ies)\b/iu;
+const COMPARES_GRADES = /\b(?:both|compar(?:e|ing|ison)|contrast|difference|side\s+by\s+side)\b|比较|比較|对比|對比/iu;
 function gradeRange(text) {
   const value = prose(text);
   for (const grade of value.matchAll(TYPED_GRADE)) {
     const before = value.slice(0, grade.index), after = value.slice(grade.index + grade[0].length);
     if (LOWER_OR_UPPER.test(before) || OPEN_END.test(after)) return true;
     const right = RIGHT_CHOICE.exec(after);
-    if (right && !AMOUNT_OR_NUMBER.test(after.slice(right[0].length))) return true;
+    if (right) {
+      const copyCount = COPY_COUNT.test(after) && !COMPARES_GRADES.test(value);
+      if (!copyCount && !AMOUNT_OR_NUMBER.test(after.slice(right[0].length))) return true;
+    }
     const left = LEFT_CHOICE.exec(before);
     if (left && !AMOUNT_PREFIX.test(before.slice(0, left.index))) return true;
   }
@@ -54,9 +60,16 @@ function keptGrade(text) {
 }
 // Scope a withdrawal to the grade itself. A negative instruction about a
 // purchase or another card need not erase an existing preference.
+const DECLINES_GRADE = /(?:\b(?:not|except|avoid|exclude|without|no|(?:don['’]?t|do\s+not|no\s+longer)\s+want)|不要|不想要|排除|[别別][买買]|唔要|唔想要?)\s*(?:(?:a|any|the)\s+)?psa\s*\d+(?:\.\d+)?/iu;
+const POSTPOSED_EXCLUSION = /psa\s*\d+(?:\.\d+)?\s*(?:じゃない|ではない|以外|除外|말고|제외)/iu;
+// A price or accessory can be the object of “don't want”. The grade itself
+// must finish the object, optionally with a card noun and an ending.
+const GRADE_OBJECT_END = /^\s*(?:cards?|cop(?:y|ies)|slabs?|listings?|(?:的|嘅)?卡(?:牌)?)?\s*(?:any\s?more|again|please|了|啦)?\s*(?:$|[,.;!?，。！？；]|but\b)/iu;
 function withdrawsGrade(text, grade) {
   if (!grade || typedPsaGrade(text) !== grade) return false;
   const value = prose(text);
-  return /(?:\b(?:not|except|avoid|exclude|without|no)|不要|排除|[别別][买買]|唔要|唔想)\s*(?:a\s+)?psa\s*\d|psa\s*\d+(?:\.\d+)?\s*(?:じゃない|ではない|以外|除外|말고|제외)/iu.test(value);
+  const declined = DECLINES_GRADE.exec(value);
+  if (declined && GRADE_OBJECT_END.test(value.slice(declined.index + declined[0].length))) return true;
+  return POSTPOSED_EXCLUSION.test(value);
 }
 module.exports = { typedPsaGrade, withoutPsaGrade, keptGrade, withdrawsGrade, gradeRange, NEGATION };
