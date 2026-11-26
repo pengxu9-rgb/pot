@@ -26,7 +26,7 @@ export default function useMobileAgent({browsingBeta=false,readOnlyOffers=false,
     [draft,setDraft]=useState<CatalogDraft|null>(null),[card,setCard]=useState<Card|null>(null),[sheet,setSheet]=useState<Sheet>(null),[restoredResearchAnchor,setRestoredResearchAnchor]=useState(false),[certificate,setCertificate]=useState(""),[certificateOfferId,setCertificateOfferId]=useState(""),
     [certificateEvidenceOffer,setCertificateEvidenceOffer]=useState<Offer|null>(null),[budget,setBudget]=useState<number|null>(null),[boot,setBoot]=useState(0),[budgetCurrency,setBudgetCurrency]=useState<string|null>(null),[gradePreference,setGradePreference]=useState(""),[compareIds,setCompareIds]=useState<string[]>([]),[notice,setNotice]=useState(""),[typedGradeShown,setTypedGradeShown]=useState(""),
     // A request Pot cannot do yet, and its answer: shown as a pair of chat lines until the next message. Not saved.
-    [localTurn,setLocalTurn]=useState<{asked:string;answer:string}|null>(null);
+    [localTurn,setLocalTurn]=useState<{asked:string;answer:string;lang:string}|null>(null);
   const generation=useRef(0),refreshRead=useRef(0),flight=useRef<AbortController|null>(null),running=useRef(false),loaded=useRef<string|null>(null),nativeGrade=useRef(""),typedGrade=useRef(""),researchUrlContext=useRef<{cardId:string;urls:string[]}|null>(null),threadRef=useRef(thread);threadRef.current=thread;
   const transportRunning=useRef(false);
   const transport=useConversationCommerce(thread,adopt,()=>setReady(false),busy=>{transportRunning.current=busy;setTransportPending(busy);});
@@ -57,8 +57,10 @@ export default function useMobileAgent({browsingBeta=false,readOnlyOffers=false,
     // Next's native-history wrapper keeps useSearchParams in sync without a fetch.
     if(desired!==value.id&&typeof window!=="undefined")window.history.replaceState(null,"",ROOT+"?conversation="+encodeURIComponent(value.id));
   }
-  // The shopper's line and Pot's answer, written in the shopper's language (replyLanguage.cjs).
-  const said=(asked:string,answer:string)=>({asked,answer:shared.localize(answer,shared.messageLanguage(asked))});
+  // The shopper's line and Pot's answer, written in the shopper's language (replyLanguage.cjs); a message with no sign
+  // of a language ("好", "PSA 9") keeps the chat's.
+  const languageOf=(text:string)=>{const lang=shared.messageLanguage(text);return lang==="unknown"?shared.chatLanguage(threadRef.current?.messages):lang;};
+  const said=(asked:string,answer:string)=>{const lang=languageOf(asked);return {asked,answer:shared.localize(answer,lang),lang};};
   function keepTypedGrade(grade:string){typedGrade.current=grade;setTypedGradeShown(grade);}
   function clearCurrent(){setNotice("");setLocalTurn(null);setRestoredResearchAnchor(false);setCertificateEvidenceOffer(null);shopify.reset();soldReference.reset();flow.reset();researchUrlContext.current=null;setCard(null);setDraft(null);setCertificate("");setCertificateOfferId("");setSheet(null);setCompareIds([]);}
   useEffect(()=>{
@@ -206,14 +208,14 @@ export default function useMobileAgent({browsingBeta=false,readOnlyOffers=false,
   async function askAgent(text:string){
     const grade=shared.keptGrade(text)&&shared.withoutPsaGrade(text)?shared.keptGrade(text):"";
     if(grade){keepTypedGrade(grade);flow.setGrade(grade);}
-    if(await agentTurn(text,!!grade)&&grade)setNotice(shared.localize(shared.gradeNotice(grade,listings),shared.messageLanguage(text)));
+    if(await agentTurn(text,!!grade)&&grade)setNotice(shared.localize(shared.gradeNotice(grade,listings),languageOf(text)));
   }
   async function searchCatalog(query:string){
     clearCurrent();
     await task("catalog",async(signal,current)=>{const result=await api<{cards:Card[];total:number}>("catalog/search",{q:query,offset:0},signal);if(current())setDraft({text:query,cards:result.cards.slice(0,12),product_urls:[],grade:"",catalogOnly:true,total:result.total});});
   }
   // turn: the shopper's line and Pot's answer that led to this check, shown beside it; any earlier pair goes.
-  async function researchCard(value:Card,urls?:string[],requestedGrade?:string,turn?:{asked:string;answer:string}){
+  async function researchCard(value:Card,urls?:string[],requestedGrade?:string,turn?:{asked:string;answer:string;lang:string}){
     if(browsingBeta&&!readOnlyOffers){setSheet("offers");return;}
     if(!canAct())return;setLocalTurn(turn||null);
     const productUrls=shared.urlsForResearch({cardId:value.card_id,explicit:urls,draft,active:researchUrlContext.current});

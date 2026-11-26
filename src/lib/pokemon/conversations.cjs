@@ -7,9 +7,9 @@ const {conversationText}=require('./conversationText.cjs');
 const {keptGrade,withoutPsaGrade}=require('./chatGrade.cjs');
 const {catalogNames,namesNotice}=require('./chineseNames.cjs');
 const {catalogChatRequest}=require('./catalogChatRequest.cjs');
-const {messageLanguage,localize}=require('./replyLanguage.cjs');
-// The language of the shopper's latest typed message in a chat ('en' when there is none): a button press keeps it.
-const chatLanguage=messages=>messageLanguage([...(messages||[])].reverse().find(m=>m.role==='user'&&!m.commerce)?.text);
+// The chat's language is its latest typed message's (replyLanguage.cjs): a button press, or a message with no sign of
+// a language ("好", "173/165"), keeps it.
+const {messageLanguage,chatLanguage,localize}=require('./replyLanguage.cjs');
 const fs=require('node:fs/promises');
 const path=require('node:path');
 const {randomUUID,createHash}=require('node:crypto');
@@ -186,7 +186,8 @@ function createConversationService({workspace,authenticate,store,now=Date.now,re
       const time=now();doc={...doc,version:doc.version+1,updatedAt:time,title:doc.messages.length?doc.title:text.slice(0,100),requiresReconfirmation:true,pending:true,pendingTextNotice:notice||null,commerceAnchor:null,researchResume:null,
         // A message asked differently (grade kept, Chinese names) also records what the catalog was asked, for the next
         // turn's reading of this one.
-        messages:[...doc.messages,{id:randomUUID(),role:'user',status:'submitted',text,...(textMode&&catalogText!==text?{catalogText}:{}),createdAt:time}]};
+        messages:[...doc.messages,{id:randomUUID(),role:'user',status:'submitted',text,...(textMode&&catalogText!==text?{catalogText}:{}),
+          ...(textMode?{language:(lang=>lang==='unknown'?chatLanguage(doc.messages):lang)(messageLanguage(text))}:{}),createdAt:time}]};
       // The pending marker survives a process interruption and never confers target authority.
       await putCatalogChat(user,doc);
       if(held.controller.signal.aborted)fail('catalog_cancelled');

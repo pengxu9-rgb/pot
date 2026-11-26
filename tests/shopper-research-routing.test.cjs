@@ -266,4 +266,15 @@ test('the answer pair is written in the shopper\'s language: Chinese and Japanes
   }
   const g=harness({});await g.settle();await onScreen(g);
   await g.value.send('改成PSA 9');await g.settle();assert.match(g.value.localTurn.answer,/^这张卡的卖家报价现在只显示标注 PSA 9 的。$/);
+  // A message with no sign of a language ("PSA 9") keeps the chat's: here, the shopper wrote in Chinese before.
+  const k=harness({});await k.settle();
+  await k.value.send('推荐日版耿鬼');await k.settle();await k.value.researchCard(AR);await k.settle();
+  await k.value.send('PSA 9');await k.settle();assert.equal(k.value.localTurn.lang,'zh-Hans');assert.match(k.value.localTurn.answer,/^这张卡的卖家报价/);
+});
+test('Traditional Chinese buying and alert requests get the answer; advice, sorting and everyday 別 words do not',()=>{
+  for(const text of ['幫我買這張','我要買這張','追蹤價格','降價了告訴我','代購','帮我拍下'])assert.ok(shared.unsupportedAsk(text),text);
+  for(const text of ['有便宜的告訴我','比較便宜的版本告訴我一下','幫我拍一張照片','幫我拍賣','幫我買哪張比較好？','我要買這張嗎？','給我買的建議','代購哪家好','別幫我買'])
+    assert.equal(shared.unsupportedAsk(text),null,text);
+  for(const text of ['別のカードでPSA 10','特別イラストのピカチュウ PSA 10','特別版的PSA 10皮卡丘','PSA 10 别的版本'])assert.equal(shared.keptGrade(text),'10',text);
+  assert.equal(shared.keptGrade('别买 PSA 10'),'');
 });
