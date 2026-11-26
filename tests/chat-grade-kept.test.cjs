@@ -31,6 +31,15 @@ test('the chat keeps the shopper\'s own words; the catalog is asked without the 
   assert.ok(h.calls.length>0);assert.doesNotMatch(asked(h.calls),/PSA\s*10/i,'no grade reaches the catalog');
   assert.match(asked(h.calls),/Charizard ex SV4A 349\/190/);
   assert.equal(c.messages.at(-1).role,'assistant');assert.equal(c.messages.at(-1).status,'accepted');
+  assert.equal(c.messages[0].catalogText,'Japanese Charizard ex SV4A 349/190','what the catalog was asked is kept for the next turn');
+  assert.equal(c.title,'Japanese Charizard ex SV4A 349/190 PSA 10');
+});
+test('a reply the catalog cannot use quotes the shopper\'s own words, grade included',async()=>{
+  const h=harness();let c=await h.chats.create(h.ctx,{});
+  c=await h.chats.send(h.ctx,{id:c.id,version:c.version,text:'Japanese Charizard ex SV4A 349/190'});
+  c=await h.chats.send(h.ctx,{id:c.id,version:c.version,text:'the shiny one with nice centering PSA 10',grade_kept:true});
+  const reply=c.messages.at(-1).text;
+  assert.match(reply,/I couldn’t use “the shiny one with nice centering PSA 10”/,reply);
 });
 test('without the flag, the message reaches the catalog as typed',async()=>{
   const h=harness();let c=await h.chats.create(h.ctx,{});

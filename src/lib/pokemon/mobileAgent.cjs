@@ -199,7 +199,7 @@ function recordsOwnTurn(before, text) {
 // language or name; a bare "the other one", a name alone or any other word goes to the catalog search instead.
 // Pot keeps no price history of its own. Find seller listings does show recent sold prices where a source has them,
 // so the note points there rather than saying no past prices exist (live persona rerun, 2026-11-26).
-const PRICE_HISTORY_NOTE = "Pot doesn't keep its own price history yet. In Find seller listings, Recent sales shows recent sold prices where available, next to current seller asks.";
+const PRICE_HISTORY_NOTE = priceHistoryNote();
 const { typedPsaGrade, withoutPsaGrade, keptGrade, NEGATION } = require("./chatGrade.cjs");
 // A message that only changes the grade ("PSA 9", "actually PSA 9 instead", "go with PSA 9", "改成PSA 9", "PSA9にして",
 // "PSA 9 instead of 10"): the grade, or "". Anything that also names a card or asks something else is not only that.
@@ -219,10 +219,8 @@ const BUY_ASK = /\b(?:buy|purchase)\s+(?:it|this|that|these|them|this\s+one|that
 // Advice and comparison questions about buying ("should I buy this?", "买这张划算吗") are questions, not purchases.
 const BUY_QUESTION = /\b(?:should|worth|would\s+you\s+buy|is\s+it\s+(?:a\s+)?good)\b|划算|值得|值不值|べき|お得/iu;
 const PASTED_URL = /https?:\/\/|www\./iu;
-const UNSUPPORTED_TEXT = Object.freeze({
-  alerts: "Pot can't track prices or send alerts yet. To see where a card stands today, choose it and then Find seller listings: you'll see current seller asks and, where available, recent sold prices.",
-  buying: "Pot can't buy a card for you or take payment yet. To buy, use Open original listing in Find seller listings to go to the seller's own page; for a Shopify store, Buying options helps you review its checkout before you go there.",
-});
+// The full answers, where seller listings, Recent sales and Buying options all show.
+const UNSUPPORTED_TEXT = Object.freeze({alerts: unsupportedAnswer("alerts"), buying: unsupportedAnswer("buying")});
 // Where seller listings are off (catalog browsing only), the answers cannot point at them.
 const UNSUPPORTED_TEXT_NO_LISTINGS = Object.freeze({
   alerts: "Pot can't track prices or send alerts yet, and seller listings are off in this preview.",
@@ -235,9 +233,17 @@ function unsupportedAsk(text) {
   if (NEGATION.test(raw)) return null;
   return ALERT_ASK.test(raw) ? "alerts" : BUY_ASK.test(raw) && !BUY_QUESTION.test(raw) ? "buying" : null;
 }
-// The answer to such a request. The page shows it beside the shopper's message; neither is sent or saved.
-function unsupportedAnswer(kind, listings = true) {
-  return (listings ? UNSUPPORTED_TEXT : UNSUPPORTED_TEXT_NO_LISTINGS)[kind];
+// The answer to such a request. The page shows it beside the shopper's message; neither is sent or saved. It names
+// only what this page shows: Recent sales needs the sold-price reference, Buying options needs Shopify buying.
+function unsupportedAnswer(kind, {listings = true, sold = true, buyingOptions = true} = {}) {
+  if (!listings) return UNSUPPORTED_TEXT_NO_LISTINGS[kind];
+  if (kind === "alerts") return "Pot can't track prices or send alerts yet. To see where a card stands today, choose it and then Find seller listings: you'll see current seller asks" + (sold ? " and, where available, recent sold prices." : ".");
+  return "Pot can't buy a card for you or take payment yet. To buy, open the listing on the seller's own page: in Find seller listings it's under Listing details & photos, Open original listing." +
+    (buyingOptions ? " For a Shopify store, Buying options helps you review its checkout first." : "");
+}
+function priceHistoryNote({listings = true, sold = true} = {}) {
+  return "Pot doesn't keep its own price history yet." + (listings && sold ? " In Find seller listings, Recent sales shows recent sold prices where available, next to current seller asks."
+    : listings ? " Find seller listings shows current seller asks." : "");
 }
 function gradeNotice(grade, listings = true) {
   return "I asked the catalog for the card without the grade: it lists card printings, not graded copies." +
@@ -265,4 +271,4 @@ function refersToCard(query, card) {
 function clearSettling(message) {
   return typeof message === "string" && /still settling/.test(message) ? "" : message;
 }
-module.exports = { typedPsaGrade, withoutPsaGrade, keptGrade, gradeOnlyChange, unsupportedAsk, unsupportedAnswer, UNSUPPORTED_TEXT, UNSUPPORTED_TEXT_NO_LISTINGS, gradeNotice, gradeOnlyNotice, relaxedNamesPrinting, boundedTurn, recordsOwnTurn, abortableSleep, TURN_TIMEOUT_TEXT, TURN_NOT_RECORDED_TEXT, clearSettling, settleConversation, refersToCard, asksPriceHistory, questionlessQuery, PRICE_HISTORY_NOTE, WELCOME_RESEARCH, previewScope, researchResumeContext, researchShortcutCard, catalogSearchCommand, savedBudget, hasBudget, budgetFormDraft, budgetMinorFromDraft, nativePsaGrade, requestedResearchGrade, gradeForResearch, urlsForResearch, mutationReady, visibleOffers, money, selectionRequest, sameEvidence, commerceIntent, catalogQuery, cardResearchQuery };
+module.exports = { typedPsaGrade, withoutPsaGrade, keptGrade, gradeOnlyChange, unsupportedAsk, unsupportedAnswer, priceHistoryNote, UNSUPPORTED_TEXT, UNSUPPORTED_TEXT_NO_LISTINGS, gradeNotice, gradeOnlyNotice, relaxedNamesPrinting, boundedTurn, recordsOwnTurn, abortableSleep, TURN_TIMEOUT_TEXT, TURN_NOT_RECORDED_TEXT, clearSettling, settleConversation, refersToCard, asksPriceHistory, questionlessQuery, PRICE_HISTORY_NOTE, WELCOME_RESEARCH, previewScope, researchResumeContext, researchShortcutCard, catalogSearchCommand, savedBudget, hasBudget, budgetFormDraft, budgetMinorFromDraft, nativePsaGrade, requestedResearchGrade, gradeForResearch, urlsForResearch, mutationReady, visibleOffers, money, selectionRequest, sameEvidence, commerceIntent, catalogQuery, cardResearchQuery };

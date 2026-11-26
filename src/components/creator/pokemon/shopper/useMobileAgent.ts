@@ -19,7 +19,7 @@ const ROOT="/creator/pokemon-collector/shopper";
 const BOOT_RETRY="beta_limit_unavailable",BOOT_ATTEMPTS=2,BOOT_BACKOFF_MS=1500;
 type Sheet="offers"|"compare"|"preferences"|"saved"|"history"|"handoff"|"psa"|"certificate-evidence"|null;
 export type CatalogDraft={text:string;cards:Card[];product_urls:string[];grade:string;catalogOnly?:boolean;total?:number;relaxed?:string};
-export default function useMobileAgent({browsingBeta=false,readOnlyOffers=false,readOnlySources=["snkrdunk"],shopifyEnabled=false,soldReferenceEnabled=false,manualMercariHandoff=false,bnsSandboxPreview=false}:{browsingBeta?:boolean;readOnlyOffers?:boolean;readOnlySources?:string[];shopifyEnabled?:boolean;soldReferenceEnabled?:boolean;manualMercariHandoff?:boolean;bnsSandboxPreview?:boolean}={}){
+export default function useMobileAgent({browsingBeta=false,readOnlyOffers=false,readOnlySources=["snkrdunk"],shopifyEnabled=false,shopifyBuyingEnabled=false,soldReferenceEnabled=false,manualMercariHandoff=false,bnsSandboxPreview=false}:{browsingBeta?:boolean;readOnlyOffers?:boolean;readOnlySources?:string[];shopifyEnabled?:boolean;shopifyBuyingEnabled?:boolean;soldReferenceEnabled?:boolean;manualMercariHandoff?:boolean;bnsSandboxPreview?:boolean}={}){
   const router=useRouter(),params=useSearchParams(),desired=params.get("conversation");
   const [transportPending,setTransportPending]=useState(false),[psaPending,setPsaPending]=useState(false),[ready,setReady]=useState(false),[error,setError]=useState(""),[pending,setPending]=useState(""),[thread,setThread]=useState<Conversation|null>(null),
     [history,setHistory]=useState<ConversationSummary[]>([]),[bookmarks,setBookmarks]=useState<Bookmark[]>([]),[bookmarkUnverified,setBookmarkUnverified]=useState(false),
@@ -33,6 +33,8 @@ export default function useMobileAgent({browsingBeta=false,readOnlyOffers=false,
   const ebayBrowseOnly=browsingBeta&&readOnlyOffers&&readOnlySources.length===1&&readOnlySources[0]==="ebay_us";
   // Seller listings are off when only the catalog can be browsed: answers must not point at them.
   const listings=!(browsingBeta&&!readOnlyOffers);
+  // What the answers may point at: Recent sales and Buying options show only where they are enabled.
+  const answerFlags={listings,sold:soldReferenceEnabled,buyingOptions:shopifyBuyingEnabled&&shopifyEnabled};
   const flow=useCommerceFlow({transport:ebayBrowseOnly?api:transport,canStart:()=>canAct(),manualMercariHandoff,bnsSandboxPreview});
   const shopify=useShopifyCatalog({enabled:shopifyEnabled});
   const soldReference=useSoldReference({enabled:soldReferenceEnabled});
@@ -180,7 +182,8 @@ export default function useMobileAgent({browsingBeta=false,readOnlyOffers=false,
     if(!q){if(toAgent&&shared.withoutPsaGrade(text))return true;clearCurrent();setError("Name the catalog printing before checking a product URL.");return false;}
     clearCurrent();
     // The message's own grade, else one typed earlier in this chat, else the saved preference.
-    const grade=shared.typedPsaGrade(text)||typedGrade.current||shared.nativePsaGrade(threadRef.current?.workspace?.result?.preferences);flow.setGrade(grade);
+    const ownGrade=shared.typedPsaGrade(text);if(ownGrade)keepTypedGrade(ownGrade);
+    const grade=ownGrade||typedGrade.current||shared.nativePsaGrade(threadRef.current?.workspace?.result?.preferences);flow.setGrade(grade);
     let agent=false;
     await task("catalog",async(signal,current)=>{
       let result=await api<{cards:Card[]}>("catalog/search",{q,offset:0},signal),relaxed="";
@@ -207,9 +210,10 @@ export default function useMobileAgent({browsingBeta=false,readOnlyOffers=false,
     clearCurrent();
     await task("catalog",async(signal,current)=>{const result=await api<{cards:Card[];total:number}>("catalog/search",{q:query,offset:0},signal);if(current())setDraft({text:query,cards:result.cards.slice(0,12),product_urls:[],grade:"",catalogOnly:true,total:result.total});});
   }
-  async function researchCard(value:Card,urls?:string[],requestedGrade?:string){
+  // turn: the shopper's line and Pot's answer that led to this check, shown beside it; any earlier pair goes.
+  async function researchCard(value:Card,urls?:string[],requestedGrade?:string,turn?:{asked:string;answer:string}){
     if(browsingBeta&&!readOnlyOffers){setSheet("offers");return;}
-    if(!canAct())return;
+    if(!canAct())return;setLocalTurn(turn||null);
     const productUrls=shared.urlsForResearch({cardId:value.card_id,explicit:urls,draft,active:researchUrlContext.current});
     researchUrlContext.current={cardId:value.card_id,urls:productUrls};
     const grade=requestedGrade??shared.gradeForResearch({cardId:value.card_id,draft,currentCardId:card?.card_id,researchCardId:flow.research?.card_id,currentGrade:flow.grade,restored:restoredResearchAnchor,preferences:threadRef.current?.workspace?.result?.preferences,typedGrade:typedGrade.current});
@@ -246,9 +250,9 @@ export default function useMobileAgent({browsingBeta=false,readOnlyOffers=false,
     if(lookup){if(lookup.error){setError(lookup.error);return;}await searchCatalog(lookup.query);return;}
     // Price alerts, tracking and buying for the shopper are not available: say so plainly, and keep what is on screen.
     const unsupported=shared.unsupportedAsk(value);
-    if(unsupported){setError("");setLocalTurn({asked:value,answer:shared.unsupportedAnswer(unsupported,listings)});return;}
+    if(unsupported){setError("");setLocalTurn({asked:value,answer:shared.unsupportedAnswer(unsupported,answerFlags)});return;}
     // "Has it gone up lately?" about the card on screen: Pot has no price history; the listings already shown stay.
-    if(card&&shared.asksPriceHistory(value)&&!shared.questionlessQuery(value.normalize("NFKC"))){setError("");setLocalTurn({asked:value,answer:shared.PRICE_HISTORY_NOTE});return;}
+    if(card&&shared.asksPriceHistory(value)&&!shared.questionlessQuery(value.normalize("NFKC"))){setError("");setLocalTurn({asked:value,answer:shared.priceHistoryNote(answerFlags)});return;}
     // A message that only changes the grade ("actually PSA 9 instead"): check the card on screen at that grade, or
     // keep the grade for the card chosen next.
     // With a card on screen, a grade question naming nothing else ("how much is a PSA 9?", "PSA 10 price?") is the same.
@@ -256,7 +260,7 @@ export default function useMobileAgent({browsingBeta=false,readOnlyOffers=false,
     const onlyGrade=shared.gradeOnlyChange(value)||(card&&typed&&!shared.questionlessQuery(shared.withoutPsaGrade(value))?typed:"");
     if(onlyGrade){
       keepTypedGrade(onlyGrade);
-      if(card&&listings){await researchCard(card,undefined,onlyGrade);setLocalTurn({asked:value,answer:"Seller listings now show PSA "+onlyGrade+" claims for this card."});return;}
+      if(card&&listings){await researchCard(card,undefined,onlyGrade,{asked:value,answer:"The seller listings for this card are now filtered to PSA "+onlyGrade+" claims."});return;}
       flow.setGrade(onlyGrade);if(draft)setDraft({...draft,grade:onlyGrade});setError("");
       setLocalTurn({asked:value,answer:shared.gradeOnlyNotice(onlyGrade,{listings,started:!!threadRef.current?.messages?.length||!!draft})});return;
     }
@@ -270,7 +274,7 @@ export default function useMobileAgent({browsingBeta=false,readOnlyOffers=false,
       // request keeps its own path (PSA 10 rechecks the conversation first), and a URL is a new product to check.
       const sameCard=!!card&&!intent.product_urls?.length&&!/\bPSA\s*\d/i.test(value.normalize("NFKC"))&&shared.refersToCard(shared.questionlessQuery(value.normalize("NFKC")),card);
       if(/^(?:refresh|refresh offers|check again)[.!]?$/i.test(value)&&card)await researchCard(card);
-      else if(sameCard&&card){await researchCard(card);if(shared.asksPriceHistory(value))setNotice(shared.PRICE_HISTORY_NOTE);}
+      else if(sameCard&&card)await researchCard(card,undefined,undefined,shared.asksPriceHistory(value)?{asked:value,answer:shared.priceHistoryNote(answerFlags)}:undefined);
       else if(await findCatalog(value,intent.product_urls||[]))await askAgent(value);
     }else if(intent.kind==="select"){
       // Visible board filters and sorting are local presentation state. Never

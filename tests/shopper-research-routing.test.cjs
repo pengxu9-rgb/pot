@@ -82,8 +82,8 @@ test('a follow-up naming the card on screen by its number checks that card, and 
   const h=harness({});await h.settle();await onScreen(h);
   await h.value.send('the 173/165 one. has the price gone up or down lately?');await h.settle();
   assert.deepEqual(h.checks(),[AR.card_id,AR.card_id]);assert.deepEqual(h.searches(),[]);
-  assert.match(h.value.notice,/doesn't keep its own price history/);
-  h.value.newChat();await h.settle();assert.equal(h.value.notice,'','New Chat clears the note');
+  assert.match(h.value.localTurn.answer,/doesn't keep its own price history/);assert.equal(h.value.localTurn.asked,'the 173/165 one. has the price gone up or down lately?');
+  h.value.newChat();await h.settle();assert.equal(h.value.localTurn,null,'New Chat clears the answer');
   const again=harness({});await again.settle();await onScreen(again);
   await again.value.send('is 11100 yen a good price for the 173/165? which listing is the best deal?');await again.settle();
   assert.deepEqual(again.checks(),[AR.card_id,AR.card_id]);assert.equal(again.value.notice,'','not a history question');
@@ -143,7 +143,7 @@ test('alerts, tracking and buying get a plain answer and search nothing; the car
     assert.deepEqual(h.searches(),[],text);assert.deepEqual(h.agent(),[],text);assert.deepEqual(h.checks(),[AR.card_id],text);
     assert.equal(h.value.card?.card_id,AR.card_id,text+': the card on screen stays');
     // Shown as the shopper's line and Pot's answer (fields compared: the hook runs in its own VM context).
-    assert.equal(h.value.localTurn?.asked,text,text);assert.equal(h.value.localTurn?.answer,shared.UNSUPPORTED_TEXT[kind],text);
+    assert.equal(h.value.localTurn?.asked,text,text);assert.equal(h.value.localTurn?.answer,shared.unsupportedAnswer(kind,{sold:false,buyingOptions:false}),text);
   }
 });
 test('a buying word that names a card to find is still a search',async()=>{
@@ -234,6 +234,25 @@ test('the next message clears an earlier answer pair, and New Chat clears the ty
   const h=harness({});await h.settle();await onScreen(h);
   await h.value.send('track this price for me');await h.settle();assert.ok(h.value.localTurn);
   await h.value.send('PSA 9');await h.settle();
-  assert.equal(h.value.localTurn.asked,'PSA 9');assert.match(h.value.localTurn.answer,/PSA 9 claims/);assert.equal(h.value.typedGrade,'9');
+  assert.equal(h.value.localTurn.asked,'PSA 9');assert.match(h.value.localTurn.answer,/filtered to PSA 9 claims/);assert.equal(h.value.typedGrade,'9');
   h.value.newChat();await h.settle();assert.equal(h.value.localTurn,null);assert.equal(h.value.typedGrade,'');
+});
+
+test('the answers name only what the page shows: Recent sales and Buying options when enabled',()=>{
+  assert.doesNotMatch(shared.unsupportedAnswer('buying',{sold:false,buyingOptions:false}),/Buying options/);
+  assert.match(shared.unsupportedAnswer('buying'),/Buying options/);assert.match(shared.unsupportedAnswer('buying'),/Listing details & photos/);
+  assert.doesNotMatch(shared.unsupportedAnswer('alerts',{sold:false}),/sold prices/);assert.match(shared.unsupportedAnswer('alerts'),/recent sold prices/);
+  assert.doesNotMatch(shared.priceHistoryNote({sold:false}),/Recent sales/);assert.match(shared.priceHistoryNote(),/Recent sales/);
+  assert.doesNotMatch(shared.priceHistoryNote({listings:false}),/Find seller listings/);
+});
+test('a new seller-listing check clears an older answer pair',async()=>{
+  const h=harness({});await h.settle();await onScreen(h);
+  await h.value.send('track this price for me');await h.settle();assert.ok(h.value.localTurn);
+  await h.value.researchCard(AR);await h.settle();
+  assert.equal(h.value.localTurn,null,'Find seller listings again clears the earlier answer');
+});
+test('a typed grade in an exact printing question shows in the header',async()=>{
+  const h=harness({'pikachu SV2A 173/165':[AR]});await h.settle();
+  await h.value.send('pikachu SV2A 173/165 PSA 9 price');await h.settle();
+  assert.equal(h.value.draft.grade,'9');assert.equal(h.value.typedGrade,'9');
 });
