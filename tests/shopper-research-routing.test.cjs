@@ -4,11 +4,12 @@
 // once without the question's words), or a check of the card already on screen.
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),{createRequire}=require('node:module');
 const localRequire=createRequire(path.resolve(__dirname,'../package.json')),ts=localRequire('typescript');
+const shared=require('../src/lib/pokemon/mobileAgent.cjs');
 const AR={card_id:'ja:SV2A:173/165:holo',language:'ja',set_code:'SV2A',collector_number:'173/165',variant:'holo',name:'ピカチュウ',rarity:'Illustration rare'};
 const conversation=()=>({id:'current-chat',version:1,title:'Pikachu',createdAt:1,updatedAt:2,expiresAt:Date.now()+60000,busy:false,messages:[],workspace:null});
 
-function harness(catalog){
-  const cells=[],effects=[],requests=[],modules=new Map();let cursor=0,dirty=true,value,desired=null;
+function harness(catalog,extra={}){
+  const cells=[],effects=[],requests=[],modules=new Map();let cursor=0,dirty=true,value,desired=null,thread=null;
   const React={
     useState(initial){const i=cursor++;if(!cells[i])cells[i]={value:typeof initial==='function'?initial():initial};return[cells[i].value,next=>{cells[i].value=typeof next==='function'?next(cells[i].value):next;dirty=true;}];},
     useRef(initial){const i=cursor++;if(!cells[i])cells[i]={current:initial};return cells[i];},
@@ -20,7 +21,10 @@ function harness(catalog){
     if(signal?.aborted)throw Error('Request aborted');
     if(operation==='bootstrap')return{synthetic_demo:false};
     if(['bookmark-list','chat-list'].includes(operation))return[];
-    if(operation==='chat-create'||operation==='chat-get')return conversation();
+    if(operation==='chat-create'||operation==='chat-get')return thread??conversation();
+    // The catalog agent answers every message it is sent; the harness records the text it received.
+    if(operation==='chat-send'){const before=thread??conversation();thread={...before,version:before.version+1,messages:[...before.messages,
+      {id:'u'+before.version,role:'user',text:payload.text,createdAt:3},{id:'a'+before.version,role:'assistant',status:'accepted',text:'ok',createdAt:4,cards:[]}]};return thread;}
     if(operation==='catalog/search')return{cards:structuredClone(catalog[payload.q]||[]),total:(catalog[payload.q]||[]).length};
     // A seller check is recorded and then fails, so the next question can be asked.
     if(operation==='commerce/research')throw Object.assign(Error('synthetic seller check failure'),{code:'commerce_unavailable'});
@@ -45,12 +49,14 @@ function harness(catalog){
     modules.set(filename,moduleValue.exports);return moduleValue.exports;
   }
   const useMobileAgent=load('shopper/useMobileAgent.ts').default;
-  const options={browsingBeta:true,readOnlyOffers:true,readOnlySources:['snkrdunk','mercari']};
+  const options={browsingBeta:true,readOnlyOffers:true,readOnlySources:['snkrdunk','mercari'],...extra};
   function render(){cursor=0;dirty=false;value=useMobileAgent(options);while(effects.length)effects.shift()();return value;}
   async function settle(){for(let i=0;i<40;i++){if(dirty)render();await new Promise(resolve=>setImmediate(resolve));}if(dirty)render();return value;}
   const searches=()=>requests.filter(r=>r.operation==='catalog/search').map(r=>r.payload.q);
   const checks=()=>requests.filter(r=>r.operation==='commerce/research').map(r=>r.payload.card_id);
-  return{requests,searches,checks,settle,get value(){return value;}};
+  const agent=()=>requests.filter(r=>r.operation==='chat-send').map(r=>r.payload.text);
+  const researchQueries=()=>requests.filter(r=>r.operation==='commerce/research').map(r=>r.payload.query);
+  return{requests,searches,checks,agent,researchQueries,settle,get value(){return value;}};
 }
 async function onScreen(h){
   // The shopper opened seller listings for the AR: that card is now on screen.
@@ -82,11 +88,138 @@ test('a follow-up naming the card on screen by its number checks that card, and 
   assert.deepEqual(again.checks(),[AR.card_id,AR.card_id]);assert.equal(again.value.notice,'','not a history question');
 });
 test('anything else goes to the catalog search, not the card on screen: another card, "the other one", a grade',async()=>{
-  // Each question is asked with the AR on screen; the full query first, a second try only when it differs.
-  for(const [text,searches] of [['price of the other one',['of other one','other one']],['prices for pikachu SV2A 025/165',['pikachu SV2A 025/165']],
-    ['PSA 10 price for the 173/165',['173/165']]]){
+  // Each question is asked with the AR on screen; the full query first. A second try without the question's words is
+  // made only when it still names a printing by number. Nothing matched here, so each goes on to the catalog agent,
+  // without its PSA grade.
+  for(const [text,searches,agent] of [['price of the other one',['of other one'],'price of the other one'],
+    ['prices for pikachu SV2A 025/165',['pikachu SV2A 025/165'],'prices for pikachu SV2A 025/165'],
+    ['PSA 10 price for the 173/165',['173/165'],'price for the 173/165']]){
     const h=harness({});await h.settle();await onScreen(h);
     await h.value.send(text);await h.settle();
     assert.deepEqual(h.searches(),searches,text);assert.deepEqual(h.checks(),[AR.card_id],text+': no second check of the card on screen');
+    assert.deepEqual(h.agent(),[agent],text);
   }
+});
+
+// Live persona test (2026-11-26): a first message with a grade, a price or a buying word went to the catalog search
+// box. When it matched nothing, the shopper saw "No catalog match" and the chat kept nothing; when the search dropped
+// words, it showed unrelated cards (Treasure Tracker for "track this price", Cottonee for "I want to buy this one").
+test('a first message with a grade that the catalog search cannot match goes to the catalog agent, without the grade',async()=>{
+  for(const [text,agent] of [['Japanese Gengar PSA 9 under $1500, any art is fine','Japanese Gengar under $1500, any art is fine'],
+    ['推荐一张1500美元以内的PSA 9日版耿鬼','推荐一张1500美元以内的日版耿鬼'],['Moonbreon PSA 10','Moonbreon'],
+    ['Umbreon VMAX alt art PSA 10 Evolving Skies','Umbreon VMAX alt art Evolving Skies'],['リザードン ex SAR 151 PSA10 いくら','リザードン ex SAR 151 いくら'],
+    ['Moonbreon PSA 10 slab price','Moonbreon price']]){
+    const h=harness({});await h.settle();
+    await h.value.send(text);await h.settle();
+    assert.deepEqual(h.agent(),[agent],text);assert.equal(h.value.draft,null,text+': no "No catalog match" box');
+    assert.equal(h.value.flow.grade,shared.typedPsaGrade(text),text+': the grade is kept for the listing check');
+    assert.match(h.value.notice,new RegExp('looks for PSA '+shared.typedPsaGrade(text).replace('.','\\.')+' copies'),text);
+  }
+});
+test('the kept grade is used when the shopper then checks seller listings for a card',async()=>{
+  const h=harness({});await h.settle();
+  await h.value.send('Japanese Gengar PSA 9 under $1500');await h.settle();
+  const gengar={...AR,card_id:'ja:S8B:271/184:holo',name:'ゲンガーVMAX',set_code:'S8B',collector_number:'271/184'};
+  await h.value.researchCard(gengar);await h.settle();
+  assert.deepEqual(h.checks(),[gengar.card_id]);assert.match(h.researchQueries()[0],/PSA 9$/);
+  h.value.newChat();await h.settle();assert.equal(h.value.flow.grade,'','New Chat drops the typed grade');
+});
+test('an exact printing with a grade still opens the printing choice from the catalog search',async()=>{
+  const h=harness({'Charizard ex SV3 223/197':[{...AR,card_id:'en:SV3:223/197:holo',name:'Charizard ex',set_code:'SV3',collector_number:'223/197'}]});await h.settle();
+  await h.value.send('Charizard ex SV3 223/197 psa 10 on ebay');await h.settle();
+  assert.deepEqual(h.agent(),[]);assert.equal(h.value.draft.cards.length,1);assert.equal(h.value.draft.grade,'10');
+});
+test('alerts, tracking and buying get a plain answer and search nothing; the card on screen stays',async()=>{
+  for(const [text,kind] of [['track this price for me','alerts'],['价格降到1200美元的时候提醒我','alerts'],['notify me when it drops below $200','alerts'],
+    ['track the price of Charizard 151 SAR','alerts'],['値下がりしたら教えて','alerts'],['I want to buy this one','buying'],['can you buy it for me','buying'],
+    ['帮我买这张','buying'],['これを買いたい','buying'],['place an order','buying']]){
+    const h=harness({});await h.settle();await onScreen(h);
+    await h.value.send(text);await h.settle();
+    assert.deepEqual(h.searches(),[],text);assert.deepEqual(h.agent(),[],text);assert.deepEqual(h.checks(),[AR.card_id],text);
+    assert.equal(h.value.card?.card_id,AR.card_id,text+': the card on screen stays');
+    assert.ok(h.value.notice.includes(shared.UNSUPPORTED_TEXT[kind]),text);assert.ok(h.value.notice.startsWith('“'+text.slice(0,20)),text);
+  }
+});
+test('a buying word that names a card to find is still a search',async()=>{
+  for(const text of ['I want to buy a PSA 10 Pikachu','where can I buy Charizard ex SV3 223/197'])assert.equal(shared.unsupportedAsk(text),null,text);
+  assert.equal(shared.unsupportedAsk('Treasure Tracker SV8.5 131/131'),null,'a card name is not a tracking request');
+});
+test('"has it gone up lately?" about the card on screen gets the price-history note and no new check',async()=>{
+  const h=harness({});await h.settle();await onScreen(h);
+  await h.value.send('has it gone up lately?');await h.settle();
+  assert.deepEqual(h.checks(),[AR.card_id]);assert.deepEqual(h.agent(),[]);assert.match(h.value.notice,/doesn't record price history/);
+});
+test('a message that only changes the grade rechecks the card on screen at that grade',async()=>{
+  for(const text of ['actually PSA 9 instead','PSA 9','改成PSA 9','PSA9にして']){
+    const h=harness({});await h.settle();await onScreen(h);
+    await h.value.send(text);await h.settle();
+    assert.deepEqual(h.checks(),[AR.card_id,AR.card_id],text);assert.match(h.researchQueries()[1],/PSA 9$/,text);
+    assert.deepEqual(h.agent(),[],text);assert.deepEqual(h.searches(),[],text);
+  }
+  const none=harness({});await none.settle();
+  await none.value.send('PSA 10');await none.settle();
+  assert.deepEqual(none.searches(),[]);assert.deepEqual(none.agent(),[]);assert.equal(none.value.flow.grade,'10');
+  assert.match(none.value.notice,/Which card or character/);
+  for(const text of ['PSA 9 or 10','PSA 9 Gengar','psa 10 pikachu please'])assert.equal(shared.gradeOnlyChange(text),'',text);
+});
+
+// Review of the first version (2026-11-26): requests that are not alerts or purchases, and messages whose meaning
+// depends on the grade.
+test('keptGrade refuses every negation commerceIntent knows',()=>{
+  for(const text of ['Umbreon PSA 10 排除 SAR','Umbreon PSA 10 SAR除外','Umbreon PSA 10 말고','Umbreon PSA 10 제외'])assert.equal(shared.keptGrade(text),'',text);
+});
+test('card searches, advice, sorting, shipment tracking, links and "no orders" instructions are not alert or buying requests',()=>{
+  for(const text of ['ピカチュウ SV2a 173/165。不要下单或付款','皮卡丘 SV2a 173/165。不下单不付款','check out this listing https://jp.mercari.com/item/m123',
+    'https://example.com/a?utm_medium=notification','Charizard ex SV4a 349/190 buy it now on ebay','should I buy this?','is it worth it to buy this',
+    'would you buy it',"I don't want to buy it yet",'买这张划算吗','これ買うべき？','カードを買ってきた','order these by price','order them by grade',
+    '下单之前看看评级','help me track down a PSA 10 Umbreon','do they ship with tracking','remind me which set this was','check out this card'])
+    assert.equal(shared.unsupportedAsk(text),null,text);
+  for(const text of ['let me know if it drops','tell me when it gets cheaper','keep an eye on this','watch this card for me','降价了告诉我','安くなったら教えて','set a price alert'])
+    assert.equal(shared.unsupportedAsk(text),'alerts',text);
+  for(const text of ['buy me this','get it for me','代购','帮我拍下','add it to my cart','please buy it'])assert.equal(shared.unsupportedAsk(text),'buying',text);
+});
+test('a complete card question with a "no orders" instruction still reaches the catalog agent unchanged',async()=>{
+  const h=harness({});await h.settle();
+  await h.value.send('ピカチュウ SV2a 173/165。不要下单或付款');await h.settle();
+  assert.deepEqual(h.agent(),['ピカチュウ SV2a 173/165。不要下单或付款']);assert.equal(h.value.notice,'');
+});
+test('a grade is never taken out of a message that says what it does not want or names another scale',async()=>{
+  for(const text of ['Show me Umbreon but not PSA 10','BGS 9.5 or PSA 10 Umbreon','PSA 10 皮卡丘 排除 SAR']){
+    const h=harness({});await h.settle();
+    await h.value.send(text);await h.settle();
+    assert.deepEqual(h.agent(),[text],text);assert.equal(h.value.flow.grade,'',text);assert.doesNotMatch(h.value.notice,/looks for PSA/,text);
+  }
+});
+test('a typed grade reaches the printing choice on screen, and the next printing choice',async()=>{
+  const gengar={...AR,card_id:'ja:S8B:271/184:holo',name:'ゲンガーVMAX',set_code:'S8B',collector_number:'271/184'};
+  const h=harness({'Gengar VMAX S8b 271/184':[gengar]});await h.settle();
+  await h.value.send('Gengar VMAX S8b 271/184 price');await h.settle();
+  assert.equal(h.value.draft.grade,'');
+  await h.value.send('PSA 9');await h.settle();
+  assert.equal(h.value.draft.grade,'9','the box on screen takes the grade');assert.deepEqual(h.checks(),[]);
+  const next=harness({'Gengar VMAX S8b 271/184':[gengar]});await next.settle();
+  await next.value.send('Japanese Gengar PSA 9 under $1500');await next.settle();
+  await next.value.send('Gengar VMAX S8b 271/184 price');await next.settle();
+  assert.equal(next.value.draft.grade,'9','a grade typed earlier in the chat');
+});
+test('the same grade typed twice stays in force',async()=>{
+  const h=harness({});await h.settle();
+  await h.value.send('Japanese Gengar PSA 9');await h.settle();
+  await h.value.send('Gengar PSA 9 under $1500');await h.settle();
+  assert.equal(h.value.flow.grade,'9');assert.deepEqual(h.agent(),['Japanese Gengar','Gengar under $1500']);
+});
+test('a grade question about the card on screen that names nothing else rechecks it at that grade',async()=>{
+  for(const text of ['how much is a PSA 9?','PSA 9 price?','PSA 9 instead of 10','check PSA 9 instead','只看PSA 9','PSA9でお願い']){
+    const h=harness({});await h.settle();await onScreen(h);
+    await h.value.send(text);await h.settle();
+    assert.deepEqual(h.checks(),[AR.card_id,AR.card_id],text);assert.match(h.researchQueries()[1],/PSA 9$/,text);assert.deepEqual(h.agent(),[],text);
+  }
+});
+test('where seller listings are off, the answers do not point at them',async()=>{
+  const h=harness({},{readOnlyOffers:false});await h.settle();
+  await h.value.send('track this price for me');await h.settle();
+  assert.ok(h.value.notice.includes(shared.UNSUPPORTED_TEXT_NO_LISTINGS.alerts));assert.doesNotMatch(h.value.notice,/Find seller listings/);
+  await h.value.send('Japanese Gengar');await h.settle();
+  await h.value.send('PSA 9');await h.settle();
+  assert.match(h.value.notice,/Seller listings are off/);assert.doesNotMatch(h.value.notice,/Find seller listings/);
 });
