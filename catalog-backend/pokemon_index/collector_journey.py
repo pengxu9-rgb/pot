@@ -9,6 +9,10 @@ from pathlib import Path
 from . import core,collector_discovery,collector_inventory,collector_recommendation,card_comparison,discovery_graph,collector_runtime
 
 MAX_TURNS=20
+# Reported, unverifiable qualifiers (alt art, a rarity outside the reviewed
+# table). They never filter or rank; a shopper may still pick one exact shown
+# record (an explicit select), but a bare "yes" cannot confirm them.
+EXPLICIT_PICK_ONLY=frozenset({'alternate_art_not_catalogued','rarity_not_in_reviewed_table'})
 POLICY='pokemon.collector-journey.v1'
 RUNTIME_SOURCES=('__init__.py', '__main__.py', 'buyer_questions.py', 'buyship_mercari.py', 'buyship_partner.py', 'calibration.py', 'card_comparison.py', 'card_metadata.py', 'card_rarity.py', 'catalog_database_storage.py', 'catalog_locale.py', 'catalog_locale_indexes.py', 'catalog_media.py', 'catalog_question_resolver.py', 'catalog_question_resolver_v2.py', 'catalog_read_model_artifact.py', 'catalog_source_gif.py', 'catalog_source_gif_xmp.py', 'catalog_source_images.py', 'cli.py', 'collector-character-affiliations-v1.json', 'collector-release-name-aliases-v1.json', 'collector_character_affiliation.py', 'collector_discovery.py', 'collector_evidence.py', 'collector_inventory.py', 'collector_journey.py', 'collector_recommendation.py', 'collector_release_alias.py', 'collector_runtime.py', 'coordinate_family.py', 'core.py', 'coverage_qualification.py', 'discovery_graph.py', 'ebay_browse.py', 'ingestion_worker.py', 'languages.py', 'listing_candidates.py', 'metadata_views.sql', 'multi_record_scans.py', 'number_aliases.py', 'number_conflicts.py', 'number_evidence.py', 'number_graph.py', 'offer_comparison.py', 'official_anchored_details.py', 'pinned_publisher_metadata.py', 'pivota.py', 'printing_evidence.py', 'product_text.py', 'provider_card_metadata.py', 'quality_warnings.py', 'question_routing.py', 'question_routing_v2.py', 'question_routing_v3.py', 'question_routing_v4.py', 'question_routing_v5.py', 'question_routing_v6.py', 'question_routing_v7.py', 'schema.sql', 'source-family-admission-v1.json', 'source_corrections.py', 'source_family_advisory.py', 'source_image_facts.py', 'source_mechanic.py', 'supported_catalog.py', 'tcgdex.py', 'tcgdex_source.py', 'variant_dimension_hold.py')
 
@@ -80,8 +84,107 @@ def _reply_scope(db,text,languages):
                  if r['language'] in languages and collector_discovery._norm(r['alias'])==t)
     exact.update(r['set_code'] for r in collector_discovery.collector_release_alias.aliases(db,languages)
                  if collector_discovery._norm(r['alias'])==t)
+    # A bare numeric title ("151") may also be a reviewed Japanese shorthand
+    # (ポケモンカード151); two releases make the reply ambiguous, never a pick.
+    exact.update(code for code,digits in collector_discovery.numeric_release_shorthand(db,languages) if digits==t)
     if len(exact)==1:return {'set_code':next(iter(exact))}
     return None
+
+
+# Words a clarification answer may use around its scope parts. They add no
+# constraint. Anything outside these, the recognised parts and the goal's own
+# names makes the whole reply unusable (never a partial or guessed patch).
+_REPLY_FILLER=r'(?<![a-z0-9])(?:set\s+code|set\s+name|release\s+code|set|code|release|expansion|the|from|in|and|version|printed|number|card|cards|it\'?s|its|is|i\s+mean|please|one)(?![a-z0-9])'
+_REPLY_LANGUAGES=((r'japanese|日本語|日版|日文','ja'),(r'english|英語|英版|英文','en'))
+_REPLY_VARIANTS=((r'master\s*ball(?:\s+reverse)?|マスターボール|大师球','reverse_masterball'),
+    (r'pok[eé]\s*ball(?:\s+reverse)?|モンスターボール|精灵球','reverse_pokeball'),
+    (r'non[\s\-]?holo|ノンホロ','normal'),(r'holo(?:graphic)?|ホロ','holo'))
+
+
+def _ascii_bounded(pattern):
+    return r'(?<![a-z0-9])(?:'+pattern+r')(?![a-z0-9])'
+
+
+def _goal_parts(db,goal,filters):
+    """Scope the goal question (and refinements already made) fixes on its own."""
+    text=collector_discovery._norm(goal or '')
+    parts={}
+    languages=collector_discovery._languages(text)
+    if len(languages)==1 and re.search(r'japanese|\bjp\b|日本語|日文|日版|english|\ben\b|英語|英文|英版',text):
+        parts['language']=languages[0]
+    numbers={core.normalize_collector_number(n).upper() for n in re.findall(r'\b\d{1,3}/[a-z0-9\-]+\b',text)}
+    if len(numbers)==1:parts['collector_number']=next(iter(numbers))
+    codes=collector_discovery._release_codes(db,text,languages)
+    if len(codes)==1:parts['set_code']=next(iter(codes))
+    for pattern,value in _REPLY_VARIANTS:
+        if re.search(_ascii_bounded(pattern),text):parts['variant']=value;break
+    parts.update(filters)
+    return parts
+
+
+def _compound_reply(db,text,languages,goal,filters):
+    """Accept a reply built only from scope parts and the goal's own names.
+
+    Returns (patch, unrecognised_words, ambiguous_text). The patch holds only
+    parts the goal does not already fix; a part that contradicts the goal or an
+    earlier refinement, two different values for one part, text that names two
+    releases, or any unrecognised word rejects the whole reply. A reply that
+    adds nothing new is not a patch. A repeated name must be the goal's own
+    wording ("pikachu ex" does not repeat "pikachu"; same species is not enough).
+    """
+    t=collector_discovery._norm(text)
+    claims=[]  # (start,end,key,value)
+    for pattern,value in _REPLY_LANGUAGES:
+        claims+=[(m.start(),m.end(),'language',value) for m in re.finditer(_ascii_bounded(pattern),t)]
+    stated=[v for _,_,k,v in claims if k=='language']
+    scope_languages=[stated[0]] if len(set(stated))==1 else ([filters['language']] if 'language' in filters else languages)
+    for pattern,value in _REPLY_VARIANTS:
+        claims+=[(m.start(),m.end(),'variant',value) for m in re.finditer(_ascii_bounded(pattern),t)]
+    claims+=[(m.start(),m.end(),'collector_number',m[0]) for m in
+             re.finditer(r'(?<![a-z0-9/])\d{1,3}/[a-z0-9\-]{1,32}(?![a-z0-9/])',t)]
+    codes=sorted({r[0] for r in collector_runtime.vocabulary(db,'release_codes',collector_runtime.VOCABULARY_SQL['release_codes'])})
+    for code in codes:
+        value=collector_discovery._norm(code)
+        claims+=[(m.start(),m.end(),'set_code',code) for m in
+                 re.finditer(r'(?<![a-z0-9])'+re.escape(value)+r'(?![a-z0-9]|[.\-][a-z0-9])',t)]
+    for code in sorted({c for c,_,_,_ in collector_discovery._release_name_mentions(db,t,scope_languages,release_context=True)}|{
+            c for c,_ in collector_discovery.numeric_release_shorthand(db,scope_languages)}):
+        claims+=[(s,e,'set_code',code) for s,e in collector_discovery.release_spans(db,t,scope_languages,code,release_context=True)]
+    # The same words naming two different releases (e.g. "151" in Japanese and
+    # English) make the reply ambiguous: refuse it, never pick one.
+    releases=[c for c in claims if c[2]=='set_code']
+    ambiguous=next((t[min(a[0],b[0]):max(a[1],b[1])].strip() for a in releases for b in releases
+                    if a[3]!=b[3] and a[0]<b[1] and b[0]<a[1]),None)
+    # The goal's own names and title suffixes may be repeated; they add nothing.
+    goal_text=collector_discovery._norm(goal or '')
+    goal_names={name for _,_,_,name in collector_discovery._character_mentions(db,goal_text)}
+    names=[(s,e) for _,s,e,name in collector_discovery._character_mentions(db,t) if name in goal_names]
+    for suffix in ('ex','v','vmax','vstar','gx'):
+        if re.search(_ascii_bounded(suffix),goal_text):
+            names+=[m.span() for m in re.finditer(_ascii_bounded(suffix),t)]
+    goal_rarities,_=collector_discovery.requested_rarities(goal_text,goal)
+    reply_rarities,rarity_spans=collector_discovery.requested_rarities(t,text)
+    if reply_rarities and set(reply_rarities)<=set(goal_rarities):names+=rarity_spans
+    # Longest claims win; overlapping shorter claims are dropped (a release
+    # code inside a release title counts once).
+    chosen=[]
+    for claim in sorted(claims,key=lambda c:(-(c[1]-c[0]),c[0],c[2],c[3])):
+        if not any(claim[0]<o[1] and o[0]<claim[1] for o in chosen):chosen.append(claim)
+    covered=[(s,e) for s,e,_,_ in chosen]+[(s,e) for s,e in names if not any(s<o[1] and o[0]<e for o in chosen)]
+    residual=collector_discovery._without_spans(t,covered)
+    residual=re.sub(_REPLY_FILLER,' ',residual)
+    unknown=[w for w in re.split(r'[\s,.;:!?、。！？&/\-—–()]+',residual) if w]
+    if unknown or not chosen:return None,unknown,None
+    if ambiguous:return None,[],ambiguous
+    parts={}
+    for _,_,key,value in chosen:
+        value=collector_discovery.validate_scope({key:value})[key]
+        if parts.get(key,value)!=value:return None,[],None
+        parts[key]=value
+    fixed=_goal_parts(db,goal,filters)
+    if any(k in fixed and fixed[k]!=v for k,v in parts.items()):return None,[],None
+    patch={k:v for k,v in parts.items() if k not in fixed}
+    return (patch or None),[],None
 
 
 def _preferences(value,db=None):
@@ -275,8 +378,10 @@ def replay(db,request,*,revision=None):
         card_blockers={c['card_id']:identity_blockers(c) for c in cards}
         if cards and all(card_blockers.values()):
             blockers.extend(sorted({b for bs in card_blockers.values() for b in bs}))
+        pick_only=sorted(set(blockers)&EXPLICIT_PICK_ONLY)
         out=dict(scope=scope,inventory=inventory,cards=cards,recommendation=recommendation,
-                 card_selection_blockers=card_blockers,selection_blockers=sorted(set(blockers)))
+                 card_selection_blockers=card_blockers,selection_blockers=sorted(set(blockers)-EXPLICIT_PICK_ONLY),
+                 explicit_pick_required=pick_only)
         cache[key]=out;return out
     def clear(reason):
         nonlocal target,reset_reason
@@ -342,7 +447,10 @@ def replay(db,request,*,revision=None):
                 or bool(re.search(r'(?<![a-z0-9/])\d{1,3}/[a-z0-9\-]{1,32}(?![a-z0-9/])',collector_discovery._norm(question))))
             if baseline['task']=='two_card_comparison':
                 active_comparison=baseline['comparison']
-            recommendation_mode=(not hard_exact_goal and collector_recommendation.is_goal(question) and baseline['task'] in {
+            # A requested rarity is a hard qualifier that the recommendation path
+            # does not apply; keep such goals on the strict discovery path.
+            rarity_goal=bool(collector_discovery.requested_rarities(collector_discovery._norm(question),question)[0])
+            recommendation_mode=(not hard_exact_goal and not rarity_goal and collector_recommendation.is_goal(question) and baseline['task'] in {
                 'collection_preferences_needed','character_cards','artist_cards','set_cards',
                 'need_character_or_coordinates'})
             if recommendation_mode:
@@ -357,6 +465,10 @@ def replay(db,request,*,revision=None):
         elif kind=='reply':
             text=_text(turn['text'],'reply',200)
             patch=_reply_scope(db,text,previous['scope']['languages'])
+            unknown_words=[];ambiguous=None
+            if (patch is None and not recommendation_mode and active_comparison is None and focus_id is None
+                    and collector_discovery._norm(text).strip(' .。!！') not in {'yes','confirm','yes, that one','はい','确认','是'}):
+                patch,unknown_words,ambiguous=_compound_reply(db,text,previous['scope']['languages'],question,filters)
             if patch is not None:
                 refine(patch);unparsed=None
                 if recommendation_mode and previous['scope']['task']=='collection_preferences_needed' and 'set_code' in patch:
@@ -364,7 +476,9 @@ def replay(db,request,*,revision=None):
                     releases=[dict(language=r[0],set_code=r[1]) for r in db.execute('SELECT DISTINCT language,set_code FROM card WHERE set_code=? ORDER BY language',(patch['set_code'],)) if r[0] in languages]
                     patch_preferences({'collecting':{'preferred_releases':releases}})
             elif collector_discovery._norm(text).strip(' .。!！') in {'yes','confirm','yes, that one','はい','确认','是'}:
-                if len(previous['cards'])==1 and not previous['selection_blockers']:
+                # A reported, unverifiable qualifier needs an explicit pick of
+                # one exact shown record; a yes cannot confirm it.
+                if len(previous['cards'])==1 and not previous['selection_blockers'] and not previous['explicit_pick_required']:
                     select(previous['cards'][0]['card_id'],previous);unparsed=None
                 else:unparsed='Which exact shown card do you mean? A yes reply cannot select multiple or evidence-blocked candidates.'
             elif recommendation_mode:
@@ -387,7 +501,13 @@ def replay(db,request,*,revision=None):
                     notes=preferences.get('collecting',{}).get('subjective_notes',[])
                     patch_preferences({'collecting':{'subjective_notes':list(dict.fromkeys(notes+[text]))[-10:]}})
                     unparsed=collector_recommendation.PROMPT
-            else:unparsed='Clarify the language, printed release code, number or source-declared finish, or start a new collection question.'
+            else:
+                unparsed='Clarify the language, printed release code, number or source-declared finish, or start a new collection question.'
+                if ambiguous:
+                    unparsed='“'+ambiguous[:60]+'” names more than one release (Japanese and English editions). Add the language or the printed set code.'
+                elif unknown_words:
+                    shown=' '.join(unknown_words[:4])[:60]
+                    unparsed='“'+shown+'” is not a language, release, number or finish this catalog recognises. '+unparsed
         elif kind=='inventory':
             owned=turn['owned_items']
             if not isinstance(owned,list) or len(owned)>collector_inventory.MAX_ITEMS:raise ValueError('inventory must contain at most 1000 items')
@@ -409,7 +529,8 @@ def replay(db,request,*,revision=None):
             patch_preferences(patch)
             resolve_artist_requirement(patch)
             resolve_preference_clarifications(patch)
-            if not hard_exact_goal and 'collecting' in patch and collector_recommendation.supported_goal(question) and previous['scope']['task'] in collector_inventory.SCOPED_TASKS|{'collection_preferences_needed','collector_recommendations'}:
+            if (not hard_exact_goal and 'collecting' in patch and collector_recommendation.supported_goal(question)
+                    and not collector_discovery.requested_rarities(collector_discovery._norm(question),question)[0]) and previous['scope']['task'] in collector_inventory.SCOPED_TASKS|{'collection_preferences_needed','collector_recommendations'}:
                 recommendation_mode=True
                 unparsed=None
         elif kind=='feedback':
@@ -480,7 +601,8 @@ def replay(db,request,*,revision=None):
         if len(current['cards'])>1:
             for k in ['language','set_code','collector_number','variant']:
                 if len({c[k] for c in current['cards']})>1:field=k;break
-        next_step=dict(field=field,prompt='Choose a shown catalog record or narrow the collection scope; source-declared finish does not verify a physical copy.')
+        next_step=dict(field=field,prompt=current['scope']['next_question'] if current['explicit_pick_required'] and current['scope'].get('next_question') else
+            'Choose a shown catalog record or narrow the collection scope; source-declared finish does not verify a physical copy.')
     elif current['inventory'] and current['inventory'].get('coverage',{}).get('scoped_catalog_records'):
         status='submitted_scope_covered';next_step=dict(field='collection_scope',prompt='The submitted resolved inventory covers this partial catalog scope. Which scope should we explore next?')
     else:
@@ -493,6 +615,7 @@ def replay(db,request,*,revision=None):
             preferences=dict(preferences),preferences_evidence='user_assertion_only',
             priceable_unit_id=None,product_url=None,quote=None,transaction_ready=False,
             automatic_offer_join_allowed=False,physical_printing_verified=False,public_display_allowed=False,
+            unverified_requested_qualifiers=list(current['scope'].get('unsupported_requested_qualifiers',[])),
             required_evidence=['physical_printing_and_copy_condition','grade_evidence_if_requested',
                 'authorized_fresh_offer','permitted_catalog_display','destination_landed_quote','confirmed_checkout_lifecycle'])
     return dict(schema=POLICY,catalog_revision=revision,turn_count=len(turns),status=status,
@@ -501,7 +624,7 @@ def replay(db,request,*,revision=None):
         artwork_review_leads=current['scope'].get('artwork_review_leads',[]),
         selection_allowed=bool(any(not current['card_selection_blockers'][c['card_id']] for c in current['cards']) and not current['selection_blockers'] and not unparsed),
         card_selection_blockers=current['card_selection_blockers'],recommendation=current['recommendation'],
-        selection_blockers=current['selection_blockers'],selected_catalog_target=target,
+        selection_blockers=current['selection_blockers'],explicit_pick_required=current['explicit_pick_required'],selected_catalog_target=target,
         target_reset_reason=reset_reason,preferences=preferences,preferences_applied_to_market=False,
         next_step=next_step,target_intent=intent,trace=trace,
         resume=dict(caller_resubmits_turns=True,expected_revision=revision,max_turns=MAX_TURNS),

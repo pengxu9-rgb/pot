@@ -9,7 +9,7 @@ import json
 import re
 import sqlite3
 import unicodedata
-from collections import deque
+from collections import Counter, deque
 from . import core, discovery_graph, supported_catalog, collector_evidence, card_metadata, collector_runtime, collector_release_alias
 
 
@@ -189,6 +189,169 @@ def _broad_character_order(db, rows: list) -> tuple[list, int]:
     return _set_browse_order(current) + _set_browse_order(other), len(current)
 
 
+# Reviewed rarity equivalence v1 (PENDING PENG REVIEW). One requested class
+# accepts exactly these official icon codes and provider/publisher labels.
+# Nothing else is inferred: a record with another or no rarity never matches,
+# and a no-match stays a no-match. Longer phrases are matched first so
+# "special illustration rare" never also reads as "illustration rare".
+# Bare "sir" is also a polite word: it counts only when written "SIR".
+# "ARs" is not accepted: ARS is also a grading company.
+RARITY_EQUIVALENCE = (
+    ('special_illustration_rare',
+     (r'special\s+illustration\s+rares?', r'special\s+art\s+rares?', 'sars?', 'sirs?', 'スペシャルアートレア'),
+     frozenset({'sar', 'special illustration rare', 'special art rare'})),
+    ('illustration_rare',
+     (r'illustration\s+rares?', r'(?<![a-z0-9])(?<!full )art\s+rares?(?![a-z0-9])', 'ar', 'irs?', 'アートレア'),
+     frozenset({'ar', 'illustration rare', 'art rare'})),
+)
+ALTERNATE_ART = r'(?<![a-z0-9])alt(?:ernate|ernative)?[\s\-]*art(?:work)?s?(?![a-z0-9])'
+# Rarity/finish words outside the reviewed table. They are REPORTED, never
+# used to filter or rank (no reviewed equivalence exists). Short codes count
+# only when written in capitals ("ur" is also slang). Excluded on purpose:
+# "hr" (part of a real card name) and "trainer gallery" (a real release name).
+UNSUPPORTED_RARITY_PHRASES = (r'mega\s+hyper\s+rares?', r'hyper\s+rares?', r'ultra\s+rares?', r'secret\s+rares?',
+    r'double\s+rares?', r'character\s+(?:super\s+)?rares?', r'full[\s\-]*arts?', r'rainbow\s+rares?',
+    r'shiny\s+(?:ultra\s+)?rares?', r'gold\s+rares?')
+UNSUPPORTED_RARITY_CODES = ('RRR', 'RR', 'SSR', 'SR', 'UR', 'CHR', 'CSR', 'MUR')
+
+
+def unsupported_rarity_spans(text, raw=None):
+    """Spans of rarity words the reviewed table does not cover (report only)."""
+    spans = []
+    for word in UNSUPPORTED_RARITY_PHRASES:
+        spans += [m.span() for m in re.finditer(r'(?<![a-z0-9])(?:' + word + r')(?![a-z0-9])', text)]
+    if raw is not None:
+        upper = unicodedata.normalize('NFKC', raw)
+        for code in UNSUPPORTED_RARITY_CODES:
+            if re.search(r'(?<![A-Za-z0-9])' + code + r's?(?![A-Za-z0-9])', upper):
+                spans += [m.span() for m in re.finditer(r'(?<![a-z0-9])' + code.lower() + r's?(?![a-z0-9])', text)]
+    spans.sort(key=lambda sp: (sp[0], -(sp[1] - sp[0])))
+    out = []
+    for sp in spans:
+        if not any(sp[0] < o[1] and o[0] < sp[1] for o in out):
+            out.append(sp)
+    return sorted(out)
+
+
+# A rarity word right after a negation or exclusion is never a positive filter.
+_RARITY_NEGATION_BEFORE = (r'(?:(?<![a-z0-9])(?:not|no|without|except|excluding|exclude|minus|isn\'?t|aren\'?t|other\s+than)'
+                           r'|以外|不要|不是|除了|除外)(?:\s+(?:a|an|the|any|this|that|those|these))?[\s,]*$')
+_RARITY_NEGATION_AFTER = r'^\s*(?:以外|じゃない|ではない|を除く|は除く|は除外|抜き|不要|は要らない|はいらない)'
+
+
+def _word_pattern(word):
+    if re.fullmatch(r"[a-z0-9\\s+?]+", word):
+        return r'(?<![a-z0-9])' + word + r'(?![a-z0-9])'
+    return word
+
+
+def _sir_written_as_code(raw):
+    return raw is None or bool(re.search(r'(?<![A-Za-z0-9])SIRs?(?![A-Za-z0-9])', unicodedata.normalize('NFKC', raw)))
+
+
+def requested_rarities(text: str, raw: str | None = None) -> tuple[list[str], list[tuple[int, int]]]:
+    """Return the requested reviewed rarity classes and their text spans.
+
+    `raw` is the shopper's original text; without it (span masking only) a bare
+    "sir" is treated as a code, which can only mask more, never filter.
+    """
+    chars = list(text)
+    found, spans = [], []
+    sir_ok = _sir_written_as_code(raw)
+    for key, words, _labels in RARITY_EQUIVALENCE:
+        current = ''.join(chars)
+        for word in words:
+            if word == 'sirs?' and not sir_ok:
+                continue
+            for m in re.finditer(_word_pattern(word), current):
+                spans.append((m.start(), m.end()))
+                chars[m.start():m.end()] = ' ' * (m.end() - m.start())
+                if key not in found:
+                    found.append(key)
+            current = ''.join(chars)
+    return found, sorted(spans)
+
+
+def rarity_negated(text, spans):
+    """True when any rarity word sits right after a negation or exclusion."""
+    return any(re.search(_RARITY_NEGATION_BEFORE, text[:s]) or re.search(_RARITY_NEGATION_AFTER, text[e:])
+               for s, e in spans)
+
+
+def _without_spans(text, spans):
+    chars = list(text)
+    for start, end in spans:
+        chars[start:end] = ' ' * (end - start)
+    return ''.join(chars)
+
+
+def _without_rarity_words(text):
+    return _without_spans(text, requested_rarities(text)[1])
+
+
+def _rarity_form(value):
+    """One comparable spelling: NFKC casefold, single spaces, singular."""
+    form = ' '.join(_norm(value).split())
+    if form in {'sars', 'sirs', 'irs'}:
+        return form[:-1]
+    return form[:-1] if form.endswith(' rares') else form
+
+
+def _rarity_candidates(db, rows, labels):
+    """Card ids whose effective rarity COULD be in `labels` (a safe superset).
+
+    card_metadata.effective_rarity can only return the raw rarity, the
+    official icon label of that raw code (pinned publisher projection), or a
+    rarity string inside the card's own card_metadata_evidence records
+    (official/provider metadata). Rows outside this set cannot match, so the
+    validated per-card lookup runs only for the rest.
+    """
+    from . import card_rarity
+    def possible(value):
+        return isinstance(value, str) and _rarity_form(value) in labels
+    out = set()
+    pending = []
+    for r in rows:
+        raw = r['rarity']
+        if possible(raw) or (isinstance(raw, str) and possible(card_rarity.OFFICIAL_ICON_RARITIES.get('ic_' + raw + '.gif'))):
+            out.add(r['card_id'])
+        else:
+            pending.append(r['card_id'])
+    def strings(value):
+        if isinstance(value, str):
+            yield value
+        elif isinstance(value, dict):
+            for item in value.values():
+                yield from strings(item)
+        elif isinstance(value, list):
+            for item in value:
+                yield from strings(item)
+    for i in range(0, len(pending), 500):
+        collector_runtime.checkpoint()
+        chunk = pending[i:i + 500]
+        for cid, record in db.execute('SELECT card_id,record_json FROM card_metadata_evidence WHERE card_id IN ('
+                                      + ','.join('?' for _ in chunk) + ')', chunk):
+            if cid not in out and any(possible(v) for v in strings(json.loads(record))):
+                out.add(cid)
+    return out
+
+
+def _rarity_match(db, row, key, typed):
+    """None, or how this record's own rarity satisfies the requested tier.
+
+    exact: the record's value is the form the shopper typed (AR/AR,
+    "illustration rare"/"Illustration rare"). reviewed_tier_equivalent: the
+    record uses the other reviewed name for the same tier (an AR request read
+    against a provider "Illustration rare" label). Neither links two cards.
+    """
+    labels = dict((k, v) for k, _, v in RARITY_EQUIVALENCE)[key]
+    value = card_metadata.effective_rarity(db, row['card_id'], row['rarity'])
+    if value is None or _rarity_form(value) not in labels:
+        return None
+    return dict(basis='exact' if _rarity_form(value) in typed else 'reviewed_tier_equivalent',
+                record_rarity=value, requested_tier=key)
+
+
 def _chronological_order_requested(text: str) -> bool:
     return bool(re.search(r'chronolog|release\s+order|date\s+order|oldest|newest|earliest|latest|'
                           r'\bby\s+(?:the\s+)?(?:release\s+)?date\b|'
@@ -207,9 +370,11 @@ def _finish_result(db, result: dict, rows: list, limit: int, offset: int, *, _ro
         if not rows:
             result.update(status='no_match',
                 next_question='No current catalog title in this scope has the requested '+suffix+' suffix. Explicitly relax the title or coordinate constraint to broaden the search.')
-    requested_artists=_artists(db,text)
-    artist_inquiry=bool(re.search(r'who (?:is|was) (?:credited as )?(?:the )?(?:illustrator|artist)|who (?:illustrated|drew)|which (?:artist|illustrator) (?:is|was)|イラストレーターは誰|誰.*(?:描|イラスト)',text))
-    if (requested_artists or (not artist_inquiry and re.search(r'\bartist\b|illustrat|イラストレーター|画師|绘师|插画师|\bby\s+(?!\d|set\b|number\b|date\b|release\s+date\b|the\s+(?:release\s+)?date\b)',text))):
+    # "Illustration rare" names a rarity, not an illustrator request.
+    artist_text=_without_rarity_words(text)
+    requested_artists=_artists(db,artist_text)
+    artist_inquiry=bool(re.search(r'who (?:is|was) (?:credited as )?(?:the )?(?:illustrator|artist)|who (?:illustrated|drew)|which (?:artist|illustrator) (?:is|was)|イラストレーターは誰|誰.*(?:描|イラスト)',artist_text))
+    if (requested_artists or (not artist_inquiry and re.search(r'\bartist\b|illustrat|イラストレーター|画師|绘师|插画师|\bby\s+(?!\d|set\b|number\b|date\b|release\s+date\b|the\s+(?:release\s+)?date\b)',artist_text))):
         artist_ids={r[0] for r in db.execute(f"SELECT card_id FROM {collector_runtime.facet_lookup_relation(db)} WHERE facet_type='illustrator' AND value=?",(requested_artists[0],))} if len(requested_artists)==1 else set()
         rows=[r for r in rows if r['card_id'] in artist_ids]
         if not rows:
@@ -231,6 +396,58 @@ def _finish_result(db, result: dict, rows: list, limit: int, offset: int, *, _ro
     exclusions=re.search(r'except|exclud|(?:does not|not|doesn.t) (?:yet )?include|omit|除外|未収録',text)
     if 'set_code' in explicit or (len(codes)==1 and not exclusions):
         rows=[r for r in rows if r['set_code'] in codes]
+    rarities,rarity_spans=requested_rarities(text,result['question'])
+    rarity_matches={}
+    if rarities:
+        # A requested rarity is a hard qualifier over the reviewed equivalence.
+        # The equivalence matches a TIER on each record's own rarity value; it
+        # never makes two cards the same, counterparts or price-comparable.
+        result['requested_rarity']=dict(classes=rarities,
+            accepted_values=sorted(v for k,_,labels in RARITY_EQUIVALENCE if k in rarities for v in labels),
+            basis='reviewed_rarity_equivalence_v1_catalog_rarity_not_seller_copy_verified',
+            match_scope='rarity_tier_only_not_card_identity_counterpart_or_price_comparability')
+        typed={_rarity_form(text[s:e]) for s,e in rarity_spans}
+        if rarity_negated(text,rarity_spans):
+            # Excluding a rarity is not supported; never apply it positively.
+            rows=[]
+            result['requested_rarity']['negated']=True
+            result.update(status='clarification_needed',next_question='Excluding a rarity is not supported yet. Name the rarity you want, or ask again without it.')
+        elif len(rarities)!=1:
+            rows=[]
+            result.update(status='clarification_needed',next_question='Choose one rarity: illustration rare (AR) or special illustration rare (SAR).')
+        else:
+            labels=dict((k,v) for k,_,v in RARITY_EQUIVALENCE)[rarities[0]]
+            candidates=_rarity_candidates(db,rows,labels)
+            kept=[]
+            for r in rows:
+                if r['card_id'] not in candidates:continue
+                collector_runtime.checkpoint()
+                try:
+                    match=_rarity_match(db,r,rarities[0],typed)
+                    if match:kept.append(r);rarity_matches[r['card_id']]=match
+                except ValueError:
+                    # Conflicting rarity authorities cannot satisfy a hard qualifier.
+                    result['rarity_unresolved_records']=result.get('rarity_unresolved_records',0)+1
+            rows=kept
+            if not rows:
+                result.update(status='no_match',next_question='No catalog record in this scope has the requested rarity. Check the printed rarity mark and number, or remove the rarity to broaden the search.')
+    exact_number=('collector_number' in explicit or result['task']=='exact_coordinates')
+    if re.search(ALTERNATE_ART,text):
+        # No catalog field records alternate art; report it, never guess it.
+        result.setdefault('unsupported_requested_qualifiers',[]).append('alternate_art')
+        if not exact_number:
+            result['unfulfilled_constraints'].append('alternate_art_not_catalogued')
+            if rows:result['next_question']='The catalog has no alternate-art field, so “alt art” was not used to filter or rank these cards. Reply with the printed number of the card you mean.'
+    other_rarity=unsupported_rarity_spans(text,result['question'])
+    if other_rarity:
+        # Rarity words outside the reviewed table: report, never filter or rank.
+        words=[' '.join(text[s:e].split()) for s,e in other_rarity]
+        result.setdefault('unsupported_requested_qualifiers',[]).append('rarity_not_in_reviewed_table')
+        result['unsupported_requested_rarity_words']=list(dict.fromkeys(words))
+        if not exact_number:
+            result['unfulfilled_constraints'].append('rarity_not_in_reviewed_table')
+            if rows:result['next_question']=('The catalog can filter only illustration rare (AR) and special illustration rare (SAR), so “'
+                +'”, “'.join(dict.fromkeys(words))+'” was not used to filter or rank these cards. Reply with the printed number of the card you mean.')
     finish = None
     # A set-variant comparison needs all declared variants, not one ball filter.
     if result['task']=='artist_cards' and re.search(r'base.*reverse|all.*(?:variants|versions|prints)|unique.*prints',text):
@@ -276,7 +493,7 @@ def _finish_result(db, result: dict, rows: list, limit: int, offset: int, *, _ro
              and not (set(explicit) & {'set_code', 'collector_number', 'variant'})
              and not codes and not suffix and not requested_artists
              and not qualifiers and not unsupported_professors and finish is None
-             and not _chronological_order_requested(text))
+             and not rarities and not _chronological_order_requested(text))
     if broad:
         rows, current_images = _broad_character_order(db, rows)
         result['ranking'] = dict(scope='broad_character_discovery_only',
@@ -303,7 +520,9 @@ def _finish_result(db, result: dict, rows: list, limit: int, offset: int, *, _ro
                             "stable coordinate round-robin; every exact source version retained; no physical versions merged"
                             if result['task'] == 'set_cards' else
                             "release date ascending; unknown dates last; stable printing coordinates"))
-    parts = [c for c in result['cards'] if c.get('official_metadata',{}).get('official',{}).get('page_kind')=='numbered_parts']
+    for card in result['cards']:
+        if card['card_id'] in rarity_matches:card['rarity_match']=rarity_matches[card['card_id']]
+    parts =[c for c in result['cards'] if c.get('official_metadata',{}).get('official',{}).get('page_kind')=='numbered_parts']
     if parts and result['task']=='exact_coordinates':
         result['unfulfilled_constraints'].append('numbered_part_copy_evidence')
         result['next_question']='The official page lists multiple numbered parts. Confirm the requested part and inspect the listing photos before selecting a physical copy.'
@@ -333,8 +552,21 @@ def _reviewed_release_aliases(db, languages):
     return collector_release_alias.aliases(db, languages) if rows is None else rows
 
 
-def _release_name_mentions(db, text: str, languages: list[str]) -> list[tuple]:
-    """Prefer full release titles over nested titles or code-shaped words."""
+def _numeric_release_context(text: str, term: str) -> bool:
+    """A numeric release title right after "from" is release context.
+
+    "from 151" names the release; "from 151 yen" or "from 151 to 200" does not.
+    """
+    return bool(re.search(r'(?<![a-z0-9])from\s+(?:the\s+)?' + re.escape(term)
+                          + r'(?![a-z0-9/])(?![.,]\d)(?!\s*(?:yen|jpy|usd|eur|euros?|gbp|pounds?|dollars?|bucks|円|元|\$|€|£|¥|to\b|-|~|〜))', text))
+
+
+def _release_name_mentions(db, text: str, languages: list[str], *, release_context: bool = False) -> list[tuple]:
+    """Prefer full release titles over nested titles or code-shaped words.
+
+    release_context=True is only for a reply to a release clarification, where
+    a bare numeric title ("151") is itself the answer.
+    """
     names = collector_runtime.snapshot_release_names(db, languages)
     if names is None:
         names = {(code, name) for language, code, name in _release_name_facts(db)
@@ -345,7 +577,8 @@ def _release_name_mentions(db, text: str, languages: list[str]) -> list[tuple]:
     for code,term in names:
         collector_runtime.checkpoint()
         if len(term)<3 or not _mentioned(text,term):continue
-        if term.isdigit() and not re.search(r'\bset\b|\bcards?\b|拡張|カード',text):continue
+        if (term.isdigit() and not release_context and not _numeric_release_context(text,term)
+                and not re.search(r'\bset\b|\bcards?\b|拡張|カード',text)):continue
         pattern=(r'(?<![a-z0-9/])'+re.escape(term)+r'(?![a-z0-9/])') if term.isdigit() else ((r'(?<![a-z0-9])'+re.escape(term)+r'(?![a-z0-9])') if re.fullmatch(r"[a-z0-9 '\-\.]+",term) else re.escape(term))
         for match in re.finditer(pattern,text):candidates.append((code,match.start(),match.end(),term))
     return sorted({m for m in candidates if not any(n[1]<=m[1] and n[2]>=m[2] and n[2]-n[1]>m[2]-m[1] for n in candidates)})
@@ -393,9 +626,94 @@ def _release_codes(db, text: str, languages: list[str]) -> set[str]:
         short=re.fullmatch(r'ポケモンカード(\d+)',row['alias'])
         if (short and row['language'] in languages and
                 re.search(r'(?<![a-z0-9/])'+re.escape(short[1])+r'(?![a-z0-9/])',text)
-                and re.search(r'japanese|日本語|日版|ポケモンカード',text)):
+                and (re.search(r'japanese|日本語|日版|ポケモンカード',text) or _numeric_release_context(text,short[1]))):
             codes.add(row['set_code'])
     return codes
+
+
+def numeric_release_shorthand(db, languages):
+    """(set_code, digits) for reviewed source titles like ポケモンカード151."""
+    out=set()
+    for row in db.execute("SELECT language,set_code,alias FROM catalog_vocabulary"):
+        short=re.fullmatch(r'ポケモンカード(\d+)',row['alias'])
+        if short and row['language'] in languages:out.add((row['set_code'],short[1]))
+    return out
+
+
+def release_spans(db, text: str, languages: list[str], code: str, *, release_context=False) -> list[tuple[int,int]]:
+    """Text spans that name the release `code` (title, reviewed alias or numeric shorthand).
+
+    A span that overlaps a character name is never returned: a name that also
+    spells a release stays a title constraint.
+    """
+    spans=[(s,e) for c,s,e,_ in _release_name_mentions(db,text,languages,release_context=release_context) if c==code]
+    for c,digits in numeric_release_shorthand(db,languages):
+        if c!=code:continue
+        for m in re.finditer(r'(?<![a-z0-9/])'+re.escape(digits)+r'(?![a-z0-9/])',text):
+            if release_context or _numeric_release_context(text,digits) or re.search(r'japanese|日本語|日版|ポケモンカード',text):
+                spans.append((m.start(),m.end()))
+    names=[(s,e) for _,s,e,_ in _character_mentions(db,text,maximal=False)]
+    return sorted({(s,e) for s,e in spans if not any(s<ne and ns<e for ns,ne in names)})
+
+
+_LEADING_FRAMES=(r'^(?:(?:hi|hey|hello)(?![a-z0-9])[\s!,.]*)?'
+                 r'(?:(?:i\s*(?:am|\'m|’m)\s+)?(?:looking|searching)\s+for|do\s+you\s+have|i\s+(?:want|need))\s+(?:(?:the|a|an|this|that)\s+)?',
+                 r'^(?:(?:hi|hey|hello)(?![a-z0-9])[\s!,.]*)?how\s+much\s+(?:does|do|would|will|is|are)\s+(?:it|they|this|that|one)\s+'
+                 r'(?:cost|go\s+for|sell\s+for|run)[\s,?!.]+',
+                 r'^(?:(?:hi|hey|hello)(?![a-z0-9])[\s!,.]*)?how\s+much\s+(?:is|are|would|does|do|for)\s+(?:(?:the|a|an|this|that|my)\s+)?',
+                 r'^(?:hi|hey|hello)(?![a-z0-9])[\s!,.]+')
+# A trailing price frame must END the text: nothing but punctuation or
+# please/thanks may follow, so a card name after it is never removed.
+_TRAILING_FRAMES=(r'[\s,]*how\s+much\s+(?:does|do|would|will|is|are|can)\s+(?:it|they|this|that|one|these|those)'
+                  r'(?:\s+(?:usually|typically|normally))?(?:\s+(?:go|sell|cost|run|be|go\s+for|sell\s+for))?(?:\s+for)?'
+                  r'(?:[\s,]+(?:please|thanks|thank\s+you))?[\s?!.]*$',
+                  r'[\s,]*(?:please|thanks|thank\s+you)[\s!.]*$')
+# Words only the bounded frames above may remove. Any other removed word must
+# come from a removed release, rarity or alt-art span, or the retry is skipped.
+_FRAME_WORDS=frozenset('hi hey hello i am \'m ’m i\'m i’m looking searching for do you have want need the a an this that my '
+                       'how much is are would does will can it they one these those usually typically normally go sell '
+                       'cost run be please thanks thank'.split())
+
+
+def _words(text):
+    return re.findall(r"[^\s,!?。！？、.]+",text)
+
+
+def identity_lookup_query(db, question: str, languages: list[str], code: str) -> str | None:
+    """Strict exact-path query from identity words only, or None.
+
+    Removes only parts that other constraints already verify: mentions of the
+    resolved release (the set_code filter, with a "from/in/of the" before it and
+    "set/cards" after it), reviewed rarity words (the rarity qualifier),
+    alternate-art words (reported unsupported), "in" before a language word,
+    bounded greeting/price question frames and sentence punctuation. If the
+    removal would drop any other word (a name after a frame, an unknown word),
+    returns None: every such word stays a title constraint.
+    """
+    original=_norm(question)
+    text=original
+    spans=[]
+    for start,end in release_spans(db,text,languages,code):
+        lead=re.search(r'(?<![a-z0-9])(?:from|in|of)\s+(?:the\s+)?$',text[:start])
+        tail=re.match(r'\s+(?:set|expansion|cards?)(?![a-z0-9])',text[end:])
+        spans.append((lead.start() if lead else start,end+(tail.end() if tail else 0)))
+    spans+=requested_rarities(text,question)[1]
+    spans+=[m.span() for m in re.finditer(ALTERNATE_ART,text)]
+    spans+=unsupported_rarity_spans(text,question)
+    # Sentence punctuation attached to a removed word ("from 151?") goes with
+    # it; punctuation elsewhere (a card titled "Unown ?") is untouched.
+    spans=[(s,e+len(re.match(r'[?!.,。！？、]*(?=\s|$)',text[e:])[0])) for s,e in spans]
+    spans+=[m.span(1) for m in re.finditer(r'(?<![a-z0-9])(in)\s+(?:english|japanese)(?![a-z0-9])',text)]
+    allowed=Counter(w for s,e in spans for w in _words(original[s:e]))
+    text=_without_spans(text,spans)
+    for pattern in _LEADING_FRAMES:text=re.sub(pattern,'',text.strip())
+    for pattern in _TRAILING_FRAMES:text=re.sub(pattern,'',text.strip())
+    text=re.sub(r'(?<=[a-z0-9぀-ヿ一-鿿])[,!?。！？、]+(?=\s|$)',' ',text)
+    identity=' '.join(text.split())
+    removed=Counter(_words(original))-Counter(_words(identity))
+    if any(word not in _FRAME_WORDS and removed[word]>allowed[word] for word in removed):
+        return None
+    return identity
 
 
 def _artists(db, text: str) -> list[str]:
@@ -571,7 +889,7 @@ def execute(db: sqlite3.Connection, question: str, *, limit: int = 50,
             or re.search(r"how (?:do|can|should) (?:i|we) (?:play|build|use)|how to (?:play|build)|\bcompetitive\b|\bgameplay\b|\bstrategy\b|\brules?\b|デッキ構築|使い方|遊び方|対戦|環境で|大会",text)):
         return dict(result, task="gameplay_evidence_needed", status="blocked",
                     next_question="Which game format and deck goal should be checked against a rules/card-text source?")
-    artists=_artists(db,text)
+    artists=_artists(db,_without_rarity_words(text))
     inventory=bool(re.search(r"check off|ones i (?:have|still)|what i (?:have|own)|my inventory|collected.*still need|missing (?:any|cards|some)|missing from|check my.*list|check.*linked|my current.*checklist|不足|持って|\bi (?:don['’]t|do not) already own\b",text))
     if inventory:
         result['unfulfilled_constraints'].append('owned_inventory')
@@ -695,9 +1013,17 @@ def execute(db: sqlite3.Connection, question: str, *, limit: int = 50,
         # Use the SAME strict name/qualifier resolver as catalog search. Known
         # species are not the only identity words: Potion, unknown title words
         # and conflicting suffixes must not be silently discarded here.
-        lookup=core.catalog_search_internal(db,question,set_code=code,
-            language=languages[0] if len(languages)==1 else None,
+        lookup_args=dict(set_code=code,language=languages[0] if len(languages)==1 else None,
             variant=explicit.get('variant'),collector_number=number,question_intent=True,limit=100)
+        lookup=core.catalog_search_internal(db,question,**lookup_args)
+        if lookup['total']==0:
+            # The original prose found nothing. Retry once on its identity words
+            # only (release, rarity and question frames removed; every other
+            # word, including unknown ones, remains a title constraint).
+            identity=identity_lookup_query(db,question,languages,code)
+            if identity and identity!=' '.join(_norm(question).split()):
+                lookup=core.catalog_search_internal(db,identity,**lookup_args)
+                result['identity_lookup_query']=identity
         allowed={card['card_id'] for card in lookup['cards']} if lookup['total']<=100 else set()
         rows=[r for r in rows if r['card_id'] in allowed]
         status = "target_candidate" if len(rows) == 1 else "printing_clarification_needed" if rows else "no_match"
@@ -705,7 +1031,7 @@ def execute(db: sqlite3.Connection, question: str, *, limit: int = 50,
                   next_question="Confirm this catalog printing before evaluating a marketplace copy." if len(rows)==1 else
                   "Which language and physical finish do you mean?"), rows, limit, offset,_row_capture=_row_capture)
 
-    if artists or re.search(r"\bartist\b|illustrat|イラストレーター|画師|绘师|插画师", text):
+    if artists or re.search(r"\bartist\b|illustrat|イラストレーター|画師|绘师|插画师", _without_rarity_words(text)):
         if len(artists) != 1:
             return dict(result, task="artist_cards", next_question="Which illustrator's credited name do you mean?")
         marks = ",".join("?" for _ in languages)
