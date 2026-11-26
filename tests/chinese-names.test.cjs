@@ -24,11 +24,19 @@ test('Chinese species names are read as English names for the catalog',()=>{
   for(const [text,catalog] of [['推荐一张1500美元以内的日版耿鬼','推荐一张1500美元以内的日版 Gengar'],['耿鬼','Gengar'],['月亮伊布 vmax 215/203','Umbreon vmax 215/203'],
     ['喷火龙ex 201/165','Charizard ex 201/165'],['噴火龍 PSA 10','Charizard PSA 10'],['伊布和月亮伊布','Eevee 和 Umbreon'],['我想买一张的超梦','我想买一张的 Mewtwo']])
     assert.equal(catalogNames(text).text,catalog,text);
-  assert.equal(namesNotice(catalogNames('耿鬼和耿鬼').names),'I searched the catalog for “耿鬼” as Gengar.');
+  assert.equal(namesNotice(catalogNames('耿鬼和耿鬼').names),'I read “耿鬼” as Gengar for the catalog.');
 });
-test('everyday words that are also species names are read only in a message about cards, or alone',()=>{
-  for(const text of ['梦幻联动的感觉','力气很大，怪力十足','九尾狐的传说'])assert.deepEqual(catalogNames(text).names,[],text);
-  assert.equal(catalogNames('梦幻').text,'Mew');assert.equal(catalogNames('梦幻 ex 卡').text,'Mew ex 卡');assert.equal(catalogNames('日版九尾 PSA 10').text,'日版 Ninetales PSA 10');
+test('everyday words and personal names that are also species names are read only alone or beside a card mark',()=>{
+  // Review 2026-11-26: a card word anywhere in the message used to be enough.
+  for(const text of ['梦幻联动的感觉','力气很大，怪力十足','九尾狐的传说','推荐一张梦幻风格的卡','想要梦幻般的卡面','推荐一张超梦幻的闪卡','夢幻の鑑定品',
+    '卖家凯西的卡','布鲁克林的卖家 卡','嘟嘟噜 卡','宝可梦卡 皮皮虾','牙牙学语的卡'])assert.deepEqual(catalogNames(text).names,[],text);
+  for(const [text,catalog] of [['梦幻','Mew'],['“九尾”','“Ninetales”'],['梦幻 ex 卡','Mew ex 卡'],['梦幻ex','Mew ex'],['日版九尾 PSA 10','日版 Ninetales PSA 10'],['我想要快龙','我想要 Dragonite']])
+    assert.equal(catalogNames(text).text,catalog,text);
+});
+test('links, line breaks and punctuation are left as typed',()=>{
+  const link='https://jp.mercari.com/search?keyword=耿鬼 PSA10';assert.equal(catalogNames(link).text,link);
+  assert.equal(catalogNames('喷火龙ex\nSV4A 349/190').text,'Charizard ex\nSV4A 349/190');
+  assert.equal(catalogNames('耿鬼，  有吗？').text,'Gengar，  有吗？');
 });
 test('text with no Chinese species name is left exactly as typed',()=>{
   for(const text of ['リザードン ex SAR 151','Japanese Gengar PSA 9','ピカチュウ SV2a 173/165。不要下单或付款','推荐一张卡'])assert.deepEqual(catalogNames(text).names,[],text);
@@ -53,11 +61,22 @@ test('the chat keeps the shopper\'s Chinese words; the catalog is asked in Engli
   c=await h.chats.send(h.ctx,{id:c.id,version:c.version,text:'推荐一张日版喷火龙ex SV4A 349/190'});
   assert.equal(c.messages[0].text,'推荐一张日版喷火龙ex SV4A 349/190');assert.equal(c.messages[0].catalogText,'推荐一张日版 Charizard ex SV4A 349/190');
   assert.match(JSON.stringify(h.calls),/Charizard ex SV4A 349\/190/);assert.doesNotMatch(JSON.stringify(h.calls),/喷火龙/);
-  assert.match(c.messages.at(-1).text,/^I searched the catalog for “喷火龙” as Charizard\./);
+  assert.match(c.messages.at(-1).text,/^I read “喷火龙” as Charizard for the catalog\./);
 });
 test('a Chinese name with a kept grade: both are applied for the catalog, the chat keeps both',async()=>{
   const h=harness();let c=await h.chats.create(h.ctx,{});
   c=await h.chats.send(h.ctx,{id:c.id,version:c.version,text:'日版喷火龙ex SV4A 349/190 PSA 10',grade_kept:true});
   assert.equal(c.messages[0].text,'日版喷火龙ex SV4A 349/190 PSA 10');assert.equal(c.messages[0].catalogText,'日版 Charizard ex SV4A 349/190');
   assert.doesNotMatch(JSON.stringify(h.calls),/PSA\s*10|喷火龙/);
+});
+
+test('a compact card identity and a long reply are asked as typed, so they are read as before',async()=>{
+  const {catalogChatRequest}=require('../src/lib/pokemon/catalogChatRequest.cjs');
+  assert.ok(catalogChatRequest('耿鬼173/165SV2a'));assert.equal(catalogChatRequest(catalogNames('耿鬼173/165SV2a').text),null,'the English form is not a compact identity');
+  const h=harness();let c=await h.chats.create(h.ctx,{});
+  c=await h.chats.send(h.ctx,{id:c.id,version:c.version,text:'喷火龙349/190SV4A'});
+  assert.equal(c.messages[0].catalogText,undefined,'asked as typed');assert.doesNotMatch(c.messages.at(-1).text,/I read/);
+  const long='只要日版的'+'耿鬼、喷火龙、皮卡丘、'.repeat(9)+'最好是近几年的卡';assert.ok(long.length<=200&&catalogNames(long).text.length>200);
+  c=await h.chats.send(h.ctx,{id:c.id,version:c.version,text:long});
+  assert.equal(c.messages.at(-2).text,long);assert.equal(c.messages.at(-2).catalogText,undefined,'not lengthened past the reply limit');
 });

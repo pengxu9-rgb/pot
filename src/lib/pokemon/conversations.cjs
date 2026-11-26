@@ -6,6 +6,7 @@ const {comparisonRecords}=require('./comparisonRecords.cjs');
 const {conversationText}=require('./conversationText.cjs');
 const {keptGrade,withoutPsaGrade}=require('./chatGrade.cjs');
 const {catalogNames,namesNotice}=require('./chineseNames.cjs');
+const {catalogChatRequest}=require('./catalogChatRequest.cjs');
 const fs=require('node:fs/promises');
 const path=require('node:path');
 const {randomUUID,createHash}=require('node:crypto');
@@ -160,8 +161,12 @@ function createConversationService({workspace,authenticate,store,now=Date.now,re
     // grade, and only where taking it out keeps the meaning (checked here again, not taken from the page).
     if(gradeKept&&(payload.grade_kept!==true||!keptGrade(payload.text)||!withoutPsaGrade(payload.text)))fail('invalid_chat_request');
     // Chinese species names are asked as their English names: the catalog knows English and Japanese names only.
-    const named=textMode?catalogNames(gradeKept?withoutPsaGrade(payload.text):payload.text.trim()):null;
-    const catalogText=textMode?(named.names.length?named.text:gradeKept?withoutPsaGrade(payload.text):payload.text.trim()):null;
+    // Kept as typed where the English name would change how the message is read: a complete card identity the
+    // grammar no longer recognises (compact "耿鬼173/165SV2a"), or a reply pushed past the 200-character reply limit.
+    const base=textMode?(gradeKept?withoutPsaGrade(payload.text):payload.text.trim()):null;
+    const zh=textMode?catalogNames(base):null;
+    const named=zh&&zh.names.length&&!(catalogChatRequest(base)&&!catalogChatRequest(zh.text))&&!(zh.text.length>200&&base.length<=200)?zh:{text:base,names:[]};
+    const catalogText=textMode?named.text:null;
     const translatedNotice=named?.names.length?namesNotice(named.names):'';
     if(!textMode&&(!payload.action||!['ask','reply','select','compare','choose_comparison','preferences','refine','page','feedback','clear_target','inventory','resolve_owned'].includes(payload.action.type)))fail('invalid_chat_request');
     if(!textMode&&payload.action.type==='reply'&&(typeof payload.action.text!=='string'||!payload.action.text.trim()||payload.action.text.length>2000))fail('invalid_chat_request');
