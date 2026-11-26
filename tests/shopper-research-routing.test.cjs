@@ -165,6 +165,9 @@ test('a message that only changes the grade rechecks the card on screen at that 
 
 // Review of the first version (2026-11-26): requests that are not alerts or purchases, and messages whose meaning
 // depends on the grade.
+test('keptGrade refuses every negation commerceIntent knows',()=>{
+  for(const text of ['Umbreon PSA 10 排除 SAR','Umbreon PSA 10 SAR除外','Umbreon PSA 10 말고','Umbreon PSA 10 제외'])assert.equal(shared.keptGrade(text),'',text);
+});
 test('card searches, advice, sorting, shipment tracking, links and "no orders" instructions are not alert or buying requests',()=>{
   for(const text of ['ピカチュウ SV2a 173/165。不要下单或付款','皮卡丘 SV2a 173/165。不下单不付款','check out this listing https://jp.mercari.com/item/m123',
     'https://example.com/a?utm_medium=notification','Charizard ex SV4a 349/190 buy it now on ebay','should I buy this?','is it worth it to buy this',
@@ -181,7 +184,7 @@ test('a complete card question with a "no orders" instruction still reaches the 
   assert.deepEqual(h.agent(),['ピカチュウ SV2a 173/165。不要下单或付款']);assert.equal(h.value.notice,'');
 });
 test('a grade is never taken out of a message that says what it does not want or names another scale',async()=>{
-  for(const text of ['Show me Umbreon but not PSA 10','BGS 9.5 or PSA 10 Umbreon']){
+  for(const text of ['Show me Umbreon but not PSA 10','BGS 9.5 or PSA 10 Umbreon','PSA 10 皮卡丘 排除 SAR']){
     const h=harness({});await h.settle();
     await h.value.send(text);await h.settle();
     assert.deepEqual(h.agent(),[text],text);assert.equal(h.value.flow.grade,'',text);assert.doesNotMatch(h.value.notice,/looks for PSA/,text);

@@ -218,7 +218,7 @@ function withoutPsaGrade(text) {
 }
 // The grade to take out of a message and keep, or "": never when the message also names another grading scale or
 // says what it does not want, since taking the grade out would change or reverse what was asked ("not PSA 10").
-const NEGATION = /\b(?:not|no|never|without|except|instead|rather|avoid|exclude\w*|don['’]?t|do\s+not)\b|不要|不是|不想|别|除了|以外|じゃない|ではない|以外で|なし/iu;
+const NEGATION = /\b(?:not|no|never|without|except|instead|rather|avoid|exclude\w*|don['’]?t|do\s+not)\b|不要|不是|不想|别|除了|排除|除外|以外|じゃない|ではない|以外で|なし|말고|제외/iu;
 const OTHER_SCALE = /(?<![a-z])(?:bgs|cgc|ars|pgc|tag|ace|beckett)(?![a-z])/iu;
 function keptGrade(text) {
   const value = String(text ?? "").normalize("NFKC");
