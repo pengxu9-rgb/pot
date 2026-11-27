@@ -610,3 +610,52 @@ test('a newer typed turn on refresh sets the language of the next neutral reply'
   await h.settle();
   assert.equal(h.value.localTurn.lang,'ja');
 });
+
+test('a shopper asking for both a purchase and a price alert gets both limits without sending a request', async () => {
+  for (const text of [
+    'Please buy it for me and notify me when the price drops below $45.',
+    'Notify me if the price drops and would you buy it for me?',
+    '可以幫我買這張嗎？降價時通知我。',
+    '如果降到100元通知我，也可以幫我買這張嗎？',
+  ]) {
+    const h = harness({});
+    await h.settle();
+    const initialRequests = h.requests.length;
+    await h.value.send(text);
+    await h.settle();
+    assert.equal(h.requests.length, initialRequests, text);
+    assert.equal(shared.unsupportedAsk(text), 'buying_and_alerts');
+    assert.equal(h.value.localTurn.answer, shared.localize(shared.unsupportedAnswer('buying_and_alerts'), shared.messageLanguage(text)));
+  }
+  assert.equal(shared.unsupportedAsk('Should I buy this, and notify me if the price drops?'), 'alerts');
+  for (const listings of [true, false]) {
+    const answer = shared.unsupportedAnswer('buying_and_alerts', {listings});
+    assert.match(answer, /can't buy a card for you/i);
+    assert.match(answer, /track prices or send alerts/i);
+    assert.equal(answer.includes('Find seller listings'), listings);
+    for (const lang of ['zh-Hans', 'zh-Hant', 'ja']) assert.doesNotMatch(shared.localize(answer, lang), /can't buy/);
+  }
+});
+
+test('a mistyped standalone grade gets local guidance and keeps the current grade until corrected', async () => {
+  const h = harness({});
+  await h.settle();
+  await h.value.send('PSA 9');
+  await h.settle();
+  const initialRequests = h.requests.length;
+  for (const text of ['PSA 12', 'PSA 0', 'PSA 11', 'PSA 10.5', 'PSA 9.7', 'PSA -1']) {
+    await h.value.send(text);
+    await h.settle();
+    assert.match(h.value.localTurn.answer, /PSA grade from 1 to 10/);
+    assert.equal(h.value.typedGrade, '9', text);
+    assert.equal(h.value.flow.grade, '9', text);
+  }
+  await h.value.send('Go with PSA 8.5 please');
+  await h.settle();
+  assert.equal(h.value.typedGrade, '8.5');
+  assert.match(h.value.localTurn.answer, /Got it: PSA 8.5/);
+  assert.equal(h.requests.length, initialRequests);
+  for (const text of ['not PSA 10', 'PSA 9 or 10', 'PSA 12345678', 'PSA 12 Pikachu', 'PSA 12%', 'https://example.invalid/PSA12']) {
+    assert.equal(shared.requestedStandaloneGrade(text), undefined, text);
+  }
+});

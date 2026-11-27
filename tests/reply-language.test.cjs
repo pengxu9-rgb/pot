@@ -107,6 +107,17 @@ function printingIds(messages) {
   return messages.at(-1).cards.map(card => card.card_id).sort();
 }
 
+test('a Traditional recommendation and a bare coordinate keep the same reply script', async () => {
+  const messages = await shopperMessages('推薦日版皮卡丘 SV4A 348/190', '348/190');
+  assert.deepEqual(messages.filter(m => m.role === 'user').map(m => m.language), ['zh-Hant', 'zh-Hant']);
+  const replies = messages.filter(m => m.role === 'assistant');
+  assert.deepEqual(replies[0].cards.map(card => card.card_id), ['ja:SV4A:348/190:holo']);
+  assert.match(replies[0].text, /目錄/);
+  assert.match(replies[1].text, /[這個張買賣價錢沒錄裡選]/u);
+  assert.equal(messageLanguage('推荐日版皮卡丘 SV4A 348/190'), 'zh-Hans');
+  assert.equal(messageLanguage('推薦されたピカチュウ SV4A 348/190'), 'ja');
+});
+
 test('an explicit Japanese printing resolves when its name and language are written in Chinese', async () => {
   const control = await shopperMessages('Japanese Charizard ex SV4A 349/190');
   assert.deepEqual(printingIds(control), japanesePrintings);
@@ -275,4 +286,17 @@ test('a declined exclusion survives clarification and finish replies and clears 
   await assert.rejects(chats.action(ctx,{id:chat.id,version:chat.version,action:{type:'select',card_id:'ja:SV4A:348/190:holo'}}));
   await send('New question: '+exact);
   assert.deepEqual(printingIds(chat.messages),['ja:SV4A:348/190:holo']);
+});
+
+test('a Chinese recommendation and printing label retain the shopper language beside a native card name', () => {
+  for (const [message, expected] of [
+    ['推薦日版ピカチュウ SV4A 348/190', 'zh-Hant'],
+    ['推荐日版ピカチュウ SV4A 348/190', 'zh-Hans'],
+    ['推薦日文版ピカチュウ SV4A 348/190', 'zh-Hant'],
+    ['推薦英文版ピカチュウ SV4A 348/190', 'zh-Hant'],
+    ['推薦 日本語版ピカチュウ SV4A 348/190', 'ja'],
+  ]) {
+    assert.equal(messageLanguage(message), expected);
+    assert.equal(chatLanguage([{role:'user',text:message},{role:'user',text:'348/190'}]), expected);
+  }
 });

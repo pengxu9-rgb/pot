@@ -59,6 +59,22 @@ test('rich identity, evidence and no-payment clauses route through a bounded cat
  assert.equal(en.action.question,'English Charizard ex SV4A 349/190');
 });
 
+test('localized printing labels and corrected species resolve through the conversation service', async () => {
+ const h=harness();
+ let c=await send(h,await h.chats.create(h.ctx,{}),'Japanese Mew SV4A 350/190');
+ assert.deepEqual(c.workspace.result.candidate_cards,[]);
+ assert.equal(c.target,null);
+ c=await send(h,c,'New question: Japanese Mewtwo SV4A 350/190');
+ exactResult(c,['ja:SV4A:350/190:holo']);
+ c=await send(h,c,'New question: 日本語版リザードンex ＳＶ４Ａ ３４９／１９０');
+ exactResult(c);
+ for(const label of ['英語版','英文版']){
+  c=await send(h,c,'New question: '+label+'Charizard ex SV4A 349/190');
+  exactResult(c,['en:SV4A:349/190:holo']);
+ }
+ assert.equal(catalogChatRequest('日本語版 英語版リザードンex SV4A 349/190'),null);
+});
+
 test('unknown title words stay constraints; unsafe or incomplete interpretations are never compressed',()=>{
  const unknown='Compare Japanese Charizard mystery ex 349/190 SV4a seller listings. No orders or payments.';
  assert.equal(catalogChatRequest(unknown).question,'Japanese Charizard mystery ex SV4A 349/190');

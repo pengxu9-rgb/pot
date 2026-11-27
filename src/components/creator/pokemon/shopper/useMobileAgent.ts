@@ -29,7 +29,7 @@ export default function useMobileAgent({browsingBeta=false,readOnlyOffers=false,
     [certificateEvidenceOffer,setCertificateEvidenceOffer]=useState<Offer|null>(null),[budget,setBudget]=useState<number|null>(null),[boot,setBoot]=useState(0),[budgetCurrency,setBudgetCurrency]=useState<string|null>(null),[gradePreference,setGradePreference]=useState(""),[compareIds,setCompareIds]=useState<string[]>([]),[notice,setNotice]=useState(""),[typedGradeShown,setTypedGradeShown]=useState<string|null>(null),
     // A request Pot cannot do yet, and its answer: shown as a pair of chat lines until the next message. Not saved.
     [localTurn,setLocalTurn]=useState<{asked:string;answer:string;lang:string}|null>(null);
-  const generation=useRef(0),refreshRead=useRef(0),flight=useRef<AbortController|null>(null),running=useRef(false),loaded=useRef<string|null>(null),nativeGrade=useRef(""),typedGrade=useRef<string|null>(null),lastLanguage=useRef("unknown"),researchUrlContext=useRef<{cardId:string;urls:string[]}|null>(null),threadRef=useRef(thread);threadRef.current=thread;
+  const generation=useRef(0),refreshRead=useRef(0),flight=useRef<AbortController|null>(null),running=useRef(false),nativeGrade=useRef(""),typedGrade=useRef<string|null>(null),lastLanguage=useRef("unknown"),researchUrlContext=useRef<{cardId:string;urls:string[]}|null>(null),threadRef=useRef(thread);threadRef.current=thread;
   const transportRunning=useRef(false);
   const transport=useConversationCommerce(thread,adopt,()=>setReady(false),busy=>{transportRunning.current=busy;setTransportPending(busy);});
   const ebayBrowseOnly=browsingBeta&&readOnlyOffers&&readOnlySources.length===1&&readOnlySources[0]==="ebay_us";
@@ -54,7 +54,7 @@ export default function useMobileAgent({browsingBeta=false,readOnlyOffers=false,
     const old=threadRef.current;
     if(lastLanguage.current!=="unknown")
       lastLanguage.current=languageAfterRefresh(lastLanguage.current,old?.messages,value.messages);
-    threadRef.current=value;setThread(value);loaded.current=value.id;
+    threadRef.current=value;setThread(value);
     if(syncGrade||old?.id!==value.id||old?.workspace?.version!==value.workspace?.version)hydrate(value,syncGrade);
     setHistory(prev=>[{id:value.id,title:value.title,updatedAt:value.updatedAt,expiresAt:value.expiresAt},...prev.filter(h=>h.id!==value.id)].sort((a,b)=>b.updatedAt-a.updatedAt));
     // The reply is already loaded. Updating its address must not request a new
@@ -73,7 +73,9 @@ export default function useMobileAgent({browsingBeta=false,readOnlyOffers=false,
   function keepTypedGrade(grade:string|null){typedGrade.current=grade;setTypedGradeShown(grade);}
   function clearCurrent(){setNotice("");setLocalTurn(null);setRestoredResearchAnchor(false);setCertificateEvidenceOffer(null);shopify.reset();soldReference.reset();flow.reset();researchUrlContext.current=null;setCard(null);setDraft(null);setCertificate("");setCertificateOfferId("");setSheet(null);setCompareIds([]);}
   useEffect(()=>{
-    if(desired&&loaded.current===desired)return;
+    // Native address updates may be batched. An older echo must not open a chat we already left.
+    if(typeof window!=="undefined"&&window.location&&new URLSearchParams(window.location.search).get("conversation")!==desired)return;
+    if(desired?threadRef.current?.id===desired:ready&&!threadRef.current)return;
     const c=new AbortController(),mine=++generation.current;flight.current?.abort();flight.current=c;running.current=true;
     setReady(false);setPending("");setError("");setThread(null);threadRef.current=null;clearCurrent();nativeGrade.current="";lastLanguage.current="unknown";keepTypedGrade(null);flow.setGrade("");
     void(async()=>{
@@ -84,7 +86,7 @@ export default function useMobileAgent({browsingBeta=false,readOnlyOffers=false,
           const session=await api<{synthetic_demo?:boolean}>("bootstrap",{},step.signal);if(session.synthetic_demo)throw Error("This route requires a connected catalog session.");
           const [saved,chats,current]=await Promise.all([api<Bookmark[]>("bookmark-list",{},step.signal),api<ConversationSummary[]>("chat-list",{},step.signal),desired?api<Conversation>("chat-get",{id:desired},step.signal):Promise.resolve(null)]);
           if(mine!==generation.current||c.signal.aborted)return;
-          setBookmarks(saved);setBookmarkUnverified(false);setHistory(chats);setThread(current);threadRef.current=current;loaded.current=current?.id||null;if(current)hydrate(current,true);else{setBudget(null);setBudgetCurrency(null);setGradePreference("");flow.setCountry("HK");flow.setRegion("");}if(current&&(!browsingBeta||readOnlyOffers)){
+          setBookmarks(saved);setBookmarkUnverified(false);setHistory(chats);setThread(current);threadRef.current=current;if(current)hydrate(current,true);else{setBudget(null);setBudgetCurrency(null);setGradePreference("");flow.setCountry("HK");flow.setRegion("");}if(current&&(!browsingBeta||readOnlyOffers)){
             const resume=shared.researchResumeContext(current);
             if(resume){
               try{
@@ -167,17 +169,20 @@ export default function useMobileAgent({browsingBeta=false,readOnlyOffers=false,
       let active=threadRef.current;
       try{const sent:Conversation=active??await shared.boundedTurn({send:(s:AbortSignal)=>api<Conversation>("chat-create",{},s),signal});
         active=sent;
-        const reply=await shared.boundedTurn({send:(s:AbortSignal)=>api<Conversation>("chat-send",{id:sent.id,version:sent.version,text,...(gradeKept?{grade_kept:true}:{})},s),read:(s:AbortSignal)=>api<Conversation>("chat-get",{id:sent.id},s),sinceVersion:sent.version,accept:shared.recordsOwnTurn(sent,text),signal});if(current()){adopt(reply,true);answered=true;}}
+        const reply=await shared.boundedTurn({send:(s:AbortSignal)=>api<Conversation>("chat-send",{id:sent.id,version:sent.version,text,...(gradeKept?{grade_kept:true}:{})},s),read:(s:AbortSignal)=>api<Conversation>("chat-get",{id:sent.id},s),sinceVersion:sent.version,accept:shared.recordsOwnTurn(sent,text),signal});if(current()){adopt(reply,true);answered=shared.recordsOwnTurn(sent,text,{acceptedOnly:true})(reply);}}
       catch(e){if(active&&current()){const id=active.id,before=active;
         // A new chat that has not been shown yet becomes the page's now, so Refresh after a stalled reply opens it.
         if(!threadRef.current)adopt(active);
         // After the reply's own limit, one short read says what happened; any other failure keeps the usual wait.
-        const stalled=(e as {code?:string})?.code==="catalog_timeout";
+        const code=(e as {code?:string})?.code,stalled=code==="catalog_timeout";
+        const ambiguous=!code||stalled||code==="client_timeout";
         try{const latest=await shared.boundedTurn({send:(s:AbortSignal)=>api<Conversation>("chat-get",{id},s),signal,deadlineMs:stalled?5000:15000});
-          if(current()){adopt(latest);
-            // The recorded chat is the truth: show this turn's answer without an error, or say the message never arrived.
-            if(stalled&&!latest.busy&&shared.recordsOwnTurn(before,text)(latest)){answered=true;return;}
-            if(stalled&&!latest.busy)throw Object.assign(new Error(shared.TURN_NOT_RECORDED_TEXT),{code:"turn_not_recorded"});}
+          if(current()){
+            if(latest.id!==id||latest.version<before.version)throw e;
+            adopt(latest);
+            // A dropped acknowledgement can hide a completed write. A server rejection still belongs to this request.
+            if(ambiguous&&!latest.busy&&shared.recordsOwnTurn(before,text,{acceptedOnly:true})(latest)){answered=true;return;}
+            if(stalled&&!latest.busy&&!shared.recordsOwnTurn(before,text)(latest))throw Object.assign(new Error(shared.TURN_NOT_RECORDED_TEXT),{code:"turn_not_recorded"});}
         }catch(f){if((f as {code?:string})?.code==="turn_not_recorded")throw f;if(current())setReady(false);}}throw e;}
     });
     return answered;
@@ -295,7 +300,11 @@ export default function useMobileAgent({browsingBeta=false,readOnlyOffers=false,
     // keep the grade for the card chosen next.
     // With a card on screen, a grade question naming nothing else ("how much is a PSA 9?", "PSA 10 price?") is the same.
     const typed=shared.keptGrade(value);
-    const onlyGrade=shared.gradeOnlyChange(value)||(card&&typed&&!shared.questionlessQuery(shared.withoutPsaGrade(value))?typed:"");
+    const standaloneGrade=shared.requestedStandaloneGrade(value);
+    if(standaloneGrade===""){
+      setError("");setLocalTurn(said(value,shared.INVALID_GRADE_NOTICE));return;
+    }
+    const onlyGrade=standaloneGrade||(card&&typed&&!shared.questionlessQuery(shared.withoutPsaGrade(value))?typed:"");
     if(onlyGrade){
       keepTypedGrade(onlyGrade);
       if(card&&listings){await researchCard(card,undefined,onlyGrade,said(value,"The seller listings for this card are now filtered to PSA "+onlyGrade+" claims."));return;}
@@ -353,7 +362,18 @@ export default function useMobileAgent({browsingBeta=false,readOnlyOffers=false,
     // Saved preferences replace a grade typed earlier in this chat.
     if(await catalogAction({type:"preferences",preferences:preferencePatch(nextBudget,currency,grade,country)}))flow.setRegion(region);
   }
-  function newChat(){if(running.current||flow.running.current||shopify.running.current||psaPending||transportRunning.current)return;if(desired){running.current=true;setReady(false);}generation.current++;flight.current?.abort();loaded.current=null;setThread(null);threadRef.current=null;clearCurrent();nativeGrade.current="";lastLanguage.current="unknown";keepTypedGrade(null);flow.setGrade("");setBudget(null);setBudgetCurrency(null);setGradePreference("");flow.setCountry("HK");flow.setRegion("");setError("");router.replace(ROOT,{scroll:false});}
+  function newChat(){
+    if(running.current||flow.running.current||shopify.running.current||psaPending||transportRunning.current)return false;
+    const previous=threadRef.current;
+    if(desired){running.current=true;setReady(false);}
+    generation.current++;flight.current?.abort();setThread(null);threadRef.current=null;
+    clearCurrent();nativeGrade.current="";lastLanguage.current="unknown";keepTypedGrade(null);flow.setGrade("");
+    setBudget(null);setBudgetCurrency(null);setGradePreference("");flow.setCountry("HK");flow.setRegion("");setError("");setPending("");
+    if(desired)router.replace(ROOT,{scroll:false});
+    // A first answer can have written its address before Next delivers the search-param update.
+    else if(previous&&typeof window!=="undefined")window.history.replaceState(null,"",ROOT);
+    return true;
+  }
   function resume(id:string){if(running.current||flow.running.current||shopify.running.current||psaPending||transportRunning.current)return;setSheet(null);if(id!==thread?.id)router.replace(ROOT+"?conversation="+encodeURIComponent(id),{scroll:false});}
   function toggleCompare(id:string){if(!canAct())return;setCompareIds(prev=>prev.includes(id)?prev.filter(v=>v!==id):prev.length<2?[...prev,id]:[prev[1],id]);}
   const messages=thread?.messages||[],cards=[...new Map([...messages.flatMap(m=>m.cards||[]),...(draft?.cards||[]),...bookmarks.map(b=>b.card),...(card?[card]:[])].map(c=>[c.card_id,c])).values()].slice(0,100),

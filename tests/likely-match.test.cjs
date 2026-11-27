@@ -126,6 +126,30 @@ test('the low-price rule is strict at exactly 40% of the median, and a zero pric
  const zero=read([['Charizard ex 199/165',0],['Charizard ex - 199/165',30000],['Charizard ex (199/165)',31000],['199/165 Charizard ex',32000]]),z=zero.view();
  assert.equal(zero.entry(z,'Charizard ex 199/165').rank,null);assert.equal(z.groups[0].count,3);assert.equal(z.groups[0].minimum_minor,30000);
 });
+
+test('a likely match leaves the ranking at its deadline and can rejoin after a fresh price check',t=>{
+ const r=read(live.slice(0,4)),[first,...rest]=r.offers;
+ const now=r.now,deadline=now+1000;
+ const expiring={...first,fresh_until:new Date(deadline).toISOString(),price_minor:25000};
+ const board=require('./helpers/comparisonBoardHarness.cjs');
+ const h=board({offers:[expiring,...rest],cardId:card.card_id,clock:now});
+ t.after(()=>h.dispose());
+ assert.match(h.html,/Lowest of 4 likely matches/);
+ assert.match(h.html,/Why this listing is only a likely match/);
+ assert.doesNotMatch(h.html,/without a price rank|Why this price is not ranked/);
+ h.update({clock:deadline});
+ assert.match(h.html,/Lowest of 3 likely matches/);
+ assert.match(h.html,/recheck price/);
+ assert.equal(h.find(node=>node.type==='article').length,4);
+ for(const unavailable of [expiring,{...expiring,fresh_until:null},{...expiring,observed_at:new Date(deadline+500).toISOString(),fresh_until:new Date(deadline+1000).toISOString()}]){
+  const ranks=likelyMatches([unavailable,...rest],{cardId:card.card_id,clock:deadline,sectionOf:()=>'review'});
+  assert.equal(ranks.byId.get(expiring.offer_id).rank,null);
+  assert.deepEqual(ranks.groups[0].offer_ids,r.view().groups[0].offer_ids.filter(id=>id!==first.offer_id));
+ }
+ h.update({offers:[{...first,price_minor:45000,observed_at:new Date(deadline).toISOString()},...rest]});
+ assert.match(h.html,/Lowest of 4 likely matches/);
+ assert.match(h.html,/#4 of 4 likely matches by price/);
+});
 test('more ways of stating a problem are caught',()=>{
  for(const [title,label] of [['リザードンex 199/165 キズあり','damage mentioned'],['リザードンex 199/165 傷有り','damage mentioned'],['Charizard ex 199/165 small bend','damage mentioned'],['Charizard ex 199/165 torn corner','damage mentioned'],
   ['Charizard ex 199/165 small tear','damage mentioned'],['Charizard ex card lot','more than one card or a choice of cards'],['Charizard ex 199/165 3 copies','more than one card or a choice of cards'],

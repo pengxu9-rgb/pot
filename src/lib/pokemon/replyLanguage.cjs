@@ -16,9 +16,9 @@ const JAPANESE_SHOPPING = /[価値売発対戦円図気変済様黒拡駅楽辺�
 const SIMPLIFIED = /[这个张买卖价钱们说么吗进东还没对样将书车门问间时实现发经过让给关开点从会来见边应该种类专业无优质颜级鉴评龙宝梦录闪画图铺结选择号码荐]/u;
 // The Simplified forms Japanese never writes (it does write 来, 会, 点, 将): with a katakana name they mean Chinese.
 const SIMPLIFIED_NOT_JA = /[这个张买卖价钱们说么吗进东还没对样书车门问间时实现发经过让给关开从见边应该种类专业无优质颜级鉴评龙宝梦录闪画图铺结选择号码荐]/u;
-const TRADITIONAL = /[這個張買賣價錢們說麼嗎進東還沒對樣將書車門問間時實現發經過讓給關開點從會來見邊應該種類專業無優質顏級鑑評龍寶夢錄閃畫圖鋪結選擇號碼]|[冇嘅咗啲喺嗰唔係嘢]/u;
+const TRADITIONAL = /[這個張買賣價錢們說麼嗎進東還沒對樣將書車門問間時實現發經過讓給關開點從會來見邊應該種類專業無優質顏級鑑評龍寶夢錄閃畫圖鋪結選擇號碼薦]|[冇嘅咗啲喺嗰唔係嘢]/u;
 // Words only Chinese uses, which settle a message that also holds a katakana card name ("我想買リザードン").
-const CHINESE_WORDS = /[我你吗嗎呢吧帮幫的这這么麼个個张張]|有没有|有沒有|有冇/u;
+const CHINESE_WORDS = /[我你吗嗎呢吧帮幫的这這么麼个個张張]|有没有|有沒有|有冇|推[荐薦]\s*[日英中韩韓](?:文)?版/u;
 const CANTONESE = /[冇嘅咗啲喺嗰唔嘢]/u;
 const QUOTED = /「[^」]*」|『[^』]*』|“[^”]*”|"[^"]*"/gu;
 const CATALOG_TOKENS = /\b(?:psa|bgs|cgc|ars|pgc)(?:\s*\d+(?:\.\d+)?)?\b|\b(?:ex|gx|v|vmax|vstar|sar|ar|sr|ur)\b|\b[a-z]{1,5}\d{1,3}[a-z]?(?:\.\d)?\b/giu;
@@ -177,6 +177,14 @@ const SENTENCES = [
     '比较这个版本的卖家报价时，请选择评级相同的卡，并在决定前查看卖家的照片和说明。',
     '比較這個版本的賣家報價時，請選擇評級相同的卡，並在決定前查看賣家的照片和說明。',
     'このバージョンで同じグレードの出品を比較し、出品者の写真と説明を確認してから決めてください。'],
+  ["Pot can't buy a card for you, take payment, track prices or send alerts.",
+    'Pot 目前不能帮你买卡、收款、追踪价格或发送提醒。',
+    'Pot 目前不能幫你買卡、收款、追蹤價格或發送提醒。',
+    'Pot は購入代行、支払い、価格の追跡、通知に対応していません。'],
+  ["Choose a PSA grade from 1 to 10 in whole or half steps, such as PSA 8.5.",
+    '请输入 1 到 10 之间的 PSA 评级，可以是整数或半分，例如 PSA 8.5。',
+    '請輸入 1 到 10 之間的 PSA 評級，可以是整數或半分，例如 PSA 8.5。',
+    'PSA グレードは 1 から 10 まで、0.5 刻みで指定してください。例：PSA 8.5。'],
   ["Pot can't track prices or send alerts yet. To see where a card stands today, choose it and then Find seller listings: you'll see current seller asks and, where available, recent sold prices.",
     'Pot 目前还不能追踪价格或发送提醒。想看一张卡现在的行情，请先选择它，再点“Find seller listings”：可以看到当前卖家报价，有数据时也会显示近期成交价。',
     'Pot 目前還不能追蹤價格或發送提醒。想看一張卡現在的行情，請先選擇它，再點「Find seller listings」：可以看到目前賣家報價，有資料時也會顯示近期成交價。',

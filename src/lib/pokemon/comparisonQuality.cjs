@@ -23,6 +23,7 @@ const REASONS = {
   stock_unknown: "Availability is not established",
   inactive: "Sold or unavailable; retained for inspection only",
   price_missing: "Item price and currency are required",
+  price_zero: "A positive item price is required for comparison",
   not_listing: "This is a product reference, not an exact listing",
   evidence_review: "Conflicting or incomplete seller evidence needs review",
 };
@@ -52,23 +53,30 @@ function targetCoordinates(cardId) {
 // of another finish. Live 25 Nov: SNKRDUNK "Pikachu C: Master Ball Mirror [SV2a 025/165]" PSA 10 at 250,000 yen sat
 // among the plain SV2A 025/165 card's offers. View-time negative evidence only: it never proves a printing and never
 // changes the listing's identity evidence. A ball name alone ("Poké Ball [SV2a 165/165]", a trainer card) is not a
-// pattern; both patterns, a negated mention or a generic reverse target stay as they were.
+// pattern. Only one uncontradicted, affirmative pattern can rule out a printing.
 // "Foil" is left out on purpose: sellers use it for an ordinary holo.
 const MIRROR_WORD = "(?:mirror|ミラー|미러|rev(?:erse)?\\.?(?:\\s*holo)?|\\brh\\b|リバース|pattern|柄|镜面|鏡面)";
 const BALL = {reverse_masterball: "(?:master[\\s-]*ball|マスターボール|マスボ|大师球|大師球|마스터볼)", reverse_pokeball: "(?:pok[eé][\\s-]*ball|monster[\\s-]*ball|モンスターボール|モンボ|精灵球|精靈球|몬스터볼)"};
+// A seller can offer a choice of patterns with just one "Mirror" label.
+const CHOICE = `(?:\\s*${MIRROR_WORD})?\\s*(?:or\\s*(?:not\\s+)?|(?:and|vs\\.?|/|&|または)\\s*)`;
+const MIRROR_CHOICE = new RegExp(`${BALL.reverse_masterball}${CHOICE}${BALL.reverse_pokeball}|${BALL.reverse_pokeball}${CHOICE}${BALL.reverse_masterball}`, "iu");
 // A negation may sit before the whole phrase or before an "X or" list ("Not a Poké Ball or Master Ball mirror").
 const NEGATED_BEFORE = /(?:\b(?:not|no|non|without|except|excluding)\b[^.,;:/|()\[\]]{0,32}|\bnon-|非|不是)$/iu;
 const NEGATED_AFTER = /^\s*(?:ではない|じゃない|ではありません|なし|無し|以外|は除く)/u;
 function titleNamesOtherMirror(title, targetFinish) {
   if (typeof title !== "string" || !targetFinish || targetFinish === "reverse") return false;
-  const text = title.normalize("NFKC"), found = new Set();
+  const text = title.normalize("NFKC"), affirmed = new Set(), negated = new Set();
+  if (MIRROR_CHOICE.test(text)) return false;
   for (const [finish, ball] of Object.entries(BALL)) {
     for (const match of text.matchAll(new RegExp(`${ball}\\s*${MIRROR_WORD}|${MIRROR_WORD}\\s*${ball}`, "giu"))) {
-      if (NEGATED_BEFORE.test(text.slice(Math.max(0, match.index - 24), match.index)) || NEGATED_AFTER.test(text.slice(match.index + match[0].length))) return false;
-      found.add(finish);
+      const before = text.slice(Math.max(0, match.index - 42), match.index).split(/\bbut\b/iu).pop();
+      if (/\bnot\s+only\s+(?:(?:a|the)\s+)?$/iu.test(before)) return false;
+      const after = text.slice(match.index + match[0].length);
+      (NEGATED_BEFORE.test(before) || NEGATED_AFTER.test(after) ? negated : affirmed).add(finish);
     }
   }
-  return found.size === 1 && !found.has(targetFinish);
+  const [finish] = affirmed;
+  return affirmed.size === 1 && !negated.has(finish) && finish !== targetFinish;
 }
 
 function comparisonAssessment(offer, cardId, clock = Date.now(), certificateResult, requestedPsaGrade = "") {
@@ -105,6 +113,7 @@ function comparisonAssessment(offer, cardId, clock = Date.now(), certificateResu
   if (e.freshness !== "current") add("stale");
   if (e.availability !== "available") add("stock_unknown");
   if (!e.hasPrice) add("price_missing");
+  else if (offer.price_minor === 0) add("price_zero");
   if (offer?.scope !== "listing") add("not_listing");
   if (e.reviewRequired || !e.priceComparable && !reasons.length) add("evidence_review");
   return {section: reasons.length ? "review" : "available", reasons, labels: reasons.map(code => REASONS[code])};

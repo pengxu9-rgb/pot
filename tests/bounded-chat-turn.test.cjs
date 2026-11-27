@@ -74,13 +74,19 @@ test('a newer version that is still busy is not adopted until it settles',async(
 test('only a chat that holds this turn\'s own message and an answer is taken as its reply',()=>{
   const before={messages:[{id:'a',role:'user',text:'Hi'},{id:'b',role:'assistant',text:'Hello'}]};
   const own=recordsOwnTurn(before,'  Recommend Pikachu  ');
-  const msg=(id,role,text,extra={})=>({id,role,text,...extra});
+  const msg=(id,role,text,extra={})=>({id,role,text,status:role==='assistant'?'accepted':'submitted',...extra});
   assert.equal(own({messages:[...before.messages,msg('c','user','Recommend Pikachu'),msg('d','assistant','Here')]}),true);
   assert.equal(own({messages:[...before.messages,msg('c','user','Charizard from another tab'),msg('d','assistant','There')]}),false,'another writer');
   assert.equal(own({messages:[...before.messages,msg('c','user','Recommend Pikachu')]}),false,'no answer yet');
   assert.equal(own({messages:[msg('a','user','Recommend Pikachu'),msg('b','assistant','old')]}),false,'messages the page already had');
   assert.equal(own({messages:[...before.messages,msg('c','user','Recommend Pikachu',{commerce:{}}),msg('d','assistant','x')]}),false,'a commerce event is not a chat turn');
   assert.equal(own({messages:[...before.messages,msg('x','user','Other'),msg('y','assistant','A'),msg('c','user','Recommend Pikachu'),msg('d','assistant','B',{status:'failed'})]}),true,'own turn after another, failed answers shown as the reply would be');
+  const question=msg('c','user','Recommend Pikachu');
+  assert.equal(own({messages:[question,msg('e','user','Different question'),msg('f','assistant','Unrelated answer')]}),false);
+  assert.equal(own({messages:[question,msg('d','assistant','Listing checked',{commerce:{}})]}),false);
+  assert.equal(own({messages:[question,msg('d','assistant','  ')]}),false);
+  assert.equal(own({messages:[question,msg('d','assistant','Pending',{status:'submitted'})]}),false);
+  assert.equal(recordsOwnTurn(before,'Recommend Pikachu',{acceptedOnly:true})({messages:[question,msg('d','assistant','Interrupted',{status:'failed'})]}),false);
   assert.equal(recordsOwnTurn(null,'Hi')({messages:[msg('c','user','Hi'),msg('d','assistant','x')]}),true,'a new chat');
 });
 

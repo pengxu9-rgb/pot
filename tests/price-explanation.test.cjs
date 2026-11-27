@@ -3,7 +3,7 @@
 // other current asks of its own comparable group. Synthetic listings only; these are not observed market prices.
 const test=require("node:test"),assert=require("node:assert/strict");
 const {priceTags,askPosition,askPositions}=require("../src/lib/pokemon/priceExplanation.cjs");
-const {groupComparableOffers}=require("../src/lib/pokemon/offerEvidence.cjs");
+const {groupComparableOffers,comparableAskStats}=require("../src/lib/pokemon/offerEvidence.cjs");
 const {cardId,clock,listing,candidate}=require("./comparisonQualitySamples.cjs");
 const {exactListing}=require("./listingEvidenceSamples.cjs");
 const board=require("./helpers/comparisonBoardHarness.cjs");
@@ -94,7 +94,7 @@ test("an ask is placed only among the current asks of its own group, against the
   const map=askPositions(four,{clock});assert.equal(map.size,4);assert.equal(map.get(four.offers[0]).kind,"lowest");
 });
 
-test("two asks are never called suspicious, ties stay lowest, equal asks say so and a zero ask is flagged",()=>{
+test("two asks are never called suspicious, ties stay lowest and equal asks say so",()=>{
   const two=group([priced("m",100),priced("n",400)]);
   assert.equal(askPosition(two.offers[0],two,{clock}).text,"Lowest in this sample · 2 current asks");
   assert.equal(askPosition(two.offers[1],two,{clock}).text,"Highest in this sample · 2 current asks");
@@ -102,13 +102,26 @@ test("two asks are never called suspicious, ties stay lowest, equal asks say so 
   assert.equal(askPosition(tie.offers[0],tie,{clock}).kind,"lowest");assert.equal(askPosition(tie.offers[1],tie,{clock}).kind,"lowest");
   const same=group([priced("x",10000),priced("y",10000)]);
   assert.equal(askPosition(same.offers[0],same,{clock}).text,"Same as the other ask · 2 current asks");
-  const zero=group([priced("z0",0),priced("z1",0),priced("z2",10000)]);
-  assert.equal(askPosition(zero.offers[0],zero,{clock}).kind,"zero");
-  const mixed=group([priced("w0",0),priced("w1",100),priced("w2",120)]);
-  assert.equal(askPosition(mixed.offers[1],mixed,{clock}).text,"Lowest in this sample · 3 current asks","a zero ask never moves the others");
-  const lone=group([priced("l0",0),priced("l1",100)]);
-  assert.equal(askPosition(lone.offers[1],lone,{clock}).text,"The only ask above 0 · 2 current asks");
   assert.ok(texts(priced("rc",10000,{grade:{kind:"slab",company:"PSA",value:"10",certificate_verified:false,review_required:true,review_reasons:["ambiguous_grade_claim"]}})).includes("Needs checking · ambiguous grade claim"));
+});
+
+test("a placeholder zero stays visible for review and cannot change a range, median, rank or sample count",t=>{
+  const zero=priced("zero",0),low=priced("low",10000),high=priced("high",14000);
+  const h=board({offers:[zero,low,high],cardId,clock});
+  t.after(()=>h.dispose());
+  assert.match(h.html,/2 comparable<\/strong> · 1 to check/);
+  assert.match(h.html,/¥10,000–¥14,000<\/strong> · median ¥12,000 · 2 listings/);
+  assert.match(rows(h.html).zero,/Price shown as 0/);
+  assert.match(rows(h.html).low,/Lowest in this sample · 2 current asks/);
+  const [g]=groupComparableOffers([low,high],cardId,clock);
+  const mixed={...g,offers:[zero,low,high]};
+  assert.deepEqual(comparableAskStats(mixed,clock),comparableAskStats(g,clock));
+  assert.equal(askPosition(zero,mixed,{clock}),null);
+  h.update({offers:[zero,low]});
+  assert.doesNotMatch(h.html,/Price range|Lowest in this sample/);
+  h.filter("Offer status filter","review");
+  assert.match(h.html,/Price shown as 0/);
+  assert.equal(h.find(node=>node.type==="article").length,1);
 });
 
 test("no position for a lone listing, an unranked group, a stale ask or a listing outside the group",()=>{
@@ -131,6 +144,7 @@ test("the board shows the price facts on every listing and places asks without c
   assert.match(html,/Printing confirmed · Japanese · Holo/);assert.match(html,/Item price only · shipping, fees and duties not included/);
   assert.match(rows(html).c,/role="note">Far below the middle of 3 current asks · check it&#x27;s genuine and the same card/);
   assert.match(html,/asking prices, not sales/);
+  assert.match(html,/Recent completed sales, when available, appear separately/);
   for(const word of [/\bvalue\b/i,/\bworth\b/i,/\bbargain\b/i,/\bgood deal\b/i,/\binvest/i])
     assert.doesNotMatch(html.replace(/value="[^"]*"/g,""),word);
 });

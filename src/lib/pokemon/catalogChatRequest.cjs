@@ -65,10 +65,10 @@ function catalogChatRequest(input) {
   const numbers = [...identity.matchAll(new RegExp(NUMBER, 'giu'))];
   if (numbers.length !== 1) return null;
   let language = '';
-  const languageMatch = /^(?:(Japanese|English|ja|en)\s+|(日本語|英語|日文|日版|英文|英版)\s*)/iu.exec(identity);
+  const languageMatch = /^(?:(Japanese|English|ja|en)\s+|(日本語版?|英語版?|日文版?|日版|英文版?|英版)\s*)/iu.exec(identity);
   if (languageMatch) {
     const key = (languageMatch[1]||languageMatch[2]).toLowerCase();
-    language = /^(?:japanese|ja|日本語|日文|日版)$/u.test(key) ? 'Japanese' : 'English';
+    language = /^(?:japanese|ja|日本語版?|日文版?|日版)$/u.test(key) ? 'Japanese' : 'English';
     identity = identity.slice(languageMatch[0].length);
   }
   // A second language is material, not a presentation instruction.
