@@ -10,6 +10,9 @@ const { staticAssetAllowed } = require("./asset-path.cjs");
 const { failProxyResponse } = require("./proxy-response.cjs");
 const { apiPattern, quotaExempt } = require("./api-path.cjs");
 const { pagePathAllowed } = require("./page-path.cjs");
+const {
+  APP_HOST: candidateHost, candidateWindow, candidateRequest, candidateBody, candidatePrincipal,
+} = require("./shopper-candidate.cjs");
 const { INVITE_OFFERS_API, INVITE_OFFERS_PAGE, inviteOffersPageMode } = require("../creator/src/lib/pokemon/ebayInviteAccess.cjs");
 const { createInviteOffersHandler } = require("../creator/src/lib/pokemon/ebayInviteRoute.cjs");
 const { gatewayEbaySearchSurface, regularEbaySearchPolicy, PREVIEW_APP_HOST, SURFACE_HEADER } =
@@ -23,6 +26,8 @@ const root = path.resolve(__dirname, ".."),
 const configuration = stateConfiguration();
 const { betaScope, bindPrincipalHeaders, APP_HOST } = require("../creator/src/lib/pokemon/betaScope.cjs");
 const beta = betaScope(env);
+const candidateUntil = candidateWindow(env, "pot-beta-app");
+if (candidateUntil !== null && !beta) throw new Error("shopper_candidate_requires_private_beta");
 const verifyBeta = beta ? require("./beta-entry/access.cjs").createBetaVerifier() : null;
 const ebayPolicy = beta ? regularEbaySearchPolicy(env) : null;
 const betaQuota = beta ? require("../creator/src/lib/pokemon/betaQuota.cjs").createBetaQuota({
@@ -108,9 +113,9 @@ for (const key of Object.keys(sidecarEnv))
   if (key.startsWith("POT_EBAY_INVITE_OFFERS_") || key.startsWith("POT_EBAY_SEARCH_")) delete sidecarEnv[key];
 // Only Next reads PokeInvest; the Python sidecar never receives its key.
 delete sidecarEnv.POKEINVEST_API_KEY;
-const commerce = require("./commerce-sidecar.cjs").start(root, sidecarEnv);
+const commerce = candidateUntil === null ? require("./commerce-sidecar.cjs").start(root, sidecarEnv) : null;
 if (commerce) Object.assign(nextEnv, commerce.env);
-else if (beta?.readOnlyEbay) {
+else if (candidateUntil === null && beta?.readOnlyEbay) {
   nextEnv.POKEMON_COMMERCE_EBAY_BROWSE_ENABLED = "false";
   nextEnv.POKEMON_COMMERCE_MANAGED_SIDECAR = "false";
 }
@@ -209,8 +214,8 @@ function route(req) {
       /^\/pivota-brand\/[a-zA-Z0-9/_.-]+$/.test(pathname))
   );
 }
-function proxy(req, res, searchSurface) {
-  const headers = { ...req.headers, host: origin.host };
+function proxy(req, res, searchSurface, candidate) {
+  const headers = candidate?.headers ?? { ...req.headers, host: origin.host };
   for (const key of Object.keys(headers))
     if (
       key === "authorization" ||
@@ -222,7 +227,7 @@ function proxy(req, res, searchSurface) {
   const upstream = http.request({
     hostname: "127.0.0.1",
     port: nextPort,
-    path: req.url,
+    path: candidate?.path ?? req.url,
     method: req.method,
     headers,
   });
@@ -240,8 +245,9 @@ function proxy(req, res, searchSurface) {
     failProxyResponse(res);
   };
   const research = req.url === "/api/creator-agent/pokemon-collector/commerce/research";
-  const timer = setTimeout(abort, research ? 55000 : 42000);
-  req.on("data", (part) => {
+  const timeout = candidate ? Math.max(1, Math.min(42000, candidateUntil - Date.now())) : research ? 55000 : 42000;
+  const timer = setTimeout(abort, timeout);
+  if (!candidate) req.on("data", (part) => {
     bytes += part.length;
     if (bytes > 262144) {
       upstream.destroy();
@@ -263,12 +269,57 @@ function proxy(req, res, searchSurface) {
       response.destroy();
       return;
     }
-    res.writeHead(response.statusCode, response.headers);
+    if (candidate) {
+      if (Date.now() >= candidateUntil) { response.destroy(); abort(); return; }
+      const output = { "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff" };
+      for (const key of ["content-type", "content-encoding", "content-length"]) {
+        if (response.headers[key] !== undefined) output[key] = response.headers[key];
+      }
+      res.writeHead(response.statusCode, output);
+    } else res.writeHead(response.statusCode, response.headers);
     response.pipe(res);
     response.on("end", finish);
     response.on("error", abort);
   });
-  req.pipe(upstream);
+  if (candidate) upstream.end(candidate.body);
+  else req.pipe(upstream);
+}
+async function serveCandidate(req, res) {
+  const deny = (status) => {
+    if (!req.complete) req.resume();
+    if (!res.destroyed) { res.writeHead(status, { "Cache-Control": "private, no-store" }); res.end(); }
+  };
+  if (!candidateRequest(req, candidateHost, candidateUntil)) return deny(404);
+  // The loopback server trusts only these gateway-created headers. In particular,
+  // inbound identity, cookies and Next routing headers never reach the application.
+  const headers = { host: origin.host, "accept-encoding": "identity" };
+  try {
+    const verified = await verifyBeta(req.headers["x-pot-beta-iap"]);
+    bindPrincipalHeaders(headers, candidatePrincipal(verified, env.K_REVISION));
+  } catch { return deny(401); }
+  let body;
+  if (req.method === "POST") {
+    if (req.headers.origin !== origin.origin || req.headers["x-collector-intent"] !== "decision" ||
+        !/^application\/json(?:;|$)/i.test(req.headers["content-type"] || "")) return deny(403);
+    const chunks = [];
+    let bytes = 0;
+    try {
+      for await (const chunk of req.iterator({ destroyOnReturn: false })) {
+        bytes += chunk.length;
+        if (bytes > 32) return deny(413);
+        chunks.push(chunk);
+      }
+    } catch { return deny(400); }
+    if (!candidateBody(Buffer.concat(chunks))) return deny(400);
+    body = Buffer.from("{}");
+    Object.assign(headers, {
+      origin: origin.origin, "x-collector-intent": "decision",
+      "content-type": "application/json", "content-length": String(body.length),
+    });
+  }
+  if (!candidateRequest(req, candidateHost, candidateUntil)) return deny(404);
+  const path = req.url === "/" ? "/creator/pokemon-collector/shopper" : req.url;
+  proxy(req, res, null, { headers, path, body });
 }
 function inviteHeaders(req, searchSurface) {
   const headers = new Headers(req.headers);
@@ -305,6 +356,10 @@ async function sendInviteOffers(req, res, searchSurface) {
   while (Date.now() < deadline && !stopping) {
     if (await ready()) {
       server = http.createServer(async (req, res) => {
+        if (candidateUntil !== null) {
+          await serveCandidate(req, res);
+          return;
+        }
         let searchSurface = null;
         if (!allowedHost(req.headers.host)) {
           res.writeHead(404);
