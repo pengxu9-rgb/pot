@@ -82,7 +82,7 @@ function offerEvidence(offer, clock = Date.now()) {
     `${[gradeCompany, gradeValue].filter(Boolean).join(" ") || "Slab grade unknown"}${specialLabel ? ` · ${readable(specialLabel)}` : ""} · seller claim` : "Grade unknown";
   const canSelect = o.scope === "listing" && availability === "available" && freshness === "current" && hasPrice &&
     !reviewRequired && (candidateIdentity || exactIdentity);
-  const priceComparable = canSelect && exactIdentity && lotQuantity !== null && gradeKind !== "unknown" &&
+  const priceComparable = canSelect && o.price_minor > 0 && exactIdentity && lotQuantity !== null && gradeKind !== "unknown" &&
     (gradeKind !== "raw" || sellerCondition !== null);
 
   return {
@@ -171,7 +171,7 @@ function comparableOfferGroupKey(offer, target, evidence) {
     evidence.specialLabel?.toLowerCase().replace(/[\s_]+/g, " ") || null,
     evidence.gradeKind === "raw" ? evidence.sellerCondition?.toLowerCase() || null : null,
     evidence.currency, evidence.identityStatus, evidence.lotQuantity,
-    evidence.availability, evidence.freshness, evidence.reviewRequired, evidence.hasPrice,
+    evidence.availability, evidence.freshness, evidence.reviewRequired, evidence.hasPrice, evidence.priceComparable,
   ]);
 }
 

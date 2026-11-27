@@ -19,6 +19,7 @@ const tag = (kind, tone, text) => ({kind, tone, text});
 // `reasons` are the board's comparison reasons for this row; the printing tag never contradicts them.
 function printingTag(e, targetCardId, reasons) {
   if (reasons.includes("identity_conflict")) return tag("printing", "danger", "Printing details conflict · check which card this is");
+  if (reasons.includes("title_names_other_printing")) return tag("printing", "danger", "The listing title names a different printing");
   if (reasons.includes("target_mismatch")) return tag("printing", "danger", "A different printing from the card you asked for");
   const t = e.identityEvidence?.status === "exact_match" && e.cardId ? e.identityEvidence.target : null;
   if (!t || (targetCardId && (e.cardId !== targetCardId || (e.identityEvidence.target_card_id && e.identityEvidence.target_card_id !== targetCardId))))
@@ -84,12 +85,8 @@ const median = values => {
 };
 const asks = n => `${n} current ${n === 1 ? "ask" : "asks"}`;
 
-function place(price, allPrices) {
-  const all = asks(allPrices.length);
-  if (price === 0) return {kind: "zero", tone: "caution", text: "Price shown as 0 · check the listing before relying on it"};
-  // A zero ask is flagged on its own row and never moves the others' middle, lowest or highest.
-  const prices = allPrices.filter(p => p > 0);
-  if (prices.length < 2) return {kind: "only_priced", tone: "neutral", text: `The only ask above 0 · ${all}`};
+function place(price, prices) {
+  const all = asks(prices.length);
   const middle = median(prices), low = Math.min(...prices), high = Math.max(...prices);
   if (prices.length >= FAR_MINIMUM_ASKS && middle > 0) {
     if (price <= middle * FAR_BELOW) return {kind: "far_below", tone: "caution", text: `Far below the middle of ${all} · check it's genuine and the same card`};

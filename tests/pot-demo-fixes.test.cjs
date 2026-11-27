@@ -165,6 +165,12 @@ test('a title naming one mirror pattern leaves a card of another finish\'s compa
   ['マスターボール ACE SPEC SV5K 069/071','normal',false],['Pokemon Card 151 Master Ball set Pikachu','normal',false],['Pikachu not master ball mirror','normal',false],
   ['Pikachu Master Ball Mirror ではない','normal',false],['Pikachu master ball mirror / poke ball mirror','normal',false],['Poke Ball Reverse Holo 164/165','reverse',false],['ピカチュウ ミラー','reverse_pokeball',false],
   ['Master Ball Foil ACE SPEC TEF 153/162','holo',false],['Poké Ball Foil','normal',false],['Not a Poké Ball or Master Ball mirror','normal',false],['Non-Master Ball mirror','normal',false],
+  ['Master Ball Mirror (not Poké Ball Mirror) PSA 10','normal',true],['Master Ball Mirror (not Poké Ball Mirror) PSA 10','reverse_masterball',false],
+  ['Not Master Ball Mirror; Poké Ball Mirror','reverse_masterball',true],['Not Master Ball Mirror; Poké Ball Mirror','reverse_pokeball',false],
+  ['Master Ball Mirror (not Master Ball Mirror)','normal',false],['Not Master Ball Mirror or Poké Ball Mirror','normal',false],
+  ['Poké Ball or Master Ball Mirror','normal',false],['Master Ball Mirror or Poké Ball','normal',false],
+  ['Not Poké Ball Mirror but Master Ball Mirror','reverse_pokeball',true],['Not Poké Ball Mirror but Master Ball Mirror','reverse_masterball',false],
+  ['Not only Poké Ball Mirror but also Master Ball Mirror','normal',false],
   ['Pikachu Monster Ball Mirror 025/165','normal',true],['Pikachu Master Ball RH','normal',true],['피카츄 마스터볼 미러','normal',true]])
   assert.equal(titleNamesOtherMirror(title,finish),expected,title+' / '+finish);
 });

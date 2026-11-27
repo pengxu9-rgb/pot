@@ -186,12 +186,16 @@ async function boundedTurn({ send, read = null, sinceVersion = 0, accept = () =>
 }
 // A recovered chat is this turn's own only if it holds, after the messages the page already had, the user message the
 // page sent (the server stores it trimmed) followed by an answer. A failed answer is shown as the normal reply would be.
-function recordsOwnTurn(before, text) {
+function recordsOwnTurn(before, text, {acceptedOnly = false} = {}) {
   const known = new Set((before?.messages || []).map(message => message.id)), sent = String(text).trim();
   return value => {
-    const fresh = (value?.messages || []).filter(message => !known.has(message.id));
-    const own = fresh.findIndex(message => message.role === "user" && !message.commerce && message.text === sent);
-    return own >= 0 && fresh.slice(own + 1).some(message => message.role === "assistant");
+    if (before?.id && (value?.id !== before.id || !(value.version > before.version))) return false;
+    return (value?.messages || []).some((message, i, messages) => {
+      if (known.has(message.id) || message.role !== "user" || message.commerce || message.text !== sent) return false;
+      const reply = messages[i + 1];
+      return !!reply && !known.has(reply.id) && reply.role === "assistant" && !reply.commerce &&
+        (reply.status === "accepted" || (!acceptedOnly && reply.status === "failed")) && !!reply.text?.trim();
+    });
   };
 }
 // A research question that names the card already on screen by its collector number and nothing else ("is 11100 yen
@@ -204,12 +208,22 @@ const { typedPsaGrade, withoutPsaGrade, keptGrade, withdrawsGrade, gradeRange, N
 const { messageLanguage, chatLanguage, localize } = require("./replyLanguage.cjs");
 // A message that only changes the grade ("PSA 9", "actually PSA 9 instead", "go with PSA 9", "改成PSA 9", "PSA9にして",
 // "PSA 9 instead of 10"): the grade, or "". Anything that also names a card or asks something else is not only that.
-const GRADE_ONLY = /^(?:(?:actually|ok(?:ay)?|then|now|please|instead|rather|make\s+it|switch\s+to|change\s+(?:it\s+)?to|show(?:\s+me)?|check|try|use|go\s+with|what\s+about|how\s+about|i\s+want|i'?d\s+like|just|only)[\s,]+)*(?:a\s+)?psa\s*(\d{1,2}(?:\.[05])?)(?:[\s,]+(?:instead(?:\s+of\s+(?:psa\s*)?\d{1,2}(?:\.5)?)?|please|then|copies|copy|only|cards?|one|listings?|is\s+fine|is\s+ok(?:ay)?|works))*\s*[.!?]*$/iu;
-const GRADE_ONLY_CJK = /^(?:改成|换成|換成|换|換|要|看|看看|只要|只看|那|就)?\s*psa\s*(\d{1,2}(?:\.[05])?)\s*(?:的|吧|呢|就行|就好|的吧|で|に|にして|ください|がいい|のみ|だけ|でお願い(?:します)?)*\s*[。！？!?]*$/iu;
-function gradeOnlyChange(text) {
-  const value = String(text ?? "").normalize("NFKC").trim(), grade = (GRADE_ONLY.exec(value) || GRADE_ONLY_CJK.exec(value))?.[1];
-  return grade && Number(grade) >= 1 && Number(grade) <= 10 ? String(Number(grade)) : "";
+const GRADE_ONLY = /^(?:(?:actually|ok(?:ay)?|then|now|please|instead|rather|make\s+it|switch\s+to|change\s+(?:it\s+)?to|show(?:\s+me)?|check|try|use|go\s+with|what\s+about|how\s+about|i\s+want|i'?d\s+like|just|only)[\s,]+)*(?:a\s+)?psa\s*([-−]?\d{1,2}(?:\.\d+)?)(?:[\s,]+(?:instead(?:\s+of\s+(?:psa\s*)?\d{1,2}(?:\.5)?)?|please|then|copies|copy|only|cards?|one|listings?|is\s+fine|is\s+ok(?:ay)?|works))*\s*[.!?]*$/iu;
+const GRADE_ONLY_CJK = /^(?:改成|换成|換成|换|換|要|看|看看|只要|只看|那|就)?\s*psa\s*([-−]?\d{1,2}(?:\.\d+)?)\s*(?:的|吧|呢|就行|就好|的吧|で|に|にして|ください|がいい|のみ|だけ|でお願い(?:します)?)*\s*[。！？!?]*$/iu;
+// Undefined means this was not a standalone grade request. An empty string means
+// the shopper requested a grade outside the range or increments the filter supports.
+function requestedStandaloneGrade(text) {
+  const value = String(text ?? "").normalize("NFKC").trim();
+  const match = GRADE_ONLY.exec(value) || GRADE_ONLY_CJK.exec(value);
+  if (!match) return undefined;
+  const grade = Number(match[1]);
+  return /^(?:\d{1,2})(?:\.[05]0*)?$/u.test(match[1]) && grade >= 1 && grade <= 10 ? String(grade) : "";
 }
+function gradeOnlyChange(text) {
+  return requestedStandaloneGrade(text) || "";
+}
+const INVALID_GRADE_NOTICE = "Choose a PSA grade from 1 to 10 in whole or half steps, such as PSA 8.5.";
+const BUY_AND_ALERT_LIMITS = "Pot can't buy a card for you, take payment, track prices or send alerts.";
 // Requests Pot cannot do yet: price alerts or tracking, and buying on the shopper's behalf. They get a plain answer
 // instead of a catalog search: a search for "track this price" or "buy this one" matched unrelated card names
 // (Treasure Tracker; Cottonee for "I to one") in the live persona test, 2026-11-26. Narrow on purpose: a card search
@@ -223,9 +237,10 @@ const BUY_ASK = /\b(?:buy|purchase)\s+(?:it|this|that|these|them|this\s+one|that
 const BUY_QUESTION = /\b(?:should|worth|would\s+you\s+buy|is\s+it\s+(?:a\s+)?good)\b|划算|值得|值不值|吗|嗎|哪张|哪張|哪个|哪個|哪家|比较好|比較好|建议|建議|べき|お得/iu;
 const PASTED_URL = /https?:\/\/|www\./iu;
 // The full answers, where seller listings, Recent sales and Buying options all show.
-const UNSUPPORTED_TEXT = Object.freeze({alerts: unsupportedAnswer("alerts"), buying: unsupportedAnswer("buying")});
+const UNSUPPORTED_TEXT = Object.freeze({alerts: unsupportedAnswer("alerts"), buying: unsupportedAnswer("buying"), buying_and_alerts: unsupportedAnswer("buying_and_alerts")});
 // Where seller listings are off (catalog browsing only), the answers cannot point at them.
 const UNSUPPORTED_TEXT_NO_LISTINGS = Object.freeze({
+  buying_and_alerts: BUY_AND_ALERT_LIMITS,
   alerts: "Pot can't track prices or send alerts yet, and seller listings are off in this preview.",
   buying: "Pot can't buy a card for you yet, and seller listings are off in this preview. No orders or payments happen here.",
 });
@@ -243,16 +258,22 @@ function unsupportedAsk(text) {
   // A pasted listing link is a product to check; a complete card question goes to the catalog as before.
   if (PASTED_URL.test(raw) || catalogChatRequest(raw)) return null;
   if (NEGATION.test(raw)) return null;
-  if (ALERT_ASK.test(raw) || raw.split(/[。！？!?;；\n]/u).some(part => ALERT_TRIGGER.test(part) && NOTIFY_SHOPPER.test(part))) return "alerts";
-  if (!BUY_ASK.test(raw)) return null;
+  const alerts = ALERT_ASK.test(raw) || raw.split(/[。！？!?;；\n]/u).some(part => ALERT_TRIGGER.test(part) && NOTIFY_SHOPPER.test(part));
   // A polite delegation can end in 嗎 or start with “would you”. Restrict
   // the exception to a complete request so it cannot swallow buying advice.
   const delegates = /^(?:would you (?:please )?(?:buy|purchase|order) (?:it|this|that)(?: one)? for me|(?:可[以否]|能不能|可不可以|可唔可以|能否|能)(?:請|请)?你?(?:帮我|幫我)(?:买|買)(?:这张|這張|那张|那張|呢張)(?:卡)?(?:吗|嗎)?)[?？!.。]*$/iu;
-  return delegates.test(raw.trim()) || !BUY_QUESTION.test(raw) ? "buying" : null;
+  const buyClauses = alerts ? raw.split(/\s+and\s+|[,，;；。!?！？]|並且|并且|同時|同时/iu) : [raw];
+  const buying = buyClauses.some(part => BUY_ASK.test(part) && (delegates.test(part.trim()) || !BUY_QUESTION.test(part)));
+  if (alerts && buying) return "buying_and_alerts";
+  if (alerts) return "alerts";
+  return buying ? "buying" : null;
 }
 // The answer to such a request. The page shows it beside the shopper's message; neither is sent or saved. It names
 // only what this page shows: Recent sales needs the sold-price reference, Buying options needs Shopify buying.
 function unsupportedAnswer(kind, {listings = true, sold = true, buyingOptions = true} = {}) {
+  if (kind === "buying_and_alerts") {
+    return listings ? BUY_AND_ALERT_LIMITS + " Find seller listings shows current seller asks." : BUY_AND_ALERT_LIMITS;
+  }
   if (!listings) return UNSUPPORTED_TEXT_NO_LISTINGS[kind];
   if (kind === "alerts") return "Pot can't track prices or send alerts yet. To see where a card stands today, choose it and then Find seller listings: you'll see current seller asks" + (sold ? " and, where available, recent sold prices." : ".");
   return "Pot can't buy a card for you or take payment yet. To buy, open the listing on the seller's own page: in Find seller listings it's under Listing details & photos, Open original listing." +
@@ -288,4 +309,4 @@ function refersToCard(query, card) {
 function clearSettling(message) {
   return typeof message === "string" && /still settling/.test(message) ? "" : message;
 }
-module.exports = { messageLanguage, chatLanguage, localize, typedPsaGrade, withoutPsaGrade, keptGrade, gradeOnlyChange, unsupportedAsk, unsupportedAnswer, priceHistoryNote, BUYING_ADVICE, buyingAdviceAboutCard, currentPrintingReminder, withdrawsGrade, gradeRange, UNSUPPORTED_TEXT, UNSUPPORTED_TEXT_NO_LISTINGS, gradeNotice, gradeOnlyNotice, relaxedNamesPrinting, boundedTurn, recordsOwnTurn, abortableSleep, TURN_TIMEOUT_TEXT, TURN_NOT_RECORDED_TEXT, clearSettling, settleConversation, refersToCard, asksPriceHistory, asksCurrentPriceHistory, questionlessQuery, PRICE_HISTORY_NOTE, WELCOME_RESEARCH, previewScope, researchResumeContext, researchShortcutCard, catalogSearchCommand, savedBudget, hasBudget, budgetFormDraft, budgetMinorFromDraft, nativePsaGrade, requestedResearchGrade, gradeForResearch, urlsForResearch, mutationReady, visibleOffers, money, selectionRequest, sameEvidence, commerceIntent, catalogQuery, cardResearchQuery };
+module.exports = { messageLanguage, chatLanguage, localize, typedPsaGrade, withoutPsaGrade, keptGrade, INVALID_GRADE_NOTICE, requestedStandaloneGrade, gradeOnlyChange, unsupportedAsk, unsupportedAnswer, priceHistoryNote, BUYING_ADVICE, buyingAdviceAboutCard, currentPrintingReminder, withdrawsGrade, gradeRange, UNSUPPORTED_TEXT, UNSUPPORTED_TEXT_NO_LISTINGS, gradeNotice, gradeOnlyNotice, relaxedNamesPrinting, boundedTurn, recordsOwnTurn, abortableSleep, TURN_TIMEOUT_TEXT, TURN_NOT_RECORDED_TEXT, clearSettling, settleConversation, refersToCard, asksPriceHistory, asksCurrentPriceHistory, questionlessQuery, PRICE_HISTORY_NOTE, WELCOME_RESEARCH, previewScope, researchResumeContext, researchShortcutCard, catalogSearchCommand, savedBudget, hasBudget, budgetFormDraft, budgetMinorFromDraft, nativePsaGrade, requestedResearchGrade, gradeForResearch, urlsForResearch, mutationReady, visibleOffers, money, selectionRequest, sameEvidence, commerceIntent, catalogQuery, cardResearchQuery };

@@ -9,9 +9,9 @@ const clone=value=>structuredClone(value);
 
 // Actual hook + deterministic scheduling and transport. The native-history
 // double mirrors Next15's ACTION_RESTORE echo without a server navigation.
-function harness(initialId=null,{browsingBeta=true,readOnlyOffers=false}={}){
+function harness(initialId=null,{browsingBeta=true,readOnlyOffers=false,onSend}={}){
   const cells=[],effects=[],requests=[],routerNavigations=[],historyWrites=[],states=[],stored=new Map(),selections=[];
-  let cursor=0,dirty=true,desired=initialId,value,nextId=0,historyEcho=null,sendHold=null,readHold=null;
+  let cursor=0,dirty=true,desired=initialId,value,nextId=0,historyEcho=[],sendHold=null,readHold=null;
   const conversation=(id,messages=[])=>({id,version:0,title:'URL stability test',createdAt:1,updatedAt:1,expiresAt:60001,busy:false,messages,
     workspace:{version:0,result:{candidate_cards:[],preferences:{}}}});
   const assistant=(id,text)=>({id,role:'assistant',status:'accepted',text,createdAt:1});
@@ -41,6 +41,7 @@ function harness(initialId=null,{browsingBeta=true,readOnlyOffers=false}={}){
       const previous=stored.get(payload.id);assert.equal(previous.version,payload.version);
       const current={...previous,version:previous.version+1,updatedAt:previous.updatedAt+1,
         messages:[...previous.messages,{id:'user-'+previous.version,role:'user',status:'submitted',text:payload.text,createdAt:1},assistant('reply-'+previous.version,'Recorded result for '+payload.text)]};
+      if(onSend)return onSend({current,previous,payload,stored});
       stored.set(current.id,current);return clone(current);
     }
     throw Error('unexpected operation '+operation);
@@ -48,11 +49,11 @@ function harness(initialId=null,{browsingBeta=true,readOnlyOffers=false}={}){
   const flow={running:{current:false},grade:'',country:'HK',region:'',research:null,bindingKey:'',error:'',pending:'',
     rows:[{offer_id:'source-order-first'},{offer_id:'visible-order-first'}],selectOffer:async id=>selections.push(id),
     reset(){},setError(v){this.error=v;},setGrade(v){this.grade=v;},setCountry(v){this.country=v;},setRegion(v){this.region=v;}};
-  const browser={history:{replaceState(data,title,url){
+  const browser={location:{search:initialId?'?conversation='+initialId:''},history:{replaceState(data,title,url){
     assert.equal(data,null);assert.equal(title,'');
     const target=new URL(url,'https://pot.example');
     assert.equal(target.pathname,'/creator/pokemon-collector/shopper');
-    historyWrites.push(url);historyEcho=target.searchParams.get('conversation');
+    historyWrites.push(url);browser.location.search=target.search;historyEcho.push(target.searchParams.get('conversation'));
   }}};
   const filename=process.env.POT_CHAT_TEST_HOOK_SOURCE||path.resolve(__dirname,'../src/components/creator/pokemon/shopper/useMobileAgent.ts');
   const compiled=ts.transpileModule(fs.readFileSync(filename,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020}}).outputText;
@@ -67,12 +68,12 @@ function harness(initialId=null,{browsingBeta=true,readOnlyOffers=false}={}){
     if(id==='../live/useConversationCommerce')return{__esModule:true,default:()=>()=>{throw Error('commerce must not run');}};
     if(id.startsWith('@/lib/'))return localRequire(path.resolve(__dirname,'../src/lib',id.slice('@/lib/'.length)));
     throw Error('unexpected import '+id);
-  },AbortController,Date,Set,Map,Error});
+  },AbortController,Date,Set,Map,Error,URLSearchParams});
   function render(){cursor=0;dirty=false;value=moduleValue.exports.default({browsingBeta,readOnlyOffers});states.push({threadId:value.thread?.id||null,messages:clone(value.messages),ready:value.ready,restoring:value.restoringConversation});while(effects.length)effects.shift()();return value;}
   async function settle(){for(let i=0;i<20;i++){if(dirty)render();await Promise.resolve();}if(dirty)render();return value;}
   return{requests,routerNavigations,historyWrites,states,selections,render,settle,get value(){return value;},
-    echoHistory(){assert.notEqual(historyEcho,null,'there must be a self-authored URL change');desired=historyEcho;historyEcho=null;dirty=true;},
-    navigate(id){desired=id;dirty=true;},holdNextSend(){sendHold=deferred();return sendHold;},holdNextRead(){readHold=deferred();return readHold;},
+    echoHistory(){assert.ok(historyEcho.length,'there must be a self-authored URL change');desired=historyEcho.shift();dirty=true;},
+    navigate(id){browser.location.search=id?'?conversation='+id:'';desired=id;dirty=true;},holdNextSend(){sendHold=deferred();return sendHold;},holdNextRead(){readHold=deferred();return readHold;},
     dispose(){for(const cell of cells)cell?.cleanup?.();},
   };
 }
@@ -131,6 +132,78 @@ test('explicit new chat keeps navigation readiness/cancellation and creates no b
   await h.value.send('pikacu card');await h.settle();assert.equal(h.value.thread.id,'new-1');assert.equal(h.requests.filter(r=>r.operation==='chat-send').length,1);
   assert.equal(h.routerNavigations.length,1,'the later self-authored URL must not be another server navigation');
   h.dispose();
+});
+
+test('returning to A while B loads restores A once and ignores late B',async t=>{
+  const h=harness('A');t.after(()=>h.dispose());await h.settle();
+  const hold=h.holdNextRead();h.navigate('B');await h.settle();assert.equal(h.value.thread,null);
+  h.navigate('A');await h.settle();hold.resolve();await h.settle();
+  assert.equal(h.value.thread.id,'A');assert.equal(h.value.ready,true);
+  assert.deepEqual(h.requests.filter(r=>r.operation==='chat-get').map(r=>r.payload.id),['A','B','A']);
+  assert.equal(h.value.messages[0].text,'Conversation A');
+});
+
+test('starting over before a first reply’s address arrives keeps the new turn',async t=>{
+  const h=harness();t.after(()=>h.dispose());await h.settle();
+  await h.value.send('Find gift ideas');await h.settle();
+  assert.equal(h.value.newChat(),true);await h.settle();
+  assert.equal(h.value.thread,null);assert.equal(h.value.ready,true);assert.deepEqual(h.routerNavigations,[]);
+  const hold=h.holdNextSend(),next=h.value.send('Find binder ideas');await h.settle();
+  h.echoHistory();await h.settle();h.echoHistory();await h.settle();
+  assert.equal(h.value.pending,'agent');hold.resolve();await next;await h.settle();
+  assert.equal(h.value.thread.id,'new-2');assert.equal(h.value.messages.at(-1).text,'Recorded result for Find binder ideas');
+});
+
+test('lost acknowledgement clears only for a newer complete matching turn; sends exactly once',async t=>{
+  const question='Find gift options',offline='The connection dropped';
+  const variants=[
+    ['recorded',({current})=>current,true],
+    ['explicit conflict despite identical words',({current})=>current,false,'chat_version_conflict'],
+    ['old matching copy',({previous,current})=>({...current,messages:previous.messages}),false],
+    ['partial user turn',({current})=>({...current,messages:current.messages.slice(0,-1)}),false],
+    ['failed answer',({current})=>({...current,messages:current.messages.map(m=>m.role==='assistant'?{...m,status:'failed'}:m)}),false],
+    ['another user and answer intervene',({current})=>({...current,messages:[...current.messages.slice(0,-1),{id:'other',role:'user',text:'Other question'},current.messages.at(-1)]}),false],
+    ['unchanged version',({previous,current})=>({...current,version:previous.version}),false],
+    ['wrong chat readback',({current})=>({...current,id:'B'}),false],
+  ];
+  for(const [label,view,accepted,code] of variants)await t.test(label,async t=>{
+    let sends=0;
+    const h=harness('A',{onSend(args){
+      if(++sends===1){args.stored.set('A',args.current);return clone(args.current);}
+      args.stored.set('A',view(args));throw Object.assign(Error(offline),{code});
+    }});t.after(()=>h.dispose());await h.settle();
+    await h.value.send(question);await h.settle();await h.value.send(question);await h.settle();
+    assert.equal(h.value.thread.id,'A');assert.equal(sends,2);
+    assert.equal(h.value.error,accepted?'':offline);
+    assert.equal(h.value.ready,label!=='wrong chat readback');
+  });
+});
+
+test('New Chat clears the visible composer immediately and keeps the next draft across settling',async t=>{
+  const mount=require('./helpers/shopifyBuyingUiHarness.cjs'),h=harness();
+  t.after(()=>h.dispose());await h.settle();
+  const empty=()=>null,stub={__esModule:true,default:empty};
+  const ui=mount('MobileAgent.tsx',{browsingBeta:true},{
+    'next/link':stub,'lucide-react':new Proxy({},{get:()=>empty}),
+    './useMobileAgent':{__esModule:true,default:()=>h.value},'./useShopifyChoice':{__esModule:true,default:()=>({})},
+    '../live/LiveCollector':{CurrentCards:empty,CatalogArtwork:empty},'../live/PsaCertificate':stub,
+    '../live/CertificateEvidence':stub,'../live/BnsReview':stub,'./OfferEvidenceBoard':stub,
+    './OfferJourney':stub,'./ShopifyBuyingPaths':stub,
+  });t.after(()=>ui.dispose());
+  const byLabel=label=>ui.find(n=>n.props['aria-label']===label)[0].props;
+  const fill=value=>{byLabel('Message Pot').onChange({target:{value}});ui.update({});};
+  fill('An abandoned gift idea');assert.equal(!!byLabel('Send message').disabled,false);
+  byLabel('Start a new chat').onClick();ui.update({});
+  assert.equal(byLabel('Message Pot').value,'');assert.equal(byLabel('Send message').disabled,true);
+  fill('A new birthday idea');await h.settle();ui.update({});
+  assert.equal(byLabel('Message Pot').value,'A new birthday idea');assert.equal(!!byLabel('Send message').disabled,false);
+  assert.deepEqual(h.routerNavigations,[]);assert.deepEqual(h.historyWrites,[]);
+  h.navigate('A');await h.settle();ui.update({});
+  fill('A draft in the saved chat');byLabel('Start a new chat').onClick();await h.settle();ui.update({});
+  assert.equal(byLabel('Message Pot').value,'');assert.equal(byLabel('Message Pot').disabled,true);
+  assert.deepEqual(h.routerNavigations,['/creator/pokemon-collector/shopper']);
+  h.navigate(null);await h.settle();ui.update({});fill('New draft after opening the empty chat');
+  assert.equal(!!byLabel('Message Pot').disabled,false);assert.equal(byLabel('Message Pot').value,'New draft after opening the empty chat');
 });
 
 test('explicit history resume still uses true navigation and loads only the requested thread',async()=>{

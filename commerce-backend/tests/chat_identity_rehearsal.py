@@ -78,6 +78,7 @@ def selftest(db):
     positives = {
         "ja Charizard ex SV4A 349/190": JA_TARGETS,
         "ja リザードンex 349/190 SV4A": JA_TARGETS,
+        "ja Mewtwo SV4A 350/190": ["ja:SV4A:350/190:holo"],
         "en Charizard ex SV4A 349/190": ["en:SV4A:349/190:holo"],
     }
     for query, expected in positives.items():
@@ -95,6 +96,10 @@ def selftest(db):
         "ja Charizard ex SV4A 349/190 or 348/190",
         "ja Charizard ex FAKE 349/190",
         "en Mew MEW 001/165",
+        "ja Mew SV4A 350/190",
+        "ja ミュウ SV4A 350/190",
+        "ja Mewtwo ex SV4A 350/190",
+        "ja Mewtwo mystery SV4A 350/190",
     ]
     for query in negatives:
         result = core.catalog_search_internal(db, query, limit=12)
@@ -109,6 +114,31 @@ def selftest(db):
     assert journey["target_intent"] is None
     assert journey["purchase_ready"] is False
     assert journey["physical_copy_verified"] is False
+    names_path = ROOT / "commerce-backend/pokemon_index/pokemon-species-names-en-ja-v1.json"
+    species = json.loads(names_path.read_text())["records"]
+    assert len(species) == 1025 and len(core._SPECIES_BY_SPELLING) == 2050
+    for dex, english, japanese in species:
+        assert core._exact_species_title(english) == (dex, "en", None)
+        assert core._exact_species_title(japanese) == (dex, "ja", None)
+
+    # Only the Japanese title exists. The bilingual vocabulary alone supplies
+    # neither a dex fact nor an exact printing. Exercise the real replay again
+    # for each source-evidence change, including conflicts and obsolete data.
+    target = "ja:SV4A:350/190:holo"
+    for facets in [
+        [], [("150", "old source", RIGHTS)], [("150", PROVENANCE, "other rights")],
+        [("151", PROVENANCE, RIGHTS)], [("150", PROVENANCE, RIGHTS), ("151", PROVENANCE, RIGHTS)],
+    ]:
+        db.execute("DELETE FROM card_facet WHERE card_id=? AND facet_type='dex_id'", (target,))
+        db.executemany("INSERT INTO card_facet VALUES (?, 'dex_id', ?, ?, ?)",
+                       [(target, *facet) for facet in facets])
+        ask = {"turns": [{"type": "ask", "question": "Japanese Mewtwo SV4A 350/190"}], "limit": 5}
+        rejected = collector_journey.replay(db, ask)
+        assert rejected["candidate_cards"] == [] and rejected["target_intent"] is None, facets
+        assert not rejected["purchase_ready"] and not rejected["physical_copy_verified"], facets
+    # Even a source that calls a Mewtwo printing dex 151 cannot turn it into Mew.
+    db.execute("DELETE FROM card_facet WHERE card_id=? AND value='150'", (target,))
+    assert core.catalog_search_internal(db, "ja Mew SV4A 350/190")["total"] == 0
     return dict(source_identity(), selftest="PASS", positive_queries=len(positives),
                 negative_queries=len(negatives), exact_journey=True,
                 explicit_printing_choice_required=True)

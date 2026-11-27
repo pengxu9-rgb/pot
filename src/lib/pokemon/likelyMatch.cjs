@@ -88,7 +88,7 @@ function likelyMatches(offers,{cardId,cardName,clock=Date.now(),sectionOf}={}){
     const titleSlab=e.gradeKind==="slab"&&!STRUCTURED_GRADE.has(g.evidence);
     const unparsedSlab=e.gradeKind!=="slab"&&GRADING_WORDS.test(text(offer.title));
     const grade=unclear||titleSlab||unparsedSlab?null:gradeClass(e);
-    if(!numberMatched||!grade||!e.hasPrice||!(offer.price_minor>0)||e.availability!=="available"||typeof offer.currency!=="string")continue;
+    if(!numberMatched||!grade||!e.hasPrice||!(offer.price_minor>0)||e.availability!=="available"||e.freshness!=="current"||typeof offer.currency!=="string")continue;
     const key=`${channel(offer.source)}|${offer.currency}|${grade}`;
     if(!groups.has(key))groups.set(key,{key,currency:offer.currency,grade,gradeLabel:gradeLabel(grade),offers:[]});
     groups.get(key).offers.push(offer);
