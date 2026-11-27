@@ -79,6 +79,9 @@ def selftest(db):
         "ja Charizard ex SV4A 349/190": JA_TARGETS,
         "ja リザードンex 349/190 SV4A": JA_TARGETS,
         "ja Mewtwo SV4A 350/190": ["ja:SV4A:350/190:holo"],
+        "ja Mewtwo SV4A 350/190 holo": ["ja:SV4A:350/190:holo"],
+        "ja ミュウツー SV4A 350/190 holo": ["ja:SV4A:350/190:holo"],
+        "ja Charizard ex SV4A 349/190 normal": ["ja:SV4A:349/190:normal"],
         "en Charizard ex SV4A 349/190": ["en:SV4A:349/190:holo"],
     }
     for query, expected in positives.items():
@@ -100,6 +103,9 @@ def selftest(db):
         "ja ミュウ SV4A 350/190",
         "ja Mewtwo ex SV4A 350/190",
         "ja Mewtwo mystery SV4A 350/190",
+        "ja Mewtwo SV4A 350/190 normal",
+        "ja Mewtwo SV4A 350/190 holo normal",
+        "ja Mewtwo SV4A 350/190 holo mystery",
     ]
     for query in negatives:
         result = core.catalog_search_internal(db, query, limit=12)
@@ -125,6 +131,20 @@ def selftest(db):
     # neither a dex fact nor an exact printing. Exercise the real replay again
     # for each source-evidence change, including conflicts and obsolete data.
     target = "ja:SV4A:350/190:holo"
+    # A whole species stays a constraint on qualified and otherwise unparsed titles.
+    # Exercise both native and translated words, with an explicit finish retained.
+    for printed in ("ミュウツーV-UNION", "研究者のミュウツー"):
+        db.execute("UPDATE card SET name=? WHERE card_id=?", (printed, target))
+        for subject in ("Mew", "ミュウ"):
+            assert core.catalog_search_internal(db, f"ja {subject} SV4A 350/190 holo")["cards"] == [], printed
+        for subject in ("Mewtwo", "ミュウツー"):
+            found = core.catalog_search_internal(db, f"ja {subject} SV4A 350/190 holo")
+            assert [row["card_id"] for row in found["cards"]] == [target], printed
+        db.execute("DELETE FROM card_facet WHERE card_id=? AND facet_type='dex_id'", (target,))
+        assert core.catalog_search_internal(db, "ja ミュウ SV4A 350/190 holo")["cards"] == [], printed
+        assert core.catalog_search_internal(db, "ja Mewtwo SV4A 350/190 holo")["cards"] == [], printed
+        db.execute("INSERT INTO card_facet VALUES (?, 'dex_id', '150', ?, ?)", (target, PROVENANCE, RIGHTS))
+    db.execute("UPDATE card SET name='ミュウツー' WHERE card_id=?", (target,))
     for facets in [
         [], [("150", "old source", RIGHTS)], [("150", PROVENANCE, "other rights")],
         [("151", PROVENANCE, RIGHTS)], [("150", PROVENANCE, RIGHTS), ("151", PROVENANCE, RIGHTS)],

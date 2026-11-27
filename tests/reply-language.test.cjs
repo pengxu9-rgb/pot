@@ -287,3 +287,14 @@ test('a declined exclusion survives clarification and finish replies and clears 
   await send('New question: '+exact);
   assert.deepEqual(printingIds(chat.messages),['ja:SV4A:348/190:holo']);
 });
+
+test('a Chinese recommendation and printing label retain the shopper language beside a native card name', () => {
+  for (const [message, expected] of [
+    ['推薦日版ピカチュウ SV4A 348/190', 'zh-Hant'],
+    ['推荐日版ピカチュウ SV4A 348/190', 'zh-Hans'],
+    ['推薦 日本語版ピカチュウ SV4A 348/190', 'ja'],
+  ]) {
+    assert.equal(messageLanguage(message), expected);
+    assert.equal(chatLanguage([{role:'user',text:message},{role:'user',text:'348/190'}]), expected);
+  }
+});

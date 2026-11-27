@@ -616,6 +616,7 @@ test('a shopper asking for both a purchase and a price alert gets both limits wi
     'Please buy it for me and notify me when the price drops below $45.',
     'Notify me if the price drops and would you buy it for me?',
     '可以幫我買這張嗎？降價時通知我。',
+    '如果降到100元通知我，也可以幫我買這張嗎？',
   ]) {
     const h = harness({});
     await h.settle();

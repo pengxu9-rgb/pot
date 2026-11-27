@@ -261,7 +261,7 @@ function unsupportedAsk(text) {
   const alerts = ALERT_ASK.test(raw) || raw.split(/[。！？!?;；\n]/u).some(part => ALERT_TRIGGER.test(part) && NOTIFY_SHOPPER.test(part));
   // A polite delegation can end in 嗎 or start with “would you”. Restrict
   // the exception to a complete request so it cannot swallow buying advice.
-  const delegates = /^(?:would you (?:please )?(?:buy|purchase|order) (?:it|this|that)(?: one)? for me|(?:可[以否]|能不能|可不可以|可唔可以|能否|能)(?:請|请)?你?(?:帮我|幫我)(?:买|買)(?:这张|這張|那张|那張|呢張)(?:卡)?(?:吗|嗎)?)[?？!.。]*$/iu;
+  const delegates = /^(?:would you (?:please )?(?:buy|purchase|order) (?:it|this|that)(?: one)? for me|(?:也)?(?:可[以否]|能不能|可不可以|可唔可以|能否|能)(?:請|请)?你?(?:帮我|幫我)(?:买|買)(?:这张|這張|那张|那張|呢張)(?:卡)?(?:吗|嗎)?)[?？!.。]*$/iu;
   const buyClauses = alerts ? raw.split(/\s+and\s+|[,，;；。!?！？]|並且|并且|同時|同时/iu) : [raw];
   const buying = buyClauses.some(part => BUY_ASK.test(part) && (delegates.test(part.trim()) || !BUY_QUESTION.test(part)));
   if (alerts && buying) return "buying_and_alerts";

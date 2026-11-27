@@ -1143,11 +1143,15 @@ Iron Valiant/テツノブジン|Koraidon/コライドン|Miraidon/ミライド�
 Dipplin/カミッチュ|Poltchageist/チャデス|Sinistcha/ヤバソチャ|Okidogi/イイネイヌ|Munkidori/マシマシラ
 Fezandipiti/キチキギス|Ogerpon/オーガポン|Archaludon/ブリジュラス|Hydrapple/カミツオロチ|Gouging Fire/ウガツホムラ
 Raging Bolt/タケルライコ|Iron Boulder/テツノイワオ|Iron Crown/テツノカシラ|Terapagos/テラパゴス|Pecharunt/モモワロウ"""
+_SPECIES_PAIRS = [pair.split("/") for pair in _SPECIES_NAMES_EN_JA.replace("\n", "|").split("|")]
 _SPECIES_BY_SPELLING = {
     unicodedata.normalize("NFKC", name).casefold(): (dex, language)
-    for dex, pair in enumerate(_SPECIES_NAMES_EN_JA.replace("\n", "|").split("|"), 1)
-    for language, name in zip(("en", "ja"), pair.split("/"))
+    for dex, pair in enumerate(_SPECIES_PAIRS, 1)
+    for language, name in zip(("en", "ja"), pair)
 }
+
+
+_MAX_SPECIES_TERMS = max(len(name.split()) for name in _SPECIES_BY_SPELLING) + 1
 
 
 def _exact_species_title(title):
@@ -1155,12 +1159,40 @@ def _exact_species_title(title):
     title = unicodedata.normalize("NFKC", title).casefold().strip()
     if title in _SPECIES_BY_SPELLING:
         return (*_SPECIES_BY_SPELLING[title], None)
-    match = re.fullmatch(r"(.+?)([ -]*)(vmax|vstar|ex|gx|v)", title)
+    match = re.fullmatch(r"(.+?)([ -]*)(v-union|vmax|vstar|ex|gx|v)", title)
     if match:
         species = _SPECIES_BY_SPELLING.get(match[1])
         if species and (species[1] == "ja" or match[2]):
             return (*species, match[3])
     return None
+
+
+def _species_title_terms(terms):
+    """Group a complete species spelling, leaving every other term as a constraint."""
+    grouped = []
+    species = {}
+    start = 0
+    while start < len(terms):
+        for end in range(min(len(terms), start + _MAX_SPECIES_TERMS), start, -1):
+            phrase = " ".join(terms[start:end])
+            identity = _exact_species_title(phrase)
+            if identity is not None:
+                grouped.append(phrase)
+                species[phrase] = identity
+                start = end
+                break
+        else:
+            grouped.append(terms[start])
+            start += 1
+    return grouped, species
+
+
+def _literal_species(text, dex, language):
+    spelling = _SPECIES_PAIRS[dex - 1][0 if language == "en" else 1]
+    spelling = unicodedata.normalize("NFKC", spelling).casefold()
+    # Japanese kana have no spaces. A prefix of ミュウツー is never a literal ミュウ.
+    letters = r"\u30a0-\u30ff" if language == "ja" else "a-z0-9"
+    return re.search(f"(?<![{letters}])" + re.escape(spelling) + f"(?![{letters}])", text) is not None
 
 
 def _catalog_subject_matches(db, row, requested_dex, *, literal_name=False, affiliations=None):
@@ -1178,7 +1210,7 @@ def _catalog_subject_matches(db, row, requested_dex, *, literal_name=False, affi
         from . import collector_character_affiliation
         affiliations=collector_character_affiliation.affiliations(db)
     derived=affiliations.get(row['card_id'],{}).get('dex_id')
-    return (derived is not None and requested=={derived}) or literal_name
+    return requested == {derived} if derived is not None else literal_name
 
 
 def catalog_search_internal(db: sqlite3.Connection, query: str, *,
@@ -1269,16 +1301,19 @@ def catalog_search_internal(db: sqlite3.Connection, query: str, *,
     title_terms=[term for i,term in enumerate(terms) if i not in coordinate_positions|replaced_finish]
     exact_coordinates=coordinate_code is not None
     species_terms={};affiliations={}
-    requested_species = _exact_species_title(" ".join(title_terms)) if exact_coordinates else None
+    exact_species = {}
     if exact_coordinates:
         from . import collector_discovery, collector_character_affiliation
+        title_terms, exact_species = _species_title_terms(title_terms)
         for term in title_terms:
+            if term in exact_species:
+                continue
             mentions=collector_discovery._character_mentions(db,term,maximal=False,current_only=True)
             ids={dex for dex,start,end,_ in mentions if start==0 and end==len(term)}
             if len(ids)==1:species_terms[term]=next(iter(ids))
         # Some reviewed source records intentionally have no native dex fact.
         # Reuse their qualified source-name derivations solely for retrieval.
-        if requested_species or species_terms:affiliations=collector_character_affiliation.affiliations(db)
+        if exact_species or species_terms:affiliations=collector_character_affiliation.affiliations(db)
     if language is not None:
         requested_languages.add(normalize_language(language))
     candidates = db.execute(
@@ -1320,19 +1355,24 @@ def catalog_search_internal(db: sqlite3.Connection, query: str, *,
         ).casefold()
         if not exact_coordinates:return all(term in text for term in terms)
         title_text=unicodedata.normalize('NFKC',row['name']+' '+' '.join(aliases.get(row['card_id'],[]))).casefold()
-        if requested_species:
-            dex, spelling_language, suffix = requested_species
-            source_species = _exact_species_title(row['name'])
-            if source_species:
-                # Literal native names are valid even on cards with no dex fact.
-                # Translation requires separate source-bound evidence on this card.
-                source_dex, source_language, source_suffix = source_species
-                return (dex == source_dex and (suffix is None or suffix == source_suffix)
-                        and _catalog_subject_matches(db, row, [dex],
-                            literal_name=spelling_language == source_language, affiliations=affiliations))
+        source_species = _exact_species_title(row['name']) if exact_species else None
         for term in title_terms:
-            # Source-title suffixes cannot match letters in the release code.
-            if term in {'ex','v','vmax','vstar','gx'}:
+            if term in exact_species:
+                dex, language, suffix = exact_species[term]
+                if suffix and not collector_discovery.name_has_suffix(row['name'], row['language'], suffix):
+                    return False
+                if source_species:
+                    if dex != source_species[0]:
+                        return False
+                    literal = language == source_species[1]
+                else:
+                    literal = _literal_species(title_text, dex, language)
+                if not _catalog_subject_matches(db, row, [dex], literal_name=literal, affiliations=affiliations):
+                    return False
+            elif term in {'holo', 'normal', 'reverse_holo'}:
+                if term != row['variant'].casefold():
+                    return False
+            elif term in {'ex','v','vmax','vstar','gx'}:
                 if not collector_discovery.name_has_suffix(row['name'],row['language'],term):return False
             elif term in species_terms:
                 if not _catalog_subject_matches(db,row,[species_terms[term]],

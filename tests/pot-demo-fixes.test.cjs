@@ -170,6 +170,8 @@ test('a title naming one mirror pattern leaves a card of another finish\'s compa
   ['Master Ball Mirror (not Master Ball Mirror)','normal',false],['Not Master Ball Mirror or Poké Ball Mirror','normal',false],
   ['Poké Ball or Master Ball Mirror','normal',false],['Master Ball Mirror or Poké Ball','normal',false],
   ['Not Poké Ball Mirror but Master Ball Mirror','reverse_pokeball',true],['Not Poké Ball Mirror but Master Ball Mirror','reverse_masterball',false],
+  ['Master Ball Mirror and not Poké Ball Mirror','normal',true],['Master Ball Mirror & not Poké Ball Mirror','normal',true],
+  ['Master Ball Mirror and not Poké Ball Mirror','reverse_masterball',false],['Master Ball Mirror or not Poké Ball Mirror','normal',false],
   ['Not only Poké Ball Mirror but also Master Ball Mirror','normal',false],
   ['Pikachu Monster Ball Mirror 025/165','normal',true],['Pikachu Master Ball RH','normal',true],['피카츄 마스터볼 미러','normal',true]])
   assert.equal(titleNamesOtherMirror(title,finish),expected,title+' / '+finish);

@@ -58,7 +58,7 @@ function targetCoordinates(cardId) {
 const MIRROR_WORD = "(?:mirror|ミラー|미러|rev(?:erse)?\\.?(?:\\s*holo)?|\\brh\\b|リバース|pattern|柄|镜面|鏡面)";
 const BALL = {reverse_masterball: "(?:master[\\s-]*ball|マスターボール|マスボ|大师球|大師球|마스터볼)", reverse_pokeball: "(?:pok[eé][\\s-]*ball|monster[\\s-]*ball|モンスターボール|モンボ|精灵球|精靈球|몬스터볼)"};
 // A seller can offer a choice of patterns with just one "Mirror" label.
-const CHOICE = `(?:\\s*${MIRROR_WORD})?\\s*(?:or|and|vs\\.?|/|&|または)\\s*(?:not\\s+)?`;
+const CHOICE = `(?:\\s*${MIRROR_WORD})?\\s*(?:or\\s*(?:not\\s+)?|(?:and|vs\\.?|/|&|または)\\s*)`;
 const MIRROR_CHOICE = new RegExp(`${BALL.reverse_masterball}${CHOICE}${BALL.reverse_pokeball}|${BALL.reverse_pokeball}${CHOICE}${BALL.reverse_masterball}`, "iu");
 // A negation may sit before the whole phrase or before an "X or" list ("Not a Poké Ball or Master Ball mirror").
 const NEGATED_BEFORE = /(?:\b(?:not|no|non|without|except|excluding)\b[^.,;:/|()\[\]]{0,32}|\bnon-|非|不是)$/iu;
