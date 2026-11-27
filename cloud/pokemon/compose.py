@@ -10,7 +10,7 @@ import tarfile
 BUILD_FILES = {"package.json", "package-lock.json", "next.config.mjs", "next-env.d.ts",
                "tsconfig.json", "postcss.config.js", "tailwind.config.ts", "eslint.config.mjs"}
 RUNTIME = {"runtime.cjs", "commerce-sidecar.cjs", "catalog-artifact.cjs", "asset-path.cjs",
-           "proxy-response.cjs", "api-path.cjs", "page-path.cjs"}
+           "proxy-response.cjs", "api-path.cjs", "page-path.cjs", "shopper-candidate.cjs"}
 
 
 def git_tree(root):

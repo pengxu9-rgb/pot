@@ -1,6 +1,7 @@
 "use strict";
 const http=require("node:http"),https=require("node:https");
 const {createBetaVerifier,createBetaRouteGuard,config}=require("./access.cjs");
+const {ENTRY_HOST,APP_HOST,candidateWindow,candidateRequest,candidateBody}=require("../shopper-candidate.cjs");
 if(process.env.K_SERVICE!=="pot-beta"||process.env.GOOGLE_CLOUD_PROJECT!=="pivota-prod")throw Error("invalid_beta_configuration");
 const SEARCH_PAGE="/creator/pokemon-collector/ebay";
 const SEARCH_API="/api/creator-agent/pokemon-collector/ebay-invite-offers";
@@ -15,14 +16,25 @@ const regionalOrigin="https://pot-beta-388293626878.us-west1.run.app";
 const appOrigin="https://pot-beta-app-388293626878.us-west1.run.app";
 const retainedUpstream=config.publicOrigin===regularOrigin&&config.upstream===appOrigin&&
  config.upstreamAudience==="https://pot-beta-app-gpx4jyrubq-uw.a.run.app"&&config.upstreamOrigin==="http://127.0.0.1:9015";
-const regularSearch=!preview&&retainedUpstream&&process.env.POT_EBAY_SEARCH_ENABLED==="true";
-if(preview&&(!retainedUpstream||
- !Array.isArray(config.alternatePublicOrigins)||config.alternatePublicOrigins.length!==1||
- config.alternatePublicOrigins[0]!==regionalOrigin))throw Error("invalid_ebay_invite_preview_configuration");
+const candidateExpiry=candidateWindow(process.env,"pot-beta");
+const shopperCandidate=candidateExpiry!==null;
+const regularSearch=!preview&&!shopperCandidate&&retainedUpstream&&process.env.POT_EBAY_SEARCH_ENABLED==="true";
+const retainedOrigins=Array.isArray(config.alternatePublicOrigins)&&config.alternatePublicOrigins.length===1&&
+ config.alternatePublicOrigins[0]===regionalOrigin;
+if(preview&&(!retainedUpstream||!retainedOrigins))throw Error("invalid_ebay_invite_preview_configuration");
+if(shopperCandidate&&(preview||!retainedUpstream||!retainedOrigins))throw Error("invalid_shopper_candidate_configuration");
 const verify=createBetaVerifier();
-const routeAllowed=preview?createBetaRouteGuard({...config,
- publicOrigin:"https://ebay-invite-preview---pot-beta-388293626878.us-west1.run.app",alternatePublicOrigins:[]}):createBetaRouteGuard();
-const upstream=new URL(preview?"https://ebay-invite-preview---pot-beta-app-388293626878.us-west1.run.app":config.upstream);
+let publicOrigin=config.publicOrigin;
+let appUpstream=config.upstream;
+if(preview){
+ publicOrigin="https://ebay-invite-preview---pot-beta-388293626878.us-west1.run.app";
+ appUpstream="https://ebay-invite-preview---pot-beta-app-388293626878.us-west1.run.app";
+}else if(shopperCandidate){
+ publicOrigin="https://"+ENTRY_HOST;
+ appUpstream="https://"+APP_HOST;
+}
+const routeAllowed=preview||shopperCandidate?createBetaRouteGuard({...config,publicOrigin,alternatePublicOrigins:[]}):createBetaRouteGuard();
+const upstream=new URL(appUpstream);
 const previewRoute=req=>{
  if(req.method==="POST")return req.url===SEARCH_API;
  if(req.method!=="GET")return false;
@@ -47,7 +59,8 @@ function fail(res,status,error){if(res.headersSent){res.destroy();return;}res.wr
 const server=http.createServer(async(req,res)=>{
   const assertion=req.headers["x-goog-iap-jwt-assertion"];
   try{await verify(assertion);}catch{fail(res,401,"beta_sign_in_required");return;}
-  if(!routeAllowed(req)||(preview&&!previewRoute(req))){fail(res,404,"route_unavailable");return;}
+  if(!routeAllowed(req)||(preview&&!previewRoute(req))||
+     (shopperCandidate&&!candidateRequest(req,ENTRY_HOST,candidateExpiry))){fail(res,404,"route_unavailable");return;}
   const pathname=new URL(req.url,regularOrigin).pathname;
   const searchRoute=pathname===SEARCH_PAGE||pathname===SEARCH_API;
   const regular=regularSearch&&req.headers.host===regularHost;
@@ -55,10 +68,14 @@ const server=http.createServer(async(req,res)=>{
   if(searchRoute&&(!exactSearch||(!preview&&!regular))){fail(res,404,"route_unavailable");return;}
   const shopper=req.method==="GET"&&(req.url==="/"||req.url===SHOPPER||req.url.startsWith(SHOPPER+"?"));
   if(req.url==="/health"){res.writeHead(200,{"Content-Type":"application/json","Cache-Control":"no-store"});res.end(JSON.stringify({ok:true,mode:"invite_only_browsing_beta",orders_enabled:false,payments_enabled:false,marketplace_enabled:false,bns_enabled:false,psa_enabled:false}));return;}
-  if(Number(req.headers["content-length"]||0)>262144){fail(res,413,"request_too_large");return;}
+  const bodyLimit=shopperCandidate?(req.method==="POST"?32:0):262144;
+  if(Number(req.headers["content-length"]||0)>bodyLimit){fail(res,413,"request_too_large");return;}
   const chunks=[];let size=0;
-  try{for await(const b of req){size+=b.length;if(size>262144){fail(res,413,"request_too_large");return;}chunks.push(b);}}catch{fail(res,400,"request_unavailable");return;}
+  try{for await(const b of req){size+=b.length;if(size>bodyLimit){fail(res,413,"request_too_large");return;}chunks.push(b);}}catch{fail(res,400,"request_unavailable");return;}
+  const body=Buffer.concat(chunks);
+  if(shopperCandidate&&req.method==="POST"&&!candidateBody(body)){fail(res,400,"request_unavailable");return;}
   let auth;try{auth=await identity();}catch{fail(res,503,"beta_unavailable");return;}
+  if(shopperCandidate&&Date.now()>=candidateExpiry){fail(res,404,"route_unavailable");return;}
   // No browser cookie, caller identity header or browser-supplied search surface crosses over.
   // The app independently verifies this same signed IAP assertion.
   const headers={Authorization:"Bearer "+auth,Host:upstream.host,"Accept-Encoding":"identity","X-Pot-Beta-Iap":assertion};
@@ -73,7 +90,7 @@ const server=http.createServer(async(req,res)=>{
   });
   const timer=setTimeout(()=>{target.destroy();fail(res,504,"beta_timeout");},55000);
   res.once("close",()=>{clearTimeout(timer);if(!res.writableEnded)target.destroy();});
-  target.on("error",()=>{clearTimeout(timer);fail(res,502,"beta_unavailable");});target.end(Buffer.concat(chunks));
+  target.on("error",()=>{clearTimeout(timer);fail(res,502,"beta_unavailable");});target.end(body);
 });
 server.headersTimeout=10000;server.requestTimeout=60000;server.listen(Number(process.env.PORT||8080),"0.0.0.0",()=>process.stdout.write("pot_beta_entry_ready\n"));
 process.on("SIGTERM",()=>{server.close();setTimeout(()=>process.exit(0),1500).unref();});

@@ -3,7 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { createHash } = require('node:crypto');
-const { readFileSync } = require('node:fs');
+const { existsSync, readFileSync } = require('node:fs');
 const { EventEmitter, once } = require('node:events');
 const { Readable, Writable } = require('node:stream');
 const path = require('node:path');
@@ -39,7 +39,8 @@ const loadBetaAccess = loadRetained('beta-entry/access.cjs', '16072f06170728f6fe
 const loadStatic = loadRetained('asset-path.cjs', '17b54f69bdb45b2aa57f0eb43bca03d88618ee8a14a89a4a306fef34bb6b805a');
 const noNetwork = () => assert.fail('Unexpected module or network access');
 
-function harness({ regular, preview, settings = config, service = 'pot-beta' } = {}) {
+function harness({ regular, preview, candidate, expires, onIdentity, settings = config, service = 'pot-beta',
+  revision = 'pot-beta-shopprev-0123456789ab' } = {}) {
   const forwarded = [];
   const audienceRequests = [];
   const staticPaths = { exports: {} };
@@ -72,22 +73,27 @@ function harness({ regular, preview, settings = config, service = 'pot-beta' } =
       return transport;
     } },
     '../asset-path.cjs': staticPaths.exports,
+    '../shopper-candidate.cjs': require(existsSync(path.join(candidateRoot, 'shopper-candidate.cjs'))
+      ? path.join(candidateRoot, 'shopper-candidate.cjs') : '../../cloud/pokemon/runtime/shopper-candidate.cjs'),
     './access.cjs': { ...beta.exports, createBetaVerifier: () => async assertion => {
       if (assertion !== signed) throw Error('fixture_assertion_rejected');
     } },
   };
-  const proc = { env: { K_SERVICE: service, GOOGLE_CLOUD_PROJECT: 'pivota-prod',
-    POT_EBAY_SEARCH_ENABLED: regular, POT_EBAY_INVITE_PREVIEW_HOST_ENABLED: preview }, on() {} };
+  const proc = { env: { K_SERVICE: service, K_REVISION: revision, GOOGLE_CLOUD_PROJECT: 'pivota-prod',
+    POT_EBAY_SEARCH_ENABLED: regular, POT_EBAY_INVITE_PREVIEW_HOST_ENABLED: preview,
+    ...(candidate !== undefined && { POT_SHOPPER_CANDIDATE_ENABLED: candidate }),
+    ...(expires !== undefined && { POT_SHOPPER_CANDIDATE_UNTIL: expires }) }, on() {} };
   entryRuntime(name => Object.hasOwn(modules, name) ? modules[name] : noNetwork(), proc, async request => {
     assert.equal(request.host, 'metadata.google.internal');
     const aud = request.searchParams.get('audience');
     audienceRequests.push(aud);
+    if (onIdentity) onIdentity();
     const claims = Buffer.from(JSON.stringify({ aud, exp: Date.now() / 1000 + 600 })).toString('base64url');
     return { ok: true, text: async () => 'synthetic.' + claims + '.signature' };
   });
 
-  async function request(url, method = 'GET', { origin = stable, assertion = signed, ...overrides } = {}) {
-    const body = method === 'POST' ? '{"query":"Pikachu 025/165"}' : '';
+  async function request(url, method = 'GET', { origin = stable, assertion = signed,
+    body = method === 'POST' ? '{"query":"Pikachu 025/165"}' : '', ...overrides } = {}) {
     const req = Object.assign(Readable.from([Buffer.from(body)]), { url, method, headers: {
       host: new URL(origin).host, origin, 'x-goog-iap-jwt-assertion': assertion, 'x-collector-intent': 'decision',
       'content-type': 'application/json', ...overrides,
@@ -188,3 +194,5 @@ test('unexpected upstream configuration withholds regular search without disabli
     /invalid_ebay_invite_preview_configuration/);
   assert.throws(() => harness({ regular: 'true', service: 'pot-beta-app' }), /invalid_beta_configuration/);
 });
+
+require('./shopper-candidate-cases.cjs')({ harness, config, stable, regional, shopper, signed });
