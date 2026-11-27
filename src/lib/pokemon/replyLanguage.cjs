@@ -18,7 +18,7 @@ const SIMPLIFIED = /[这个张买卖价钱们说么吗进东还没对样将书�
 const SIMPLIFIED_NOT_JA = /[这个张买卖价钱们说么吗进东还没对样书车门问间时实现发经过让给关开从见边应该种类专业无优质颜级鉴评龙宝梦录闪画图铺结选择号码荐]/u;
 const TRADITIONAL = /[這個張買賣價錢們說麼嗎進東還沒對樣將書車門問間時實現發經過讓給關開點從會來見邊應該種類專業無優質顏級鑑評龍寶夢錄閃畫圖鋪結選擇號碼薦]|[冇嘅咗啲喺嗰唔係嘢]/u;
 // Words only Chinese uses, which settle a message that also holds a katakana card name ("我想買リザードン").
-const CHINESE_WORDS = /[我你吗嗎呢吧帮幫的这這么麼个個张張]|有没有|有沒有|有冇|推[荐薦]\s*(?:日|英|中|[韩韓])版/u;
+const CHINESE_WORDS = /[我你吗嗎呢吧帮幫的这這么麼个個张張]|有没有|有沒有|有冇|推[荐薦]\s*[日英中韩韓](?:文)?版/u;
 const CANTONESE = /[冇嘅咗啲喺嗰唔嘢]/u;
 const QUOTED = /「[^」]*」|『[^』]*』|“[^”]*”|"[^"]*"/gu;
 const CATALOG_TOKENS = /\b(?:psa|bgs|cgc|ars|pgc)(?:\s*\d+(?:\.\d+)?)?\b|\b(?:ex|gx|v|vmax|vstar|sar|ar|sr|ur)\b|\b[a-z]{1,5}\d{1,3}[a-z]?(?:\.\d)?\b/giu;

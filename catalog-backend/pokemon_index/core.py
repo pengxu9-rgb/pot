@@ -1154,6 +1154,28 @@ _SPECIES_BY_SPELLING = {
 _MAX_SPECIES_TERMS = max(len(name.split()) for name in _SPECIES_BY_SPELLING) + 1
 
 
+# A printed title can include an owner, mechanic or qualifier outside the
+# species grammar. Read its names longest first: ミュウツー is one name. A
+# Japanese prefix is not positive literal evidence; _literal_species checks
+# boundaries separately when the printing lacks a current dex assertion.
+def _printed_name_pattern(language):
+    names = sorted((name for name, (_, lang) in _SPECIES_BY_SPELLING.items()
+                    if lang == language), key=len, reverse=True)
+    words = "|".join(map(re.escape, names))
+    if language == "en":
+        words = r"(?<![a-z0-9])(?:" + words + r")(?![a-z0-9])"
+    return re.compile(words)
+
+
+_PRINTED_NAME_PATTERNS = tuple(_printed_name_pattern(lang) for lang in ("ja", "en"))
+
+
+def _printed_species_ids(title):
+    title = unicodedata.normalize("NFKC", title).casefold()
+    return {_SPECIES_BY_SPELLING[match[0]][0] for pattern in _PRINTED_NAME_PATTERNS
+            for match in pattern.finditer(title)}
+
+
 def _exact_species_title(title):
     """One complete species name with an optional printed mechanic."""
     title = unicodedata.normalize("NFKC", title).casefold().strip()
@@ -1356,6 +1378,7 @@ def catalog_search_internal(db: sqlite3.Connection, query: str, *,
         if not exact_coordinates:return all(term in text for term in terms)
         title_text=unicodedata.normalize('NFKC',row['name']+' '+' '.join(aliases.get(row['card_id'],[]))).casefold()
         source_species = _exact_species_title(row['name']) if exact_species else None
+        printed_ids = _printed_species_ids(row['name']) if exact_species and not source_species else set()
         for term in title_terms:
             if term in exact_species:
                 dex, language, suffix = exact_species[term]
@@ -1366,7 +1389,13 @@ def catalog_search_internal(db: sqlite3.Connection, query: str, *,
                         return False
                     literal = language == source_species[1]
                 else:
+                    # A contradictory or multi-species title cannot become a
+                    # single-species hit even if a current facet says otherwise.
+                    if printed_ids and printed_ids != {dex}:
+                        return False
                     literal = _literal_species(title_text, dex, language)
+                    if not printed_ids and not literal:
+                        return False
                 if not _catalog_subject_matches(db, row, [dex], literal_name=literal, affiliations=affiliations):
                     return False
             elif term in {'holo', 'normal', 'reverse_holo'}:

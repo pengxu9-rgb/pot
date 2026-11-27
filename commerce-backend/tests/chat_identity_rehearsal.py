@@ -7,6 +7,7 @@ grant display rights, verify a physical copy, or create buying authority.
 """
 from __future__ import annotations
 
+from contextlib import closing
 import hashlib
 import json
 from pathlib import Path
@@ -127,38 +128,40 @@ def selftest(db):
         assert core._exact_species_title(english) == (dex, "en", None)
         assert core._exact_species_title(japanese) == (dex, "ja", None)
 
-    # Only the Japanese title exists. The bilingual vocabulary alone supplies
-    # neither a dex fact nor an exact printing. Exercise the real replay again
-    # for each source-evidence change, including conflicts and obsolete data.
     target = "ja:SV4A:350/190:holo"
-    # A whole species stays a constraint on qualified and otherwise unparsed titles.
-    # Exercise both native and translated words, with an explicit finish retained.
-    for printed in ("ミュウツーV-UNION", "研究者のミュウツー"):
-        db.execute("UPDATE card SET name=? WHERE card_id=?", (printed, target))
-        for subject in ("Mew", "ミュウ"):
-            assert core.catalog_search_internal(db, f"ja {subject} SV4A 350/190 holo")["cards"] == [], printed
-        for subject in ("Mewtwo", "ミュウツー"):
-            found = core.catalog_search_internal(db, f"ja {subject} SV4A 350/190 holo")
-            assert [row["card_id"] for row in found["cards"]] == [target], printed
-        db.execute("DELETE FROM card_facet WHERE card_id=? AND facet_type='dex_id'", (target,))
-        assert core.catalog_search_internal(db, "ja ミュウ SV4A 350/190 holo")["cards"] == [], printed
-        assert core.catalog_search_internal(db, "ja Mewtwo SV4A 350/190 holo")["cards"] == [], printed
-        db.execute("INSERT INTO card_facet VALUES (?, 'dex_id', '150', ?, ?)", (target, PROVENANCE, RIGHTS))
-    db.execute("UPDATE card SET name='ミュウツー' WHERE card_id=?", (target,))
+    def printed_fixture(printed, facets):
+        # Each evidence state has its own connection, including all request caches.
+        fresh = catalog()
+        fresh.execute("UPDATE card SET name=? WHERE card_id=?", (printed, target))
+        fresh.execute("DELETE FROM card_facet WHERE card_id=? AND facet_type='dex_id'", (target,))
+        fresh.executemany("INSERT INTO card_facet VALUES (?, 'dex_id', ?, ?, ?)",
+                          [(target, *facet) for facet in facets])
+        return fresh
+
+    for printed in ("ミュウツーV-UNION", "ミュウツー LV.X", "研究者のミュウツー", "サカキのミュウツー LV.X"):
+        for facts, cross_language, native in [
+            ([("150", PROVENANCE, RIGHTS)], [target], [target]),
+            ([("151", PROVENANCE, RIGHTS)], [], []),
+            ([], [], [target]),
+        ]:
+            with closing(printed_fixture(printed, facts)) as fresh:
+                for subject, expected in (("Mew", []), ("ミュウ", []), ("Mewtwo", cross_language), ("ミュウツー", native)):
+                    lookup = core.catalog_search_internal(fresh, f"ja {subject} SV4A 350/190 holo")
+                    assert [c["card_id"] for c in lookup["cards"]] == expected, (printed, facts, subject)
+                replay = collector_journey.replay(fresh, {"turns": [{"type": "ask",
+                    "question": "Japanese ミュウ SV4A 350/190"}], "limit": 5})
+                assert not replay["candidate_cards"] and replay["target_intent"] is None, (printed, facts)
+    with closing(printed_fixture("ミュウツー & ミュウ", [("151", PROVENANCE, RIGHTS)])) as fresh:
+        assert core.catalog_search_internal(fresh, "ja ミュウ SV4A 350/190 holo")["cards"] == []
     for facets in [
         [], [("150", "old source", RIGHTS)], [("150", PROVENANCE, "other rights")],
         [("151", PROVENANCE, RIGHTS)], [("150", PROVENANCE, RIGHTS), ("151", PROVENANCE, RIGHTS)],
     ]:
-        db.execute("DELETE FROM card_facet WHERE card_id=? AND facet_type='dex_id'", (target,))
-        db.executemany("INSERT INTO card_facet VALUES (?, 'dex_id', ?, ?, ?)",
-                       [(target, *facet) for facet in facets])
-        ask = {"turns": [{"type": "ask", "question": "Japanese Mewtwo SV4A 350/190"}], "limit": 5}
-        rejected = collector_journey.replay(db, ask)
-        assert rejected["candidate_cards"] == [] and rejected["target_intent"] is None, facets
-        assert not rejected["purchase_ready"] and not rejected["physical_copy_verified"], facets
-    # Even a source that calls a Mewtwo printing dex 151 cannot turn it into Mew.
-    db.execute("DELETE FROM card_facet WHERE card_id=? AND value='150'", (target,))
-    assert core.catalog_search_internal(db, "ja Mew SV4A 350/190")["total"] == 0
+        with closing(printed_fixture("ミュウツー", facets)) as fresh:
+            ask = {"turns": [{"type": "ask", "question": "Japanese Mewtwo SV4A 350/190"}], "limit": 5}
+            rejected = collector_journey.replay(fresh, ask)
+            assert rejected["candidate_cards"] == [] and rejected["target_intent"] is None, facets
+            assert not rejected["purchase_ready"] and not rejected["physical_copy_verified"], facets
     return dict(source_identity(), selftest="PASS", positive_queries=len(positives),
                 negative_queries=len(negatives), exact_journey=True,
                 explicit_printing_choice_required=True)
