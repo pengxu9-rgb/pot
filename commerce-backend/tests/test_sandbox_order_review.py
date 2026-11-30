@@ -11,7 +11,7 @@ BUYER = "a" * 64
 DESTINATION = {"country": "HK"}
 MONEY = {"currency": "HKD", "subunit_amount": 100}
 QUOTE = dict(quote_id="00000000-0000-4000-8000-000000000001", expires_at="2026-11-30T10:15:00Z",
-             reference_id="item-1", variant_key="blue", variant_options={}, canonical_url="https://example.invalid/item",
+             reference_id="item-1", variant_key="blue", variant_options={}, canonical_url="https://jp.mercari.com/item/m100000001",
              unit_price=MONEY, currency="HKD", destination=DESTINATION, components={name: (MONEY if name == "items" else {"currency": "HKD", "subunit_amount": 0})
                  for name in ("items","supplier_fee","local_shipping","international_shipping","bns_service_fee","duties")},
              grand_total=MONEY)

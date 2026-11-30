@@ -23,7 +23,7 @@ QUOTE = {"quote_id": QUOTE_ID, "destination": {"country": "US", "state": "CA"},
          "components": {"items": hkd(100), "supplier_fee": hkd(6), "local_shipping": hkd(1),
                         "international_shipping": hkd(1), "duties": hkd(1), "bns_service_fee": hkd(0)},
          "variant_key": "regular", "reference_id": "some-product-id", "variant_options": {},
-         "canonical_url": "https://example.invalid/item", "expires_at": "2024-01-01T02:03:00Z"}
+         "canonical_url": "https://jp.mercari.com/item/m100000001", "expires_at": "2024-01-01T02:03:00Z"}
 ORDER = {"quote_id": QUOTE_ID, "order_id": ORDER_ID, "status": "CREATED", "currency": "HKD",
          "delivery_address": ADDRESS,
          "items": [{"reference_id": QUOTE["reference_id"], "variant_key": "regular", "variant_options": {},
@@ -64,7 +64,7 @@ class SandboxOrderTests(unittest.TestCase):
         quote = {**QUOTE, "variant_options": {"finish": "glitter-demo"}}
         review = compact_review(quote)
         self.assertEqual(set(review), {"quote_id", "expires_at", "destination", "currency", "grand_total", "evidence_digest"})
-        for private in ("example.invalid", quote["reference_id"], quote["variant_key"], "glitter-demo", "supplier_fee"):
+        for private in (quote["canonical_url"], quote["reference_id"], quote["variant_key"], "glitter-demo", "supplier_fee"):
             self.assertNotIn(private, json.dumps(review))
         self.assertEqual(compact_review(review), review)
         order = {**ORDER, "items": [{**ORDER["items"][0], "variant_options": quote["variant_options"]}]}
@@ -72,6 +72,18 @@ class SandboxOrderTests(unittest.TestCase):
         self.assertEqual(client.create(review, ADDRESS)["order_id"], ORDER_ID)
         with self.assertRaisesRegex(SandboxOrderError, "order_conflict"):
             client.read(review, ADDRESS, ORDER_ID)
+
+    def test_receipt_accepts_an_equivalent_listing_url_and_rejects_a_different_listing(self):
+        quote = {**QUOTE, "canonical_url": "https://snkrdunk.com/apparels/123/used/456"}
+        def order_with_url(url):
+            return {**ORDER, "items": [{**ORDER["items"][0], "url": url}]}
+        same = order_with_url(quote["canonical_url"] + "/")
+        different = order_with_url("https://snkrdunk.com/apparels/123/used/457")
+        client = self.scripted((200, TOKEN), (201, same), (200, same), (200, different))
+        self.assertEqual(client.create(quote, ADDRESS)["order_id"], ORDER_ID)
+        self.assertEqual(client.read(quote, ADDRESS, ORDER_ID)["order_id"], ORDER_ID)
+        with self.assertRaisesRegex(SandboxOrderError, "order_conflict"):
+            client.read(quote, ADDRESS, ORDER_ID)
 
     def test_earlier_listing_expiry_does_not_block_recovery_of_ordered_unexpired_quote(self):
         quote = {**QUOTE, "expires_at": "2099-01-01T00:00:00Z"}

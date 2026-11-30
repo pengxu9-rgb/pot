@@ -14,6 +14,7 @@ import time
 from urllib.request import Request
 
 from .bns_transport import UAT_ORIGIN, UAT_RELAY, UUID_PATH, _destination, relay_transport
+from .marketplace_crawl import CrawlBlocked, canonical_product_url
 from .psa_cert import _response
 
 
@@ -69,7 +70,12 @@ def _evidence_digest(item, totals, currency):
             item["item_total"] != item["unit_price"] or item["item_total"] != totals["items"] or
             item["supplier_fee"] != totals["supplier_fee"]):
         raise SandboxOrderError("order_quote_invalid")
-    canonical = {"item": {k: item[k] for k in _ITEM_FIELDS}, "totals": totals}
+    canonical_item = {k: item[k] for k in _ITEM_FIELDS}
+    try:
+        canonical_item["url"] = canonical_product_url(item["url"])[2]
+    except CrawlBlocked:
+        raise SandboxOrderError("order_quote_invalid") from None
+    canonical = {"item": canonical_item, "totals": totals}
     encoded = json.dumps(canonical, separators=(",", ":"), sort_keys=True, ensure_ascii=True).encode("ascii")
     return hashlib.sha256(encoded).hexdigest()
 
