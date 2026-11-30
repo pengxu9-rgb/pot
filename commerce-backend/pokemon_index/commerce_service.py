@@ -67,6 +67,11 @@ def create_server(loop, *, token, host="127.0.0.1", port=8766, research_only=Fal
     research_routes = {"/commerce/research", "/commerce/read-certificate"}
     if mercari_manual_handoff or bns_sandbox_preview:
         research_routes.update({"/commerce/select", "/commerce/handoff"})
+    orders = getattr(loop, "sandbox_orders", None)
+    order_routes = {"/commerce/sandbox-order": False, "/commerce/sandbox-order-status": True} if orders else {}
+    if orders and not (research_only and bns_sandbox_preview):
+        raise ValueError("sandbox orders require the private sandbox preview")
+    research_routes.update(order_routes)
     if host != "localhost":
         try:
             valid = ipaddress.ip_address(host).is_loopback
@@ -123,7 +128,7 @@ def create_server(loop, *, token, host="127.0.0.1", port=8766, research_only=Fal
                           "/commerce/read-certificate": loop.read_certificate,
                           "/commerce/select": loop.select, "/commerce/handoff": loop.handoff,
                           "/commerce/psa": loop.psa}
-                if self.path not in routes:
+                if self.path not in routes and self.path not in order_routes:
                     raise CommerceError("not_found", "Unknown commerce route.", 404)
                 lengths = self.headers.get_all("Content-Length") or []
                 if (len(lengths) != 1 or not lengths[0].isdecimal() or not 1 <= int(lengths[0]) <= 65536
@@ -138,6 +143,10 @@ def create_server(loop, *, token, host="127.0.0.1", port=8766, research_only=Fal
                     payload = _json(raw)
                 except (ValueError, UnicodeError, RecursionError) as exc:
                     raise CommerceError("invalid_request", "A bounded unambiguous JSON object is required.") from exc
+                if self.path in order_routes:
+                    # These actions operate on an authenticated reviewed quote and never spend crawler budget.
+                    result = orders.run(loop, owner, payload, lookup=order_routes[self.path])
+                    return self._send(200, result)
                 budget = getattr(loop.crawler, 'budget', None)
                 if budget is not None and budget.lifecycle is not None:
                     from .dispatch_budget import DispatchDenied
@@ -447,6 +456,10 @@ def main():
     if args.research_only and (args.fixture or args.allow_live_psa or args.quote_db
                               or ((args.allow_live_buyship or args.buyship_url_preview) and not args.beta_bns_sandbox_preview)):
         parser.error("research-only mode cannot mix with fixtures or provider operations")
+    sandbox_orders = None
+    if os.getenv("POT_BNS_SANDBOX_ORDERS_ENABLED") == "true":
+        if not args.beta_bns_sandbox_preview:
+            parser.error("sandbox orders require the private-beta sandbox quote mode")
     if args.beta_bns_sandbox_preview:
         problem = _sandbox_preview_problem(args, os.environ)
         if problem:
@@ -536,9 +549,13 @@ def main():
     psa_client = PSACertClient(token=os.environ.get("PSA_API_TOKEN"), allow_live=args.allow_live_psa, coordinator=coordinator)
     from .certificate_evidence import CertificateReader
     reader = CertificateReader(enabled=args.allow_certificate_ocr, budget=routed.budget if routed else None)
+    if os.getenv("POT_BNS_SANDBOX_ORDERS_ENABLED") == "true":
+        from .bns_sandbox_order import sandbox_order_client
+        from .sandbox_order_review import SandboxOrderReviews
+        sandbox_orders = SandboxOrderReviews(sandbox_order_client(os.environ), os.getenv("POT_BNS_REVIEW_SIGNING_KEY"))
     loop = CommerceLoop(crawler, forwarders=forwarders, psa_client=psa_client, catalog_lookup=catalog_lookup,
                         certificate_reader=reader, mercari_manual_handoff=args.mercari_manual_handoff,
-                        bns_sandbox_preview=args.beta_bns_sandbox_preview,
+                        bns_sandbox_preview=args.beta_bns_sandbox_preview, sandbox_orders=sandbox_orders,
                         **({"deletion_guard": deletion_guard} if deletion_guard is not None else {}))
     with create_server(loop, token=token, host=args.host, port=args.port, research_only=args.research_only) as server:
         sweeper = _DeletionSweeper(loop, deletion_guard) if deletion_guard is not None else None

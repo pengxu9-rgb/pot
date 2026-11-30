@@ -8,9 +8,9 @@ const {sellerView}=require("@/lib/pokemon/sellerEvidence.cjs");
 const {offerEvidence}=require("@/lib/pokemon/offerEvidence.cjs");
 const amount=(m?:{currency:string;subunit_amount:number}|null)=>m?`${money(m.subunit_amount,m.currency)} ${m.currency}`:"Not reported";
 const when=(v:string)=>new Intl.DateTimeFormat("en-GB",{dateStyle:"medium",timeStyle:"short"}).format(new Date(v));
-const fees:Record<string,string>={items:"Item",local_shipping:"Local shipping · seller to BNS warehouse",international_shipping:"International shipping",duties:"Duties",bns_service_fee:"Buy&Ship service fee"};
+const fees:Record<string,string>={items:"Item",supplier_fee:"Supplier fee",local_shipping:"Local shipping · seller to BNS warehouse",international_shipping:"International shipping",duties:"Duties",bns_service_fee:"Buy&Ship service fee"};
 const deliveryFees=new Set(["international_shipping","duties"]);
-export default function BnsReview({receipt,selectedOffer,selectionExpiresAt,clock=Date.now(),variantKey="",variantExpired=false,onChooseVariant,onContinue,onRefresh,onFinalCheck,pending=false,allowManual=false,country="HK",region="",manualMercariHandoff=false,bnsSandboxPreview=false}:{receipt:Handoff;selectedOffer?:Offer;selectionExpiresAt?:string;clock?:number;variantKey?:string;variantExpired?:boolean;onChooseVariant?:(index:number)=>void;onContinue?:()=>void;onRefresh?:()=>void;onFinalCheck?:()=>void;pending?:boolean;allowManual?:boolean;country?:string;region?:string;manualMercariHandoff?:boolean;bnsSandboxPreview?:boolean}){
+export default function BnsReview({receipt,selectedOffer,selectionExpiresAt,clock=Date.now(),variantKey="",variantExpired=false,onChooseVariant,onContinue,onRefresh,onFinalCheck,pending=false,allowManual=false,country="HK",region="",manualMercariHandoff=false,bnsSandboxPreview=false,sandboxOrderAvailable=false}:{receipt:Handoff;selectedOffer?:Offer;selectionExpiresAt?:string;clock?:number;variantKey?:string;variantExpired?:boolean;onChooseVariant?:(index:number)=>void;onContinue?:()=>void;onRefresh?:()=>void;onFinalCheck?:()=>void;pending?:boolean;allowManual?:boolean;country?:string;region?:string;manualMercariHandoff?:boolean;bnsSandboxPreview?:boolean;sandboxOrderAvailable?:boolean}){
   const [copied,setCopied]=useState(false),view=handoffView(receipt,clock,selectionExpiresAt),provider=receipt.provider_result,quote=receipt.quote;
   const selectedEvidence=selectedOffer?offerEvidence(selectedOffer,clock):null;
   const mercariManual=manualMercariHandoff&&view.kind==="manual";
@@ -18,7 +18,7 @@ export default function BnsReview({receipt,selectedOffer,selectionExpiresAt,cloc
   async function copy(){if(receipt.mode==="synthetic_fixture")return;try{await navigator.clipboard.writeText(receipt.product_url);setCopied(true);}catch{setCopied(false);}}
   return <section className={s.review} aria-label="Forwarder review" data-review-state={view.kind}>
     {receipt.mode==="synthetic_fixture"&&<p className={s.notice}><strong>Offline example.</strong> Sample data, no marketplace or provider contacted.</p>}
-    <span className={s.eyebrow}>2 · BNS REVIEW · NO ORDER OR PAYMENT</span>{bnsSandboxPreview&&<p className={s.notice} data-sandbox-label="">Buy&amp;Ship sandbox · test quote, not a real price. No order or payment is made.</p>}<h3>{view.title}</h3><p role="status">{view.message}</p>
+    <span className={s.eyebrow}>{sandboxOrderAvailable?"2 · BNS SANDBOX QUOTE":"2 · BNS REVIEW · NO ORDER OR PAYMENT"}</span>{bnsSandboxPreview&&<p className={s.notice} data-sandbox-label="">{sandboxOrderAvailable?"Buy&Ship sandbox test quote. Review the test recipient and confirm below.":"Buy&Ship sandbox · test quote, not a real price. No order or payment is made."}</p>}<h3>{view.title}</h3><p role="status">{view.message}</p>
     {selectedOffer&&<div aria-label="Selected seller listing"><strong>{selectedOffer.title}</strong><p>{sellerView(selectedOffer).label} · {selectedOffer.source} · #{selectedOffer.native_id}<br/>Grade: {selectedGrade}</p>{mercariManual&&<p>Mercari item price <strong>{money(selectedOffer.price_minor,selectedOffer.currency)}</strong><br/>{selectedEvidence?.availabilityLabel}</p>}</div>}
     {view.kind==="variant"&&<div className={s.variants}>
       <p>These are options within the selected seller listing. They do not resolve an ambiguous catalog printing.</p>
@@ -42,10 +42,11 @@ export default function BnsReview({receipt,selectedOffer,selectionExpiresAt,cloc
       {quote.buyship.destination&&<p>Destination: {quote.buyship.destination.country}{quote.buyship.destination.state?` · ${quote.buyship.destination.state}`:""} · quantity one</p>}
       <p>Unit price in account currency: <strong>{amount(quote.buyship.unit_price)}</strong></p>
       <h4>BNS-reported item and service amounts</h4><dl>{Object.entries(quote.buyship.components).filter(([name])=>!deliveryFees.has(name)).map(([name,m])=><div key={name}><dt>{fees[name]||name.replaceAll("_"," ")}</dt><dd>{amount(m)}</dd></div>)}</dl>
-      <h4>International delivery · final cost unconfirmed</h4><dl>{Object.entries(quote.buyship.components).filter(([name])=>deliveryFees.has(name)).map(([name,m])=><div key={name}><dt>{fees[name]}</dt><dd>{amount(m)}<small>Reported amount · final coverage unconfirmed</small></dd></div>)}</dl>
-      <p>International freight and destination charges may be finalized later using the actual package weight and service. A reported zero does not establish free shipping or exemption from duties.</p>
-      <dl><div className={s.total}><dt>Provider-reported quote total</dt><dd>{amount(quote.buyship.grand_total)}</dd></div></dl>
-      <p className={s.notice}>Service scope unconfirmed. This response does not establish whether the total covers purchase only or final delivery. Do not rank it as a delivered total or compare it with a quote of a different scope.</p>
+      <h4>International delivery</h4><dl>{Object.entries(quote.buyship.components).filter(([name])=>deliveryFees.has(name)).map(([name,m])=><div key={name}><dt>{fees[name]}</dt><dd>{amount(m)}</dd></div>)}</dl>
+      <dl><div className={s.total}><dt>{Object.hasOwn(quote.buyship.components,"supplier_fee")?"Quoted delivered total":"Quote total"}</dt><dd>{amount(quote.buyship.grand_total)}</dd></div></dl>
+      <p className={s.notice}>{Object.hasOwn(quote.buyship.components,"supplier_fee")
+        ?"The delivered price includes the item, supplier fee, local and international shipping, duties and Buy&Ship’s fee. This amount applies until the quote expires."
+        :"This earlier quote omits the supplier fee breakdown. Request a fresh quote for the delivered total."}</p>
       <p>Quoted {when(quote.buyship.quoted_at)}<br/>Expires {when(quote.buyship.expires_at)}{selectionExpiresAt&&Date.parse(selectionExpiresAt)<Date.parse(quote.buyship.expires_at)?<><br/>Recheck selection by {when(selectionExpiresAt)}</>:null}</p><details><summary>Quote reference</summary><small>{quote.buyship.quote_id}</small></details>
       <p className={s.notice}>This quote binds the selected URL, provider option, quantity and destination. It does not independently confirm the seller&apos;s identity. Card identity, seller grade, certificate and physical authenticity remain unverified.</p>
     </div>}
@@ -56,6 +57,6 @@ export default function BnsReview({receipt,selectedOffer,selectionExpiresAt,cloc
     {view.kind==="manual"&&allowManual&&receipt.mode!=="synthetic_fixture"&&country==="HK"&&receipt.forwarder.id==="buyship"&&<p>Copy this listing URL, open the Buy&Ship request form and paste it there. Opening the form does not submit a request or confirm a price.</p>}
     {view.kind==="manual"&&allowManual&&receipt.mode!=="synthetic_fixture"&&country==="HK"&&receipt.forwarder.id==="buyship"&&<a className={s.manualEntry} href="https://www.buyandship.today/account/v2020/buyforyou/new/" target="_blank" rel="noopener noreferrer">Open Buy&Ship request entry ↗</a>}
     {view.kind==="manual"&&allowManual&&receipt.mode!=="synthetic_fixture"&&country==="US"&&receipt.forwarder.id==="buyship"&&<><p>Copy this exact listing URL for Buy&Ship Global. Its confirmed guest entry and quote-return flow are pending. This link opens the general website; it does not pass your listing or destination, request a quote or submit an order. Confirm the exact listing and US delivery eligibility there.</p><a className={s.manualEntry} href="https://global.buynship.com/" target="_blank" rel="noopener noreferrer">Open Buy&Ship Global website ↗</a></>}
-    <p className={s.limit}>Orders and payments are disabled. A refusal or unavailable response is not provider acceptance.</p>
+    {!sandboxOrderAvailable&&<p className={s.limit}>Orders and payments are disabled. A refusal or unavailable response is not provider acceptance.</p>}
   </section>;
 }

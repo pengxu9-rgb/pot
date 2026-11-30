@@ -15,6 +15,11 @@ function betaScope(env=process.env,now=Date.now()){
   if(env.POKEMON_CREATOR_BETA_MODE!=="true")return null;
   const manualMercariHandoff=env.POKEMON_COMMERCE_BETA_CRAWL==="mercari_manual_readonly_v1";
   const bnsSandboxPreview=env.POKEMON_COMMERCE_BETA_CRAWL==="bns_sandbox_preview_v1";
+  const bnsSandboxOrders=env.POT_BNS_SANDBOX_ORDERS_ENABLED==="true";
+  if(env.POT_BNS_SANDBOX_ORDERS_ENABLED!==undefined&&!["true","false"].includes(env.POT_BNS_SANDBOX_ORDERS_ENABLED)||
+    bnsSandboxOrders&&!bnsSandboxPreview||Object.hasOwn(env,"POT_BNS_REVIEW_SIGNING_KEY")&&
+    (!bnsSandboxOrders||!(/^[0-9a-f]{64}$/i.test(env.POT_BNS_REVIEW_SIGNING_KEY))||Object.hasOwn(env,"POKEMON_COMMERCE_TOKEN")))
+    throw Error("invalid_beta_configuration");
   const readOnlyCrawl=manualMercariHandoff||bnsSandboxPreview||["snkrdunk_readonly_v1","marketplaces_readonly_v1"].includes(env.POKEMON_COMMERCE_BETA_CRAWL);
   // The parent and the sidecar receive these keys; Next never does (runtime.cjs removes them, and Next is the only
   // process that holds the sidecar's POKEMON_COMMERCE_URL/TOKEN, so the two never appear together). When present they
@@ -52,7 +57,7 @@ function betaScope(env=process.env,now=Date.now()){
     imageNamespace:env.POKEMON_CREATOR_IMAGE_NAMESPACE,retentionMs:RETENTION_MS,readOnlyCrawl,readOnlyEbay,
     ebayReadAvailable:readOnlyEbay&&env.POKEMON_CREATOR_STATE_MAINTENANCE==="false"&&
       Date.parse(env.POKEMON_COMMERCE_EBAY_READ_UNTIL)>now,
-    shopifyBuying:env.POKEMON_SHOPIFY_BUYING_ENABLED==="true",manualMercariHandoff,bnsSandboxPreview,
+    shopifyBuying:env.POKEMON_SHOPIFY_BUYING_ENABLED==="true",manualMercariHandoff,bnsSandboxPreview,bnsSandboxOrders,
     researchSources:readOnlyEbay?["ebay_us"]:(manualMercariHandoff||bnsSandboxPreview||env.POKEMON_COMMERCE_BETA_CRAWL==="marketplaces_readonly_v1")?["snkrdunk","mercari"]:["snkrdunk"]};
 }
 function principalSession(principal){

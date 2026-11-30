@@ -48,6 +48,7 @@ async function pageProps(e){
    if(id==='@/components/creator/pokemon/shopper/MobileAgent')return {__esModule:true,default:component};
    if(id==='@/lib/pokemon/decision/config.cjs')return {config:()=>require('../src/lib/pokemon/decision/config.cjs').config(e)};
    if(id==='@/lib/pokemon/betaScope.cjs')return {betaScope:()=>scope.betaScope(e)};
+   if(id==='@/lib/pokemon/sandboxOrderAccess.cjs')return require('../src/lib/pokemon/sandboxOrderAccess.cjs');
    if(id==='@/lib/pokemon/shopifyCatalogServer.cjs')return {enabled:()=>false};
    if(id==='@/lib/pokemon/shopifyBuyingServer.cjs')return {enabled:()=>false};
    if(id==='@/lib/pokemon/pokeinvestServer.cjs')return {enabled:()=>false};
@@ -112,6 +113,8 @@ test('actual signed Next route reaches transient eBay research with prior deleti
   if(id==='@/lib/pokemon/betaScope.cjs')return {...scope,betaScope:()=>scope.betaScope(value)};
   if(id==='@/lib/pokemon/commerceContract.cjs')return {...contract,commerceConfiguration:()=>contract.commerceConfiguration(value),
    publicReadOperationAllowed:operation=>contract.publicReadOperationAllowed(operation,value)};
+  if(id==='@/lib/pokemon/sandboxOrderAccess.cjs')return require('../src/lib/pokemon/sandboxOrderAccess.cjs');
+  if(id==='@/lib/pokemon/sandboxOrderContract.cjs')return require('../src/lib/pokemon/sandboxOrderContract.cjs');
   if(id==='@/lib/pokemon/commerceHistory.cjs')return history;
   if(id==='@/lib/pokemon/commerceRun.cjs')return require('../src/lib/pokemon/commerceRun.cjs');
   if(id==='@/lib/pokemon/syntheticDemo.cjs')return {manualResearchEnabled:()=>false,syntheticEnabled:()=>false};

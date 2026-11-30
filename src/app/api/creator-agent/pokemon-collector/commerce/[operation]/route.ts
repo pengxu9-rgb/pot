@@ -6,6 +6,8 @@ const history=require("@/lib/pokemon/commerceHistory.cjs");
 const {runCommerce}=require("@/lib/pokemon/commerceRun.cjs");
 const {manualResearchEnabled,syntheticEnabled}=require("@/lib/pokemon/syntheticDemo.cjs");
 const {betaScope,principalSession}=require("@/lib/pokemon/betaScope.cjs");
+const {orderOperation, reviewToken, validOrderRequest, validOrderResult}=require("@/lib/pokemon/sandboxOrderContract.cjs");
+const {sandboxOrderAccess}=require("@/lib/pokemon/sandboxOrderAccess.cjs");
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 const json = (status: number, value: unknown) => NextResponse.json(value, { status,
@@ -14,12 +16,15 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ ope
   try {
     if (!requestAllowed(req.headers) || req.nextUrl.search) return json(403, { error: "collector_caller_denied" });
     const operation = (await params).operation;
-    if (!["research", "select", "handoff", "recheck-handoff", "psa", "read-certificate", "reference"].includes(operation)) return json(404, { error: "route_not_found" });
+    const isOrder = orderOperation(operation);
+    if (!isOrder && !["research", "select", "handoff", "recheck-handoff", "psa", "read-certificate", "reference"].includes(operation)) return json(404, { error: "route_not_found" });
     if(operation==="recheck-handoff"&&!syntheticEnabled())return json(403,{error:"read_only_scope"});
     const service = demoRuntime(), session = req.cookies.get(demoCookieName())?.value || "";
     if (!(await validDemoSession(service.directory, session))) return json(403, { error: "collector_caller_denied" });
-    if(!publicReadOperationAllowed(operation))return json(403,{error:"read_only_scope"});
     const beta=betaScope();
+    if (isOrder) {
+      if (!sandboxOrderAccess(beta, req.headers)) return json(403, {error:"order_scope_unavailable"});
+    } else if (!publicReadOperationAllowed(operation)) return json(403,{error:"read_only_scope"});
     const transientEbay=beta?.readOnlyEbay===true;
     if(transientEbay){
       if(operation!=="research")return json(403,{error:"read_only_scope"});
@@ -58,11 +63,13 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ ope
     const conversation=payload?.conversation;
     const localReadOnly=manualResearchEnabled()&&!conversation&&/^127\.0\.0\.1:[0-9]+$/.test(req.headers.get("host")||"");
     if(localReadOnly&&!["research","psa"].includes(operation))return json(403,{error:"collector_caller_denied"});
-    if(!transientEbay){
+    if (isOrder) {
+      if (!validOrderRequest(operation, payload)) return json(400, {error:"invalid_commerce_request"});
+    } else if(!transientEbay){
       if(!localReadOnly)history.context(conversation);
       payload={...payload};delete payload.conversation;
     }
-    validateCommerceRequest(operation, payload);
+    if (!isOrder) validateCommerceRequest(operation, payload);
     if(transientEbay&&!history.catalogAnchor(payload.card_id))return json(400,{error:"invalid_commerce_request"});
     const invoke=async(reservation?:{event_id:string;started_at?:number})=>{
     const config = commerceConfiguration();
@@ -78,8 +85,25 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ ope
     } finally { bodyReader.releaseLock(); }
     const value = JSON.parse(Buffer.concat(parts).toString("utf8"));
     if (!response.ok) {
+      if (isOrder) {
+        const codes=["order_outcome_unknown","order_scope_unavailable","order_rejected","order_rate_limited",
+          "quote_expired","order_conflict","order_review_invalid","order_read_unavailable"];
+        const error=codes.includes(value?.error)?value.error:"commerce_unavailable";
+        throw Object.assign(Error(error), {orderStatus:[400,403,404,409,410,422,429,503].includes(response.status)?response.status:503});
+      }
       const safe = ["source_shared_allowance_exhausted", "source_shared_budget_unavailable", "source_window_closed", "read_only_scope", "grade_review_required", "offer_changed", "offer_unavailable", "refresh_unavailable", "stock_not_confirmed", "selection_expired", "selection_not_found", "invalid_request", "unsupported_url", "unsupported_forwarder", "quote_unavailable"];
       const error=safe.includes(value.error)?value.error:"commerce_unavailable";throw Object.assign(Error(error),{status:response.status===409?409:503});
+    }
+    if (isOrder) {
+      if (!validOrderResult(value) || operation==="sandbox-order-status" && value.order_id!==payload.order_id)
+        throw Error("invalid_commerce_response");
+      return value;
+    }
+    if (operation==="handoff" && Object.hasOwn(value,"sandbox_order_review")) {
+      if (!sandboxOrderAccess(beta, req.headers)) delete value.sandbox_order_review;
+      else if (!reviewToken(value.sandbox_order_review) || value.mode!=="on_demand_research" ||
+        value.status!=="quote_ready_for_review" || value.forwarder?.id!=="buyship")
+        throw Error("invalid_commerce_response");
     }
     validateCommerceResponse(operation, value);
     if (operation === "research" && value.card_id !== payload.card_id) throw Error("invalid_commerce_response");
@@ -92,12 +116,18 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ ope
     };
     // eBay research belongs to the authenticated session and guarded sidecar,
     // without a durable pending marker or an offer in conversation history.
-    const value=localReadOnly||transientEbay?await invoke():await runCommerce({signal:req.signal,
+    const value=isOrder||localReadOnly||transientEbay?await invoke():await runCommerce({signal:req.signal,
       begin:()=>service.chats.beginCommerce({demoSession:session},{id:conversation.id,version:conversation.version,request_id:conversation.request_id,operation,request:payload},{signal:req.signal,deadline:Date.now()+8000}),
-      finish:(reservation:{event_id:string},result:{response?:unknown;error?:string})=>service.chats.finishCommerce({demoSession:session},{id:conversation.id,event_id:reservation.event_id,operation,request:payload,...result},{signal:AbortSignal.timeout(8000),deadline:Date.now()+8000}),invoke});
+      finish:(reservation:{event_id:string},result:{response?:Record<string,unknown>;error?:string})=>{
+        if (result.response && Object.hasOwn(result.response,"sandbox_order_review")) {
+          result={...result,response:{...result.response}};
+          delete result.response!.sandbox_order_review;
+        }
+        return service.chats.finishCommerce({demoSession:session},{id:conversation.id,event_id:reservation.event_id,operation,request:payload,...result},{signal:AbortSignal.timeout(8000),deadline:Date.now()+8000});},invoke});
     return json(200,value);
   } catch (e) {
     const code = e instanceof Error ? e.message : "";
+    if (e instanceof Error && "orderStatus" in e && typeof e.orderStatus==="number") return json(e.orderStatus,{error:code});
     if(["shopify_rate_limited","shopify_unavailable","shopify_listing_changed","shopify_listing_unavailable","shopify_product_changed","shopify_result_limit"].includes(code))return json(code==="shopify_rate_limited"?429:code.startsWith("shopify_listing_")||code==="shopify_product_changed"?409:503,{error:code});
     if(["pokeinvest_rate_limited","pokeinvest_daily_limit"].includes(code))return json(429,{error:code});
     if(code==="pokeinvest_unavailable")return json(503,{error:code});

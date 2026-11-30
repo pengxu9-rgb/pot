@@ -45,6 +45,17 @@ test("URL preview accepts an unindexed listing while preserving provider amount 
   h.quote.listing.ask = money(500, "USD");
   assert.doesNotThrow(() => validateCommerceResponse("handoff", h));
 });
+test("URL preview includes an explicit supplier fee without changing the goods amount", () => {
+  const h = preview();
+  const q = h.quote.buyship;
+  q.components.supplier_fee = money(100, "HKD");
+  assert.throws(() => validateCommerceResponse("handoff", h));
+  q.grand_total.subunit_amount += 100;
+  assert.doesNotThrow(() => validateCommerceResponse("handoff", h));
+  delete q.components.supplier_fee;
+  q.components.arbitrary_fee = money(100, "HKD");
+  assert.throws(() => validateCommerceResponse("handoff", h));
+});
 test("URL preview rejects another URL, invented verification, unsafe variants and disguised evidence mode", () => {
   for (const mutate of [q => { q.listing.url += "?other=1"; }, q => { q.buyship.canonical_url = "https://evil.invalid/item"; },
     q => { q.evidence.certificate_verified = true; }, q => { q.evidence.authenticity_verified = true; },

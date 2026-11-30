@@ -12,7 +12,7 @@ repository = pathlib.Path(__file__).resolve().parents[1]
 root=repository/"commerce-backend"
 groups=[
 "collector_journey",
-"marketplace_sources marketplace_crawl marketplace_query marketplace_browser commerce_loop commerce_service psa_cert commerce_psa provider_smoke provider_smoke_psa bounded_buyship bns_errors bns_url_preview bns_relay bns_request_limit",
+"marketplace_sources marketplace_crawl marketplace_query marketplace_browser commerce_loop commerce_service psa_cert commerce_psa provider_smoke provider_smoke_psa bounded_buyship bns_errors bns_url_preview bns_relay bns_request_limit bns_sandbox_order sandbox_order_review",
 "ebay_official ebay_immutable_seller ebay_price_pilot ebay_commerce_integration ebay_service_configuration marketplace_connections listing_evidence grade_evidence seller_evidence snkr_evidence_chain commerce_catalog_artifact",
 "ebay_runtime_cache ebay_deletion_sql ebay_authority_guard ebay_authority_parallel ebay_firestore_guard ebay_shared_guard ebay_memory_guard ebay_browse_deletion_hooks core ingestion_worker offer_comparison",
 "live_offer_pilot research_budget",

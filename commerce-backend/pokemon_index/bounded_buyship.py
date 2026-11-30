@@ -19,7 +19,7 @@ import threading
 import time
 
 from .bns_transport import BNS_PATHS, OneShotBNSSender, bns_transport, _base_url, _destination
-from .buyship_partner import PartnerClient, QUOTE_COMPONENTS, _buyer_labels, _money, _preview_digest, _require_preview_binding
+from .buyship_partner import PartnerClient, quote_component_names, _buyer_labels, _money, _preview_digest, _require_preview_binding
 from .commerce_loop import BoundBuyShipForwarder, _quote_block_reason, _time, utcnow
 from .marketplace_crawl import canonical_product_url
 from .psa_cert import _response
@@ -85,7 +85,7 @@ def _validate_quote(quote, card_id, offer, destination):
     if (set(bns) != {"reference_id", "variant_key", "canonical_url", "merchant_domain", "resolve_price",
                     "resolve_price_differs_from_observation", "quote_id", "expires_at", "quoted_at",
                     "destination", "currency", "unit_price", "components", "grand_total"}
-            or set(bns["components"]) != set(QUOTE_COMPONENTS)):
+            or not isinstance(bns["components"], dict) or set(bns["components"]) != set(quote_component_names(bns["components"]))):
         raise _unavailable()
     if (not all(_text(value) for value in (quote["unit_id"], bns["quote_id"], bns["reference_id"], bns["variant_key"]))
             or bns["merchant_domain"] is not None and (not _text(bns["merchant_domain"], 253)
@@ -96,7 +96,7 @@ def _validate_quote(quote, card_id, offer, destination):
     _exact_money(bns["unit_price"], bns["currency"])
     _exact_money(bns["resolve_price"])
     total = _exact_money(bns["grand_total"], bns["currency"])
-    if sum(_exact_money(bns["components"][key], bns["currency"])["subunit_amount"] for key in QUOTE_COMPONENTS) != total["subunit_amount"]:
+    if sum(_exact_money(bns["components"][key], bns["currency"])["subunit_amount"] for key in bns["components"]) != total["subunit_amount"]:
         raise _unavailable()
     evidence = quote["evidence"]
     hashes = {"observation_sha256", "listing_snapshot_sha256", "resolve_response_sha256",

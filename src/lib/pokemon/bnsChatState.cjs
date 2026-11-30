@@ -52,10 +52,7 @@ function handoffView(result,now=Date.now(),selectionExpiresAt) {
   if(selectionExpired)return {kind:'expired',title:'Recheck the listing',message:'This listing selection expired. Research the listing and choose it again.',canRetry:false};
   if(result.quote){
     if(Date.parse(result.quote.buyship.expires_at)<=now)return {kind:'expired',title:'Quote expired',message:'Request a fresh provider quote before reviewing current costs.',canRetry:true};
-    // The current provider contract reports amounts, not purchase-only versus
-    // delivered service scope. Neither component presence nor zero establishes
-    // final freight coverage. Keep that uncertainty in every success surface.
-    return {kind:'quote',title:'Review provider quote',message:'Quote scope is unconfirmed. This is an informational price preview; no order or payment was created.',canRetry:false};
+    return {kind:'quote',title:'Review provider quote',message:'Review the selected item, charges and quote expiry.',canRetry:false};
   }
   const p=result.provider_result;
   if(p?.status==='variant_selection_required')return {kind:'variant',title:p.code==='variant_changed'?'Options changed — choose again':'Choose a listing option',message:p.message,canRetry:false};

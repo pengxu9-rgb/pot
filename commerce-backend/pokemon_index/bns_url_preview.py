@@ -22,7 +22,7 @@ from urllib.parse import urlsplit
 from .bns_errors import BNSRefusal, normalize_variants, refusal, validate_refusal
 from .bns_transport import BNS_PATHS, OneShotBNSSender, bns_transport, ProbeError, _base_url, _destination
 from .bounded_buyship import _ACTIVE_WORKER
-from .buyship_partner import PartnerClient, QUOTE_COMPONENTS
+from .buyship_partner import PartnerClient, one_item_components, quote_component_names
 from .commerce_loop import _time, utcnow
 from .marketplace_crawl import canonical_product_url
 from .psa_cert import _response
@@ -566,9 +566,9 @@ def validate_quote(quote, card_id, offer, destination, variant=None):
         _fail("quote_binding_invalid")
     _money(b["resolve_price"])
     total, unit = _money(b["grand_total"], b["currency"]), _money(b["unit_price"], b["currency"])
-    if (not isinstance(b["components"], dict) or set(b["components"]) != set(QUOTE_COMPONENTS)
+    if (not isinstance(b["components"], dict) or set(b["components"]) != set(quote_component_names(b["components"]))
             or b["components"]["items"] != unit
-            or sum(_money(b["components"][k], b["currency"])["subunit_amount"] for k in QUOTE_COMPONENTS) != total["subunit_amount"]):
+            or sum(_money(b["components"][k], b["currency"])["subunit_amount"] for k in b["components"]) != total["subunit_amount"]):
         _fail("quote_binding_invalid")
     ask = _ask(offer)
     differs = bool(ask is not None and ask["currency"] == b["resolve_price"]["currency"] and ask != b["resolve_price"])
@@ -650,7 +650,10 @@ def _preview(payload, *, env=None, transport=None):
         totals = quoted.get("totals")
         if unit != item_total or not isinstance(totals, dict):
             _fail("quote_binding_invalid")
-        components = {k: _money(totals.get(k), currency) for k in QUOTE_COMPONENTS}
+        try:
+            components = one_item_components(item, totals, currency, _money)
+        except ValueError:
+            _fail("quote_binding_invalid")
         listing = {k: copy.deepcopy(offer[k]) for k in LISTING_FIELDS if k in offer}
         listing["ask"] = _ask(offer)
         quote = {"status": "quote_ready_for_review", "purchasable": False, "purchase_action": None, "order_created": False,

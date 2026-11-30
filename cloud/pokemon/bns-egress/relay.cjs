@@ -7,7 +7,7 @@
 //   - v1 product resolve and quote;
 //   - v2 Search and Listing detail (Search API partner guide v0.5), to the configured search host
 //     (BNS_SEARCH_BASE_URL; the base URL when unset). Buy&Ship serves them from a different host than v1.
-// Orders and every other path are refused here too, so the no-order rule also holds at the network edge.
+// The opt-in UAT order flow also permits order creation and quote/order readback by UUID.
 //
 // Cloud Run IAM authenticates the caller with X-Serverless-Authorization, which leaves Authorization free for
 // Buy&Ship's own Basic/Bearer credentials. Only Authorization, Content-Type and Accept are forwarded; nothing
@@ -27,6 +27,8 @@ const ROUTES = new Map([
   ['/v2/listing', {to: 'search', timeoutMs: 21000, maxResponse: 1048576}],
 ]);
 const PATHS = new Set(ROUTES.keys());
+const ORDER_ROUTE = {to: 'base', timeoutMs: 15000, maxResponse: 262144};
+const READBACK = /^\/v1\/(quotes|orders)\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const FORWARD = ['authorization', 'content-type', 'accept'];
 // The only hosts the relay will ever send to, one list per role, so the v1 host (which receives the client secret)
 // can never be set to the search host or the other way round. Adding Buy&Ship's production hosts is a reviewed code
@@ -116,15 +118,15 @@ function reply(res, status, code, retryable, extra = {}) {
 }
 
 function createRelay({upstream, search, allowedHosts = ALLOWED_HOSTS, fetchImpl = fetch, log = line => process.stdout.write(line + '\n'),
-  now = () => Date.now(), timeouts = {}, isReady = () => true} = {}) {
+  now = () => Date.now(), timeouts = {}, sandboxOrders = false, isReady = () => true} = {}) {
   const base = upstreamBase(upstream, 'bns_upstream_required', allowedHosts.base);
   const tokenTarget = base.origin + '/v1/oauth/token';
   const searchHost = searchBase(search, base, allowedHosts.search);
   const origins = {base: base.origin, search: searchHost.origin};
   return http.createServer((req, res) => {
     const started = now();
-    let path = null;
-    const done = (status, why) => log(JSON.stringify({message: 'bns_relay', path, status, ms: now() - started, ...why}));
+    let path = null, routeLabel = null;
+    const done = (status, why) => log(JSON.stringify({message: 'bns_relay', path: routeLabel, status, ms: now() - started, ...why}));
     const refuse = (status, code, retryable = false, extra) => { reply(res, status, code, retryable, extra); done(status); };
     // Cloud Run's startup probe: answers from local state only and never contacts Buy&Ship.
     if (req.method === 'GET' && req.url === '/startupz') {
@@ -134,8 +136,16 @@ function createRelay({upstream, search, allowedHosts = ALLOWED_HOSTS, fetchImpl 
       return void res.end(JSON.stringify({ready}));
     }
     try { path = new URL(req.url, 'http://relay').pathname; } catch { path = null; }
-    const route = ROUTES.get(path);
-    if (req.method !== 'POST' || !route || req.url !== path) { req.resume(); return refuse(404, 'not_found'); }
+    let route = req.method === 'POST' && ROUTES.get(path);
+    if (route) routeLabel = path;
+    if (sandboxOrders === true && req.method === 'POST' && path === '/v1/orders') {
+      route = ORDER_ROUTE;
+      routeLabel = path;
+    } else if (sandboxOrders === true && req.method === 'GET') {
+      const read = READBACK.exec(path);
+      if (read) { route = ORDER_ROUTE; routeLabel = '/v1/' + read[1] + '/{id}'; }
+    }
+    if (!route || req.url !== path) { req.resume(); return refuse(404, 'not_found'); }
     // Pot names the host it means: the base host for token, resolve and quote, the search host for v2. A relay
     // pointed at another environment (sandbox vs production) refuses instead of sending credentials to it.
     const expected = route.to === 'search' ? searchHost.host : base.host;
@@ -151,6 +161,7 @@ function createRelay({upstream, search, allowedHosts = ALLOWED_HOSTS, fetchImpl 
     req.on('error', () => { if (!res.headersSent) refuse(400, 'invalid_request'); });
     req.on('end', async () => {
       if (tooLarge) return;
+      if (req.method === 'GET' && size) return refuse(400, 'invalid_request');
       const headers = {};
       for (const name of FORWARD) if (typeof req.headers[name] === 'string') headers[name] = req.headers[name];
       const controller = new AbortController();
@@ -159,7 +170,7 @@ function createRelay({upstream, search, allowedHosts = ALLOWED_HOSTS, fetchImpl 
       res.on('close', () => { if (!res.writableFinished) callerGone = true; controller.abort(); });
       try {
         const target = route.to === 'token' ? tokenTarget : origins[route.to] + path;
-        const upstreamRes = await fetchImpl(target, {method: 'POST', headers, body: Buffer.concat(chunks),
+        const upstreamRes = await fetchImpl(target, {method: req.method, headers, body: req.method === 'GET' ? undefined : Buffer.concat(chunks),
           redirect: 'manual', signal: controller.signal});
         // Never follow, and never pass on, a redirect: credentials must not reach any other location.
         if (upstreamRes.status >= 300 && upstreamRes.status < 400) { controller.abort(); return refuse(502, 'relay_redirect_refused'); }
@@ -198,7 +209,7 @@ if (require.main === module) {
   if (process.env.BNS_TOKEN_URL) throw Error('bns_token_url_unsupported');
   let egressReady = false;
   const server = createRelay({upstream: process.env.BNS_UPSTREAM_BASE_URL, search: process.env.BNS_SEARCH_BASE_URL,
-    isReady: () => egressReady});
+    sandboxOrders: process.env.POT_BNS_SANDBOX_ORDERS_ENABLED === 'true', isReady: () => egressReady});
   // Check the Buy&Ship host itself (the base URL host, which the token, resolve and quote calls use).
   waitForEgress(upstreamBase(process.env.BNS_UPSTREAM_BASE_URL).host).then(result => {
     egressReady = result.ready;

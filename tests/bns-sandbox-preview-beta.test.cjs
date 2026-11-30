@@ -92,6 +92,10 @@ test('the current manual Mercari mode starts exactly as before',()=>{
 test('the parent runtime routes select and handoff for the sandbox mode',()=>{
   const source=fs.readFileSync(path.resolve(__dirname,'../cloud/pokemon/runtime/runtime.cjs'),'utf8');
   assert.match(source,/\(beta\.manualMercariHandoff\|\|beta\.bnsSandboxPreview\)&&commerce&&\["\/api\/creator-agent\/pokemon-collector\/commerce\/select","\/api\/creator-agent\/pokemon-collector\/commerce\/handoff"\]/);
-  // Next never receives Buy&Ship credentials or the relay address.
-  assert.match(source,/for \(const key of \["PSA_API_TOKEN", "BNS_PARTNER_BASE_URL", "BNS_PARTNER_CLIENT_ID", "BNS_PARTNER_CLIENT_SECRET", "BNS_EGRESS_RELAY_URL", "POKEMON_COMMERCE_QUOTE_DB"\]\)\n  delete nextEnv\[key\];/);
+  // Every protected setting must be removed before the Next process starts.
+  const removed=source.match(/for \(const key of (\[[^\]\n]*\])\)\n  delete nextEnv\[key\];/);
+  assert.ok(removed);
+  const names=JSON.parse(removed[1]);
+  for(const key of ['PSA_API_TOKEN','BNS_PARTNER_BASE_URL','BNS_PARTNER_CLIENT_ID','BNS_PARTNER_CLIENT_SECRET',
+    'BNS_EGRESS_RELAY_URL','POKEMON_COMMERCE_QUOTE_DB','POT_BNS_REVIEW_SIGNING_KEY'])assert.ok(names.includes(key),key);
 });

@@ -303,7 +303,9 @@ test("the flag is exact, needs the read-only beta and a well-formed key, and a k
   assert.throws(() => betaScope(betaEnv({POKEINVEST_API_KEY: KEY})), /invalid_beta_configuration/);
   assert.throws(() => server.enabled({POKEMON_POKEINVEST_ENABLED: "true", POKEINVEST_API_KEY: KEY}), {code: "pokeinvest_private_scope_required"});
   const runtime = fs.readFileSync(path.join(__dirname, "../cloud/pokemon/runtime/runtime.cjs"), "utf8");
-  assert.match(runtime, /delete sidecarEnv\.POKEINVEST_API_KEY;\nconst commerce = candidateUntil === null \? require\("\.\/commerce-sidecar\.cjs"\)\.start\(root, sidecarEnv\) : null;/, "the regular sidecar never receives the key and preview starts no sidecar");
+  const strip=runtime.indexOf("delete sidecarEnv.POKEINVEST_API_KEY;");
+  const start=runtime.indexOf('require("./commerce-sidecar.cjs").start(root, sidecarEnv)');
+  assert.ok(strip>=0&&start>strip, "all sidecars receive the scrubbed environment");
   assert.match(require("../cloud/pokemon/runtime/api-path.cjs").apiPattern.source, /read-certificate\|reference\)/);
   // The beta proxy lets the read-only crawl modes reach it (otherwise testers get browsing_beta_only).
   assert.match(runtime, /beta\.readOnlyCrawl&&\[[^\]]*"\/api\/creator-agent\/pokemon-collector\/commerce\/reference"\]\.includes\(req\.url\)/);
