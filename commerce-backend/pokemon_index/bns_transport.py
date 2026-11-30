@@ -1,13 +1,13 @@
-"""Strict BNS quote-only transport shared by chat and operator probes.
+"""Shared Buy&Ship transport. Quote workers allow one resolve and one quote.
 
-Only OAuth, product resolve and one quantity-one quote are permitted. No
-redirect/retry/order operation is implemented. Callers enforce a process wall
-limit as socket timeouts alone cannot bound DNS and slow response streams.
+Sandbox order requests require the separately enabled UAT relay client.
+Callers enforce a process wall limit for DNS and slow response streams.
 """
 from __future__ import annotations
 
 import ipaddress
 import math
+import re
 import ssl
 import time
 from urllib.parse import quote, urlsplit
@@ -17,6 +17,10 @@ from .bns_errors import BNSRefusal, refusal, sanitize_provider_error
 from .marketplace_crawl import _PinnedHTTPS
 from .psa_cert import _response
 
+UAT_ORIGIN = "https://u2p-api-uat.buyandship.ai"
+UAT_RELAY = "https://pot-bns-egress-388293626878.us-west1.run.app"
+ORDER_RELAY_REVISION = "https://sandbox-orders---pot-bns-egress-388293626878.us-west1.run.app"
+UUID_PATH = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
 BNS_PATHS = ("/v1/oauth/token", "/v1/products/resolve", "/v1/quotes")
 # How long one Buy&Ship call may take, and all three together. In the sandbox on 2026-11-20 a first-time product
 # resolve took 5.3 s and a quote 5.6 s, so 5 s per call was too short. The preview workers (WORKER_SECONDS) also allow
@@ -60,22 +64,22 @@ def _base_url(value):
 
 
 def _bns_https(request, *, timeout, max_bytes, relay=False):
-    """Pinned public DNS, verified TLS, direct POST; redirects are never followed.
+    """Pinned public DNS, verified TLS, caller-selected method; redirects are never followed.
 
     Through the relay, an answer marked X-Pot-Relay-Error is the relay's own refusal, never Buy&Ship's.
     """
     p = urlsplit(request.full_url)
     connection = _PinnedHTTPS(p.hostname, port=p.port or 443, timeout=timeout, context=ssl.create_default_context())
     try:
-        connection.request("POST", p.path, body=request.data, headers=dict(request.header_items()))
+        connection.request(request.get_method(), p.path, body=request.data, headers=dict(request.header_items()))
         response = connection.getresponse()
         if relay and response.getheader("X-Pot-Relay-Error") is not None:
             raise ProbeError("bns_relay_unavailable" if response.status in {502, 504} else "bns_relay_refused")
-        if response.status != 200 and response.status not in {400, 401, 403, 404, 409, 422, 424, 429, 500, 502, 503, 504}:
+        if response.status not in {200, 201, 400, 401, 403, 404, 409, 422, 424, 429, 500, 502, 503, 504}:
             # Never consume redirect bodies or follow their locations.
             return {"status": response.status, "body": b""}
         if response.getheader("Content-Type", "").split(";")[0].strip().lower() not in {"application/json", "text/json"}:
-            if response.status != 200:
+            if response.status not in {200, 201}:
                 return {"status": response.status, "body": b""}
             raise ProbeError("bns_response_invalid")
         return {"status": response.status, "body": response.read(max_bytes + 1)}
@@ -125,17 +129,27 @@ def _metadata_id_token(audience, timeout):
     return token
 
 
-def relay_transport(relay_url, upstream_base, *, send=None, id_token=None):
-    """Send the same three BNS calls through the egress relay instead of directly.
+def relay_transport(relay_url, upstream_base, *, send=None, id_token=None, sandbox_orders=False):
+    """Forward allowlisted calls through the designated egress relay.
 
     Buy&Ship's own Authorization header is kept; Cloud Run IAM reads X-Serverless-Authorization. The relay
     refuses a request whose X-Pot-Bns-Host differs from the host it is configured for.
     """
     relay, upstream = _relay_url(relay_url), urlsplit(_base_url(upstream_base))
+    if sandbox_orders and (relay != UAT_RELAY or upstream.geturl() != UAT_ORIGIN):
+        raise ProbeError("approved_bns_relay_required")
+    # Traffic tags share their service's IAM audience. Ordinary quote previews
+    # address the service; only the sandbox order client addresses its tagged revision.
+    endpoint = ORDER_RELAY_REVISION if sandbox_orders else relay
 
     def transport(request, *, timeout, max_bytes):
         p = urlsplit(request.full_url)
-        if (p.scheme, p.netloc) != (upstream.scheme, upstream.netloc) or p.path not in BNS_PATHS or p.query or p.fragment:
+        method = request.get_method()
+        allowed = method == "POST" and p.path in BNS_PATHS
+        if sandbox_orders:
+            allowed = allowed or (method == "POST" and p.path == "/v1/orders") or (
+                method == "GET" and request.data is None and re.fullmatch(r"/v1/(?:orders|quotes)/" + UUID_PATH, p.path))
+        if (request.full_url != upstream.geturl() + p.path or not allowed):
             raise ProbeError("bns_request_budget_or_route")
         headers = {k: v for k, v in request.header_items()
                    if k.lower() not in {"host", "x-serverless-authorization", "x-pot-bns-host"}}
@@ -146,7 +160,7 @@ def relay_transport(relay_url, upstream_base, *, send=None, id_token=None):
         remaining = timeout - (time.monotonic() - started)
         if remaining <= 0:
             raise ProbeError("bns_request_deadline")
-        relayed = Request(relay + p.path, data=request.data, headers=headers, method="POST")
+        relayed = Request(endpoint + p.path, data=request.data, headers=headers, method=method)
         if send is None:
             return _bns_https(relayed, timeout=remaining, max_bytes=max_bytes, relay=True)
         return send(relayed, timeout=remaining, max_bytes=max_bytes)

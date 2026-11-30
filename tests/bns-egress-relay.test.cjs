@@ -407,3 +407,24 @@ test('the relay waits longer for each Buy&Ship call than Pot does', () => {
   for (const path of ['/v1/oauth/token', '/v1/products/resolve', '/v1/quotes'])
     assert.ok(ROUTES.get(path).timeoutMs > potMs, path);
 });
+
+test('sandbox orders opt-in routes creates and UUID reads without exposing record identifiers in logs', async () => {
+  const id = '00000000-0000-4000-a000-000000000001';
+  const f = fakeFetch((_url, init) => ({status: init.method === 'POST' ? 201 : 200}));
+  await withRelay({fetchImpl: f.impl, sandboxOrders: true}, async (port, logs) => {
+    assert.equal((await send(port, {path: '/v1/orders', body: '{"quote_id":"fixture"}'})).status, 201);
+    for (const name of ['orders', 'quotes']) {
+      const path = '/v1/' + name + '/' + id;
+      assert.equal((await send(port, {method: 'GET', path, body: ''})).status, 200);
+      assert.equal(f.calls.at(-1).init.method, 'GET');
+      assert.equal(f.calls.at(-1).init.body, undefined);
+      assert.equal(f.calls.at(-1).url, 'https://' + HOST + path);
+      for (const wrong of [path + '?', path + '/extra', '/v1/' + name + '/bad-id']) {
+        assert.equal((await send(port, {method: 'GET', path: wrong, body: ''})).status, 404);
+      }
+      assert.equal((await send(port, {path})).status, 404);
+    }
+    assert.equal(f.calls.length, 3);
+    assert.ok(!JSON.stringify(logs).includes(id));
+  });
+});

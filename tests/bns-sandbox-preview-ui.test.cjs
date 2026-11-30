@@ -246,6 +246,17 @@ test('the sandbox review shows the test-quote label with the quote, the option c
   assert.doesNotMatch(review({receipt:quote,selectedOffer:o,allowManual:true,country:'US',region:'CA'}),/sandbox/);
 });
 
+test('the shopper sees the supplier fee and delivered total on a current-format test quote',()=>{
+  const o=snkr(),receipt=quoteReply(o,payload());
+  const b=receipt.quote.buyship;
+  b.components.supplier_fee={currency:b.currency,subunit_amount:100};
+  b.grand_total.subunit_amount+=100;
+  const html=review({receipt,selectedOffer:o,bnsSandboxPreview:true});
+  assert.match(html,/<dt>Supplier fee<\/dt><dd>[^<]*1[^<]*HKD/);
+  assert.match(html,/Quoted delivered total/);
+  assert.doesNotMatch(html,/scope unconfirmed|final coverage unconfirmed|actual package weight/i);
+});
+
 test('the manual Mercari review renders without any sandbox wording',()=>{
   const o=mercari(),receipt=manualReply(o,payload());
   const html=review({receipt,selectedOffer:o,allowManual:true,country:'HK',manualMercariHandoff:true});

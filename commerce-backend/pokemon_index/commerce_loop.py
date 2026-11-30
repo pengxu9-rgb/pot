@@ -2,7 +2,7 @@
 
 Research is transient evidence, never an approval to join a catalog identity or
 write marketplace inventory. Producers and quote providers are server-owned
-dependencies. No order, checkout or payment operation exists here.
+dependencies. The optional sandbox order flow uses a separate, buyer-bound review.
 """
 from __future__ import annotations
 
@@ -354,7 +354,7 @@ class CommerceLoop:
     """
     def __init__(self, crawler, *, forwarders=None, psa_client=None, now=utcnow,
                  freshness_seconds=300, selection_seconds=600, monotonic=time.monotonic, catalog_lookup=None,
-                 certificate_reader=None, deletion_guard=None, mercari_manual_handoff=False, bns_sandbox_preview=False):
+                 certificate_reader=None, deletion_guard=None, mercari_manual_handoff=False, bns_sandbox_preview=False, sandbox_orders=None):
         if not 1 <= freshness_seconds <= 3600 or not 1 <= selection_seconds <= 3600:
             raise ValueError("invalid commerce state bounds")
         self.crawler, self.now = crawler, now
@@ -377,6 +377,9 @@ class CommerceLoop:
                 mercari_manual_handoff or self.mode == "synthetic_fixture" or set(self.forwarders) != {"buyship"}
                 or getattr(self.forwarders["buyship"], "url_preview", False) is not True)):
             raise ValueError("the Buy & Ship sandbox preview requires research with the URL-preview forwarder only")
+        if sandbox_orders is not None and not bns_sandbox_preview:
+            raise ValueError("sandbox orders require the Buy&Ship sandbox preview")
+        self.sandbox_orders = sandbox_orders
         self.bns_sandbox_preview = bns_sandbox_preview
         if psa_client is None:
             from .psa_cert import PSACertClient
@@ -1283,7 +1286,7 @@ class CommerceLoop:
                     if not isinstance(quote, dict) or quote.get("status") != "quote_ready_for_review" or quote.get("purchasable") is not False or quote.get("order_created") is not False or quote.get("purchase_action") is not None:
                         raise ValueError("provider did not return a non-purchasable quote preview")
                     result.update(status="quote_ready_for_review", quote=quote, quote_status="ready",
-                                  message="Review the provider-reported quote; delivery coverage is unconfirmed. No order was created.")
+                                  message="Review the provider quote, charges and expiry.")
                 except CommerceError:
                     raise
                 except Exception as exc:
@@ -1326,8 +1329,11 @@ class CommerceLoop:
             result["checked_at"] = completed_at
             if self.mode == "synthetic_fixture":
                 result["message"] = "Synthetic demonstration only. This example URL cannot be purchased or sent to a real forwarder."
-            return self._publish(result, offer=refreshed, selection=(key, owner),
+            published = self._publish(result, offer=refreshed, selection=(key, owner),
                                  partner_handoff=provider is not None and not blocked_quote, selection_binding=binding,offer_receipt=refreshed_receipt)
+            if self.sandbox_orders is not None:
+                self.sandbox_orders.issue(owner, published, binding["expires"])
+            return published
         finally:
             with self._lock:
                 record["busy"] = False

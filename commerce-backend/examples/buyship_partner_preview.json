@@ -21,6 +21,7 @@
       "name": "Synthetic Pikachu card",
       "quantity": 1,
       "reference_id": "fixture-reference-1",
+      "supplier_fee": {"currency": "HKD", "subunit_amount": 0},
       "unit_price": {"currency": "HKD", "subunit_amount": 21000},
       "variant_key": "fixture-variant-1",
       "variant_options": {}
@@ -28,6 +29,7 @@
     "quote_id": "fixture-quote-1",
     "status": "OPEN",
     "totals": {
+      "supplier_fee": {"currency": "HKD", "subunit_amount": 0},
       "bns_service_fee": {"currency": "HKD", "subunit_amount": 1260},
       "duties": {"currency": "HKD", "subunit_amount": 0},
       "grand_total": {"currency": "HKD", "subunit_amount": 24060},

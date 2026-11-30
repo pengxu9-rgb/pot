@@ -500,6 +500,29 @@ assert.equal(handoffMatches(result,p.offer,p.card,'buyship',{country:'HK'},undef
                 with self.assertRaises((BNSRefusal, ValueError)): self.quote()
                 self.assertLessEqual(len(self.wire), 3)
 
+    def test_supplier_fee_requires_matching_unit_and_total_and_reconciles(self):
+        q = self.fixture["quote"]
+        item = q["items"][0]
+        totals = q["totals"]
+        fee = {"currency": "HKD", "subunit_amount": 175}
+        item["supplier_fee"] = fee.copy()
+        totals["supplier_fee"] = fee.copy()
+        totals["grand_total"]["subunit_amount"] += 175
+        self.assertEqual(self.quote()["buyship"]["components"]["supplier_fee"], fee)
+        item["supplier_fee"]["subunit_amount"] -= 1
+        with self.assertRaises(BNSRefusal):
+            self.quote()
+        del item["supplier_fee"]
+        with self.assertRaises(BNSRefusal):
+            self.quote()
+        item["supplier_fee"] = fee
+        del totals["supplier_fee"]
+        totals["grand_total"]["subunit_amount"] -= 175
+        with self.assertRaises(BNSRefusal):
+            self.quote()
+        del item["supplier_fee"]
+        self.assertNotIn("supplier_fee", self.quote()["buyship"]["components"])
+
     def test_parent_rejects_tampered_ipc_and_selection_mismatch_even_with_rehashed_quote(self):
         original = self.quote()
         mutations = [lambda q: q.update(card_id="different"), lambda q: q.update(purchasable=True),

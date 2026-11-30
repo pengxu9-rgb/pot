@@ -10,9 +10,12 @@ that address. **Never delete or recreate `pot-egress-ip`:** the address cannot b
 |---|---|
 | `POST /v1/oauth/token` | `{BNS_UPSTREAM_BASE_URL}/v1/oauth/token` (fixed; there is no token URL setting) |
 | `POST /v1/products/resolve`, `POST /v1/quotes` | `BNS_UPSTREAM_BASE_URL` |
+| `POST /v1/orders`, `GET /v1/orders/{uuid}`, `GET /v1/quotes/{uuid}` | UAT base when `POT_BNS_SANDBOX_ORDERS_ENABLED=true` on the relay |
 | `POST /v2/search`, `POST /v2/listing` | `BNS_SEARCH_BASE_URL` (the base URL when unset) |
 
-Everything else is refused, orders included. Each host must be in its own role's list in `ALLOWED_HOSTS` in `relay.cjs` (base or search), so the client secret can never go to the search host. Adding BNS's
+Sandbox order clients invoke the `sandbox-orders` traffic tag and acquire an IAM token for the untagged service URL. Deploy the candidate revision with `--no-traffic --tag sandbox-orders`. Ordinary quote previews continue to use the untagged URL.
+
+The relay refuses other paths and methods. Each host must be in its own role's list in `ALLOWED_HOSTS` in `relay.cjs` (base or search), so the client secret can never go to the search host. Adding BNS's
 production hosts is a reviewed code change, not a setting. Pot must name the host each call goes to in
 `X-Pot-Bns-Host`, and the relay marks its own refusals with `X-Pot-Relay-Error`.
 

@@ -616,6 +616,22 @@ class PartnerPreviewTests(unittest.TestCase):
         self.assertIsNone(core.recommend(self.db, UNIT_ID, "HK",
                                          "2026-09-22T09:20:00Z")["recommendation"])
 
+    def test_supplier_fee_is_separate_from_goods_and_kept_in_the_stored_total(self):
+        self.register_source(handoff=True, store=True)
+        payload = copy.deepcopy(FIXTURE)
+        quote = payload["quote"]
+        quote["items"][0]["supplier_fee"]["subunit_amount"] = 100
+        quote["totals"]["supplier_fee"]["subunit_amount"] = 100
+        quote["totals"]["grand_total"]["subunit_amount"] += 100
+        preview, _ = self.preview(payload)
+        self.assertEqual(preview["buyship"]["components"]["supplier_fee"], {"currency": "HKD", "subunit_amount": 100})
+        self.assertEqual(preview["buyship"]["components"]["items"], quote["items"][0]["unit_price"])
+        buyship_partner.persist_quote_preview(self.db, preview, now=NOW)
+        stored = core.recommend(self.db, UNIT_ID, "HK", NOW)["recommendation"]["quote"]
+        self.assertEqual(stored["total_minor"], 24160)
+        self.assertEqual(stored["components"]["other"], 100)
+        self.assertEqual(stored["assumptions"]["supplier_fee_minor"], 100)
+
     def test_new_listing_observation_invalidates_previous_partner_quote(self):
         self.register_source(handoff=True, store=True)
         preview, _ = self.preview()

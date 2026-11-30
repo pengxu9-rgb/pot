@@ -23,8 +23,13 @@ from urllib.request import Request, urlopen
 
 from . import core
 
-QUOTE_COMPONENTS = ("items", "local_shipping", "international_shipping",
-                    "duties", "bns_service_fee")
+LEGACY_QUOTE_COMPONENTS = ("items", "local_shipping", "international_shipping", "duties", "bns_service_fee")
+QUOTE_COMPONENTS = (*LEGACY_QUOTE_COMPONENTS, "supplier_fee")
+
+
+def quote_component_names(totals):
+    """Keep legacy five-line previews identifiable until the shopper re-quotes."""
+    return QUOTE_COMPONENTS if "supplier_fee" in totals else LEGACY_QUOTE_COMPONENTS
 
 
 class PartnerAPIError(ValueError):
@@ -175,6 +180,16 @@ def _money(value: Any, currency: str | None = None) -> dict[str, Any]:
     if currency and code != currency:
         raise ValueError("Buy&Ship quote contains mixed currencies")
     return {"currency": code, "subunit_amount": amount}
+
+
+def one_item_components(item, totals, currency, normalize_money):
+    components = {key: normalize_money(totals.get(key), currency) for key in quote_component_names(totals)}
+    if "supplier_fee" in item or "supplier_fee" in totals:
+        # Every accepted quote has quantity one. The supplier's unit fee is a
+        # separate charge and must equal the supplier-fee total exactly.
+        if normalize_money(item.get("supplier_fee"), currency) != components.get("supplier_fee"):
+            raise ValueError("Buy&Ship supplier fee does not reconcile")
+    return components
 
 
 def _digest(value: Any) -> str:
@@ -420,7 +435,7 @@ def preview_quote(db: sqlite3.Connection, *, card_id: str, unit_id: str,
         raise ValueError("Buy&Ship one-item quote has inconsistent unit and item totals")
     if not isinstance(totals, dict):
         raise ValueError("Buy&Ship quote lacks totals")
-    components = {name: _money(totals.get(name), quote_currency) for name in QUOTE_COMPONENTS}
+    components = one_item_components(quoted_item, totals, quote_currency, _money)
     grand_total = _money(totals.get("grand_total"), quote_currency)
     if components["items"] != item_total or grand_total["subunit_amount"] != sum(
             value["subunit_amount"] for value in components.values()):
@@ -587,14 +602,14 @@ def _quote_preview_row(db: sqlite3.Connection, preview: dict[str, Any], *,
             raise ValueError(f"Buy&Ship quote lacks {key}")
     currency = quote["currency"]
     components = {name: _money(quote["components"].get(name), currency)["subunit_amount"]
-                  for name in QUOTE_COMPONENTS}
+                  for name in quote_component_names(quote["components"])}
     if sum(components.values()) != _money(quote["grand_total"], currency)["subunit_amount"]:
         raise ValueError("Buy&Ship quote total does not reconcile")
     _require_preview_binding(preview)
     mapped = {"item": components["items"], "domestic": components["local_shipping"],
               "international": components["international_shipping"],
               "tax": components["duties"], "service": components["bns_service_fee"],
-              "insurance": 0, "fx_spread": 0, "other": 0}
+              "insurance": 0, "fx_spread": 0, "other": components.get("supplier_fee", 0)}
     assumptions = {
         "provider": "buyship_partner_v1", "quote_id": quote["quote_id"],
         "reference_id": quote["reference_id"], "variant_key": quote["variant_key"],
@@ -609,6 +624,8 @@ def _quote_preview_row(db: sqlite3.Connection, preview: dict[str, Any], *,
         "partner_evidence": preview["evidence"],
         "buyer_labels": preview["buyer_labels"],
     }
+    if "supplier_fee" in components:
+        assumptions["supplier_fee_minor"] = components["supplier_fee"]
     digest = hashlib.sha256(json.dumps({"listing": listing, "buyship": quote},
                                     sort_keys=True, ensure_ascii=False,
                                     separators=(",", ":")).encode()).hexdigest()

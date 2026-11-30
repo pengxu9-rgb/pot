@@ -137,7 +137,7 @@ function validateUrlQuote(q, productUrl) {
     b.resolved_availability !== "in_stock" || !money(b.resolve_price) || !quoteMoney(b.unit_price) || b.unit_price.currency !== b.grand_total.currency ||
     b.currency !== b.grand_total.currency || !b.destination || !["HK", "US"].includes(b.destination.country) ||
     b.destination.country === "US" && (typeof b.destination.state !== "string" || !/^[A-Z]{2}$/.test(b.destination.state)) ||
-    ["items", "local_shipping", "international_shipping", "duties", "bns_service_fee"].some(k => !Object.hasOwn(b.components, k)) || Object.keys(b.components).length !== 5 ||
+    ["items", "local_shipping", "international_shipping", "duties", "bns_service_fee"].some(k => !Object.hasOwn(b.components, k)) || Object.keys(b.components).length !== (Object.hasOwn(b.components, "supplier_fee") ? 6 : 5) ||
     b.components.items.currency !== b.unit_price.currency || b.components.items.subunit_amount !== b.unit_price.subunit_amount ||
     typeof b.resolve_price_differs_from_observation !== "boolean" ||
     b.resolve_price_differs_from_observation !== !!(listing.ask && listing.ask.currency === b.resolve_price.currency && listing.ask.subunit_amount !== b.resolve_price.subunit_amount)) fail();

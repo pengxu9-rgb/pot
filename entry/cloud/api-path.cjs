@@ -4,6 +4,6 @@ const operations =
 const apiPattern = new RegExp(
   "^/api/creator-agent/pokemon-collector/(?:" +
     operations +
-    "|catalog/(?:search|card|status|market)|commerce/(?:research|select|handoff|recheck-handoff|psa|read-certificate))$",
+    "|catalog/(?:search|card|status|market)|commerce/(?:sandbox-order|sandbox-order-status|research|select|handoff|recheck-handoff|psa|read-certificate))$",
 );
 module.exports = { apiPattern };

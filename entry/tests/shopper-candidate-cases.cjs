@@ -10,6 +10,22 @@ module.exports = function registerCandidateTests({ harness, config, stable, regi
   const expires = () => new Date(Date.now() + 60000).toISOString();
   const open = (settings = {}) => harness({ candidate: 'true', expires: expires(), ...settings });
 
+  test('only the isolated BNS UAT entry forwards invited order requests to the tagged UAT app', async () => {
+    const target = 'https://bns-uat---pot-beta-388293626878.us-west1.run.app';
+    const request = {origin: target, body: '{"confirmed":true,"review":"sample"}'};
+    const uat = harness({orders: 'true', revision:'pot-beta-bnsuat-0123456789ab', expires:expires()});
+    const url = api+'commerce/sandbox-order';
+    assert.equal(await uat.request(shopper, 'GET', {origin:target}), 200);
+    assert.equal(await uat.request(url, 'POST', {...request,assertion:''}), 401);
+    assert.equal(await uat.request(url, 'POST', {...request,origin:stable}), 404);
+    assert.equal(await uat.request(url, 'POST', request), 200);
+    assert.equal(uat.forwarded.at(-1).hostname,'bns-uat---pot-beta-app-388293626878.us-west1.run.app');
+    assert.equal(uat.forwarded.at(-1).body,request.body);
+    assert.equal(await uat.request(api+'chat-delete','POST',request),404);
+    assert.equal(await open().request(url,'POST',{...request,origin}),404);
+    assert.equal(await harness().request(url,'POST',{...request,origin:stable}),404);
+  });
+
   test('shopper preview uses the invited verifier and fixed tagged destination for every permitted route', async () => {
     const entry = open({ regular: 'true' });
     for (const url of ['/', shopper, asset]) {

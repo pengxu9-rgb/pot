@@ -17,7 +17,7 @@ const account = "b".repeat(64);
 const verifiedInput = Symbol("isolated verifier fixture");
 const namespace = "/api/creator-agent/pokemon-collector/";
 
-async function start() {
+async function start(orderUat = false) {
   const env = {
     POKEMON_CREATOR_DEMO_ORIGIN: origin, K_SERVICE: beta.SERVICE, GOOGLE_CLOUD_PROJECT: beta.PROJECT,
     K_REVISION: revision, POT_SHOPPER_CANDIDATE_ENABLED: "true",
@@ -32,6 +32,13 @@ async function start() {
     POKEMON_COMMERCE_BETA_CRAWL: "bns_sandbox_preview_v1", POKEMON_SHOPIFY_CATALOG_ENABLED: "true",
     POKEMON_SHOPIFY_BUYING_ENABLED: "true", POKEMON_COMMERCE_EBAY_BROWSE_ENABLED: "false",
   };
+  if (orderUat) {
+    delete env.POT_SHOPPER_CANDIDATE_ENABLED;
+    env.POT_BNS_SANDBOX_ORDERS_ENABLED = "true";
+    env.POKEMON_POKEINVEST_ENABLED = "true";
+    env.POKEINVEST_API_KEY = "synthetic-sold-reference-key";
+    env.K_REVISION = "pot-beta-app-bnsuat-0123456789ab";
+  }
   for (const key of [
     "POKEMON_CREATOR_TEST_MODE", "POKEMON_CREATOR_SYNTHETIC_DEMO", "POKEMON_CREATOR_MANUAL_RESEARCH",
     "POKEMON_PHYSICAL_FIXTURE_ENABLED", "POKEMON_COMMERCE_FIXTURE", "POKEMON_COMMERCE_BNS_ENABLED",
@@ -67,8 +74,14 @@ async function start() {
     if (name === "node:http") return http;
     if (name === "node:child_process") return { spawn(_cmd, _args, { env: next }) {
       assert.equal(stateConfiguration(next).scope, "beta");
-      assert.equal(next.POKEMON_COMMERCE_URL, undefined);
-      assert.equal(next.POKEMON_COMMERCE_TOKEN, undefined);
+      if (orderUat) {
+        assert.equal(next.POKEMON_SHOPIFY_CATALOG_ENABLED, "false");
+        assert.equal(next.POKEMON_SHOPIFY_BUYING_ENABLED, "false");
+        assert.equal(next.POKEMON_POKEINVEST_ENABLED, "false");
+        assert.equal(next.POKEINVEST_API_KEY, undefined);
+      }
+      assert.equal(next.POKEMON_COMMERCE_URL, orderUat ? "http://127.0.0.1:8766" : undefined);
+      assert.equal(next.POKEMON_COMMERCE_TOKEN, orderUat ? "b".repeat(64) : undefined);
       return new EventEmitter();
     } };
     if (name === "./beta-entry/access.cjs") return { createBetaVerifier: () => async value => {
@@ -76,6 +89,15 @@ async function start() {
       return account;
     } };
     if (name.endsWith("/googleState.cjs")) return { stateConfiguration: () => stateConfiguration(env) };
+    if (orderUat && name === "./commerce-sidecar.cjs") return { start: (_root,sidecarEnv) => {
+      assert.equal(sidecarEnv.POKEINVEST_API_KEY, undefined);
+      return { child: new EventEmitter(), ready: async () => true, env: {
+        POKEMON_COMMERCE_URL: "http://127.0.0.1:8766", POKEMON_COMMERCE_TOKEN: "b".repeat(64),
+      } };
+    } };
+    if (orderUat && name.endsWith("/betaQuota.cjs")) return { createBetaQuota: () => ({ admit: async principal => {
+      assert.equal(principal, policy.candidatePrincipal(account, env.K_REVISION));
+    } }) };
     if (name === "./commerce-sidecar.cjs" || name.endsWith("/ebayInviteOffers.cjs")) {
       throw Error("candidate tried to load a provider");
     }
@@ -85,7 +107,7 @@ async function start() {
   const handle = await ready;
   return { sent, async call(method, url, { chunks = [], headers = {} } = {}) {
     const req = Object.assign(Readable.from(chunks.map(chunk => Buffer.from(chunk))), { method, url, headers: {
-      host: policy.APP_HOST, origin, "content-type": "application/json", "x-collector-intent": "decision",
+      host: orderUat ? policy.UAT_APP_HOST : policy.APP_HOST, origin, "content-type": "application/json", "x-collector-intent": "decision",
       "x-pot-beta-iap": verifiedInput, ...headers,
     } });
     const res = Object.assign(new Writable({ write(_chunk, _, done) { done(); } }), {
@@ -130,4 +152,16 @@ test("candidate gateway refuses invalid requests before any loopback operation",
   assert.equal((await call("POST", namespace + "chat-list", { chunks: ["{", " ".repeat(31), "}"] })).status, 413);
   assert.equal((await call("POST", namespace + "chat-list", { chunks: ["{}"], headers: { origin: "https://example.invalid" } })).status, 403);
   assert.deepEqual(sent, []);
+});
+
+test("signed-in order UAT isolates the sandbox shopper and forwards its reviewed payload", async () => {
+  const { call, sent } = await start(true);
+  const path = namespace + "commerce/sandbox-order";
+  const body = JSON.stringify({review:"r".repeat(80), confirmed:true});
+  assert.equal((await call("POST", path, {chunks:[body],headers:{"x-pot-beta-iap":undefined}})).status,401);
+  assert.equal((await call("POST", path, {chunks:[body],headers:{host:policy.APP_HOST}})).status,404);
+  assert.equal((await call("POST", namespace + "chat-delete", {chunks:["{}"]})).status,404);
+  assert.equal((await call("POST", path, {chunks:[body], headers:{cookie:"browser", "x-pot-beta-principal":account}})).status,200);
+  assert.equal(sent.at(-1).body,body);
+  assert.equal(sent.at(-1).headers["x-pot-beta-principal"],policy.candidatePrincipal(account,"pot-beta-app-bnsuat-0123456789ab"));
 });

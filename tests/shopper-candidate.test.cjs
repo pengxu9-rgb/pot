@@ -64,3 +64,32 @@ test("preview sessions are separate for each verified member, revision, and prod
   assert.notEqual(session, candidatePrincipal(first, "pot-beta-app-shopprev-abcdef012345"));
   assert.throws(() => candidatePrincipal(undefined, appRevision));
 });
+
+test("sandbox order hosts and revisions require their own expiring profile", () => {
+  const policy = require("../cloud/pokemon/runtime/shopper-candidate.cjs");
+  const uat = { ...config, K_REVISION: "pot-beta-app-bnsuat-0123456789ab", POT_BNS_SANDBOX_ORDERS_ENABLED: "true" };
+  delete uat.POT_SHOPPER_CANDIDATE_ENABLED;
+  assert.equal(candidateWindow(uat, "pot-beta-app", now), until);
+  for (const invalid of [
+    { K_REVISION: appRevision }, { POT_SHOPPER_CANDIDATE_ENABLED: "true" },
+    { POT_SHOPPER_CANDIDATE_UNTIL: undefined }, { POT_SHOPPER_CANDIDATE_UNTIL: new Date(now).toISOString() },
+    { POT_SHOPPER_CANDIDATE_UNTIL: new Date(now+7200001).toISOString() },
+    { POT_EBAY_INVITE_PREVIEW_HOST_ENABLED:"true" },
+  ]) assert.throws(() => candidateWindow({...uat,...invalid}, "pot-beta-app", now));
+  for (const host of [policy.UAT_APP_HOST,policy.UAT_ENTRY_HOST]) {
+    const allow = (method,path,headers={}) => candidateRequest({method,url:path,headers:{host,...headers}},host,until,now);
+    const url = startup.replace("bootstrap","commerce/sandbox-order");
+    assert.ok(allow("POST",url));
+    assert.ok(allow("POST",url + "-status"));
+    assert.ok(!allow("POST",url+"?query=1"));
+    assert.ok(!allow("POST",url,{host:APP_HOST}));
+    assert.ok(!allow("POST",url,{"content-length":"32769"}));
+    assert.ok(!allow("GET",url));
+    assert.ok(!allow("POST",startup.replace("bootstrap","commerce/psa")));
+    assert.ok(!allow("POST",startup.replace("bootstrap","chat-delete")));
+    assert.ok(candidateBody(Buffer.from('{"confirmed":true}'),url,true));
+    assert.ok(!candidateBody(Buffer.from('[]'),url,true));
+    assert.ok(!candidateBody(Buffer.alloc(32769),url,true));
+    assert.ok(!candidateBody(Buffer.from('{"unexpected":true}'),startup,true));
+  }
+});

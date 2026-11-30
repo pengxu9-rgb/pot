@@ -21,5 +21,6 @@ export default async function Page() {
   try{soldReferenceEnabled=require("@/lib/pokemon/pokeinvestServer.cjs").enabled();}
   catch(e){console.warn(JSON.stringify({kind:"pokeinvest_configuration",outcome:(e as {code?:string})?.code||"invalid"}));}
   const ebayInvite = require("@/lib/pokemon/ebayInviteAccess.cjs").inviteOffersPageMode(incoming);
-  return <MobileAgent browsingBeta={!!beta} readOnlyOffers={!!(beta?.readOnlyCrawl || beta?.ebayReadAvailable)} readOnlySources={beta?.researchSources} shopifyEnabled={shopifyEnabled} shopifyBuyingEnabled={shopifyBuyingEnabled} soldReferenceEnabled={soldReferenceEnabled} manualMercariHandoff={beta?.manualMercariHandoff===true} bnsSandboxPreview={beta?.bnsSandboxPreview===true} ebayInviteOffersAvailable={!!ebayInvite} />;
+  const orderPartition=require("@/lib/pokemon/sandboxOrderAccess.cjs").sandboxOrderPartition(beta,incoming);
+  return <MobileAgent bnsSandboxOrders={!!orderPartition} orderPartition={orderPartition} browsingBeta={!!beta} readOnlyOffers={!!(beta?.readOnlyCrawl || beta?.ebayReadAvailable)} readOnlySources={beta?.researchSources} shopifyEnabled={shopifyEnabled} shopifyBuyingEnabled={shopifyBuyingEnabled} soldReferenceEnabled={soldReferenceEnabled} manualMercariHandoff={beta?.manualMercariHandoff===true} bnsSandboxPreview={beta?.bnsSandboxPreview===true} ebayInviteOffersAvailable={!!ebayInvite} />;
 }

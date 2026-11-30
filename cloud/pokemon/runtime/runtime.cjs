@@ -11,7 +11,7 @@ const { failProxyResponse } = require("./proxy-response.cjs");
 const { apiPattern, quotaExempt } = require("./api-path.cjs");
 const { pagePathAllowed } = require("./page-path.cjs");
 const {
-  APP_HOST: candidateHost, candidateWindow, candidateRequest, candidateBody, candidatePrincipal,
+  APP_HOST: startupCandidateHost, UAT_APP_HOST, candidateBodyLimit, candidateWindow, candidateRequest, candidateBody, candidatePrincipal,
 } = require("./shopper-candidate.cjs");
 const { INVITE_OFFERS_API, INVITE_OFFERS_PAGE, inviteOffersPageMode } = require("../creator/src/lib/pokemon/ebayInviteAccess.cjs");
 const { createInviteOffersHandler } = require("../creator/src/lib/pokemon/ebayInviteRoute.cjs");
@@ -27,6 +27,8 @@ const configuration = stateConfiguration();
 const { betaScope, bindPrincipalHeaders, APP_HOST } = require("../creator/src/lib/pokemon/betaScope.cjs");
 const beta = betaScope(env);
 const candidateUntil = candidateWindow(env, "pot-beta-app");
+const orderUat = env.POT_BNS_SANDBOX_ORDERS_ENABLED === "true";
+const candidateHost = orderUat ? UAT_APP_HOST : startupCandidateHost;
 if (candidateUntil !== null && !beta) throw new Error("shopper_candidate_requires_private_beta");
 const verifyBeta = beta ? require("./beta-entry/access.cjs").createBetaVerifier() : null;
 const ebayPolicy = beta ? regularEbaySearchPolicy(env) : null;
@@ -101,6 +103,13 @@ const creator = path.join(root, "creator"),
     NEXT_TELEMETRY_DISABLED: "1",
   };
 delete nextEnv.POT_EBAY_INVITE_PREVIEW_HOST_ENABLED;
+if (orderUat) {
+  // This tagged walkthrough researches marketplace listings and Buy&Ship UAT only.
+  nextEnv.POKEMON_SHOPIFY_CATALOG_ENABLED = "false";
+  nextEnv.POKEMON_SHOPIFY_BUYING_ENABLED = "false";
+  nextEnv.POKEMON_POKEINVEST_ENABLED = "false";
+  delete nextEnv.POKEINVEST_API_KEY;
+}
 const legacyHoldKeys = ["EBAY_DELETION_LEGACY_HOLD_MANIFEST", "EBAY_DELETION_LEGACY_HOLD_SHA256"];
 const browseKeys = beta?.readOnlyEbay ? ["POKEMON_COMMERCE_EBAY_BROWSE_ENABLED", "POKEMON_COMMERCE_EBAY_READ_UNTIL"] : [];
 const sidecarEnv = { ...env };
@@ -113,7 +122,7 @@ for (const key of Object.keys(sidecarEnv))
   if (key.startsWith("POT_EBAY_INVITE_OFFERS_") || key.startsWith("POT_EBAY_SEARCH_")) delete sidecarEnv[key];
 // Only Next reads PokeInvest; the Python sidecar never receives its key.
 delete sidecarEnv.POKEINVEST_API_KEY;
-const commerce = candidateUntil === null ? require("./commerce-sidecar.cjs").start(root, sidecarEnv) : null;
+const commerce = candidateUntil === null || orderUat ? require("./commerce-sidecar.cjs").start(root, sidecarEnv) : null;
 if (commerce) Object.assign(nextEnv, commerce.env);
 else if (candidateUntil === null && beta?.readOnlyEbay) {
   nextEnv.POKEMON_COMMERCE_EBAY_BROWSE_ENABLED = "false";
@@ -121,7 +130,7 @@ else if (candidateUntil === null && beta?.readOnlyEbay) {
 }
 // The parent handles invite Browse. Next uses the sidecar's loopback token
 // for its existing provider paths and never receives provider credentials.
-for (const key of ["PSA_API_TOKEN", "BNS_PARTNER_BASE_URL", "BNS_PARTNER_CLIENT_ID", "BNS_PARTNER_CLIENT_SECRET", "BNS_EGRESS_RELAY_URL", "POKEMON_COMMERCE_QUOTE_DB"])
+for (const key of ["POT_BNS_REVIEW_SIGNING_KEY", "PSA_API_TOKEN", "BNS_PARTNER_BASE_URL", "BNS_PARTNER_CLIENT_ID", "BNS_PARTNER_CLIENT_SECRET", "BNS_EGRESS_RELAY_URL", "POKEMON_COMMERCE_QUOTE_DB"])
   delete nextEnv[key];
 for (const key of Object.keys(nextEnv))
   if (/^(?:EBAY_|POKEMON_COMMERCE_EBAY_)/.test(key)&&
@@ -245,7 +254,8 @@ function proxy(req, res, searchSurface, candidate) {
     failProxyResponse(res);
   };
   const research = req.url === "/api/creator-agent/pokemon-collector/commerce/research";
-  const timeout = candidate ? Math.max(1, Math.min(42000, candidateUntil - Date.now())) : research ? 55000 : 42000;
+  const maxTimeout = research ? 55000 : 42000;
+  const timeout = candidate ? Math.max(1, Math.min(maxTimeout, candidateUntil - Date.now())) : maxTimeout;
   const timer = setTimeout(abort, timeout);
   if (!candidate) req.on("data", (part) => {
     bytes += part.length;
@@ -284,6 +294,26 @@ function proxy(req, res, searchSurface, candidate) {
   if (candidate) upstream.end(candidate.body);
   else req.pipe(upstream);
 }
+async function admitBetaQuota(req, res, principal) {
+  const quotaStop = new AbortController();
+  const disconnected = () => quotaStop.abort();
+  req.once("aborted", disconnected);
+  res.once("close", disconnected);
+  try {
+    await betaQuota.admit(principal, { signal: quotaStop.signal });
+    return !req.aborted && !res.destroyed;
+  } catch (error) {
+    if (req.aborted || res.destroyed) return false;
+    const limited = error.code === "beta_usage_limit";
+    res.writeHead(limited ? 429 : 503, { "Content-Type": "application/json", "Cache-Control": "no-store",
+      "Retry-After": String(Number.isInteger(error.retryAfter) ? Math.max(1, error.retryAfter) : 60) });
+    res.end(JSON.stringify({ error: limited ? "beta_usage_limit" : "beta_limit_unavailable" }));
+    return false;
+  } finally {
+    req.removeListener("aborted", disconnected);
+    res.removeListener("close", disconnected);
+  }
+}
 async function serveCandidate(req, res) {
   const deny = (status) => {
     if (!req.complete) req.resume();
@@ -302,16 +332,20 @@ async function serveCandidate(req, res) {
     if (req.headers.origin !== origin.origin || req.headers["x-collector-intent"] !== "decision" ||
         !/^application\/json(?:;|$)/i.test(req.headers["content-type"] || "")) return deny(403);
     const chunks = [];
+    const limit = candidateBodyLimit(req.method, req.url, orderUat);
     let bytes = 0;
     try {
       for await (const chunk of req.iterator({ destroyOnReturn: false })) {
         bytes += chunk.length;
-        if (bytes > 32) return deny(413);
+        if (bytes > limit) return deny(413);
         chunks.push(chunk);
       }
     } catch { return deny(400); }
-    if (!candidateBody(Buffer.concat(chunks))) return deny(400);
-    body = Buffer.from("{}");
+    const received = Buffer.concat(chunks);
+    if (!candidateBody(received, req.url, orderUat)) return deny(400);
+    body = orderUat ? received : Buffer.from("{}");
+    if (orderUat && !quotaExempt(req.method, req.url) &&
+        !await admitBetaQuota(req, res, headers["x-pot-beta-principal"])) return;
     Object.assign(headers, {
       origin: origin.origin, "x-collector-intent": "decision",
       "content-type": "application/json", "content-length": String(body.length),
@@ -412,18 +446,14 @@ async function sendInviteOffers(req, res, searchSurface) {
           if(req.url.startsWith("/api/creator-agent/pokemon-collector/commerce/")&&
             !(beta.readOnlyCrawl&&["/api/creator-agent/pokemon-collector/commerce/research","/api/creator-agent/pokemon-collector/commerce/read-certificate","/api/creator-agent/pokemon-collector/commerce/reference"].includes(req.url))&&
             !((beta.manualMercariHandoff||beta.bnsSandboxPreview)&&commerce&&["/api/creator-agent/pokemon-collector/commerce/select","/api/creator-agent/pokemon-collector/commerce/handoff"].includes(req.url))&&
+            !(beta.bnsSandboxOrders&&beta.bnsSandboxPreview&&commerce&&["/api/creator-agent/pokemon-collector/commerce/sandbox-order","/api/creator-agent/pokemon-collector/commerce/sandbox-order-status"].includes(req.url))&&
             !(beta.readOnlyEbay&&commerce&&Date.parse(env.POKEMON_COMMERCE_EBAY_READ_UNTIL)>Date.now()&&
               req.url==="/api/creator-agent/pokemon-collector/commerce/research")){
             res.writeHead(503,{"Content-Type":"application/json","Cache-Control":"no-store"});
             res.end(JSON.stringify({error:"browsing_beta_only"}));return;
           }
           if(!quotaExempt(req.method,req.url)){
-          const quotaStop=new AbortController(),disconnected=()=>quotaStop.abort();
-          req.once("aborted",disconnected);res.once("close",disconnected);
-          try{await betaQuota.admit(req.headers["x-pot-beta-principal"],{signal:quotaStop.signal});}
-          catch(error){if(req.aborted||res.destroyed)return;const limited=error.code==="beta_usage_limit";res.writeHead(limited?429:503,{"Content-Type":"application/json","Cache-Control":"no-store","Retry-After":String(Number.isInteger(error.retryAfter)?Math.max(1,error.retryAfter):60)});res.end(JSON.stringify({error:limited?"beta_usage_limit":"beta_limit_unavailable"}));return;}
-          finally{req.removeListener("aborted",disconnected);res.removeListener("close",disconnected);}
-          if(req.aborted||res.destroyed)return;
+          if(!await admitBetaQuota(req,res,req.headers["x-pot-beta-principal"]))return;
           }
         }
         if (req.method === "POST" && req.url === INVITE_OFFERS_API) {

@@ -10,7 +10,7 @@ module.exports=function componentHarness(name,initial,dependencies={},environmen
   const m={exports:{}};
   const compilerOptions={module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX,esModuleInterop:true};
   const code=ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions}).outputText;
-  vm.runInNewContext(code,{module:m,exports:m.exports,Date,Set,Map,Intl,
+  vm.runInNewContext(code,{module:m,exports:m.exports,Date,Set,Map,Intl,AbortSignal,Event,window:environment.window,fetch:environment.fetch,
    navigator:environment.navigator||{clipboard:{async writeText(){throw Error('clipboard unavailable in offline harness');}}},
    require(id){
     if(id==='react')return hooks;
@@ -25,7 +25,7 @@ module.exports=function componentHarness(name,initial,dependencies={},environmen
    }});
   return m.exports;
  }
- const component=load(path.resolve(directory,name)).default;
+ const component=load(path.resolve(directory,name))[environment.exportName || "default"];
  function render(){let attempts=0;do{if(++attempts>12)throw Error('component did not settle');cursor=0;dirty=false;tree=component(props);while(effects.length)effects.shift()();}while(dirty);}
  render();return {get tree(){return tree;},get html(){return renderToStaticMarkup(tree);},find:fn=>walk(tree,fn),update(next){props={...props,...next};render();},click(label){const node=walk(tree,n=>n.type==='button'&&(renderToStaticMarkup(React.createElement(React.Fragment,null,n.props.children))===label||walk(n.props.children,c=>c.type==='strong'&&c.props.children===label).length))[0];if(!node||node.props.disabled)throw Error('No enabled button: '+label);node.props.onClick();render();},dispose(){for(const cell of cells)cell?.cleanup?.();}};
 };
