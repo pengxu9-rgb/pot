@@ -252,3 +252,13 @@ test("a verified order remains available in the tab when the receipt cannot be s
   shop.click("Refresh order status");await settled(shop);
   assert.deepEqual(operations,[endpoint+"sandbox-order",endpoint+"sandbox-order-status"]);
 });
+
+test("an explicit readback conflict withdraws the formerly valid payment link",async()=>{
+  const action={type:"redirect_to_url",url:"https://test.adyen.link/PLtest123",expires_at:new Date(Date.now()+20000).toISOString()};
+  let reads=0;
+  const shop=shopper(async()=>++reads===1?response({...receipt,payment:{next_action:action}}):response({error:"order_conflict"},409));
+  confirm(shop);shop.click("Place sandbox order");await settled(shop);
+  shop.click("Refresh order status");await settled(shop);
+  assert.equal(shop.find(n=>n.type==="a" && n.props.href===action.url).length,0);
+  assert.match(shop.html,new RegExp(orderId));
+});

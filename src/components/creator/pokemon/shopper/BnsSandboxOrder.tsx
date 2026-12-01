@@ -59,6 +59,7 @@ export function OrderForm({partition,review,quoteId,amount,fresh}:{
   const [memory, setMemory] = useState<Recovery | null>(null);
   const [receipt, setReceipt] = useState<Receipt | null>(null);
   const lock = useRef(false);
+  const [conflict,setConflict]=useState(false);
   const total = money(amount.subunit_amount, amount.currency) + " " + amount.currency;
   const stale = !fresh || !Number.isFinite(fresh.expiresAt) || fresh.clock >= fresh.expiresAt;
   const other = !!row && row.review !== review;
@@ -98,7 +99,7 @@ export function OrderForm({partition,review,quoteId,amount,fresh}:{
     } catch { setMessage("This tab cannot keep an order recovery record. The request was not sent.");return; }
     lock.current = true;
     setPending(true);setMessage("");
-    if (retryPayment && (!previous?.order_id || !previous?.payment_retry_proof || previous.payment_issue !== "payment_unavailable")) {
+    if (retryPayment && (conflict || !previous?.order_id || !previous?.payment_retry_proof || previous.payment_issue !== "payment_unavailable")) {
       lock.current=false;setPending(false);return;
     }
     const lookup=!!previous?.order_id && !retryPayment;
@@ -115,6 +116,14 @@ export function OrderForm({partition,review,quoteId,amount,fresh}:{
       const value = await response.json();
       if (!response.ok && typeof value?.error==="string" && Object.hasOwn(messages,value.error)) {
         setMessage(messages[value.error]);
+        if (value.error==="order_conflict" || value.error==="order_review_invalid") {
+          setConflict(true);setReceipt(null);
+          if (previous?.order_id) {
+            const readOnly={...basis,order_id:previous.order_id,receipt_proof:previous.receipt_proof};
+            setMemory(readOnly);
+            try {saveOrder(window.sessionStorage,partition,readOnly);window.dispatchEvent(new Event(eventName));} catch { /* In-memory receipt remains read-only. */ }
+          } else setTerminal(true);
+        }
         if (!previous?.order_id && !lookup && (value.error==="order_rejected" || value.error==="quote_expired")) {
           setTerminal(true);retire();
         }
@@ -128,7 +137,7 @@ export function OrderForm({partition,review,quoteId,amount,fresh}:{
         next.payment_issue=value.payment_issue ?? previous!.payment_issue;
         if (next.payment_issue==="payment_unavailable") next.payment_retry_proof=value.payment_retry_proof ?? previous?.payment_retry_proof;
       }
-      setReceipt(value);setMemory(next);
+      setConflict(false);setReceipt(value);setMemory(next);
       try {
         saveOrder(window.sessionStorage,partition,next);
         window.dispatchEvent(new Event(eventName));
@@ -170,7 +179,7 @@ export function OrderForm({partition,review,quoteId,amount,fresh}:{
     {action && expiry <= Math.max(time,Date.now()) && <p>The payment link expired. Refresh the order status.</p>}
     {issue==="order_lookup_pending" && <p>Refresh the order status to verify the receipt for this quote.</p>}
     {issue==="payment_refused" && <p>Buy&amp;Ship created this order but could not open checkout. Contact Buy&amp;Ship with the order ID.</p>}
-    {issue==="payment_unavailable" && <button type="button" disabled={pending || !ready} onClick={()=>void submit(true)}>Retry payment link for this order</button>}
+    {!conflict && issue==="payment_unavailable" && <button type="button" disabled={pending || !ready} onClick={()=>void submit(true)}>Retry payment link for this order</button>}
     {message && <p role="status" className={s.notice}>{message}</p>}
     <button type="button" onClick={()=>void submit()} disabled={!ready || pending || terminal || (!saved && (stale || !confirmed))}>
       {pending ? "Checking with Buy&Ship…" : statusCheck ? "Refresh order status" : saved ? "Retry same sandbox order" : "Place sandbox order"}
