@@ -47,6 +47,13 @@ test("the order boundary accepts only the review and the fields needed for that 
   assert.equal(validOrderRequest("sandbox-order-status",{review,order_id:orderId,confirmed:true}),false);
   assert.equal(validOrderRequest("sandbox-order-status",{review,order_id:orderId}),false);
   assert.equal(validOrderRequest("sandbox-order-status",{review,order_id:orderId,receipt_proof:"bad"}),false);
+  for (const reference of ["ABCDEFG","AB2C3DX"]) {
+    assert.ok(validOrderResult({...receipt,order_id:reference}));
+    assert.ok(validOrderRequest("sandbox-order-status",{review,order_id:reference,receipt_proof:proof}));
+    assert.ok(validOrderRequest("sandbox-order",{...valid,order_id:reference,payment_retry_proof:proof}));
+  }
+  assert.equal(validOrderResult({...receipt,order_id:"AB2c3DX"}),false);
+  assert.equal(validOrderResult({...receipt,quote_id:"AB2C3DX"}),false);
   assert.ok(validOrderResult(receipt));
   assert.equal(validOrderResult({...receipt,receipt_proof:""}),false);
   assert.equal(validOrderResult({...receipt,delivery_address:{}}),false);

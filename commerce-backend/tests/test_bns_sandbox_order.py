@@ -77,7 +77,7 @@ class SandboxOrderTests(unittest.TestCase):
             client.read(review, ADDRESS, ORDER_ID)
 
     def test_order_references_accept_the_provider_format_without_widening_quote_ids(self):
-        reference = "ABCDEFG"
+        reference = "AB2C3DX"
         reply = {**ORDER, "order_id": reference}
         client = self.scripted((200, TOKEN), (201, reply), (200, reply))
         self.assertEqual(client.create(QUOTE, ADDRESS)["order_id"], reference)
@@ -89,7 +89,7 @@ class SandboxOrderTests(unittest.TestCase):
             self.assertEqual(client.create(QUOTE, ADDRESS)["order_id"], reference)
         with self.assertRaisesRegex(SandboxOrderError, "order_quote_invalid"):
             self.scripted().create({**QUOTE, "quote_id": reference}, ADDRESS)
-        for bad in ("abcdefg", "ABCDEF", "ABCDEFGH", "ABCD123", "AB/CDEF", "ABCDEFG/", "ABCDEFG?"):
+        for bad in ("abcdefg", "ABCDEF", "ABCDEFGH", "ABcd123", "AB/CDEF", "ABCDEFG/", "ABCDEFG?"):
             with self.subTest(bad=bad), self.assertRaisesRegex(SandboxOrderError, "order_quote_invalid"):
                 self.scripted().read(QUOTE, ADDRESS, bad)
 
@@ -323,7 +323,7 @@ class SandboxOrderTests(unittest.TestCase):
             audiences.append(audience)
             return "id"
         relay = relay_transport(UAT_RELAY, UAT_ORIGIN, sandbox_orders=True, send=send, id_token=token)
-        for path in ("/v1/orders/" + ORDER_ID, "/v1/quotes/" + QUOTE_ID, "/v1/orders/ABCDEFG"):
+        for path in ("/v1/orders/" + ORDER_ID, "/v1/quotes/" + QUOTE_ID, "/v1/orders/ABCDEFG", "/v1/orders/AB2C3DX"):
             relay(Request(UAT_ORIGIN + path, method="GET"), timeout=5, max_bytes=128)
             self.assertEqual(calls[-1].full_url, ORDER_RELAY_REVISION + path)
             self.assertEqual(audiences[-1], UAT_RELAY)
