@@ -552,7 +552,8 @@ def main():
     if os.getenv("POT_BNS_SANDBOX_ORDERS_ENABLED") == "true":
         from .bns_sandbox_order import sandbox_order_client
         from .sandbox_order_review import SandboxOrderReviews
-        sandbox_orders = SandboxOrderReviews(sandbox_order_client(os.environ), os.getenv("POT_BNS_REVIEW_SIGNING_KEY"))
+        sandbox_orders = SandboxOrderReviews(sandbox_order_client(os.environ), os.getenv("POT_BNS_REVIEW_SIGNING_KEY"),
+                                             recipient_env=os.environ)
     loop = CommerceLoop(crawler, forwarders=forwarders, psa_client=psa_client, catalog_lookup=catalog_lookup,
                         certificate_reader=reader, mercari_manual_handoff=args.mercari_manual_handoff,
                         bns_sandbox_preview=args.beta_bns_sandbox_preview, sandbox_orders=sandbox_orders,

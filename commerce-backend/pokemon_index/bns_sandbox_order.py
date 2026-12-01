@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import base64
-from datetime import datetime
+from datetime import datetime, timezone
 from functools import lru_cache
 from http.client import HTTPException
 import hashlib
@@ -13,7 +13,7 @@ import threading
 import time
 from urllib.request import Request
 
-from .bns_transport import UAT_ORIGIN, UAT_RELAY, UUID_PATH, _destination, relay_transport
+from .bns_transport import ORDER_ID_PATH, UAT_ORIGIN, UAT_RELAY, UUID_PATH, _destination, relay_transport
 from .marketplace_crawl import CrawlBlocked, canonical_product_url
 from .psa_cert import _response
 
@@ -25,8 +25,12 @@ class SandboxOrderError(ValueError):
         self.code = code
 
 
-def _id(value):
+def _quote_id(value):
     return isinstance(value, str) and bool(re.fullmatch(UUID_PATH, value))
+
+
+def _order_id(value):
+    return isinstance(value, str) and bool(re.fullmatch(ORDER_ID_PATH, value))
 
 
 _COMPONENTS = {"items", "supplier_fee", "local_shipping", "international_shipping",
@@ -45,7 +49,7 @@ _COMPACT_FIELDS = {*_BASIC_FIELDS, "evidence_digest"}
 
 
 def _quote_basics(quote):
-    if (not isinstance(quote, dict) or not _id(quote.get("quote_id")) or not _destination(quote.get("destination"))
+    if (not isinstance(quote, dict) or not _quote_id(quote.get("quote_id")) or not _destination(quote.get("destination"))
             or not isinstance(quote.get("currency"), str) or not re.fullmatch(r"[A-Z]{3}", quote["currency"])
             or not _money(quote.get("grand_total"), quote["currency"])):
         raise SandboxOrderError("order_quote_invalid")
@@ -98,11 +102,50 @@ def compact_review(quote):
     return {**{k: quote[k] for k in _BASIC_FIELDS}, "evidence_digest": _evidence_digest(item, totals, quote["currency"])}
 
 
-def _destination_matches(quote, address):
+def _destination_matches(quote, address, *, allow_legacy=False):
     required = {"recipient_name", "address_line1", "city", "postal_code", "country", "email"}
-    return (isinstance(address, dict) and required <= set(address) <= required | {"state", "address_line2"} and
-            all(isinstance(v, str) and 0 < len(v) <= 320 for v in address.values()) and
-            all(address.get(k) == v for k, v in quote["destination"].items()))
+    allowed = required | {"state", "address_line2", "district", "phone_number"}
+    if (not isinstance(address, dict) or not required <= address.keys() <= allowed or
+            not all(isinstance(v, str) and 0 < len(v) <= 320 and v.strip() and v.isprintable() for v in address.values()) or
+            not all(address.get(k) == v for k, v in quote["destination"].items())):
+        return False
+    if allow_legacy and "phone_number" not in address:
+        # A signed status request may describe an order made under the older contract.
+        return "district" not in address
+    email = address["email"]
+    local, _, domain = email.partition("@")
+    if (len(email) > 254 or len(local) > 64 or not re.fullmatch(r"[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+(?:\.[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+)*", local) or
+            "." not in domain or not all(re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?", part)
+                                         for part in domain.split(".")) or
+            sum(len(address.get(k, "")) for k in ("address_line1", "address_line2", "district")) > 120):
+        return False
+    phone = address.get("phone_number", "")
+    if address["country"] == "HK":
+        return ("state" not in address and address["postal_code"] == "000" and
+                bool(re.fullmatch(r"\+852[2-9][0-9]{7}", phone)))
+    return (bool(re.fullmatch(r"\+1[2-9][0-9]{2}[2-9][0-9]{6}", phone)) and
+            bool(re.fullmatch(r"[0-9]{5}(?:-[0-9]{4})?", address["postal_code"])))
+
+
+def _checkout_payment(data):
+    if data["status"] != "CREATED" or not isinstance(data.get("payment"), dict):
+        return None
+    action = data["payment"].get("next_action")
+    if not isinstance(action, dict) or action.get("type") != "redirect_to_url":
+        return None
+    url, expiry = action.get("url"), action.get("expires_at")
+    if (not isinstance(url, str) or len(url) > 2048 or not url.isascii() or
+            not re.fullmatch(r"https://test\.adyen\.link/(?![/\\?#])[^\s\\#\x00-\x1f\x7f]+", url) or
+            not isinstance(expiry, str) or not re.fullmatch(
+                r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,6})?(?:Z|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])", expiry)):
+        return None
+    try:
+        ends = datetime.fromisoformat(expiry.replace("Z", "+00:00"))
+        if ends <= datetime.now(timezone.utc):
+            return None
+    except (OverflowError, ValueError):
+        return None
+    return {"next_action": {"type": "redirect_to_url", "url": url, "expires_at": expiry}}
 
 
 def _matches_quote(reply, quote):
@@ -133,7 +176,7 @@ class SandboxOrderClient:
             status = raw["status"]
             if type(status) is not int:
                 raise ValueError("invalid status")
-            if status in (200, 201, 409):
+            if status in (200, 201, 409, 502, 503):
                 _, payload = _response({"status": 200, "body": raw.get("body")}, 65536)
                 return status, payload
             return status, {}
@@ -185,12 +228,17 @@ class SandboxOrderClient:
 
     def _receipt(self, data, quote, address, failure, expected_id=None):
         order_id = data.get("order_id")
-        if (not _id(order_id) or (expected_id is not None and order_id != expected_id)
+        if (not _order_id(order_id) or (expected_id is not None and order_id != expected_id)
                 or not _matches_quote(data, quote) or data.get("delivery_address") != address
                 or data.get("status") not in ("CREATED", "IN_PROGRESS", "COMPLETED", "CLOSED")):
             raise SandboxOrderError(failure)
-        return {"order_id": order_id, "quote_id": quote["quote_id"], "status": data["status"],
-                "grand_total": dict(quote["grand_total"])}
+        receipt = {"order_id": order_id, "quote_id": quote["quote_id"], "status": data["status"],
+                   "grand_total": dict(quote["grand_total"])}
+        # Historical signed lookups have no payment contact associated with them.
+        payment = _checkout_payment(data) if "phone_number" in address else None
+        if payment:
+            receipt["payment"] = payment
+        return receipt
 
     def create(self, reviewed_quote, address):
         reviewed_quote = compact_review(reviewed_quote)
@@ -200,27 +248,47 @@ class SandboxOrderClient:
                                   {"quote_id": reviewed_quote["quote_id"], "delivery_address": address})
         if status in (200, 201):
             return self._receipt(data, reviewed_quote, address, "order_outcome_unknown")
+        error = data.get("error")
+        error = error if isinstance(error, dict) else {}
+        details = error.get("details")
+        existing = details.get("order_id") if isinstance(details, dict) else None
+        code = error.get("code")
+        if (status, code) in ((503, "payment_unavailable"), (502, "payment_refused")):
+            top_level_id = data.get("order_id")
+            if existing is None:
+                existing = top_level_id
+            if not _order_id(existing) or (top_level_id is not None and top_level_id != existing):
+                raise SandboxOrderError("order_outcome_unknown")
+            # Both payment errors commit this order. Preserve its ID even if the read
+            # fails, without asserting status or amount until a matching read succeeds.
+            try:
+                receipt = self.read(reviewed_quote, address, existing)
+            except SandboxOrderError as exc:
+                if exc.code == "order_conflict":
+                    raise
+                return {"order_id": existing, "quote_id": reviewed_quote["quote_id"], "payment_issue": code}
+            if receipt["status"] == "CREATED" and (code == "payment_refused" or "payment" not in receipt):
+                receipt.pop("payment", None)
+                receipt["payment_issue"] = code
+            return receipt
         if status == 409:
-            error = data.get("error")
-            if isinstance(error, dict) and error.get("code") == "quote_expired":
+            if code == "quote_expired":
                 raise SandboxOrderError("quote_expired")
-            if isinstance(error, dict) and error.get("code") == "quote_already_used":
-                details = error.get("details")
-                existing = details.get("order_id") if isinstance(details, dict) else None
-                if _id(existing):
-                    try:
-                        return self.read(reviewed_quote, address, existing)
-                    except SandboxOrderError as exc:
-                        if exc.code == "order_conflict":
-                            raise
-                        raise SandboxOrderError("order_outcome_unknown") from None
+            if code == "quote_already_used" and _order_id(existing):
+                try:
+                    return self.read(reviewed_quote, address, existing)
+                except SandboxOrderError as exc:
+                    if exc.code == "order_conflict":
+                        raise
+                    return {"order_id": existing, "quote_id": reviewed_quote["quote_id"],
+                            "payment_issue": "order_lookup_pending"}
         if status in (400, 422):
             raise SandboxOrderError("order_rejected")
         raise SandboxOrderError("order_outcome_unknown")
 
     def read(self, reviewed_quote, address, order_id):
         reviewed_quote = compact_review(reviewed_quote)
-        if not _id(order_id) or not _destination_matches(reviewed_quote, address):
+        if not _order_id(order_id) or not _destination_matches(reviewed_quote, address, allow_legacy=True):
             raise SandboxOrderError("order_quote_invalid")
         status, data = self._call("GET", "/v1/orders/" + order_id, {"orders:read"}, "order_read_unavailable")
         if status != 200:
