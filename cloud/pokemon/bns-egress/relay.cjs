@@ -7,7 +7,7 @@
 //   - v1 product resolve and quote;
 //   - v2 Search and Listing detail (Search API partner guide v0.5), to the configured search host
 //     (BNS_SEARCH_BASE_URL; the base URL when unset). Buy&Ship serves them from a different host than v1.
-// The opt-in UAT order flow also permits order creation and quote/order readback by UUID.
+// The opt-in UAT order flow also permits order creation and quote readback by UUID and order readback by UUID or the seven-letter UAT order reference.
 //
 // Cloud Run IAM authenticates the caller with X-Serverless-Authorization, which leaves Authorization free for
 // Buy&Ship's own Basic/Bearer credentials. Only Authorization, Content-Type and Accept are forwarded; nothing
@@ -29,6 +29,7 @@ const ROUTES = new Map([
 const PATHS = new Set(ROUTES.keys());
 const ORDER_ROUTE = {to: 'base', timeoutMs: 15000, maxResponse: 262144};
 const READBACK = /^\/v1\/(quotes|orders)\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const ORDER_REFERENCE_READ = /^\/v1\/(orders)\/[A-Z]{7}$/;
 const FORWARD = ['authorization', 'content-type', 'accept'];
 // The only hosts the relay will ever send to, one list per role, so the v1 host (which receives the client secret)
 // can never be set to the search host or the other way round. Adding Buy&Ship's production hosts is a reviewed code
@@ -142,7 +143,7 @@ function createRelay({upstream, search, allowedHosts = ALLOWED_HOSTS, fetchImpl 
       route = ORDER_ROUTE;
       routeLabel = path;
     } else if (sandboxOrders === true && req.method === 'GET') {
-      const read = READBACK.exec(path);
+      const read = READBACK.exec(path) || ORDER_REFERENCE_READ.exec(path);
       if (read) { route = ORDER_ROUTE; routeLabel = '/v1/' + read[1] + '/{id}'; }
     }
     if (!route || req.url !== path) { req.resume(); return refuse(404, 'not_found'); }

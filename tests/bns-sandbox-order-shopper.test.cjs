@@ -58,8 +58,11 @@ function shopper(send, extra={}) {
   const partition="b".repeat(64);
   const store=new Map();
   const window=new EventTarget();
+  window.setTimeout=(fn,ms)=>setTimeout(fn,ms).unref();
+  window.clearTimeout=clearTimeout;
   window.sessionStorage={getItem:key=>store.get(key)??null,setItem:(key,value)=>store.set(key,value),removeItem:key=>store.delete(key)};
   const props={review,partition,quoteId,amount:total,fresh:{expiresAt:now+60000,title:"Example card",destination:{country:"US",state:"CA"},
+    recipient:{recipient_name:"Pot Sandbox Tester",address_line1:"100 Sample Street",city:"Test City",state:"CA",country:"US",postal_code:"00000",email:"pot-sandbox@example.invalid",phone_number:"+14155550123"},
     variant:"option-a",clock:extra.clock??now}};
   return component("BnsSandboxOrder.tsx",props,{}, {fetch:send,window,exportName:"OrderForm"});
 }
@@ -203,4 +206,39 @@ test("tab recovery is partitioned by authenticated account and UAT revision and 
   assert.throws(()=>saveOrder(db,key,first));
   clearOrder(db,key,review);
   assert.equal(loadOrder(db,key),null);
+});
+
+test("only the Adyen test checkout is actionable on a verified awaiting-payment receipt", () => {
+  const action = {type:"redirect_to_url",url:"https://test.adyen.link/PLtest123",expires_at:"2030-06-10T04:15:00Z"};
+  const withLink = (changes={})=>({...receipt,payment:{next_action:{...action,...changes}}});
+  assert.ok(validOrderResult(withLink()));
+  for (const url of ["https://eu.adyen.link/PLtest123","https://test.adyen.link.other.invalid/PLtest123",
+    "https://test.adyen.link@other.invalid/x","https://test.adyen.link:8443/x","javascript:alert(1)","https://test.adyen.link/x#fragment"]) {
+    assert.equal(validOrderResult(withLink({url})),false);
+  }
+  assert.equal(validOrderResult({...withLink(),status:"IN_PROGRESS"}),false);
+  assert.equal(validOrderResult(withLink({expires_at:"invalid"})),false);
+});
+
+test("the shopper opens the returned test link only upon a buyer click and withholds an expired link",async()=>{
+  for (const fresh of [true,false]) {
+    const action={type:"redirect_to_url",url:"https://test.adyen.link/PLtest123",expires_at:new Date(Date.now()+(fresh?5500:-10000)).toISOString()};
+    const shop=shopper(async()=>response({...receipt,payment:{next_action:action}}));
+    confirm(shop);shop.click("Place sandbox order");await settled(shop);
+    const links=shop.find(n=>n.type==="a" && n.props.href===action.url);
+    assert.equal(links.length,fresh?1:0);
+    if (fresh) {assert.equal(links[0].props.rel,"noopener noreferrer");assert.equal(links[0].props.referrerPolicy,"no-referrer");}
+  }
+});
+
+test("the shopper retries payment setup only for the same acknowledged order with a retry proof",async()=>{
+  const calls=[];
+  const ack={order_id:orderId,quote_id:quoteId,receipt_proof:proof,payment_issue:"payment_unavailable",payment_retry_proof:proof};
+  const shop=shopper(async(url,options)=>{calls.push([url,JSON.parse(options.body)]);return response(calls.length===1?ack:receipt);});
+  confirm(shop);shop.click("Place sandbox order");await settled(shop);
+  shop.click("Retry payment link for this order");await settled(shop);
+  assert.deepEqual(calls[1],[endpoint+"sandbox-order",{review,confirmed:true,order_id:orderId,payment_retry_proof:proof}]);
+  assert.equal(validOrderResult({...ack,payment_issue:"payment_refused"}),false);
+  const {payment_retry_proof:unused,...refused}=ack;
+  assert.ok(validOrderResult({...refused,payment_issue:"payment_refused"}));
 });

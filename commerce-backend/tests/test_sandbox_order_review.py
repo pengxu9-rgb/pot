@@ -1,4 +1,6 @@
+import base64
 import copy
+import json
 import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, call
@@ -8,7 +10,7 @@ from pokemon_index.sandbox_order_review import SandboxOrderReviews, synthetic_ad
 
 KEY = "a1" * 32
 BUYER = "a" * 64
-DESTINATION = {"country": "HK"}
+DESTINATION = {"country": "US", "state": "CA"}
 MONEY = {"currency": "HKD", "subunit_amount": 100}
 QUOTE = dict(quote_id="00000000-0000-4000-8000-000000000001", expires_at="2026-11-30T10:15:00Z",
              reference_id="item-1", variant_key="blue", variant_options={}, canonical_url="https://jp.mercari.com/item/m100000001",
@@ -64,3 +66,93 @@ class ReviewTests(unittest.TestCase):
         del self.result["quote"]["buyship"]["components"]["supplier_fee"]
         self.reviews.issue(BUYER, self.result, _time(QUOTE["expires_at"]))
         self.assertNotIn("sandbox_order_review", self.result)
+
+
+    def test_displayed_recipient_is_the_only_address_submitted(self):
+        contact = {"POT_BNS_TEST_RECIPIENT_OWNER": BUYER, "POT_BNS_TEST_RECIPIENT_EMAIL":"uat@example.invalid"}
+        reviews = SandboxOrderReviews(self.client, KEY, recipient_env=contact)
+        reviews.issue(BUYER, self.result, _time(QUOTE["expires_at"]))
+        address = self.result["sandbox_order_recipient"]
+        self.assertEqual((address["email"],address["phone_number"], address["postal_code"]),
+                         ("uat@example.invalid","+14155550123","90001"))
+        token = self.result["sandbox_order_review"]
+        raw = base64.urlsafe_b64decode(token.split(".")[0]+"===")
+        for field in ("email","postal_code","phone_number","address_line1"):
+            self.assertNotIn(address[field].encode(),raw)
+        request = {"review": token, "confirmed": True}
+        reviews.run(self.loop,BUYER,request,lookup=False)
+        self.assertEqual(self.client.create.call_args.args[1], address)
+        changed = SandboxOrderReviews(self.client, KEY, recipient_env={**contact,"POT_BNS_TEST_RECIPIENT_EMAIL":"replacement@example.invalid"})
+        with self.assertRaises(CommerceError):
+            changed.run(self.loop, BUYER, {**request,"retry":True},lookup=False)
+        self.assertEqual(self.client.create.call_count,1)
+
+    def test_private_contact_requires_the_configured_buyer_and_valid_market_phone(self):
+        self.result["quote"]["buyship"]["destination"] = {"country":"HK"}
+        for owner,env in (
+            ("b"*64,{"POT_BNS_TEST_RECIPIENT_OWNER":BUYER,"POT_BNS_TEST_PHONE_HK":"+85223456789"}),
+            (BUYER,{"POT_BNS_TEST_PHONE_HK":"+85223456789"}),
+            (BUYER,{"POT_BNS_TEST_RECIPIENT_OWNER":"bad","POT_BNS_TEST_PHONE_HK":"+85223456789"}),
+            (BUYER,{"POT_BNS_TEST_RECIPIENT_OWNER":BUYER,"POT_BNS_TEST_PHONE_HK":"+14155550123"}),
+            (BUYER,{})):
+            with self.subTest(owner=owner,keys=env.keys()):
+                result={k:v for k,v in self.result.items() if k not in {"sandbox_order_review","sandbox_order_recipient"}}
+                SandboxOrderReviews(self.client,KEY,recipient_env=env).issue(owner,result,_time(QUOTE["expires_at"]))
+                self.assertNotIn("sandbox_order_review",result)
+                self.assertNotIn("sandbox_order_recipient",result)
+                self.assertIn("quote",result)
+        reviews=SandboxOrderReviews(self.client,KEY,recipient_env={"POT_BNS_TEST_RECIPIENT_OWNER":BUYER,
+            "POT_BNS_TEST_PHONE_HK":"+85223456789"})
+        reviews.issue(BUYER,self.result,_time(QUOTE["expires_at"]))
+        address=self.result["sandbox_order_recipient"]
+        self.assertEqual((address["postal_code"],address["country"],address["phone_number"]),("000","HK","+85223456789"))
+        with self.assertRaises(CommerceError):
+            reviews.run(self.loop,"b"*64,{"review": self.result["sandbox_order_review"], "confirmed":True},lookup=False)
+        self.client.create.assert_not_called()
+
+    def test_only_a_committed_retryable_error_authorizes_same_order_replay(self):
+        self.client.create.return_value={"order_id":"order-1","quote_id":QUOTE["quote_id"],"payment_issue":"payment_unavailable"}
+        receipt=self.reviews.run(self.loop,BUYER,self.request,lookup=False)
+        retry={**self.request,"order_id":receipt["order_id"],"payment_retry_proof":receipt["payment_retry_proof"]}
+        self.assertNotEqual(receipt["payment_retry_proof"],receipt["receipt_proof"])
+        self.loop.now=lambda:"2026-11-30T10:20:00Z"
+        for invalid in ({**retry,"order_id":"other"}, {**retry,"payment_retry_proof":receipt["receipt_proof"]},
+                        {**retry,"confirmed":False}, {**retry,"retry":True}):
+            with self.assertRaises(CommerceError):
+                self.reviews.run(self.loop,BUYER,invalid,lookup=False)
+        self.assertEqual(self.client.create.call_count,1)
+        self.client.create.return_value={"order_id":"order-1","quote_id":QUOTE["quote_id"],"payment_issue":"payment_refused"}
+        refused=self.reviews.run(self.loop,BUYER,retry,lookup=False)
+        self.assertNotIn("payment_retry_proof",refused)
+        self.assertEqual(self.client.create.call_args_list,[call(compact_review(QUOTE),self.result["sandbox_order_recipient"])]*2)
+        self.client.confirm_ordered_quote.assert_not_called()
+        self.client.create.return_value={"order_id":"other"}
+        with self.assertRaisesRegex(CommerceError,"could not be completed"):
+            self.reviews.run(self.loop,BUYER,retry,lookup=False)
+
+    def test_pre_checkout_review_remains_read_only_for_its_existing_receipt(self):
+        body=base64.urlsafe_b64encode(json.dumps(["mercari",QUOTE["expires_at"],compact_review(QUOTE)]).encode()).rstrip(b"=").decode()
+        sig=self.reviews._signature(BUYER,body)
+        review=body+"."+sig
+        with self.assertRaises(CommerceError):
+            self.reviews.run(self.loop,BUYER,{"review":review,"confirmed":True},lookup=False)
+        self.client.create.assert_not_called()
+        read={"review":review,"order_id":"order-1","receipt_proof":self.reviews.receipt_proof(sig,"order-1")}
+        self.reviews.run(self.loop,BUYER,read,lookup=True)
+        old=self.client.read.call_args.args[1]
+        self.assertEqual(old["postal_code"],"00000")
+        self.assertNotIn("phone_number",old)
+
+    def test_refused_order_refresh_is_status_only_until_the_provider_status_advances(self):
+        self.client.create.return_value={"order_id":"order-1","quote_id":QUOTE["quote_id"],"payment_issue":"payment_refused"}
+        receipt=self.reviews.run(self.loop,BUYER,self.request,lookup=False)
+        lookup={"review":self.request["review"],"order_id":receipt["order_id"],"receipt_proof":receipt["receipt_proof"]}
+        self.client.read.return_value={"order_id":"order-1","status":"CREATED","payment":{"next_action":{}}}
+        current=self.reviews.run(self.loop,BUYER,lookup,lookup=True)
+        self.assertEqual(current["payment_issue"],"payment_refused")
+        self.assertNotIn("payment_retry_proof",current)
+        self.assertNotIn("payment",current)
+        self.client.read.return_value={"order_id":"order-1","status":"CLOSED"}
+        closed=self.reviews.run(self.loop,BUYER,lookup,lookup=True)
+        self.assertEqual(closed["status"],"CLOSED")
+        self.assertNotIn("payment_issue",closed)

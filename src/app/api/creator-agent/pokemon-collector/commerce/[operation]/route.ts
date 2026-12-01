@@ -6,7 +6,7 @@ const history=require("@/lib/pokemon/commerceHistory.cjs");
 const {runCommerce}=require("@/lib/pokemon/commerceRun.cjs");
 const {manualResearchEnabled,syntheticEnabled}=require("@/lib/pokemon/syntheticDemo.cjs");
 const {betaScope,principalSession}=require("@/lib/pokemon/betaScope.cjs");
-const {orderOperation, reviewToken, validOrderRequest, validOrderResult}=require("@/lib/pokemon/sandboxOrderContract.cjs");
+const {orderOperation, reviewToken, validRecipient, validOrderRequest, validOrderResult}=require("@/lib/pokemon/sandboxOrderContract.cjs");
 const {sandboxOrderAccess}=require("@/lib/pokemon/sandboxOrderAccess.cjs");
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -95,13 +95,16 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ ope
       const error=safe.includes(value.error)?value.error:"commerce_unavailable";throw Object.assign(Error(error),{status:response.status===409?409:503});
     }
     if (isOrder) {
-      if (!validOrderResult(value) || operation==="sandbox-order-status" && value.order_id!==payload.order_id)
+      if (!validOrderResult(value) || payload.order_id && value.order_id!==payload.order_id)
         throw Error("invalid_commerce_response");
       return value;
     }
-    if (operation==="handoff" && Object.hasOwn(value,"sandbox_order_review")) {
-      if (!sandboxOrderAccess(beta, req.headers)) delete value.sandbox_order_review;
-      else if (!reviewToken(value.sandbox_order_review) || value.mode!=="on_demand_research" ||
+    if (operation==="handoff" && (Object.hasOwn(value,"sandbox_order_review") || Object.hasOwn(value,"sandbox_order_recipient"))) {
+      if (!sandboxOrderAccess(beta, req.headers)) {
+        delete value.sandbox_order_review;
+        delete value.sandbox_order_recipient;
+      }
+      else if (!reviewToken(value.sandbox_order_review) || !validRecipient(value.sandbox_order_recipient,value.quote?.buyship?.destination) || value.mode!=="on_demand_research" ||
         value.status!=="quote_ready_for_review" || value.forwarder?.id!=="buyship")
         throw Error("invalid_commerce_response");
     }
@@ -122,6 +125,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ ope
         if (result.response && Object.hasOwn(result.response,"sandbox_order_review")) {
           result={...result,response:{...result.response}};
           delete result.response!.sandbox_order_review;
+          delete result.response!.sandbox_order_recipient;
         }
         return service.chats.finishCommerce({demoSession:session},{id:conversation.id,event_id:reservation.event_id,operation,request:payload,...result},{signal:AbortSignal.timeout(8000),deadline:Date.now()+8000});},invoke});
     return json(200,value);

@@ -1,7 +1,9 @@
 """UAT order contract exercised entirely with in-process server responses."""
 import copy
+from datetime import datetime, timedelta, timezone
 import json
 import unittest
+from unittest.mock import Mock, patch
 from urllib.request import Request
 
 from pokemon_index.bns_sandbox_order import SandboxOrderClient, SandboxOrderError, UAT_RELAY, compact_review, sandbox_order_client
@@ -11,7 +13,8 @@ from pokemon_index.bns_transport import ORDER_RELAY_REVISION, ProbeError, UAT_OR
 QUOTE_ID = "00000000-0000-4000-a000-000000000001"
 ORDER_ID = "00000000-0000-4000-a000-000000000002"
 ADDRESS = {"recipient_name": "Demo Collector", "address_line1": "1 Example Road", "city": "Example",
-           "country": "US", "state": "CA", "postal_code": "90000", "email": "demo@example.invalid"}
+           "country": "US", "state": "CA", "postal_code": "90000", "email": "demo@example.invalid",
+           "phone_number": "+14155550123"}
 
 
 def hkd(amount):
@@ -73,6 +76,148 @@ class SandboxOrderTests(unittest.TestCase):
         with self.assertRaisesRegex(SandboxOrderError, "order_conflict"):
             client.read(review, ADDRESS, ORDER_ID)
 
+    def test_order_references_accept_the_provider_format_without_widening_quote_ids(self):
+        reference = "ABCDEFG"
+        reply = {**ORDER, "order_id": reference}
+        client = self.scripted((200, TOKEN), (201, reply), (200, reply))
+        self.assertEqual(client.create(QUOTE, ADDRESS)["order_id"], reference)
+        self.assertEqual(client.read(QUOTE, ADDRESS, reference)["order_id"], reference)
+        self.assertEqual(self.calls[-1].full_url, UAT_ORIGIN + "/v1/orders/" + reference)
+        for status, code in ((409, "quote_already_used"), (502, "payment_refused"), (503, "payment_unavailable")):
+            error = {"error": {"code": code, "details": {"order_id": reference}}}
+            client = self.scripted((200, TOKEN), (status, error), (503, {}))
+            self.assertEqual(client.create(QUOTE, ADDRESS)["order_id"], reference)
+        with self.assertRaisesRegex(SandboxOrderError, "order_quote_invalid"):
+            self.scripted().create({**QUOTE, "quote_id": reference}, ADDRESS)
+        for bad in ("abcdefg", "ABCDEF", "ABCDEFGH", "ABCD123", "AB/CDEF", "ABCDEFG/", "ABCDEFG?"):
+            with self.subTest(bad=bad), self.assertRaisesRegex(SandboxOrderError, "order_quote_invalid"):
+                self.scripted().read(QUOTE, ADDRESS, bad)
+
+    def test_payment_is_projected_only_for_current_test_checkout_on_verified_created_order(self):
+        expiry = (datetime.now(timezone.utc) + timedelta(minutes=14)).isoformat()
+        action = {"type": "redirect_to_url", "expires_at": expiry, "url": "https://test.adyen.link/PLfixture"}
+        order = {**ORDER, "payment": {"next_action": {**action, "extra": "private"}, "secret": "private"}}
+        client = self.scripted((200, TOKEN), (201, order), (200, order))
+        self.assertEqual(client.create(QUOTE, ADDRESS)["payment"], {"next_action": action})
+        self.assertEqual(client.read(QUOTE, ADDRESS, ORDER_ID)["payment"], {"next_action": action})
+        for invalid in (
+                {"type": "new_type"}, {"url": "https://test.adyen.link.evil.invalid/p"},
+                {"url": "https://test.adyen.link@other.invalid/p"}, {"url": "https://x@test.adyen.link/p"},
+                {"url": "http://test.adyen.link/p"}, {"url": "https://test.adyen.link:443/p"},
+                {"url": "https://test.adyen.link/"}, {"url": "https://test.adyen.link/p#frag"},
+                {"url": "https://test.adyen.link/p\\bad"}, {"url": "https://test.adyen.link/p\n"},
+                {"url": "https://test.adyen.link/" + "p" * 2048}, {"expires_at": "unavailable"},
+                {"expires_at": "2000-01-01T00:00:00Z"}, {"expires_at": "2099-01-01T00:00:00"},
+                {"expires_at": "2099-01-01T00:00:00+00:99"}, {"url": []}):
+            with self.subTest(invalid=invalid):
+                reply = {**ORDER, "payment": {"next_action": {**action, **invalid}}}
+                self.assertNotIn("payment", self.scripted((200, TOKEN), (201, reply)).create(QUOTE, ADDRESS))
+        for malformed in (None, "unknown", {}, {"next_action": []}):
+            reply = {**ORDER, "payment": malformed}
+            self.assertNotIn("payment", self.scripted((200, TOKEN), (201, reply)).create(QUOTE, ADDRESS))
+        for status in ("IN_PROGRESS", "COMPLETED", "CLOSED"):
+            client = self.scripted((200, TOKEN), (200, {**order, "status": status}))
+            self.assertNotIn("payment", client.read(QUOTE, ADDRESS, ORDER_ID))
+
+    def test_committed_payment_failures_reconcile_only_the_reported_order(self):
+        action = {"type": "redirect_to_url", "url": "https://test.adyen.link/PLtest",
+                  "expires_at": (datetime.now(timezone.utc) + timedelta(minutes=10)).isoformat()}
+        payment = {"next_action": action}
+        for status, issue in ((503, "payment_unavailable"), (502, "payment_refused")):
+            refusal = {"error": {"code": issue, "details": {"order_id": ORDER_ID}, "message": "private"}}
+            for read in ((503, {}), TimeoutError()):
+                client = self.scripted((200, TOKEN), (status, refusal), read)
+                acknowledgement = client.create(QUOTE, ADDRESS)
+                self.assertEqual(acknowledgement, {"order_id": ORDER_ID, "quote_id": QUOTE_ID, "payment_issue": issue})
+                self.assertEqual([c.get_method() for c in self.calls], ["POST", "POST", "GET"])
+                self.assertEqual(self.calls[-1].full_url, UAT_ORIGIN + "/v1/orders/" + ORDER_ID)
+            for mismatched in ({"quote_id": ORDER_ID}, {"order_id": QUOTE_ID}, {"delivery_address": {}},
+                               {"totals": {**ORDER["totals"], "grand_total": hkd(111)}}):
+                client = self.scripted((200, TOKEN), (status, refusal), (200, {**ORDER, **mismatched}))
+                with self.assertRaisesRegex(SandboxOrderError, "order_conflict"):
+                    client.create(QUOTE, ADDRESS)
+            client = self.scripted((200, TOKEN), (status, refusal), (200, ORDER))
+            receipt = client.create(QUOTE, ADDRESS)
+            self.assertEqual((receipt["status"], receipt["payment_issue"]), ("CREATED", issue))
+            client = self.scripted((200, TOKEN), (status, refusal), (200, {**ORDER, "payment": payment}))
+            receipt = client.create(QUOTE, ADDRESS)
+            if issue == "payment_refused":
+                self.assertNotIn("payment", receipt)
+                self.assertEqual(receipt["payment_issue"], issue)
+            else:
+                self.assertEqual(receipt["payment"], payment)
+                self.assertNotIn("payment_issue", receipt)
+            for done in ("CLOSED", "IN_PROGRESS", "COMPLETED"):
+                client = self.scripted((200, TOKEN), (status, refusal), (200, {**ORDER, "status": done, "payment": payment}))
+                receipt = client.create(QUOTE, ADDRESS)
+                self.assertNotIn("payment", receipt)
+                self.assertNotIn("payment_issue", receipt)
+        for status, error in ((503, {"code": "other"}), (503, {"code": "payment_refused"}),
+                              (502, {"code": "payment_refused", "details": {"order_id": "bad"}})):
+            client = self.scripted((200, TOKEN), (status, {"error": error}))
+            with self.assertRaisesRegex(SandboxOrderError, "order_outcome_unknown"):
+                client.create(QUOTE, ADDRESS)
+            self.assertEqual(len(self.calls), 2)
+        top_level = {"order_id": ORDER_ID, "error": {"code": "payment_refused"}}
+        client = self.scripted((200, TOKEN), (502, top_level), (200, ORDER))
+        self.assertEqual(client.create(QUOTE, ADDRESS)["payment_issue"], "payment_refused")
+        top_level["error"]["details"] = {"order_id": QUOTE_ID}
+        with self.assertRaisesRegex(SandboxOrderError, "order_outcome_unknown"):
+            self.scripted((200, TOKEN), (502, top_level)).create(QUOTE, ADDRESS)
+
+    def test_marked_relay_failure_never_creates_a_committed_reference_even_with_an_order_shaped_body(self):
+        credentials = Mock(status=200)
+        credentials.getheader.side_effect = lambda name, default=None: "application/json" if name == "Content-Type" else default
+        credentials.read.return_value = json.dumps(TOKEN).encode()
+        for status, code in ((502, "payment_refused"), (503, "payment_unavailable")):
+            marked = Mock(status=status)
+            marked.getheader.side_effect = lambda name, default=None: "test-relay-error" if name == "X-Pot-Relay-Error" else "application/json"
+            marked.read.return_value = json.dumps({"error": {"code": code, "details": {"order_id": ORDER_ID}}}).encode()
+            with patch("pokemon_index.bns_transport._PinnedHTTPS") as connection:
+                connection.return_value.getresponse.side_effect = [credentials, marked]
+                transport = relay_transport(UAT_RELAY, UAT_ORIGIN, sandbox_orders=True, id_token=lambda *_: "fixture")
+                with self.assertRaisesRegex(SandboxOrderError, "order_outcome_unknown"):
+                    SandboxOrderClient("demo", "fake", transport).create(QUOTE, ADDRESS)
+                marked.read.assert_not_called()
+                self.assertEqual(connection.call_count, 2)
+
+    def test_identical_replay_can_already_be_paid_or_closed(self):
+        for status in ("IN_PROGRESS", "COMPLETED", "CLOSED"):
+            client = self.scripted((200, TOKEN), (200, {**ORDER, "status": status, "payment": {"next_action": {
+                "type":"redirect_to_url", "url":"https://test.adyen.link/PLtest", "expires_at":"2099-01-01T00:00:00Z"}}}))
+            receipt = client.create(QUOTE, ADDRESS)
+            self.assertEqual(receipt, {"order_id": ORDER_ID, "quote_id": QUOTE_ID, "status": status, "grand_total": hkd(109)})
+
+    def test_recipient_fields_follow_the_us_and_hong_kong_partner_contracts(self):
+        hk = {**ADDRESS, "phone_number": "+85261234567", "postal_code": "000", "country": "HK", "district": "Central"}
+        del hk["state"]
+        for address in (hk, {**ADDRESS, "address_line2": "Apt 1"}):
+            quote = {**QUOTE, "destination": {k: address[k] for k in ("state", "country") if k in address}}
+            order = {**ORDER, "delivery_address": address}
+            client = self.scripted((200, TOKEN), (201, order))
+            self.assertEqual(client.create(quote, address)["order_id"], ORDER_ID)
+            self.assertEqual(json.loads(self.calls[1].data)["delivery_address"], address)
+        for fields in ({"phone_number": "+85261234567"}, {"phone_number": "14155550123"},
+                       {"phone_number": " "}, {"email": "a b@example.org"}, {"email": "a@b..c"},
+                       {"email": "a"*250+"@example.com"}, {"postal_code": "123"},
+                       {"district": "d"*110, "address_line2": "x"*15}, {"city": " "}, {"unknown": "x"}):
+            client = self.scripted()
+            with self.assertRaisesRegex(SandboxOrderError, "order_quote_invalid"):
+                client.create(QUOTE, {**ADDRESS, **fields})
+            self.assertEqual(self.calls, [])
+        for fields in ({"phone_number": "+14155550123"}, {"postal_code": "000000"}, {"state": "CA"}):
+            with self.assertRaisesRegex(SandboxOrderError, "order_quote_invalid"):
+                self.scripted().create({**QUOTE,"destination":{"country":"HK"}}, {**hk, **fields})
+        legacy = {k:v for k,v in ADDRESS.items() if k != "phone_number"}
+        with self.assertRaisesRegex(SandboxOrderError, "order_quote_invalid"):
+            self.scripted().create(QUOTE, legacy)
+        action = {"type": "redirect_to_url", "url": "https://test.adyen.link/PLtest",
+                  "expires_at": (datetime.now(timezone.utc) + timedelta(minutes=10)).isoformat()}
+        client = self.scripted((200, TOKEN), (200, {**ORDER, "delivery_address": legacy, "payment": {"next_action": action}}))
+        old_receipt = client.read(QUOTE, legacy, ORDER_ID)
+        self.assertEqual(old_receipt["order_id"], ORDER_ID)
+        self.assertNotIn("payment", old_receipt)
+
     def test_receipt_accepts_an_equivalent_listing_url_and_rejects_a_different_listing(self):
         quote = {**QUOTE, "canonical_url": "https://snkrdunk.com/apparels/123/used/456"}
         def order_with_url(url):
@@ -114,6 +259,11 @@ class SandboxOrderTests(unittest.TestCase):
         conflict = {"error": {"code": "quote_already_used", "details": {"order_id": ORDER_ID}}}
         client = self.scripted((200, TOKEN), (409, conflict), (200, ORDER))
         self.assertEqual(client.create(QUOTE, ADDRESS)["order_id"], ORDER_ID)
+        for outage in ((503, {}), TimeoutError()):
+            client = self.scripted((200, TOKEN), (409, conflict), outage)
+            self.assertEqual(client.create(QUOTE, ADDRESS), {
+                "order_id": ORDER_ID, "quote_id": QUOTE_ID, "payment_issue": "order_lookup_pending"})
+            self.assertEqual([r.get_method() for r in self.calls], ["POST", "POST", "GET"])
         for changed in ({"order_id": QUOTE_ID}, {"delivery_address": {**ADDRESS, "city": "Other"}}):
             client = self.scripted((200, TOKEN), (409, conflict), (200, {**ORDER, **changed}))
             with self.assertRaisesRegex(SandboxOrderError, "order_conflict"):
@@ -173,11 +323,11 @@ class SandboxOrderTests(unittest.TestCase):
             audiences.append(audience)
             return "id"
         relay = relay_transport(UAT_RELAY, UAT_ORIGIN, sandbox_orders=True, send=send, id_token=token)
-        for path in ("/v1/orders/" + ORDER_ID, "/v1/quotes/" + QUOTE_ID):
+        for path in ("/v1/orders/" + ORDER_ID, "/v1/quotes/" + QUOTE_ID, "/v1/orders/ABCDEFG"):
             relay(Request(UAT_ORIGIN + path, method="GET"), timeout=5, max_bytes=128)
             self.assertEqual(calls[-1].full_url, ORDER_RELAY_REVISION + path)
             self.assertEqual(audiences[-1], UAT_RELAY)
             self.assertEqual(calls[-1].get_method(), "GET")
-        for path in ("/v1/orders/" + ORDER_ID + "?", "/v1/orders/x", "/v1/orders", "/v1/orders/%20"):
+        for path in ("/v1/orders/" + ORDER_ID + "?", "/v1/orders/x", "/v1/quotes/ABCDEFG", "/v1/orders", "/v1/orders/%20"):
             with self.assertRaises(ProbeError):
                 relay(Request(UAT_ORIGIN + path, method="GET"), timeout=5, max_bytes=128)

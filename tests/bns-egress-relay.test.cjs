@@ -408,7 +408,7 @@ test('the relay waits longer for each Buy&Ship call than Pot does', () => {
     assert.ok(ROUTES.get(path).timeoutMs > potMs, path);
 });
 
-test('sandbox orders opt-in routes creates and UUID reads without exposing record identifiers in logs', async () => {
+test('sandbox orders opt-in accepts documented UUIDs and UAT order references without logging either identifier', async () => {
   const id = '00000000-0000-4000-a000-000000000001';
   const f = fakeFetch((_url, init) => ({status: init.method === 'POST' ? 201 : 200}));
   await withRelay({fetchImpl: f.impl, sandboxOrders: true}, async (port, logs) => {
@@ -424,7 +424,17 @@ test('sandbox orders opt-in routes creates and UUID reads without exposing recor
       }
       assert.equal((await send(port, {path})).status, 404);
     }
-    assert.equal(f.calls.length, 3);
+    const reference = 'ABCDEFG';
+    const path = '/v1/orders/' + reference;
+    assert.equal((await send(port, {method: 'GET', path, body: ''})).status, 200);
+    assert.equal(f.calls.at(-1).url, 'https://' + HOST + path);
+    for (const wrong of ['/v1/quotes/' + reference, '/v1/orders/ABCDefg', '/v1/orders/ABCDEFA0',
+        '/v1/orders/ABCDEF', '/v1/orders/lookup', path + '?', path + '/extra']) {
+      assert.equal((await send(port, {method: 'GET', path: wrong, body: ''})).status, 404);
+    }
+    assert.equal((await send(port, {path})).status, 404);
+    assert.equal(f.calls.length, 4);
     assert.ok(!JSON.stringify(logs).includes(id));
+    assert.ok(!JSON.stringify(logs).includes(reference));
   });
 });

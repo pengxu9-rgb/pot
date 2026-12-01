@@ -21,6 +21,7 @@ UAT_ORIGIN = "https://u2p-api-uat.buyandship.ai"
 UAT_RELAY = "https://pot-bns-egress-388293626878.us-west1.run.app"
 ORDER_RELAY_REVISION = "https://sandbox-orders---pot-bns-egress-388293626878.us-west1.run.app"
 UUID_PATH = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+ORDER_ID_PATH = rf"(?:{UUID_PATH}|[A-Z]{{7}})"
 BNS_PATHS = ("/v1/oauth/token", "/v1/products/resolve", "/v1/quotes")
 # How long one Buy&Ship call may take, and all three together. In the sandbox on 2026-11-20 a first-time product
 # resolve took 5.3 s and a quote 5.6 s, so 5 s per call was too short. The preview workers (WORKER_SECONDS) also allow
@@ -148,7 +149,8 @@ def relay_transport(relay_url, upstream_base, *, send=None, id_token=None, sandb
         allowed = method == "POST" and p.path in BNS_PATHS
         if sandbox_orders:
             allowed = allowed or (method == "POST" and p.path == "/v1/orders") or (
-                method == "GET" and request.data is None and re.fullmatch(r"/v1/(?:orders|quotes)/" + UUID_PATH, p.path))
+                method == "GET" and request.data is None and (
+                    re.fullmatch(r"/v1/orders/" + ORDER_ID_PATH, p.path) or re.fullmatch(r"/v1/quotes/" + UUID_PATH, p.path)))
         if (request.full_url != upstream.geturl() + p.path or not allowed):
             raise ProbeError("bns_request_budget_or_route")
         headers = {k: v for k, v in request.header_items()
