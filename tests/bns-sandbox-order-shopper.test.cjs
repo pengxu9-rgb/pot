@@ -60,7 +60,7 @@ function shopper(send, extra={}) {
   const window=new EventTarget();
   window.setTimeout=(fn,ms)=>setTimeout(fn,ms).unref();
   window.clearTimeout=clearTimeout;
-  window.sessionStorage={getItem:key=>store.get(key)??null,setItem:(key,value)=>store.set(key,value),removeItem:key=>store.delete(key)};
+  window.sessionStorage={getItem:key=>store.get(key)??null,setItem:(key,value)=>{if(extra.failReceiptSave && JSON.parse(value).order_id)throw Error("storage full");store.set(key,value);},removeItem:key=>store.delete(key)};
   const props={review,partition,quoteId,amount:total,fresh:{expiresAt:now+60000,title:"Example card",destination:{country:"US",state:"CA"},
     recipient:{recipient_name:"Pot Sandbox Tester",address_line1:"100 Sample Street",city:"Test City",state:"CA",country:"US",postal_code:"00000",email:"pot-sandbox@example.invalid",phone_number:"+14155550123"},
     variant:"option-a",clock:extra.clock??now}};
@@ -241,4 +241,14 @@ test("the shopper retries payment setup only for the same acknowledged order wit
   assert.equal(validOrderResult({...ack,payment_issue:"payment_refused"}),false);
   const {payment_retry_proof:unused,...refused}=ack;
   assert.ok(validOrderResult({...refused,payment_issue:"payment_refused"}));
+});
+
+test("a verified order remains available in the tab when the receipt cannot be saved",async()=>{
+  const operations=[];
+  const shop=shopper(async url=>{operations.push(url);return response(receipt);},{failReceiptSave:true});
+  confirm(shop);shop.click("Place sandbox order");await settled(shop);
+  assert.match(shop.html,new RegExp(orderId));
+  assert.match(shop.html,/receipt could not be saved/);
+  shop.click("Refresh order status");await settled(shop);
+  assert.deepEqual(operations,[endpoint+"sandbox-order",endpoint+"sandbox-order-status"]);
 });

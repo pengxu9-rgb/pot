@@ -77,7 +77,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ ope
       headers: { "Content-Type": "application/json", Authorization: "Bearer " + config.token,
         "X-Commerce-Owner": createHash("sha256").update("pokemon-commerce:" + session).digest("hex"),
         ...(reservation?{"X-Commerce-Action":reservation.event_id,"X-Commerce-Action-Started":String(reservation.started_at)}:{}) },
-      body: JSON.stringify(payload), signal: AbortSignal.any([req.signal, AbortSignal.timeout(operation === "research" ? 60000 : 25000)]) });
+      body: JSON.stringify(payload), signal: AbortSignal.any([req.signal, AbortSignal.timeout(operation === "research" ? 60000 : isOrder ? 41000 : 25000)]) });
     const bodyReader = response.body?.getReader(); if (!bodyReader) throw Error("commerce_unavailable");
     const parts: Uint8Array[] = []; let length = 0;
     try { for (;;) { const r = await bodyReader.read(); if (r.done) break; length += r.value.length;

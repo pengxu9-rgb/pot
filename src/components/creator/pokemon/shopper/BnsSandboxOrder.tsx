@@ -56,12 +56,13 @@ export function OrderForm({partition,review,quoteId,amount,fresh}:{
   const [pending, setPending] = useState(false);
   const [terminal, setTerminal] = useState(false);
   const [message, setMessage] = useState("");
+  const [memory, setMemory] = useState<Recovery | null>(null);
   const [receipt, setReceipt] = useState<Receipt | null>(null);
   const lock = useRef(false);
   const total = money(amount.subunit_amount, amount.currency) + " " + amount.currency;
   const stale = !fresh || !Number.isFinite(fresh.expiresAt) || fresh.clock >= fresh.expiresAt;
   const other = !!row && row.review !== review;
-  const saved = !other ? row : null;
+  const saved = !other ? (memory ?? row) : null;
   const statusCheck = !!saved?.order_id;
   const action = receipt?.payment?.next_action;
   const expiry = action ? Date.parse(action.expires_at) : 0;
@@ -74,6 +75,7 @@ export function OrderForm({partition,review,quoteId,amount,fresh}:{
     return () => window.clearTimeout(timer);
   },[expiry]);
   const issue = saved?.payment_issue;
+  const knownOrderId = receipt?.order_id ?? saved?.order_id;
   function retire(){
     try { clearOrder(window.sessionStorage,partition,review);window.dispatchEvent(new Event(eventName)); }
     catch { setMessage("This tab could not update its order recovery record."); }
@@ -84,8 +86,10 @@ export function OrderForm({partition,review,quoteId,amount,fresh}:{
     let previous:Recovery|null;
     const basis:Recovery={review,quote_id:quoteId,grand_total:amount};
     try {
-      previous=loadOrder(window.sessionStorage,partition);
+      try { previous=loadOrder(window.sessionStorage,partition); }
+      catch (error) { if (!memory) throw error; previous=memory; }
       if (previous && previous.review!==review) { setMessage("Return to the shopper home to recover the previous order first.");return; }
+      if (memory) previous=memory;
       if (!previous) {
         if (!fresh || !confirmed || stale || Date.now()>=fresh.expiresAt) return;
         saveOrder(window.sessionStorage,partition,basis);
@@ -124,9 +128,14 @@ export function OrderForm({partition,review,quoteId,amount,fresh}:{
         next.payment_issue=value.payment_issue ?? previous!.payment_issue;
         if (next.payment_issue==="payment_unavailable") next.payment_retry_proof=value.payment_retry_proof ?? previous?.payment_retry_proof;
       }
-      saveOrder(window.sessionStorage,partition,next);
-      window.dispatchEvent(new Event(eventName));
-      setReceipt(value);
+      setReceipt(value);setMemory(next);
+      try {
+        saveOrder(window.sessionStorage,partition,next);
+        window.dispatchEvent(new Event(eventName));
+      } catch {
+        setMessage("Keep this tab open and record the order ID. The receipt could not be saved for reload.");
+        return;
+      }
       if (lookup) setMessage("Order status refreshed.");
     } catch {
       setMessage(lookup ? "Status refresh was unavailable. Try reading this order again." :
@@ -139,9 +148,9 @@ export function OrderForm({partition,review,quoteId,amount,fresh}:{
     <span className={s.eyebrow}>BUY&amp;SHIP SANDBOX</span>
     <h3>{receipt ? "Sandbox order receipt" : saved ? "Resume your sandbox order" : "Review your test order"}</h3>
     {fresh && <p><strong>{fresh.title}</strong> · Quantity 1{fresh.variant && <> · Option {fresh.variant}</>}</p>}
-    <dl><div className={s.total}><dt>{!fresh && !receipt ? "Previously reviewed total" : "Delivered total"}</dt><dd>{total}</dd></div>
-      {receipt && <><div><dt>Order ID</dt><dd>{receipt.order_id}</dd></div>
-        <div><dt>Status</dt><dd>{receipt.status ?? "Order acknowledged"}</dd></div></>}
+    <dl><div className={s.total}><dt>{saved && !receipt?.grand_total ? "Previously reviewed total" : "Delivered total"}</dt><dd>{total}</dd></div>
+      {knownOrderId && <><div><dt>Order ID</dt><dd>{knownOrderId}</dd></div>
+        <div><dt>Status</dt><dd>{receipt?.status ?? "Awaiting status verification"}</dd></div></>}
       <div><dt>Quote ID</dt><dd>{quoteId}</dd></div></dl>
     {!saved && fresh && <>
       <h4>Test recipient</h4>
@@ -166,6 +175,6 @@ export function OrderForm({partition,review,quoteId,amount,fresh}:{
     <button type="button" onClick={()=>void submit()} disabled={!ready || pending || terminal || (!saved && (stale || !confirmed))}>
       {pending ? "Checking with Buy&Ship…" : statusCheck ? "Refresh order status" : saved ? "Retry same sandbox order" : "Place sandbox order"}
     </button>
-    {receipt && !pending && <button type="button" onClick={()=>{retire();setReceipt(null);setConfirmed(false);setTerminal(true);}}>Finish order review</button>}
+    {receipt && !pending && <button type="button" onClick={()=>{retire();setReceipt(null);setMemory(null);setConfirmed(false);setTerminal(true);}}>Finish order review</button>}
   </section>;
 }
