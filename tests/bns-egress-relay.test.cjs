@@ -424,7 +424,7 @@ test('sandbox orders opt-in accepts documented UUIDs and UAT order references wi
       }
       assert.equal((await send(port, {path})).status, 404);
     }
-    const reference = 'ABCDEFG';
+    const reference = 'AB2C3DX';
     const path = '/v1/orders/' + reference;
     assert.equal((await send(port, {method: 'GET', path, body: ''})).status, 200);
     assert.equal(f.calls.at(-1).url, 'https://' + HOST + path);

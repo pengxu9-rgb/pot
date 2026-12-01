@@ -6,7 +6,7 @@ const reviewToken = value => typeof value === "string" && value.length <= 16384 
   /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{43}$/.test(value);
 const receiptProof = value => typeof value === "string" && /^[A-Za-z0-9_-]{43}$/.test(value);
 const uuid = value => typeof value === "string" && value.length === 36 && UUID.test(value);
-const orderId = value => uuid(value) || typeof value === "string" && /^[A-Z]{7}$/.test(value);
+const orderId = value => uuid(value) || typeof value === "string" && /^[A-Z0-9]{7}$/.test(value);
 const keys = (value, allowed) => value && typeof value === "object" && !Array.isArray(value) &&
   Object.keys(value).length === allowed.length && allowed.every(key => Object.hasOwn(value, key));
 
