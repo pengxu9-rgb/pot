@@ -33,10 +33,12 @@ function commerceIntent(value) {
   if (urls.length || /\b(?:price|prices|pricing|offers?|listings?|buy|purchase|mercari|ebay|snkrdunk|refresh)\b|\bPSA\s*\d+/i.test(text)) return { kind: "research", text: original, product_urls: urls };
   return null;
 }
+function catalogLanguageQuery(text) {
+  return String(text).normalize("NFKC").replace(/\bJapanese\b/gi,"ja").replace(/\bEnglish\b/gi,"en");
+}
 function catalogQuery(text) {
-  return String(text).replace(SUPPORTED, " ").replace(/\bPSA\s*\d+(?:\.\d+)?\b/gi, " ")
+  return catalogLanguageQuery(text).replace(SUPPORTED, " ").replace(/\bPSA\s*\d+(?:\.\d+)?\b/gi, " ")
     .replace(/\b(?:please|can|could|would|you|me|my|find|search|research|show|recommend|suggest|compare|best|current|live|real|time|price|prices|pricing|offers?|sellers?|listings?|buy|purchase|mercari|ebay|snkrdunk|for|on|across|the|a|an|and|from)\b/gi, " ")
-    .replace(/\bJapanese\b/gi,"ja").replace(/\bEnglish\b/gi,"en")
     .replace(/\s+/g, " ").trim().slice(0, 240);
 }
 // The words a shopper wraps around a card when asking about its price ("what's the price history", "has it gone up
@@ -82,4 +84,4 @@ function researchGradeFilter(query){
   if(!claims.length||claims.some(c=>c[1].toUpperCase()!=="PSA")||new Set(claims.map(c=>c[2])).size!==1)return "";
   const grade=claims[0][2];return /^\d{1,2}(?:\.\d)?$/.test(grade)&&Number(grade)>0&&Number(grade)<=10?grade:"";
 }
-module.exports = { commerceIntent, catalogQuery, questionlessQuery, cardResearchQuery, researchGradeFilter, asksPriceHistory, asksCurrentPriceHistory };
+module.exports = { commerceIntent, catalogLanguageQuery, catalogQuery, questionlessQuery, cardResearchQuery, researchGradeFilter, asksPriceHistory, asksCurrentPriceHistory };

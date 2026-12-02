@@ -11,7 +11,7 @@ function pick(values:SoldValue[],requestedPsaGrade?:string){
  const want=[["raw",null],["slab","PSA:10"],["slab","PSA:9"],...(requestedPsaGrade&&!["9","10"].includes(requestedPsaGrade)?[["slab","PSA:"+requestedPsaGrade]]:[])];
  return want.map(([kind,key])=>values.find(v=>v.kind===kind&&(kind==="raw"||`${v.company}:${v.grade}`===key))).filter(Boolean) as SoldValue[];
 }
-export default function SoldReferencePanel({reference,pending,error,requestedPsaGrade}:{reference:SoldReference|null;pending:boolean;error:string;requestedPsaGrade?:string}){
+export default function SoldReferencePanel({reference,pending,error,requestedPsaGrade,standalone=false}:{reference:SoldReference|null;pending:boolean;error:string;requestedPsaGrade?:string;standalone?:boolean}){
  if(pending&&!reference)return <section className={s.panel} aria-busy="true"><h4>Recent sales</h4><p className={s.muted} role="status">Checking sold prices…</p></section>;
  if(error)return <section className={s.panel}><h4>Recent sales</h4><p className={s.muted} role="status">{error}</p></section>;
  if(!reference)return null;
@@ -24,7 +24,7 @@ export default function SoldReferencePanel({reference,pending,error,requestedPsa
    <dt>{label(v)}{asked&&<span className={s.askedLabel}> · your grade</span>}</dt>
    <dd>{v.enough&&v.median_minor!==null?<><strong>{usd(v.median_minor)}</strong><small>median of {v.sales} sales · {windowText(v.window_days)}</small></>:<small>{v.sales===null?"Sales records disagree, so no price is shown":v.window_days!==null&&v.window_days>90?`Not enough sales in the last 90 days (${v.sales} in the last ${v.window_days>=365&&v.window_days<730?"year":windowText(v.window_days)})`:`Not enough recent sales (${v.sales} in ${windowText(v.window_days)})`}</small>}</dd>
   </div>;})}</dl>:<p className={s.muted}>No recent sales for this printing.</p>}
-  <p className={s.muted}>Completed sales collected by PokeInvest. Seller asks below are not sales. Grade claims in listings aren’t checked.</p>
+  <p className={s.muted}>Completed sales collected by PokeInvest. {standalone?"These are summaries for the reported sales windows. A dated price trend is unavailable.":"Seller asks below are not sales. Grade claims in listings aren’t checked."}</p>
   <p className={s.footer}>{credit}{reference.pokeinvest?.page_url&&<a href={reference.pokeinvest.page_url} target="_blank" rel="noopener noreferrer">See the sales<span className={s.hidden}> (opens in a new tab)</span></a>}</p>
  </section>;
 }

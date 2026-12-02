@@ -45,7 +45,7 @@ async function pageProps(e){
    if(id==='next/headers')return {headers:async()=>new Headers({host:'synthetic-pot.invalid'})};
    if(id==='next/navigation')return {notFound:()=>{throw Error('unexpected page rejection');}};
    if(id==='@/lib/pokemon/demoRuntime')return {previewOrigin:()=> 'https://synthetic-pot.invalid'};
-   if(id==='@/components/creator/pokemon/shopper/MobileAgent')return {__esModule:true,default:component};
+   if(id==='@/components/creator/pokemon/shopper/PrivateShopper')return {__esModule:true,default:component};
    if(id==='@/lib/pokemon/decision/config.cjs')return {config:()=>require('../src/lib/pokemon/decision/config.cjs').config(e)};
    if(id==='@/lib/pokemon/betaScope.cjs')return {betaScope:()=>scope.betaScope(e)};
    if(id==='@/lib/pokemon/sandboxOrderAccess.cjs')return require('../src/lib/pokemon/sandboxOrderAccess.cjs');

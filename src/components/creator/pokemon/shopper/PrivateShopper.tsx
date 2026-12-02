@@ -1,0 +1,35 @@
+"use client";
+import {useState,type ComponentProps} from "react";
+import type {Offer} from "@/lib/pokemon/commerceTypes";
+import ShopperOfferFilters,{type ShopperOfferFilterValue} from "./ShopperOfferFilters";
+const {defaultOfferFilters,matchesOfferFilters,gradeChoices}=require("@/lib/pokemon/shopperOfferFilters.cjs");
+import MobileAgent from "./MobileAgent";
+import PrivateWorkspace from "./PrivateWorkspace";
+import {PartnerHandoffProvider} from "./PartnerHandoff";
+
+type Props=Omit<ComponentProps<typeof MobileAgent>,"Workspace"|"listingFilters"> & {partnerOrigin?:string|null};
+
+export default function PrivateShopper({partnerOrigin,...props}:Props) {
+  const [choices,setChoices]=useState<ShopperOfferFilterValue>(defaultOfferFilters);
+  const sources=props.readOnlyOffers ? (props.readOnlySources || ["snkrdunk"]) :
+    props.browsingBeta ? [] : ["snkrdunk","mercari","ebay_us"];
+  const enabled=[...new Set([...sources,...(props.shopifyEnabled?["shopify"]:[])])];
+  const listingFilters={
+    controls:<ShopperOfferFilters value={choices} onChange={setChoices} sources={enabled}/>,
+    matches:(offer:Offer)=>matchesOfferFilters(offer,choices,enabled),
+    customized:choices.markets!==null||choices.grades!==null,
+    customGrade:choices.grades!==null,
+    selectPsaGrade:(grade:string)=>{
+      const id="PSA:"+grade;
+      if(!gradeChoices.includes(id))return false;
+      setChoices(current=>({...current,grades:[id]}));
+      return true;
+    },
+    showFee:choices.estimateSnkrdunkFee,
+    showShopify:choices.markets===null||choices.markets.includes("shopify"),
+  };
+  const shopper=<MobileAgent {...props} Workspace={PrivateWorkspace} listingFilters={listingFilters}/>;
+  return partnerOrigin && props.bnsSandboxOrders && props.orderPartition
+    ? <PartnerHandoffProvider key={props.orderPartition+partnerOrigin} origin={partnerOrigin} partition={props.orderPartition}>{shopper}</PartnerHandoffProvider>
+    : shopper;
+}

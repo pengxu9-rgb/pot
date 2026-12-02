@@ -63,15 +63,21 @@ test("the order boundary accepts only the review and the fields needed for that 
 function shopper(send, extra={}) {
   const now = Date.now();
   const partition="b".repeat(64);
-  const store=new Map();
+  const store=extra.store??new Map();
   const window=new EventTarget();
   window.setTimeout=(fn,ms)=>setTimeout(fn,ms).unref();
   window.clearTimeout=clearTimeout;
+  window.document={createElement:()=>({click(){extra.onNavigate?.(this);}})};
   window.sessionStorage={getItem:key=>store.get(key)??null,setItem:(key,value)=>{if(extra.failReceiptSave && JSON.parse(value).order_id)throw Error("storage full");store.set(key,value);},removeItem:key=>store.delete(key)};
   const props={review,partition,quoteId,amount:total,fresh:{expiresAt:now+60000,title:"Example card",destination:{country:"US",state:"CA"},
     recipient:{recipient_name:"Pot Sandbox Tester",address_line1:"100 Sample Street",city:"Test City",state:"CA",country:"US",postal_code:"00000",email:"pot-sandbox@example.invalid",phone_number:"+14155550123"},
     variant:"option-a",clock:extra.clock??now}};
-  return component("BnsSandboxOrder.tsx",props,{}, {fetch:send,window,exportName:"OrderForm"});
+  if (extra.listing)props.fresh.listing=extra.listing;
+  if (extra.buyerBudget)props.fresh.buyerBudget=extra.buyerBudget;
+  if (extra.conversationId)props.fresh.conversationId=extra.conversationId;
+  if (extra.resume)delete props.fresh;
+  const bridge=extra.bridge ?? {beforeOrder:()=>null,recordStatus:()=>{}};
+  return component("BnsSandboxOrder.tsx",props,{"./PartnerHandoff":{usePartnerHandoff:()=>bridge}}, {fetch:send,window,exportName:"OrderForm"});
 }
 function confirm(shop) {
   shop.find(node=>node.type==="input")[0].props.onChange({target:{checked:true}});
@@ -116,7 +122,7 @@ test("expired new confirmations stay disabled, and a mismatched receipt is never
   assert.doesNotMatch(shop.html,/Sandbox order receipt/);assert.match(shop.html,/result is unknown/);
 });
 
-function routeHarness({enabled=true,registered=true,sidecarReply=receipt}={}) {
+function routeHarness({enabled=true,registered=true,sidecarReply=receipt,partnerPolicy,partnerState,checkOrderBudget=async()=>{}}={}) {
   const {readFileSync}=require("node:fs");
   const {compileFunction}=require("node:vm");
   const path=require("node:path");
@@ -130,17 +136,18 @@ function routeHarness({enabled=true,registered=true,sidecarReply=receipt}={}) {
   const js=ts.transpileModule(readFileSync(file,"utf8"),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
   const freshExports={};
   const requireLocal=id=>{
+    if(partnerPolicy && id.endsWith("/partnerHandoff.cjs")) return {...require("../src/lib/pokemon/partnerHandoff.cjs"),registeredPartnerOrigin:partnerPolicy};
     if (id==="@/lib/pokemon/demoRuntime") return {
       demoCookieName:()=>COOKIE, validDemoSession:async()=>registered,
       requestAllowed:headers=>requestAllowed(headers,{POKEMON_CREATOR_DEMO_ENABLED:"true",POKEMON_CREATOR_DEMO_ORIGIN:origin}),
-      demoRuntime:()=>({directory:"unused-test-directory",chats:new Proxy({}, {get(){throw Error("Order was routed to durable history");}})}),
+      demoRuntime:()=>({directory:"unused-test-directory",chats:{checkOrderBudget}}),
     };
     if (id.endsWith("betaScope.cjs")) return {betaScope:()=>({...scope,bnsSandboxOrders:enabled}),principalSession};
     if (id.endsWith("commerceContract.cjs")) return {commerceConfiguration:()=>({url:"http://127.0.0.1:8766",token:"fixture"})};
     if (id.startsWith("@/lib/")) return require("../src/lib/"+id.slice(6));
     return require(id);
   };
-  compileFunction(js,["exports","require","fetch"])(freshExports,requireLocal,async(url,options)=>{
+  compileFunction(js,["exports","require","globalThis","fetch"])(freshExports,requireLocal,{pokemonCreatorGoogleState:partnerState},async(url,options)=>{
     calls.push({url,owner:options.headers["X-Commerce-Owner"],payload:JSON.parse(options.body)});
     return response(sidecarReply);
   });
@@ -155,7 +162,7 @@ function routeHarness({enabled=true,registered=true,sidecarReply=receipt}={}) {
 
 test("real Next handlers forward a signed-in buyer's confirmation and status directly with the same owner",async()=>{
   const h=routeHarness();
-  let result=await h.post("sandbox-order",valid);
+  let result=await h.post("sandbox-order",{...valid,conversation_id:quoteId});
   assert.equal(result.status,200);
   assert.deepEqual(await result.json(),receipt);
   result=await h.post("sandbox-order-status",{review,order_id:orderId,receipt_proof:proof});
@@ -179,7 +186,7 @@ test("the Next boundary keeps disabled, unsigned, foreign-session, and unconfirm
 });
 test("the Next boundary excludes unexpected order fields and rejects a mismatched readback",async()=>{
   let h=routeHarness({sidecarReply:{...receipt,delivery_address:{}}});
-  let result=await h.post("sandbox-order",valid);
+  let result=await h.post("sandbox-order",{...valid,conversation_id:quoteId});
   assert.equal(result.status,503);assert.deepEqual(await result.json(),{error:"invalid_commerce_response"});
   h=routeHarness();
   result=await h.post("sandbox-order-status",{review,order_id:quoteId,receipt_proof:proof});
@@ -230,11 +237,15 @@ test("only the Adyen test checkout is actionable on a verified awaiting-payment 
 test("the shopper opens the returned test link only upon a buyer click and withholds an expired link",async()=>{
   for (const fresh of [true,false]) {
     const action={type:"redirect_to_url",url:"https://test.adyen.link/PLtest123",expires_at:new Date(Date.now()+(fresh?5500:-10000)).toISOString()};
-    const shop=shopper(async()=>response({...receipt,payment:{next_action:action}}));
+    const navigated=[],operations=[];
+    const shop=shopper(async url=>{operations.push(url);return response({...receipt,payment:{next_action:action}});},{onNavigate:link=>navigated.push(link)});
     confirm(shop);shop.click("Place sandbox order");await settled(shop);
-    const links=shop.find(n=>n.type==="a" && n.props.href===action.url);
-    assert.equal(links.length,fresh?1:0);
-    if (fresh) {assert.equal(links[0].props.rel,"noopener noreferrer");assert.equal(links[0].props.referrerPolicy,"no-referrer");}
+    assert.equal(navigated.length,0);
+    if (fresh) {
+      shop.click("Open test checkout");await settled(shop);
+      assert.deepEqual(operations,[endpoint+"sandbox-order",endpoint+"sandbox-order-status"]);
+      assert.equal(navigated[0].href,action.url);assert.equal(navigated[0].referrerPolicy,"no-referrer");
+    } else assert.throws(()=>shop.click("Open test checkout"),/No enabled button/);
   }
 });
 
@@ -266,6 +277,162 @@ test("an explicit readback conflict withdraws the formerly valid payment link",a
   const shop=shopper(async()=>++reads===1?response({...receipt,payment:{next_action:action}}):response({error:"order_conflict"},409));
   confirm(shop);shop.click("Place sandbox order");await settled(shop);
   shop.click("Refresh order status");await settled(shop);
-  assert.equal(shop.find(n=>n.type==="a" && n.props.href===action.url).length,0);
+  assert.throws(()=>shop.click("Open test checkout"),/No enabled button/);
   assert.match(shop.html,new RegExp(orderId));
+});
+
+test("Orders keeps scoped receipt summaries after finish without checkout links, signed proofs or recipient data",()=>{
+  const {listingSummary,recordReceipt,receiptHistory,saveOrder,clearOrder,loadOrder}=require("../src/lib/pokemon/sandboxOrderRecovery.cjs");
+  const storage=new Map();
+  const db={getItem:k=>storage.get(k)??null,setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)};
+  const key="a".repeat(64), otherKey="c".repeat(64);
+  const listing=listingSummary({title:"Shiny Pikachu",native_id:"53389859",source:"snkrdunk",url:"unused",seller:{email:"unused"}});
+  const recovery={review,quote_id:quoteId,grand_total:total,order_id:orderId,receipt_proof:proof,listing};
+  const withCheckout={...receipt,payment:{next_action:{type:"redirect_to_url",url:"https://test.adyen.link/test",expires_at:"2030-06-10T04:15:00Z"}}};
+  saveOrder(db,key,recovery);
+  recordReceipt(db,key,withCheckout,recovery);
+  const initial=receiptHistory(db,key)[0];
+  assert.deepEqual(initial.listing,{title:"Shiny Pikachu",native_id:"53389859",source:"snkrdunk"});
+  assert.deepEqual(Object.keys(initial).sort(),["order_id","quote_id","grand_total","status","checked_at","listing"].sort());
+  assert.equal(initial.order_id,orderId);assert.deepEqual(initial.grand_total,total);
+  assert.equal(initial.status,"CREATED");assert.ok(initial.checked_at<=Date.now());
+  const partner={origin:"https://shop.example",requestId:quoteId};
+  recordReceipt(db,key,{...receipt,status:"IN_PROGRESS"},recovery,partner);
+  recordReceipt(db,key,{...receipt,status:"IN_PROGRESS"},recovery);
+  assert.deepEqual(receiptHistory(db,key)[0].partner,partner);
+  assert.equal(receiptHistory(db,key).length,1);assert.equal(receiptHistory(db,key)[0].status,"IN_PROGRESS");
+  assert.throws(()=>recordReceipt(db,key,{...receipt,grand_total:{currency:"USD",subunit_amount:10}},recovery));
+  assert.throws(()=>saveOrder(db,key,{...recovery,grand_total:{currency:"USD",subunit_amount:10}}));
+  assert.deepEqual(receiptHistory(db,otherKey),[]);
+  clearOrder(db,key,review);
+  assert.equal(loadOrder(db,key),null);
+  assert.deepEqual(receiptHistory(db,key)[0].listing,listing);
+  const historyJSON=[...storage.values()].join("");
+  for(const sensitive of [review,proof,"adyen.link","email","payment_retry_proof"])assert.ok(!historyJSON.includes(sensitive));
+});
+
+
+test("a partner budget rejection leaves the quote unsubmitted; only a verified matching receipt reaches the bridge",async()=>{
+  let error="Quote exceeds the partner budget",responses=0;
+  const verified=[],checks=[];
+  const bridge={beforeOrder:(basis,action)=>{checks.push({basis,action});return error;},recordStatus:result=>{verified.push(result);}};
+  const shop=shopper(async()=>response(++responses===1?{...receipt,grand_total:{...total,subunit_amount:90000}}:receipt),{bridge});
+  confirm(shop);shop.click("Place sandbox order");await settled(shop);
+  assert.match(shop.html,/exceeds the partner budget/);assert.equal(responses,0);
+  error=null;
+  shop.click("Place sandbox order");await settled(shop);
+  assert.match(shop.html,/result is unknown/);assert.equal(verified.length,0);assert.equal(checks[1].action.recovery,false);
+  shop.click("Retry same sandbox order");await settled(shop);
+  assert.equal(checks[2].action.recovery,true);assert.equal(verified.length,1);
+  assert.deepEqual(JSON.parse(JSON.stringify(verified[0])),{orderId,quoteId,amount:total,status:"CREATED"});
+});
+
+test("reopened order uses status readback for the selected listing and archives the final provider state",async()=>{
+  const store=new Map(),calls=[];
+  const listing={source:"snkrdunk",native_id:"53389859",title:"Shiny Pikachu"};
+  const association={origin:"https://collector.example",requestId:quoteId};
+  const bridge={beforeOrder:()=>null,recordStatus:()=>association};
+  const send=async(url,options)=>{
+    calls.push({url,payload:JSON.parse(options.body)});
+    return response({...receipt,status:calls.length===1?"CREATED":"IN_PROGRESS"});
+  };
+  const first=shopper(send,{store,listing,bridge});
+  confirm(first);first.click("Place sandbox order");await settled(first);first.dispose();
+  const reopened=shopper(send,{store,resume:true,bridge});
+  assert.match(reopened.html,/53389859/);assert.match(reopened.html,/Shiny Pikachu/);
+  assert.equal(calls.length,1);
+  reopened.click("Refresh order status");await settled(reopened);
+  assert.equal(calls.length,2);
+  assert.deepEqual(calls[1],{url:endpoint+"sandbox-order-status",payload:{review,order_id:orderId,receipt_proof:proof}});
+  assert.match(reopened.html,/IN_PROGRESS/);
+  reopened.click("Finish order review");
+  const db={getItem:key=>store.get(key)??null};
+  const {loadOrder,receiptHistory}=require("../src/lib/pokemon/sandboxOrderRecovery.cjs");
+  const key="b".repeat(64);
+  assert.equal(loadOrder(db,key),null);
+  const [summary]=receiptHistory(db,key);
+  assert.deepEqual(summary.partner,association);assert.deepEqual(summary.listing,listing);
+  assert.equal(summary.order_id,orderId);assert.equal(summary.status,"IN_PROGRESS");
+});
+
+test("Orders keeps recovery available for an acknowledgement awaiting provider verification",async()=>{
+  const ack={order_id:orderId,quote_id:quoteId,receipt_proof:proof,payment_issue:"order_lookup_pending"};
+  const shop=shopper(async()=>response(ack));
+  confirm(shop);shop.click("Place sandbox order");await settled(shop);
+  assert.throws(()=>shop.click("Finish order review"),/No enabled button/);
+  assert.match(shop.html,/Refresh order status/);
+});
+
+test("partner order admission is closed by release policy; enabled test wiring claims before forwarding",async()=>{
+  const origin="https://partner.example";
+  const claim={origin,request_id:orderId,card_id:"ja:SV4a:236/190:standard",limit_minor:18500,
+    marketplace:"snkrdunk",listing_id:"53389859",quote_id:quoteId,amount_minor:18405};
+  const posted={...valid,conversation_id:quoteId,partner_claim:claim};
+  const reserve=[];
+  const state={async claimPartnerOrder(...values){reserve.push(values);if(reserve.length>1)throw Error("partner_request_claimed");}};
+  let budgetReads=0;
+  const closed=routeHarness({partnerState:state,checkOrderBudget:async()=>{budgetReads++;}});
+  const denied=await closed.post("sandbox-order",posted);
+  assert.equal(denied.status,403);
+  assert.deepEqual(await denied.json(),{error:"partner_connection_disabled"});
+  assert.equal(budgetReads,0);
+  assert.equal(reserve.length,0);
+  assert.equal(closed.calls.length,0);
+  const activated=routeHarness({partnerState:state,partnerPolicy:()=>origin});
+  assert.equal((await activated.post("sandbox-order",posted)).status,200);
+  assert.deepEqual(reserve[0],[principalSession(principal),origin,claim,review]);
+  assert.deepEqual(activated.calls[0].payload,valid);
+  assert.equal((await activated.post("sandbox-order",posted)).status,409);
+  assert.equal(activated.calls.length,1);
+  const unavailable=routeHarness({partnerPolicy:()=>origin});
+  assert.equal((await unavailable.post("sandbox-order",posted)).status,503);
+  assert.equal(unavailable.calls.length,0);
+});
+
+test("orders use the reviewed conversation’s latest budget and keep readback available",async()=>{
+  const h=routeHarness({checkOrderBudget:async(_owner,{id})=>{
+    assert.equal(id,quoteId);throw Error("order_budget_exceeded");
+  }});
+  const fresh=await h.post("sandbox-order",{...valid,conversation_id:quoteId});
+  assert.equal(fresh.status,409);assert.deepEqual(await fresh.json(),{error:"order_budget_exceeded"});
+  assert.equal(h.calls.length,0);
+  assert.equal((await h.post("sandbox-order",valid)).status,409);
+  assert.equal((await h.post("sandbox-order",{...valid,retry:true})).status,200);
+  assert.equal(h.calls[0].payload.recover_only,true);
+  assert.equal((await h.post("sandbox-order-status",{review,order_id:orderId,receipt_proof:proof})).status,200);
+});
+
+test("read-only recovery and status preserve receipts and withhold payment actions until the original brief can authorize them",async()=>{
+  const withLink={...receipt,payment:{next_action:{type:"redirect_to_url",url:"https://test.adyen.link/test",expires_at:"2030-06-10T04:15:00Z"}}};
+  const input={review,order_id:orderId,receipt_proof:proof};
+  const blocked=routeHarness({sidecarReply:withLink,checkOrderBudget:async()=>{throw Error("order_budget_exceeded");}});
+  const status=await blocked.post("sandbox-order-status",{...input,conversation_id:quoteId});
+  assert.equal(status.status,200);
+  assert.equal(status.headers.get("X-Pot-Checkout-Blocked"),"order_budget_exceeded");
+  assert.deepEqual(await status.json(),receipt);
+  const legacy=await blocked.post("sandbox-order",{...valid,retry:true});
+  assert.equal(legacy.status,200);assert.deepEqual(await legacy.json(),receipt);
+  assert.equal(blocked.calls[1].payload.recover_only,true);
+  const checked=routeHarness({sidecarReply:withLink});
+  const inBudget=await checked.post("sandbox-order-status",{...input,conversation_id:quoteId});
+  assert.equal(inBudget.status,200);assert.deepEqual(await inBudget.json(),withLink);
+});
+
+test("visible over-budget checkout cannot be submitted; a later reduction also prevents leaving Pot from an open receipt",async()=>{
+  let calls=0,navigations=0;
+  const blocked=shopper(async()=>{calls++;return response(receipt);},{buyerBudget:{currency:"HKD",subunit_amount:1200}});
+  assert.match(blocked.html,/exceeds this conversation/);confirm(blocked);
+  assert.throws(()=>blocked.click("Place sandbox order"),/No enabled button/);
+  assert.equal(calls,0);
+  const action={type:"redirect_to_url",url:"https://test.adyen.link/fresh",expires_at:new Date(Date.now()+60000).toISOString()};
+  const active=shopper(async(_url,opt)=>{
+    const payload=JSON.parse(opt.body);
+    assert.equal(payload.conversation_id,quoteId);
+    if(++calls===1)return response({...receipt,payment:{next_action:action}});
+    return Response.json(receipt,{headers:{"X-Pot-Checkout-Blocked":"order_budget_exceeded"}});
+  },{conversationId:quoteId,onNavigate:()=>{navigations++;}});
+  confirm(active);active.click("Place sandbox order");await settled(active);
+  active.click("Open test checkout");await settled(active);
+  assert.equal(navigations,0);assert.match(active.html,/exceeds this conversation/);
+  assert.throws(()=>active.click("Open test checkout"),/No enabled button/);
 });

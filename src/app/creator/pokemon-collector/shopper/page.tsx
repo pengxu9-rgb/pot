@@ -1,7 +1,7 @@
 import { headers } from "next/headers";
 import { notFound } from "next/navigation";
 import { previewOrigin } from "@/lib/pokemon/demoRuntime";
-import MobileAgent from "@/components/creator/pokemon/shopper/MobileAgent";
+import PrivateShopper from "@/components/creator/pokemon/shopper/PrivateShopper";
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Pot · Your card agent" };
 export default async function Page() {
@@ -22,5 +22,6 @@ export default async function Page() {
   catch(e){console.warn(JSON.stringify({kind:"pokeinvest_configuration",outcome:(e as {code?:string})?.code||"invalid"}));}
   const ebayInvite = require("@/lib/pokemon/ebayInviteAccess.cjs").inviteOffersPageMode(incoming);
   const orderPartition=require("@/lib/pokemon/sandboxOrderAccess.cjs").sandboxOrderPartition(beta,incoming);
-  return <MobileAgent bnsSandboxOrders={!!orderPartition} orderPartition={orderPartition} browsingBeta={!!beta} readOnlyOffers={!!(beta?.readOnlyCrawl || beta?.ebayReadAvailable)} readOnlySources={beta?.researchSources} shopifyEnabled={shopifyEnabled} shopifyBuyingEnabled={shopifyBuyingEnabled} soldReferenceEnabled={soldReferenceEnabled} manualMercariHandoff={beta?.manualMercariHandoff===true} bnsSandboxPreview={beta?.bnsSandboxPreview===true} ebayInviteOffersAvailable={!!ebayInvite} />;
+  const partnerOrigin=orderPartition ? require("@/lib/pokemon/partnerHandoff.cjs").registeredPartnerOrigin() : null;
+  return <PrivateShopper partnerOrigin={partnerOrigin} bnsSandboxOrders={!!orderPartition} orderPartition={orderPartition} browsingBeta={!!beta} readOnlyOffers={!!(beta?.readOnlyCrawl || beta?.ebayReadAvailable)} readOnlySources={beta?.researchSources} shopifyEnabled={shopifyEnabled} shopifyBuyingEnabled={shopifyBuyingEnabled} soldReferenceEnabled={soldReferenceEnabled} manualMercariHandoff={beta?.manualMercariHandoff===true} bnsSandboxPreview={beta?.bnsSandboxPreview===true} ebayInviteOffersAvailable={!!ebayInvite} />;
 }

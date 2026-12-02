@@ -21,7 +21,7 @@ const ROOT="/creator/pokemon-collector/shopper";
 const BOOT_RETRY="beta_limit_unavailable",BOOT_ATTEMPTS=2,BOOT_BACKOFF_MS=1500;
 type Sheet="offers"|"compare"|"preferences"|"saved"|"history"|"handoff"|"psa"|"certificate-evidence"|null;
 export type CatalogDraft={text:string;cards:Card[];product_urls:string[];grade:string;catalogOnly?:boolean;total?:number;relaxed?:string};
-export default function useMobileAgent({browsingBeta=false,readOnlyOffers=false,readOnlySources=["snkrdunk"],shopifyEnabled=false,shopifyBuyingEnabled=false,soldReferenceEnabled=false,manualMercariHandoff=false,bnsSandboxPreview=false}:{browsingBeta?:boolean;readOnlyOffers?:boolean;readOnlySources?:string[];shopifyEnabled?:boolean;shopifyBuyingEnabled?:boolean;soldReferenceEnabled?:boolean;manualMercariHandoff?:boolean;bnsSandboxPreview?:boolean}={}){
+export default function useMobileAgent({customGradeFilter,browsingBeta=false,readOnlyOffers=false,readOnlySources=["snkrdunk"],shopifyEnabled=false,shopifyBuyingEnabled=false,soldReferenceEnabled=false,manualMercariHandoff=false,bnsSandboxPreview=false}:{customGradeFilter?:{selectPsaGrade:(grade:string)=>boolean};browsingBeta?:boolean;readOnlyOffers?:boolean;readOnlySources?:string[];shopifyEnabled?:boolean;shopifyBuyingEnabled?:boolean;soldReferenceEnabled?:boolean;manualMercariHandoff?:boolean;bnsSandboxPreview?:boolean}={}){
   const router=useRouter(),params=useSearchParams(),desired=params.get("conversation");
   const [transportPending,setTransportPending]=useState(false),[psaPending,setPsaPending]=useState(false),[ready,setReady]=useState(false),[error,setError]=useState(""),[pending,setPending]=useState(""),[thread,setThread]=useState<Conversation|null>(null),
     [history,setHistory]=useState<ConversationSummary[]>([]),[bookmarks,setBookmarks]=useState<Bookmark[]>([]),[bookmarkUnverified,setBookmarkUnverified]=useState(false),
@@ -251,7 +251,9 @@ export default function useMobileAgent({browsingBeta=false,readOnlyOffers=false,
     if(!canAct())return;setLocalTurn(turn||null);
     const productUrls=shared.urlsForResearch({cardId:value.card_id,explicit:urls,draft,active:researchUrlContext.current});
     researchUrlContext.current={cardId:value.card_id,urls:productUrls};
-    const grade=requestedGrade??shared.gradeForResearch({cardId:value.card_id,draft,currentCardId:card?.card_id,researchCardId:flow.research?.card_id,currentGrade:flow.grade,restored:restoredResearchAnchor,preferences:threadRef.current?.workspace?.result?.preferences,typedGrade:typedGrade.current});
+    // Explicit chat instructions still choose their requested search. A new grade filter
+    // supersedes an inherited PSA preference for a refresh or historical lookup.
+    const grade=requestedGrade??(customGradeFilter?"":shared.gradeForResearch({cardId:value.card_id,draft,currentCardId:card?.card_id,researchCardId:flow.research?.card_id,currentGrade:flow.grade,restored:restoredResearchAnchor,preferences:threadRef.current?.workspace?.result?.preferences,typedGrade:typedGrade.current}));
     flow.setGrade(grade);setRestoredResearchAnchor(false);setDraft(null);setCard(value);setCertificate("");setSheet("compare");setError("");
     const query=shared.cardResearchQuery(value,grade?`PSA ${grade}`:"");
     shopify.reset();
@@ -306,6 +308,9 @@ export default function useMobileAgent({browsingBeta=false,readOnlyOffers=false,
     }
     const onlyGrade=standaloneGrade||(card&&typed&&!shared.questionlessQuery(shared.withoutPsaGrade(value))?typed:"");
     if(onlyGrade){
+      if(customGradeFilter&&!customGradeFilter.selectPsaGrade(onlyGrade)){
+        setError("");setLocalTurn(said(value,"That PSA grade is unavailable in the Grade filter. Choose a listed grade, such as PSA 9 or PSA 10."));return;
+      }
       keepTypedGrade(onlyGrade);
       if(card&&listings){await researchCard(card,undefined,onlyGrade,said(value,"The seller listings for this card are now filtered to PSA "+onlyGrade+" claims."));return;}
       flow.setGrade(onlyGrade);if(draft)setDraft({...draft,grade:onlyGrade});setError("");
@@ -356,9 +361,13 @@ export default function useMobileAgent({browsingBeta=false,readOnlyOffers=false,
       if(active){const latest=await api<Conversation>("chat-get",{id:active.id},signal);if(current())adopt(latest);}if(result.error)throw result.error;
     });
   }
-  async function updatePreferences(nextBudget:number,currency:string,grade:string,country:string,region:string){
+  async function updatePreferences(nextBudget:number,currency:string,grade:string,country:string,region:string,startBrief=false){
     if(!canAct())return;
-    if(!threadRef.current?.workspace){setError("Ask a collecting question before sending preferences to the catalog agent.");return;}
+    if(!threadRef.current?.workspace){
+      if(!startBrief){setError("Ask a collecting question before sending preferences to the catalog agent.");return;}
+      const question=`Find ${card?.name || "Pokémon"} cards within my delivered budget of ${shared.money(nextBudget,currency)} ${currency}.`;
+      if(!await agentTurn(question) || !threadRef.current?.workspace) return;
+    }
     // Saved preferences replace a grade typed earlier in this chat.
     if(await catalogAction({type:"preferences",preferences:preferencePatch(nextBudget,currency,grade,country)}))flow.setRegion(region);
   }
@@ -382,5 +391,5 @@ export default function useMobileAgent({browsingBeta=false,readOnlyOffers=false,
   const gradeBrief=typedGradeShown===null?(thread?.workspace?gradePreference||"Any grade":"Your brief")
     : typedGradeShown?`PSA ${typedGradeShown} · this chat`:"Any grade · this chat";
   return {notice,localTurn,gradeBrief,typedGrade:typedGradeShown??"",ready,restoringConversation,error:error||flow.error,pending:pending||flow.pending||(shopify.pending?"shopify":"")||(transportPending?"commerce":"")||(psaPending?"psa":""),thread,history,bookmarks,bookmarkUnverified,messages,cards,draft,card,sheet,restoredResearchAnchor,certificate,certificateOfferId,openCertificate,certificateEvidenceOffer,openCertificateEvidence,useCertificateNumber,budget,budgetCurrency,gradePreference,compareIds,feedback,latestCatalogMessage,flow,shopify,soldReference,
-    transport,setPsaPending,setSheet,setError,setCertificate,send,researchCard,researchPsa10,historicalResearch,prepareHandoff,saveCard,updatePreferences,newChat,resume,toggleCompare,catalogAction,refreshConversation,stop};
+    transport,setPsaPending,setSheet,setError,setCertificate,send,searchCatalog,researchCard,researchPsa10,historicalResearch,prepareHandoff,saveCard,updatePreferences,newChat,resume,toggleCompare,catalogAction,refreshConversation,stop};
 }

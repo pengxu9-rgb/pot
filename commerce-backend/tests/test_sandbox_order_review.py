@@ -31,6 +31,13 @@ class ReviewTests(unittest.TestCase):
         self.reviews.issue(BUYER, self.result, _time(QUOTE["expires_at"]))
         self.request = {"review": self.result["sandbox_order_review"], "confirmed": True}
 
+    def test_unbound_recovery_checks_provider_before_replaying_even_when_quote_is_fresh(self):
+        self.client.confirm_ordered_quote.side_effect = SandboxOrderError("order_read_unavailable")
+        with self.assertRaises(CommerceError):
+            self.reviews.run(self.loop, BUYER, dict(self.request, retry=True, recover_only=True), lookup=False)
+        self.client.confirm_ordered_quote.assert_called_once()
+        self.client.create.assert_not_called()
+
     def test_same_review_and_address_after_service_restart(self):
         address = synthetic_address(DESTINATION)
         self.reviews.run(self.loop, BUYER, self.request, lookup=False)

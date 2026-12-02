@@ -1,6 +1,7 @@
 'use strict';
 const family = require('./sourceFamilyAdvisory.cjs');
 const commerceHistory=require('./commerceHistory.cjs');
+const {assertBudget}=require('./shopperOrderBudget.cjs');
 const {chatSummary}=require('./conversationNavigation.cjs');
 const {comparisonRecords}=require('./comparisonRecords.cjs');
 const {conversationText,explicitQuestion,titleSpecies}=require('./conversationText.cjs');
@@ -324,10 +325,33 @@ function createConversationService({workspace,authenticate,store,now=Date.now,re
       const user=await owner(context),held=lock(user,payload.id);
       try{const doc=await read(user,payload.id,false),next=commerceHistory.begin(doc,payload,now());await putCommerceChat(user,next,commerceHistory.requestOriginSources(payload.operation,payload.request));return {event_id:next.commercePending.id,version:next.version,started_at:next.messages.find(m=>m.id===next.commercePending.id).createdAt};}finally{release(user,held);}
     },
+    async checkOrderBudget(context,{id,review}){
+      const user=await owner(context),doc=await read(user,id,false);
+      const current=doc.workspaceId?await workspace.get(context,doc.workspaceId):null;
+      assertBudget(doc,current,review);
+    },
     async finishCommerce(context,payload){
-      if(!payload||!exact(payload,['id','event_id','operation','request',...(Object.hasOwn(payload,'error')?['error']:['response'])]))fail('invalid_commerce_request');
+      if(!payload||!exact(payload,['id','event_id','operation','request',...(Object.hasOwn(payload,'error')?['error']:['response']),...(payload.budgetBinding?['budgetBinding']:[])]))fail('invalid_commerce_request');
       const user=await owner(context),held=lock(user,payload.id);
-      try{const doc=await read(user,payload.id,false);let next,accepted=true,sources=[];try{next=commerceHistory.finish(doc,payload,now());if(!Object.hasOwn(payload,'error'))sources=commerceHistory.responseOriginSources(payload.operation,payload.request,payload.response);}catch(error){if(error.code!=='commerce_reservation_expired')throw error;next=commerceHistory.expire(doc,now());accepted=false;}await putCommerceChat(user,next,sources);return {event_id:payload.event_id,version:next.version,accepted};}finally{release(user,held);}
+      try{
+        const doc=await read(user,payload.id,false);
+        let next,accepted=true,sources=[];
+        try{
+          next=commerceHistory.finish(doc,payload,now());
+          if(!Object.hasOwn(payload,'error'))sources=commerceHistory.responseOriginSources(payload.operation,payload.request,payload.response);
+        }catch(error){
+          if(error.code!=='commerce_reservation_expired')throw error;
+          next=commerceHistory.expire(doc,now());
+          accepted=false;
+        }
+        if(accepted && payload.budgetBinding){
+          const entry=next.messages.find(message=>message.id===payload.event_id && message.status==="accepted" && message.commerce?.status==="quote_ready_for_review");
+          if(!entry || payload.operation!=="handoff")fail("invalid_commerce_response");
+          entry.commerceInternal={...entry.commerceInternal,orderBudget:payload.budgetBinding};
+        }
+        await putCommerceChat(user,next,sources);
+        return {event_id:payload.event_id,version:next.version,accepted};
+      }finally{release(user,held);}
     },
     async withLocalFixture(context,payload,callback){
       if(!localFixtureGuard||!exact(payload,['id'])||typeof callback!=='function')fail('invalid_chat_request');

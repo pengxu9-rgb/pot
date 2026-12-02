@@ -7,6 +7,7 @@ const {groupComparableOffers,offerEvidence,listingCoverage,comparableAskStats,ca
 const {priceTags,askPositions}=require("@/lib/pokemon/priceExplanation.cjs");
 const {isEbay,purchaseDestination}=require("@/lib/pokemon/purchaseLink.cjs");
 const {money}=require("@/lib/pokemon/mobileAgent.cjs");
+const {snkrdunkReferenceEstimate}=require("@/lib/pokemon/shopperOfferFilters.cjs");
 const {photosAllowed,sourceReadAllowed}=require("@/lib/pokemon/sourceReadiness.cjs");
 const {comparisonChannels}=require("@/lib/pokemon/comparisonChannels.cjs");
 const {certificateRecordView}=require("@/lib/pokemon/certificateRecordView.cjs");
@@ -54,11 +55,20 @@ function stockLabel(e:any){
 }
 function printingLabel(e:any){const t=e.identityEvidence?.status==="exact_match"?e.identityEvidence.target:null;return t?[({ja:"Japanese",en:"English","zh-Hans":"Simplified Chinese","zh-Hant":"Traditional Chinese",ko:"Korean",fr:"French",de:"German",es:"Spanish",it:"Italian",pt:"Portuguese"} as Record<string,string>)[t.language]||t.language,t.set_code,t.collector_number,t.finish.replaceAll("_"," "),t.edition.replaceAll("_"," ")].join(" · "):null;}
 function platformProductLabel(e:any){const p=e.platformProduct;return p?[`SNKRDUNK #${p.source_product_id}`,p.status==="reported"?`${p.set_code} · ${p.collector_number}`:p.status==="conflict"?"Product fields conflict":"Coordinate not reported"].join(" · "):null;}
+function feeEstimate(offer:Offer,enabled:boolean){
+  const estimate=snkrdunkReferenceEstimate(offer,enabled);
+  if(!estimate)return null;
+  return <small className={s.feeEstimate}>
+    <span>Est. with fee <b>{money(estimate.estimatedMinor,estimate.currency)}</b></span>
+    <span>Includes {money(estimate.feeMinor,estimate.currency)} estimated fee</span>
+  </small>;
+}
 function certState(offer:Offer,record:PsaVerification|undefined,clock:number){
   return certificateRecordView(offer,record,clock);
 }
-export default function OfferEvidenceBoard({offers,cardId,cardName,selectedId="",busy=false,clock=Date.now(),onSelect,onCertificate,onReadCertificate,onMercariReview,onSandboxQuote,onShopifyDetail,onShopifyProduct,onShopifyChoose,certificateResults={},research,mode,photoDisplayUrl=(url:string)=>url,controls,about,shopifyFirst=false,shopifyReleased=null,shopifyPending=false,onShopifyReadAgain,shopifyBlockHeight,onShopifyVisibleCountChange,shopifyReturnedCount,onShopifyReveal,requestedPsaGrade="",initialSection="all"}:{offers:Offer[];cardId:string;cardName?:string;selectedId?:string;busy?:boolean;clock?:number;onSelect?:(offerId:string)=>void;onCertificate?:(offer:Offer)=>void;onReadCertificate?:(offer:Offer)=>void;onShopifyDetail?:(offer:Offer)=>void;onShopifyProduct?:(offer:Offer)=>void;onShopifyChoose?:(offer:Offer)=>void;onMercariReview?:(offerId:string)=>void;onSandboxQuote?:(offerId:string)=>void;certificateResults?:Record<string,PsaVerification>;research?:Research;mode?:string;photoDisplayUrl?:(url:string)=>string;controls?:React.ReactNode;about?:React.ReactNode;shopifyFirst?:boolean;shopifyReleased?:ShopifyRelease|null;shopifyPending?:boolean;onShopifyReadAgain?:()=>void;shopifyBlockHeight?:{current:number};onShopifyVisibleCountChange?:(count:number)=>void;shopifyReturnedCount?:number;onShopifyReveal?:()=>void;requestedPsaGrade?:string;initialSection?:Section}){
-  const [section,setSection]=useState<Section>(initialSection),[source,setSource]=useState("all"),[sort,setSort]=useState("source"),[pins,setPins]=useState<string[]>([]),[revealRequest,setRevealRequest]=useState(0);
+export default function OfferEvidenceBoard({offers,cardId,cardName,selectedId="",busy=false,clock=Date.now(),onSelect,onCertificate,onReadCertificate,onMercariReview,onSandboxQuote,onShopifyDetail,onShopifyProduct,onShopifyChoose,certificateResults={},research,mode,photoDisplayUrl=(url:string)=>url,controls,about,shopifyFirst=false,shopifyReleased=null,shopifyPending=false,onShopifyReadAgain,shopifyBlockHeight,onShopifyVisibleCountChange,shopifyReturnedCount,onShopifyReveal,requestedPsaGrade="",initialSection="all",filteredMarkets=false,showSnkrdunkFeeEstimate=false}:{offers:Offer[];cardId:string;cardName?:string;selectedId?:string;busy?:boolean;clock?:number;onSelect?:(offerId:string)=>void;onCertificate?:(offer:Offer)=>void;onReadCertificate?:(offer:Offer)=>void;onShopifyDetail?:(offer:Offer)=>void;onShopifyProduct?:(offer:Offer)=>void;onShopifyChoose?:(offer:Offer)=>void;onMercariReview?:(offerId:string)=>void;onSandboxQuote?:(offerId:string)=>void;certificateResults?:Record<string,PsaVerification>;research?:Research;mode?:string;photoDisplayUrl?:(url:string)=>string;controls?:React.ReactNode;about?:React.ReactNode;shopifyFirst?:boolean;shopifyReleased?:ShopifyRelease|null;shopifyPending?:boolean;onShopifyReadAgain?:()=>void;shopifyBlockHeight?:{current:number};onShopifyVisibleCountChange?:(count:number)=>void;shopifyReturnedCount?:number;onShopifyReveal?:()=>void;requestedPsaGrade?:string;initialSection?:Section;filteredMarkets?:boolean;showSnkrdunkFeeEstimate?:boolean}){
+  const [section,setSection]=useState<Section>(initialSection),[localSource,setSource]=useState("all"),[sort,setSort]=useState("source"),[pins,setPins]=useState<string[]>([]),[revealRequest,setRevealRequest]=useState(0);
+  const source=filteredMarkets?"all":localSource;
   const targetOnScreen=useRef(cardId),revealShopify=useRef<{cardId:string;release:ShopifyRelease|null}|null>(null);
   useEffect(()=>{if(targetOnScreen.current!==cardId){targetOnScreen.current=cardId;revealShopify.current=null;setSection("all");setSource("all");setSort("source");setPins([]);}},[cardId]);
   const channelCoverage=comparisonChannels(research);
@@ -95,7 +105,7 @@ export default function OfferEvidenceBoard({offers,cardId,cardName,selectedId=""
   // Released Shopify rows leave a data-free placeholder of the same height, so
   // nothing the reader is looking at moves. Only a count and a pixel height remain.
   const shopBlock=useRef<HTMLElement>(null),otherListings=useRef<HTMLElement>(null),localShopHeight=useRef(0),shopHeight=shopifyBlockHeight||localShopHeight;
-  function showShopifyListings(){revealShopify.current={cardId,release:shopifyReleased};setRevealRequest(value=>value+1);setSection("all");setSource("shopify");setSort("source");onShopifyReveal?.();}
+  function showShopifyListings(){revealShopify.current={cardId,release:shopifyReleased};setRevealRequest(value=>value+1);setSection("all");if(!filteredMarkets)setSource("shopify");setSort("source");onShopifyReveal?.();}
   // Scroll only after the user asks to reveal this channel. Independent source
   // arrivals keep their existing order and never trigger navigation or IO.
   useBrowserLayoutEffect(()=>{const intent=revealShopify.current;if(!intent)return;if(intent.cardId!==cardId||intent.release!==shopifyReleased||shopifyReleased&&shopifyReleased.reason!=="recheck"||shopifyPending||!returnedShopify){revealShopify.current=null;return;}if(shopRows&&shopBlock.current){revealShopify.current=null;shopBlock.current.scrollIntoView({block:"start",behavior:"auto"});shopBlock.current.focus({preventScroll:true});}},[cardId,shopRows,returnedShopify,section,source,shopifyReleased,shopifyPending,revealRequest]);
@@ -161,6 +171,7 @@ export default function OfferEvidenceBoard({offers,cardId,cardName,selectedId=""
         <div className={s.price}>
           <strong>{e.hasPrice?money(offer.price_minor,offer.currency):"Price unavailable"}</strong>
           <span>{offer.currency||"Unknown currency"} · item price</span>
+          {feeEstimate(offer,showSnkrdunkFeeEstimate)}
           {(()=>{const p=cert.blocked?null:positions?.get(offer);if(!p)return null;const check=p.tone==="caution"||p.tone==="warning";return <span className={p.tone==="good"?s.lowest:check?s.caution:s.muted} role={check?"note":undefined}>{p.text}</span>;})()}
           {(()=>{const m=likely.byId.get(offer.offer_id);if(!m)return null;return <>
             {m.rank!=null&&<span className={m.lowest?s.likelyLowest:s.muted}>{m.lowest?`Lowest of ${likelySize(m.group)} likely matches`:`#${m.rank} of ${likelySize(m.group)} likely matches by price`} · not verified</span>}
@@ -223,7 +234,7 @@ export default function OfferEvidenceBoard({offers,cardId,cardName,selectedId=""
     </div>}
   </section>;
   return <section className={s.board} aria-label="Seller offer comparison">
-    <div className={s.toolbar}><strong>Item prices</strong><span>Shipping, taxes and fees are separate.</span></div>
+    <div className={s.toolbar}><strong>Item prices</strong><span>{showSnkrdunkFeeEstimate?"SNKRDUNK estimates include a 3.5% fee. Shipping and taxes are separate.":"Shipping, taxes and fees are separate."}</span></div>
     {returnedShopify>0&&<div className={s.sourceShortcut}>
       <section aria-label="Shopify listing visibility" role="status">
         <strong>{returnedShopify} Shopify {returnedShopify===1?"listing":"listings"}</strong>
@@ -243,10 +254,10 @@ export default function OfferEvidenceBoard({offers,cardId,cardName,selectedId=""
       {section==="available"&&counts.excluded>0&&<button type="button" onClick={()=>setSection("excluded")}>Show excluded listings</button>}
       {section!=="all"&&section!=="available"&&<button type="button" onClick={()=>setSection("available")}>Show comparable listings</button>}
     </section>
-    <details className={s.filters}><summary>Filter &amp; sort <span>{sectionName[section]} · {source==="all"?"All platforms":sourceName(source)} · {sort==="price"?"Lowest comparable price":"Default order"}</span></summary><div className={s.controls}>{controls}<label>Show<select aria-label="Offer status filter" value={section} onChange={e=>setSection(e.target.value as Section)}><option value="all">All listings ({all.length})</option>{sectionOrder.map(key=><option key={key} value={key}>{sectionName[key]} ({counts[key]})</option>)}</select></label><label>Marketplace<select aria-label="Marketplace filter" value={source} onChange={e=>setSource(e.target.value)}><option value="all">All platforms</option>{sources.map(v=><option key={v} value={v}>{sourceName(v)}</option>)}</select></label><label>Order<select aria-label="Offer sort order" value={sort} onChange={e=>setSort(e.target.value)}><option value="source">Default order</option><option value="price">Lowest comparable price</option></select></label></div></details>
+    <details className={s.filters}><summary>Filter &amp; sort <span>{sectionName[section]}{!filteredMarkets && ` · ${source==="all"?"All platforms":sourceName(source)}`} · {sort==="price"?"Lowest comparable price":"Default order"}</span></summary><div className={s.controls}>{controls}<label>Show<select aria-label="Offer status filter" value={section} onChange={e=>setSection(e.target.value as Section)}><option value="all">All listings ({all.length})</option>{sectionOrder.map(key=><option key={key} value={key}>{sectionName[key]} ({counts[key]})</option>)}</select></label>{!filteredMarkets&&<label>Marketplace<select aria-label="Marketplace filter" value={source} onChange={e=>setSource(e.target.value)}><option value="all">All platforms</option>{sources.map(v=><option key={v} value={v}>{sourceName(v)}</option>)}</select></label>}<label>Order<select aria-label="Offer sort order" value={sort} onChange={e=>setSort(e.target.value)}><option value="source">Default order</option><option value="price">Lowest comparable price</option></select></label></div></details>
     {coverage.conflictingListings>0&&<p className={s.alert}>{coverage.conflictingListings} {coverage.conflictingListings===1?"listing has":"listings have"} conflicting details. Check the original listing.</p>}
     {selectionHidden&&<p className={s.alert} role="status">Your selected {sourceName(selected!.source)} listing #{selected!.native_id} is hidden by these filters.</p>}
-    {pinned.length>0&&<section className={s.pinned} aria-label="Pinned offer comparison"><header><h3>Compare {pinned.length}/2 offers</h3><button type="button" onClick={()=>setPins([])}>Clear pins</button></header><p>Pinning changes this view only. It does not select an offer for a quote.</p>{pinned.length===1?<p>Pin one more listing to compare their evidence.</p>:<><p className={s.compareNote}>{sameCohort(pinned)?"Same recorded printing, grade, currency and quantity. Certificate and seller evidence remain separate.":"Different or unverified cohorts. These prices must not be ranked together."}</p><div className={s.tableScroll}><table><thead><tr><th scope="col">Compare</th>{pinned.map(o=><th scope="col" key={o.offer_id}>{offerEvidence(o,clock).seller.label}<small>{sourceName(o.source)} · #{o.native_id}</small><strong>{money(o.price_minor,o.currency)}</strong></th>)}</tr></thead><tbody>{[
+    {pinned.length>0&&<section className={s.pinned} aria-label="Pinned offer comparison"><header><h3>Compare {pinned.length}/2 offers</h3><button type="button" onClick={()=>setPins([])}>Clear pins</button></header><p>Pinning changes this view only. It does not select an offer for a quote.</p>{pinned.length===1?<p>Pin one more listing to compare their evidence.</p>:<><p className={s.compareNote}>{sameCohort(pinned)?"Same recorded printing, grade, currency and quantity. Certificate and seller evidence remain separate.":"Different or unverified cohorts. These prices must not be ranked together."}</p><div className={s.tableScroll}><table><thead><tr><th scope="col">Compare</th>{pinned.map(o=><th scope="col" key={o.offer_id}>{offerEvidence(o,clock).seller.label}<small>{sourceName(o.source)} · #{o.native_id}</small><strong>{money(o.price_minor,o.currency)}</strong>{feeEstimate(o,showSnkrdunkFeeEstimate)}</th>)}</tr></thead><tbody>{[
       ["Grade",(o:Offer)=>shortGrade(offerEvidence(o,clock))+" · seller claim"],
       ["Card match",(o:Offer)=>offerEvidence(o,clock).identityLabel],
       ["Certificate",(o:Offer)=>certState(o,certificateResults[o.offer_id],clock).label],

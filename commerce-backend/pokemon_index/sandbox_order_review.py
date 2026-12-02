@@ -107,6 +107,9 @@ class SandboxOrderReviews:
     def run(self, loop, owner, payload, *, lookup):
         if not self._authorized(owner) or not isinstance(payload, dict):
             raise _invalid()
+        recover_only = not lookup and payload.get("retry") is True and payload.get("recover_only") is True
+        if recover_only:
+            payload = {k: v for k, v in payload.items() if k != "recover_only"}
         payment_retry = not lookup and "payment_retry_proof" in payload
         if lookup or payment_retry:
             expected = {"review", "order_id", "receipt_proof"} if lookup else {"review", "order_id", "confirmed", "payment_retry_proof"}
@@ -154,7 +157,7 @@ class SandboxOrderReviews:
                     receipt.pop("payment", None)
                     receipt["payment_issue"] = "payment_refused"
             else:
-                if not payment_retry and _time(confirm_until) <= _time(loop.now()):
+                if not payment_retry and (recover_only or _time(confirm_until) <= _time(loop.now())):
                     if not payload.get("retry"):
                         raise CommerceError("quote_expired", "The sandbox review expired before confirmation.", 409)
                     # A stale review may recover an existing order, never start another.

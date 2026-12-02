@@ -6,7 +6,15 @@ const hook=require('./helpers/shopifyHookHarness.cjs'),component=require('./help
 const {normalizeCatalog}=require('../src/lib/pokemon/shopifyCatalog.cjs'),{createService}=require('../src/lib/pokemon/shopifyBuyingServer.cjs'),{prepareBnsHandoff}=require('../src/lib/pokemon/shopifyBnsBridge.cjs');
 const {card,product}=require('./shopifyCatalogSamples.cjs');
 const conversation='11111111-1111-4111-8111-111111111111',owner=createHash('sha256').update('owner-a').digest('hex');
-async function until(h,predicate){await h.settle();for(let n=0;n<80&&!predicate();n++){await h.settle();await new Promise(resolve=>setImmediate(resolve));}assert.ok(predicate(),'explicit journey step did not settle');}
+async function until(h,predicate){
+ const deadline=performance.now()+5000;
+ await h.settle();
+ while(!predicate()&&performance.now()<deadline){
+  await new Promise(resolve=>setTimeout(resolve,5));
+  await h.settle();
+ }
+ assert.ok(predicate(),`journey step did not settle (status=${h.value.result.status}, pending=${h.value.pending})`);
+}
 test('offline selected Shopify choice crosses actual route/service/hook/UI into exact checkout and manual BNS while restore performs no provider IO',async t=>{
  let sourceReads=0,activeLease=false;const sourceRequests=[],actions=[],rows=new Map(),key=(o,k,id)=>[o,k,id].join('/');
  const store={async get(o,k,id){return structuredClone(rows.get(key(o,k,id))||null);},async put(o,k,id,value){rows.set(key(o,k,id),structuredClone(value));},async delete(o,k,id){rows.delete(key(o,k,id));}};
