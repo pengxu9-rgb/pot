@@ -58,7 +58,7 @@ def _text(value,field,maximum=2000):
 
 
 def _reply_scope(db,text,languages, *, exact_coordinates=False):
-    t=collector_discovery._norm(text).strip(' .。!！')
+    t=collector_discovery._norm(text).strip(' .。!?')
     language_replies={'japanese':'ja','japanese only':'ja','only japanese':'ja','in japanese':'ja',
         '日本語':'ja','日本語だけ':'ja','日文':'ja','日版':'ja',
         'english':'en','english only':'en','only english':'en','in english':'en','英語':'en','英文':'en','英版':'en'}
@@ -68,8 +68,8 @@ def _reply_scope(db,text,languages, *, exact_coordinates=False):
     if t in variants:return {'variant':variants[t]}
     ball=core.ball_finish_variant(t)
     if ball:return {'variant':ball}
-    if exact_coordinates and t in {'shiny','shiny rare','shiny rarity','色違い','色ちがい'}:
-        return {'rarity':'shiny'}
+    rarity=core.shiny_rarity_filter(t)
+    if exact_coordinates and rarity:return {'rarity':rarity}
     if re.fullmatch(r'\d{1,3}/[a-z0-9\-]{1,32}',t):
         return collector_discovery.validate_scope({'collector_number':t})
     # Full release code only; arbitrary prose cannot silently alter a goal.
@@ -356,8 +356,9 @@ def replay(db,request,*,revision=None):
         elif kind=='refine':refine(turn['scope']);unparsed=None
         elif kind=='reply':
             text=_text(turn['text'],'reply',200)
-            patch=_reply_scope(db,text,previous['scope']['languages'],
-                               exact_coordinates=previous['scope']['task']=='exact_coordinates')
+            scope=previous['scope']
+            patch=_reply_scope(db,text,scope['languages'], exact_coordinates=(
+                scope['task']=='exact_coordinates' or bool(scope.get('requested_exact_card_id'))))
             if patch is not None:
                 refine(patch);unparsed=None
                 if recommendation_mode and previous['scope']['task']=='collection_preferences_needed' and 'set_code' in patch:

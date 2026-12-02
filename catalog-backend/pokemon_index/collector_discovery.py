@@ -39,7 +39,7 @@ def validate_scope(value: dict | None) -> dict:
             item=core.normalize_collector_number(item).upper()
             if not re.fullmatch(r'\d{1,3}/[A-Z0-9\-]{1,32}',item):raise ValueError('invalid collector number')
         elif key=='rarity':
-            if item!='shiny':raise ValueError('unsupported exact-printing rarity filter')
+            if core.shiny_rarity_filter(item)!=item:raise ValueError('unsupported exact-printing rarity filter')
         else:
             item=item.lower()
             if not re.fullmatch(r'[a-z0-9_\-]{1,64}',item):raise ValueError('invalid source-declared variant')
@@ -652,8 +652,8 @@ def execute(db: sqlite3.Connection, question: str, *, limit: int = 50,
                     required_evidence=['verified_depicted_character_artwork_annotations'],
                     next_question='Which depicted character should we inspect first? Subject-card metadata cannot verify cameo appearances; those need source-bound artwork evidence.')
 
-    cid = re.search(r"\b(ja|en):([a-z0-9.\-]+):([^\s:]+):([a-z0-9_\-]+)", text)
-    if 'rarity' in explicit and not (
+    cid = core.PRINTING_ID_IN_QUESTION.search(text)
+    if 'rarity' in explicit and not cid and not (
             'collector_number' in explicit or re.search(r'\b\d{1,3}/[a-z0-9\-]+\b',text)):
         return dict(result, task='need_release_scope', next_question='Which printed set and number should we check for the requested rarity?')
     # An ID followed by a claimed rarity/finish still needs the same exact
@@ -693,11 +693,13 @@ def execute(db: sqlite3.Connection, question: str, *, limit: int = 50,
                     required_evidence=['exact_base_printing_coordinates','verified_card_level_localization_relationship'],
                     next_question='Confirm the original card’s printed language, release, number and version. A translated name or shared number cannot establish an English/Japanese counterpart; verified card-level relationship evidence is needed.')
     numbers = {explicit['collector_number']} if 'collector_number' in explicit else set(re.findall(r"\b\d{1,3}/[a-z0-9\-]+\b", text))
+    if qualified_id:
+        numbers = {cid[3]}
     if numbers:
         if len(numbers) != 1:
             return dict(result, task="need_release_scope", next_question="Which one printed card number should we inspect first?")
         number = core.normalize_collector_number(next(iter(numbers))).upper()
-        sets = release_codes()
+        sets = {cid[2].upper()} if qualified_id else release_codes()
         if len(sets) != 1:
             return dict(result, task="need_release_scope", next_question="Which printed set code or release name accompanies that number?")
         code = next(iter(sets)); marks = ",".join("?" for _ in languages)
@@ -709,8 +711,10 @@ def execute(db: sqlite3.Connection, question: str, *, limit: int = 50,
         lookup=core.catalog_search_internal(db,question,set_code=code,
             language=languages[0] if len(languages)==1 else None,
             variant=explicit.get('variant'),collector_number=number,question_intent=True,limit=100,
-            shiny_rarity=explicit.get('rarity')=='shiny')
-        allowed={card['card_id'] for card in lookup['cards']} if lookup['total']<=100 else set()
+            requested_rarity=explicit.get('rarity'))
+        unmapped=set(lookup.get('unmapped_rarity_ids', ()))
+        allowed=({card['card_id'] for card in lookup['cards']} | unmapped
+                 if lookup['total']+len(unmapped)<=100 else set())
         if qualified_id:
             allowed.intersection_update({core.card_id(cid[1], cid[2], cid[3].upper(), cid[4])})
         rows=[r for r in rows if r['card_id'] in allowed]
@@ -718,11 +722,11 @@ def execute(db: sqlite3.Connection, question: str, *, limit: int = 50,
         if lookup.get('ball_finish_variants'):
             result['requested_source_variants']=lookup['ball_finish_variants']
         if lookup.get('requested_rarity'):
-            result['requested_rarity']='shiny'
+            result['requested_rarity']=lookup['requested_rarity']
         answer = _finish_result(db, dict(result, task="exact_coordinates", status=status,
                   next_question="Confirm this catalog printing before evaluating a marketplace copy." if len(rows)==1 else
                   "Which language and physical finish do you mean?"), rows, limit, offset,_row_capture=_row_capture)
-        if lookup.get('unmapped_rarity_ids') and rows:
+        if any(r['card_id'] in unmapped for r in rows):
             answer['status']='clarification_needed'
             answer['unfulfilled_constraints'].append('shiny_rarity_interpretation')
             answer['next_question']='The source reports rarity S. Do you mean the printed rarity or the depicted coloration? That interpretation needs release-specific evidence.'

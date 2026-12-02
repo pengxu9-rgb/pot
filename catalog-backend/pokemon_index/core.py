@@ -1240,12 +1240,23 @@ def _catalog_subject_matches(db, row, requested_dex, *, literal_name=False, affi
 _BALL_FINISH = re.compile(
     r'(?<![a-z0-9_])(?P<ball>master\s*ball|pok[ée]\s*ball|マスターボール|モンスターボール|'
     r'大师球|大師球|精灵球|精靈球)(?:\s*(?:mirror|reverse(?:\s+holo)?|ミラー))?(?![a-z0-9_])')
-_SHINY_RARITY = re.compile(r'\bshiny(?:\s+(?:rare|rarity))?\b|色(?:違|ちが)い(?:の)?')
+_SHINY_RARITY = re.compile(r'\bshiny(?:\s+(?:(?:ultra\s+)?rare(?:\s+vmax|\s+v)?|rarity))?\b|色(?:違|ちが)い(?:の)?')
 _SHINY_RARITY_LABELS = {'shiny rare', 'shiny ultra rare', 'shiny rare v', 'shiny rare vmax'}
+_SHINY_RARITY_FILTERS = {'shiny'} | _SHINY_RARITY_LABELS
+PRINTING_ID_IN_QUESTION = re.compile(r'\b(ja|en):([a-z0-9.\-]+):([^\s:]+):([a-z0-9_\-]+)', re.I)
 
 
 def has_printing_qualifier(text):
     return bool(_BALL_FINISH.search(text) or _SHINY_RARITY.search(text))
+
+
+def shiny_rarity_filter(phrase):
+    label = ' '.join(phrase.split())
+    if label in _SHINY_RARITY_LABELS:
+        return label
+    if label in {'shiny', 'shiny rarity', '色違い', '色違いの', '色ちがい', '色ちがいの'}:
+        return 'shiny'
+    return None
 
 
 def ball_finish_variant(phrase):
@@ -1259,24 +1270,24 @@ def ball_finish_variant(phrase):
 def _printing_title_constraints(terms, *, identified_printing=False):
     text = ' '.join(terms)
     balls = list(_BALL_FINISH.finditer(text))
-    shiny = _SHINY_RARITY.search(text)
+    shiny = {shiny_rarity_filter(m[0]) for m in _SHINY_RARITY.finditer(text)}
     if not balls and not shiny:
-        return terms, set(), False
+        return terms, set(), set()
     rest = _BALL_FINISH.sub(' ', _SHINY_RARITY.sub(' ', text))
     # Require a separate, recognized species before treating words that can
     # be part of a card title (Master Ball, Shiny Charm) as descriptions.
     # Leave all other title words for the strict subject matcher below.
     if not identified_printing and not _species_title_terms(rest.split())[1]:
-        return terms, set(), False
-    return rest.split(), {ball_finish_variant(m[0]) for m in balls}, bool(shiny)
+        return terms, set(), set()
+    return rest.split(), {ball_finish_variant(m[0]) for m in balls}, shiny
 
 
-def _shiny_rarity_status(db, row):
+def _shiny_rarity_status(db, row, requested):
     from . import card_metadata
     rarity = card_metadata.effective_rarity(db, row['card_id'], row['rarity'])
     if rarity and rarity.casefold() in _SHINY_RARITY_LABELS:
-        return 'matched'
-    if row['language'] == 'ja' and rarity == 'S':
+        return 'matched' if requested <= {'shiny', rarity.casefold()} else 'different'
+    if requested == {'shiny'} and row['language'] == 'ja' and rarity == 'S':
         # SV4a's publisher pairs this specific Pikachu with its ordinary
         # version. Keep the source rarity S; do not generalize S across sets
         # or infer the appearance, authenticity or condition of a seller copy.
@@ -1297,15 +1308,22 @@ def catalog_search_internal(db: sqlite3.Connection, query: str, *,
                             with_source_scans: bool = False,
                             question_intent: bool = False,
                             collector_number: str | None = None,
-                            shiny_rarity: bool = False) -> dict[str, Any]:
+                            requested_rarity: str | None = None) -> dict[str, Any]:
     """Search internal card metadata without weakening public display controls."""
     if not 1 <= limit <= 100 or offset < 0:
         raise ValueError("limit must be 1–100 and offset cannot be negative")
     if type(with_source_scans) is not bool:raise ValueError('source scan filter must be boolean')
     if type(question_intent) is not bool:raise ValueError('question intent must be boolean')
-    if type(shiny_rarity) is not bool:raise ValueError('shiny rarity filter must be boolean')
+    if requested_rarity is not None and requested_rarity not in _SHINY_RARITY_FILTERS:
+        raise ValueError('unsupported exact-printing rarity filter')
     normalized = unicodedata.normalize("NFKC", query).strip()
-    identified_printing = bool(re.search(r'\b(?:ja|en):[a-z0-9.\-]+:\d{1,3}/[a-z0-9\-]+:[a-z0-9_\-]+',normalized,re.I))
+    printing_id = PRINTING_ID_IN_QUESTION.search(normalized)
+    if printing_id:
+        # An ID is one opaque catalog identity. Its collector number need not
+        # follow the grammar used to recognize free-standing numeric coordinates.
+        normalized = normalized[:printing_id.start()] + ' ' + normalized[printing_id.end():]
+    if printing_id or collector_number or re.search(r'\d/\w', normalized):
+        normalized = normalized.rstrip(' ?!。')
     if question_intent:
         # Only bounded command/genre syntax is removed. Every supplied title
         # word and qualifier remains a constraint; unknown words cannot cause
@@ -1315,12 +1333,11 @@ def catalog_search_internal(db: sqlite3.Connection, query: str, *,
         from . import collector_discovery
         if collector_discovery._character_ids(db,collector_discovery._norm(normalized)):
             normalized=re.sub(r'\bcards?\b',' ',normalized,flags=re.I)
-        normalized=re.sub(r'\b(ja|en):([a-z0-9.\-]+):(\d{1,3}/[a-z0-9\-]+):([a-z0-9_\-]+)',r'\1 \2 \3 \4',normalized,flags=re.I)
     if dex_id is not None and (type(dex_id) is not int or not 1 <= dex_id <= 9999):
         raise ValueError("dex_id must be a positive integer below 10000")
     if printing_type not in {None, "prism_star"}:
         raise ValueError("unsupported official printing type")
-    if not normalized and not (set_code or printing_type or dex_id or illustrator):
+    if not normalized and not (printing_id or set_code or printing_type or dex_id or illustrator):
         raise ValueError("a query, set code, printing type, dex ID or illustrator is required")
     terms = [normalize_collector_number(term) for term in normalized.casefold().split()]
     known_languages = {r[0] for r in db.execute('SELECT DISTINCT language FROM card')} | {'en', 'ja'}
@@ -1363,7 +1380,12 @@ def catalog_search_internal(db: sqlite3.Connection, query: str, *,
             else:ambiguous_coordinates=True
         if coordinate_code:
             coordinate_number=terms[i].upper();coordinate_positions.add(i)
-    if collector_number is not None:
+    if printing_id:
+        coordinate_code = printing_id[2].upper()
+        coordinate_number = normalize_collector_number(printing_id[3].upper())
+        ambiguous_coordinates = bool(number_positions or (collector_number is not None and
+            normalize_collector_number(collector_number).upper() != coordinate_number))
+    elif collector_number is not None:
         provided_number=normalize_collector_number(collector_number).upper()
         if not re.fullmatch(r'\d{1,3}/[A-Z0-9\-]{1,32}',provided_number):raise ValueError('invalid collector number')
         coordinate_code=set_code.upper() if set_code else coordinate_code
@@ -1381,11 +1403,13 @@ def catalog_search_internal(db: sqlite3.Connection, query: str, *,
     species_terms={};affiliations={}
     exact_species = {}
     ball_variants = set()
+    rarity_filters = {requested_rarity} if requested_rarity else set()
     unconfirmed_rarities = set()
     if exact_coordinates:
         from . import collector_discovery, collector_character_affiliation
-        title_terms, ball_variants, parsed_shiny = _printing_title_constraints(title_terms, identified_printing=identified_printing)
-        shiny_rarity = shiny_rarity or parsed_shiny
+        title_terms, ball_variants, parsed_shiny = _printing_title_constraints(title_terms, identified_printing=bool(printing_id))
+        if requested_rarity is None:
+            rarity_filters = parsed_shiny
         title_terms, exact_species = _species_title_terms(title_terms)
         for term in title_terms:
             if term in exact_species:
@@ -1425,7 +1449,9 @@ def catalog_search_internal(db: sqlite3.Connection, query: str, *,
         aliases.setdefault(cid, []).extend(names)
     def matches(row: sqlite3.Row) -> bool:
         if ambiguous_coordinates:return False
-        if shiny_rarity and not exact_coordinates:return False
+        if rarity_filters and not exact_coordinates:return False
+        if printing_id and (row['language'] != printing_id[1].lower() or row['variant'] != printing_id[4].lower()):
+            return False
         if ball_variants and not (question_intent and variant):
             if ball_variants != {row['variant']}:return False
         if ambiguous_set_tokens and ambiguous_set_tokens != {row['set_code'].casefold()}:
@@ -1471,10 +1497,10 @@ def catalog_search_internal(db: sqlite3.Connection, query: str, *,
                     literal_name=collector_discovery._mentioned(title_text,term),affiliations=affiliations):return False
             elif not (collector_discovery._mentioned(title_text,term) or term==row['variant'].casefold()):
                 return False
-        if shiny_rarity:
-            rarity_status = _shiny_rarity_status(db, row)
-            if rarity_status == 'different':return False
+        if rarity_filters:
+            rarity_status = _shiny_rarity_status(db, row, rarity_filters)
             if rarity_status == 'unmapped':unconfirmed_rarities.add(row['card_id'])
+            return rarity_status == 'matched'
         return True
     found = [_catalog_card_dict(row) for row in candidates if matches(row)]
     before_filter=len(found)
@@ -1487,7 +1513,8 @@ def catalog_search_internal(db: sqlite3.Connection, query: str, *,
             "printing_type": printing_type, "dex_id": dex_id,
             "illustrator": illustrator, "total": len(found),
             **({"ball_finish_variants": sorted(ball_variants)} if ball_variants else {}),
-            **({"requested_rarity": "shiny", "unmapped_rarity_ids": sorted(unconfirmed_rarities)} if shiny_rarity else {}),
+            **({"requested_rarity": next(iter(rarity_filters)) if len(rarity_filters)==1 else 'multiple',
+                "unmapped_rarity_ids": sorted(unconfirmed_rarities)} if rarity_filters else {}),
             "with_source_scans":with_source_scans,"total_before_source_scan_filter":before_filter,
             "offset": offset, "cards": [_with_metadata(db,c) for c in found[offset:offset + limit]],
             "scope": "internal metadata only; display_allowed controls public APIs"}
