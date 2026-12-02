@@ -37,6 +37,45 @@ def canonical(value):
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(',', ':')).encode()
 
 
+def check_exact_printing_phrases(replay):
+    """Check full shopper utterances and finish replies against known printing IDs."""
+    base = 'Japanese Pikachu SV2A 025/165'
+    jp151 = 'ja:SV2A:025/165:'
+    master, poke = jp151 + 'reverse_masterball', jp151 + 'reverse_pokeball'
+    jp_shiny = 'ja:SV4A:236/190:holo'
+    en_shiny = 'en:SV04.5:131/091:holo'
+    cases = [
+        ((base,), [jp151 + 'normal', master, poke]),
+        ((base + ' Master Ball mirror',), [master]),
+        ((base + ' Poké Ball mirror',), [poke]),
+        ((base + ' Master Ball',), [master]),
+        ((base, 'Master Ball mirror'), [master]),
+        ((base, 'Poké Ball mirror'), [poke]),
+        ((base, 'Master Ball'), [master]),
+        ((base, 'マスターボール'), [master]),
+        (('Japanese shiny Pikachu SV4a 236/190',), [jp_shiny]),
+        (('色違いのピカチュウ SV4a 236/190',), [jp_shiny]),
+        (('Japanese Pikachu SV4a 236/190',), [jp_shiny]),
+        (('English shiny Pikachu SV04.5 131/091',), [en_shiny]),
+        (('English shiny Pikachu SV4a 236/190',), []),
+        (('Japanese shiny Pikachu SV2A 025/165',), []),
+        (('Japanese shiny Mew SV4a 236/190',), []),
+        (('Japanese Mew SV2A 025/165 Master Ball mirror',), []),
+    ]
+    results = []
+    for utterances, expected_ids in cases:
+        turns = [{'type': 'ask', 'question': utterances[0]}]
+        turns.extend({'type': 'reply', 'text': text} for text in utterances[1:])
+        payload = {'turns': turns, 'limit': 5}
+        chat = replay(payload)
+        actual = sorted(card['card_id'] for card in chat['candidate_cards'])
+        require(actual == sorted(expected_ids), f'{utterances!r}: expected {expected_ids}, got {actual}')
+        require(chat['target_intent'] is None and not chat['physical_copy_verified'],
+                f'{utterances!r}: finding a printing unexpectedly confirmed a physical copy or selected it')
+        results.append({'kind': 'exact_printing_phrase', 'payload': payload, 'chat': chat})
+    return results
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--phase', choices=['build','verify'], required=True)
@@ -292,6 +331,7 @@ def main():
         target = 'ja:SV4A:349/190:holo'
         @runtime.catalog_request
         def verify_chain(db):
+            chain_checks.extend(check_exact_printing_phrases(lambda payload: journey.replay(db, payload, revision=revision)))
             require(not db.execute("SELECT 1 FROM discovery_card_facet WHERE card_id=? AND facet_type='dex_id' LIMIT 1", (target,)).fetchone(), 'actual target unexpectedly gained a fabricated dex facet')
             for query in ['ja Charizard ex SV4A 349/190', 'ja リザードンex SV4A 349/190', 'Charizard ex ja SV4A 349/190']:
                 body = core.catalog_search_internal(db, query, limit=12)
@@ -394,7 +434,7 @@ def main():
         thread.start()
         try:
             http_cases=[{'payload':{'turns':[{'type':'ask','question':sample['question']}],'limit':20},'expected':sample['chat']} for sample in representative]
-            http_cases += [{'payload':row['payload'],'expected':row['chat'],'kind':row['kind']} for row in chain_checks if row.get('kind') in {'prior_selected','multi_turn','negative_exact_chat'}]
+            http_cases += [{'payload':row['payload'],'expected':row['chat'],'kind':row['kind']} for row in chain_checks if row.get('kind') in {'prior_selected','multi_turn','negative_exact_chat','exact_printing_phrase'}]
             for sample in http_cases:
                 payload=sample['payload']
                 connection=http.client.HTTPConnection('127.0.0.1',allowed_port,timeout=15)

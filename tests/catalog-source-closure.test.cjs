@@ -20,3 +20,10 @@ test('the independent catalog preserves its deployed closure, family evidence an
   assert.equal(source_policy_sha256,sha(JSON.stringify(names.filter(n=>n!=='source-family-admission-v1.json').map(n=>[n,current['pokemon_index/'+n]]))));
   assert.equal(capsule.active_count,811);assert.equal(capsule.capture_count,811);
 });
+
+test('exact shopper printing requests and replies use the independent catalog', () => {
+  const script = path.resolve(root, '../cloud/pokemon/catalog/test_exact_printing_phrases.py');
+  const result = spawnSync('python3', ['-B', script], { encoding: 'utf8', timeout: 30000 });
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stderr);
+});

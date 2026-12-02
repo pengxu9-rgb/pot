@@ -18,12 +18,12 @@ def _norm(text: str) -> str:
 
 
 def validate_scope(value: dict | None) -> dict:
-    """Explicit follow-up choices override language/release/number/finish text.
+    """Validate catalog filters, including exact-printing rarity clarifications.
 
     These are catalog filters, never evidence of a physical printing.
     """
     if value is None:return {}
-    if not isinstance(value,dict) or set(value)-{'language','set_code','collector_number','variant'}:
+    if not isinstance(value,dict) or set(value)-{'language','set_code','collector_number','variant','rarity'}:
         raise ValueError('unsupported collector scope')
     result={}
     for key,item in value.items():
@@ -38,6 +38,8 @@ def validate_scope(value: dict | None) -> dict:
         elif key=='collector_number':
             item=core.normalize_collector_number(item).upper()
             if not re.fullmatch(r'\d{1,3}/[A-Z0-9\-]{1,32}',item):raise ValueError('invalid collector number')
+        elif key=='rarity':
+            if item!='shiny':raise ValueError('unsupported exact-printing rarity filter')
         else:
             item=item.lower()
             if not re.fullmatch(r'[a-z0-9_\-]{1,64}',item):raise ValueError('invalid source-declared variant')
@@ -198,7 +200,7 @@ def _chronological_order_requested(text: str) -> bool:
 def _finish_result(db, result: dict, rows: list, limit: int, offset: int, *, _row_capture=None) -> dict:
     text = _norm(result['question'])
     explicit=result.get('requested_scope',{})
-    rows=[r for r in rows if all(r[k]==v for k,v in explicit.items())]
+    rows=[r for r in rows if all(r[k]==v for k,v in explicit.items() if k!='rarity')]
     suffix=requested_name_suffix(db,result['question'],result['languages'])
     if suffix:
         rows=[r for r in rows if name_has_suffix(r['name'],r['language'],suffix)]
@@ -246,9 +248,11 @@ def _finish_result(db, result: dict, rows: list, limit: int, offset: int, *, _ro
         result['unfulfilled_constraints'].append('physical_variant_completeness')
     elif 'variant' in explicit:
         finish={explicit['variant']}
-    elif re.search(r'master\s*ball|マスターボール|大师球', text):
+    elif result.get('requested_source_variants'):
+        finish=set(result['requested_source_variants'])
+    elif result['task']!='exact_coordinates' and re.search(r'master\s*ball|マスターボール|大师球', text):
         finish = {'reverse_masterball'}
-    elif re.search(r'poke\s*ball|poké\s*ball|モンスターボール|精灵球', text):
+    elif result['task']!='exact_coordinates' and re.search(r'poke\s*ball|poké\s*ball|モンスターボール|精灵球', text):
         finish = {'reverse_pokeball'}
     elif re.search(r'non[ -]?holo|non[ -]?foil|ノンホロ', text):
         finish = {'normal'}
@@ -559,7 +563,7 @@ def execute(db: sqlite3.Connection, question: str, *, limit: int = 50,
         return dict(result,task='card_type_scope_needed',status='clarification_needed',
                     required_evidence=['card_type_era_and_collection_scope','single_cards_vs_sealed_contents_plan'],
                     next_question='Do you mean modern ex cards or another era, and which releases? Starter boxes and booster packs are not proof of a complete card-type checklist.')
-    if re.search(r'\bshiny\b|色違い',text) and re.search(r'all|dex|list|全部|一覧|図鑑',text):
+    if re.search(r'\bshiny\b|色違い|色ちがい',text) and re.search(r'\ball\b|dex|list|全部|一覧|図鑑',text):
         return dict(result,task='classification_evidence_needed',status='blocked',
                     required_evidence=['source_bound_shiny_depiction_and_card_type_annotations'],
                     next_question='Should we scope the shiny depiction checklist to a release? Shiny Pokémon, shiny paper, Radiant and Shining card types need distinct evidence.')
@@ -649,7 +653,14 @@ def execute(db: sqlite3.Connection, question: str, *, limit: int = 50,
                     next_question='Which depicted character should we inspect first? Subject-card metadata cannot verify cameo appearances; those need source-bound artwork evidence.')
 
     cid = re.search(r"\b(ja|en):([a-z0-9.\-]+):([^\s:]+):([a-z0-9_\-]+)", text)
-    if cid:
+    if 'rarity' in explicit and not (
+            'collector_number' in explicit or re.search(r'\b\d{1,3}/[a-z0-9\-]+\b',text)):
+        return dict(result, task='need_release_scope', next_question='Which printed set and number should we check for the requested rarity?')
+    # An ID followed by a claimed rarity/finish still needs the same exact
+    # printing check as a named search. The ID alone cannot validate the claim.
+    extra_text = text[:cid.start()] + ' ' + text[cid.end():] if cid else ''
+    qualified_id = cid and ('rarity' in explicit or core.has_printing_qualifier(extra_text))
+    if cid and not qualified_id:
         card_id = core.card_id(cid[1], cid[2], cid[3].upper(), cid[4])
         card = db.execute("SELECT * FROM card WHERE card_id=?", (card_id,)).fetchone()
         if card is None:
@@ -697,13 +708,25 @@ def execute(db: sqlite3.Connection, question: str, *, limit: int = 50,
         # and conflicting suffixes must not be silently discarded here.
         lookup=core.catalog_search_internal(db,question,set_code=code,
             language=languages[0] if len(languages)==1 else None,
-            variant=explicit.get('variant'),collector_number=number,question_intent=True,limit=100)
+            variant=explicit.get('variant'),collector_number=number,question_intent=True,limit=100,
+            shiny_rarity=explicit.get('rarity')=='shiny')
         allowed={card['card_id'] for card in lookup['cards']} if lookup['total']<=100 else set()
+        if qualified_id:
+            allowed.intersection_update({core.card_id(cid[1], cid[2], cid[3].upper(), cid[4])})
         rows=[r for r in rows if r['card_id'] in allowed]
         status = "target_candidate" if len(rows) == 1 else "printing_clarification_needed" if rows else "no_match"
-        return _finish_result(db, dict(result, task="exact_coordinates", status=status,
+        if lookup.get('ball_finish_variants'):
+            result['requested_source_variants']=lookup['ball_finish_variants']
+        if lookup.get('requested_rarity'):
+            result['requested_rarity']='shiny'
+        answer = _finish_result(db, dict(result, task="exact_coordinates", status=status,
                   next_question="Confirm this catalog printing before evaluating a marketplace copy." if len(rows)==1 else
                   "Which language and physical finish do you mean?"), rows, limit, offset,_row_capture=_row_capture)
+        if lookup.get('unmapped_rarity_ids') and rows:
+            answer['status']='clarification_needed'
+            answer['unfulfilled_constraints'].append('shiny_rarity_interpretation')
+            answer['next_question']='The source reports rarity S. Do you mean the printed rarity or the depicted coloration? That interpretation needs release-specific evidence.'
+        return answer
 
     if artists or re.search(r"\bartist\b|illustrat|イラストレーター|画師|绘师|插画师", text):
         if len(artists) != 1:
