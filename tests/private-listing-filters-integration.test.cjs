@@ -40,9 +40,9 @@ function page(t) {
   const state={flow,card,ready:true,sheet:"compare",pending:"",error:"",thread:{id:"offline-chat"},messages:[],
     cards:[],history:[],bookmarks:[],compareIds:[],feedback:{},shopify:{research:shop,pending:false,hidden:false}};
   const shopChoice={result:{choice:null},pending:false,release(){}};
-  let choiceArgs;
+  let choiceArgs,agentArgs;
   const deps={"next/link":asModule(empty),"lucide-react":new Proxy({},{get:()=>empty}),
-    "./useMobileAgent":asModule(()=>state),"./useShopifyChoice":asModule(args=>{choiceArgs=args;return shopChoice;}),
+    "./useMobileAgent":asModule(args=>{agentArgs=args;return state;}),"./useShopifyChoice":asModule(args=>{choiceArgs=args;return shopChoice;}),
     "./OfferEvidenceBoard":asModule(Board),"./ShopifyBuyingPaths":asModule(ShopifyPaths),
     "./BnsSandboxOrder":{...asModule(Order),BnsSandboxResume:empty},"../live/BnsReview":asModule(Review),
     "./PrivateDecisionReview":asModule(empty),"./BnsSandboxDestination":asModule(empty),"./OfferJourney":asModule(empty),
@@ -56,6 +56,8 @@ function page(t) {
   return {sheet,state,clock,shopChoice,shop9,shop10,chosen,receipt,render,
     view:()=>renderToStaticMarkup(workspace().dialog),workspace,
     board:()=>sheet(Board)[0].props,choiceArgs:()=>choiceArgs,
+    activeGradeFilter:()=>agentArgs.customGradeFilter,
+    rerenderFilters(){holder.update({});render();},
     filters(patch={}){
       holder.tree.props.listingFilters.controls.props.onChange({...defaultOfferFilters(),...patch});
       holder.update({});render();
@@ -110,4 +112,20 @@ test("a filtered-out Buy&Ship seller loses its quote, checkout and selected-list
     assert.equal(h.sheet(Order)[0].props.quote,originalQuote);
     assert.equal(h.sheet(Order)[0].props.listing,h.chosen);
   }
+});
+
+test("a PSA grade selected in chat updates the grade choices and keeps marketplaces and fee estimate",t=>{
+  const h=page(t);
+  assert.equal(h.activeGradeFilter(),undefined);
+  h.filters({markets:["snkrdunk"],grades:["BGS:9.5","PSA:10"],estimateSnkrdunkFee:true});
+  assert.equal(h.activeGradeFilter().selectPsaGrade("9.5"),false);
+  h.rerenderFilters();
+  assert.deepEqual(Array.from(h.workspace().listingFilters.controls.props.value.grades),["BGS:9.5","PSA:10"]);
+  assert.equal(h.activeGradeFilter().selectPsaGrade("9"),true);
+  h.rerenderFilters();
+  const choices=h.workspace().listingFilters.controls.props.value;
+  assert.deepEqual(Array.from(choices.grades),["PSA:9"]);
+  assert.deepEqual(Array.from(choices.markets),["snkrdunk"]);
+  assert.equal(choices.estimateSnkrdunkFee,true);
+  assert.deepEqual(h.board().offers.map(o=>o.offer_id),["53002"]);
 });

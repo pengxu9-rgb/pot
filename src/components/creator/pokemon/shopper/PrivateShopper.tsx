@@ -2,7 +2,7 @@
 import {useState,type ComponentProps} from "react";
 import type {Offer} from "@/lib/pokemon/commerceTypes";
 import ShopperOfferFilters,{type ShopperOfferFilterValue} from "./ShopperOfferFilters";
-const {defaultOfferFilters,matchesOfferFilters}=require("@/lib/pokemon/shopperOfferFilters.cjs");
+const {defaultOfferFilters,matchesOfferFilters,gradeChoices}=require("@/lib/pokemon/shopperOfferFilters.cjs");
 import MobileAgent from "./MobileAgent";
 import PrivateWorkspace from "./PrivateWorkspace";
 import {PartnerHandoffProvider} from "./PartnerHandoff";
@@ -19,6 +19,12 @@ export default function PrivateShopper({partnerOrigin,...props}:Props) {
     matches:(offer:Offer)=>matchesOfferFilters(offer,choices,enabled),
     customized:choices.markets!==null||choices.grades!==null,
     customGrade:choices.grades!==null,
+    selectPsaGrade:(grade:string)=>{
+      const id="PSA:"+grade;
+      if(!gradeChoices.includes(id))return false;
+      setChoices(current=>({...current,grades:[id]}));
+      return true;
+    },
     showFee:choices.estimateSnkrdunkFee,
     showShopify:choices.markets===null||choices.markets.includes("shopify"),
   };

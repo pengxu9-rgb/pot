@@ -11,7 +11,7 @@ import s from "./PrivateWorkspace.module.css";
 
 type Agent=ReturnType<typeof useMobileAgent>;
 export type ListingFilters={
-  controls:ReactNode; matches:(offer:Offer)=>boolean; customized:boolean; customGrade:boolean; showFee:boolean; showShopify:boolean;
+  controls:ReactNode; matches:(offer:Offer)=>boolean; customized:boolean; customGrade:boolean; selectPsaGrade:(grade:string)=>boolean; showFee:boolean; showShopify:boolean;
 };
 export type WorkspaceProps={
   listingFilters?:ListingFilters; offerCount?:number;

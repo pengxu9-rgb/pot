@@ -36,7 +36,7 @@ function harness(catalog,extra={},savedThread=null,onChatAction=null,firstWorksp
     if(modules.has(filename))return modules.get(filename);
     const moduleValue={exports:{}},compiled=ts.transpileModule(fs.readFileSync(filename,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020}}).outputText;
     vm.runInNewContext(compiled,{exports:moduleValue.exports,module:moduleValue,require(id){
-      if(id==='./useShopifyCatalog')return require('./helpers/disabledShopifyHook.cjs');
+      if(id==='./useShopifyCatalog')return extra.shopifyEnabled ? load('shopper/useShopifyCatalog.ts') : require('./helpers/disabledShopifyHook.cjs');
       if(id==='./useSoldReference')return require('./helpers/disabledSoldReferenceHook.cjs');
       if(id==='react')return React;
       if(id==='next/navigation')return{useRouter:()=>({replace(){}}),useSearchParams:()=>({get:()=>desired})};
@@ -46,7 +46,7 @@ function harness(catalog,extra={},savedThread=null,onChatAction=null,firstWorksp
       if(id.startsWith('@/lib/'))return localRequire(path.resolve(__dirname,'../src/lib',id.slice('@/lib/'.length)));
       throw Error('Unexpected import: '+id);
     },AbortController,Date,Set,Map,Error,crypto:require('node:crypto').webcrypto,setTimeout:(fn,ms)=>{const t=setTimeout(fn,ms);t.unref?.();return t;},clearTimeout,
-      window:{history:{replaceState(){}}}});
+      document:{visibilityState:"visible",addEventListener(){},removeEventListener(){}},window:{history:{replaceState(){}},addEventListener(){},removeEventListener(){}}});
     modules.set(filename,moduleValue.exports);return moduleValue.exports;
   }
   const useMobileAgent=load('shopper/useMobileAgent.ts').default;
@@ -58,7 +58,7 @@ function harness(catalog,extra={},savedThread=null,onChatAction=null,firstWorksp
   const agent=()=>requests.filter(r=>r.operation==='chat-send').map(r=>r.payload.text);
   const gradeKept=()=>requests.filter(r=>r.operation==='chat-send').map(r=>r.payload.grade_kept===true);
   const researchQueries=()=>requests.filter(r=>r.operation==='commerce/research').map(r=>r.payload.query);
-  return{requests,searches,checks,agent,gradeKept,researchQueries,settle,replaceServer(value){thread=value;},get value(){return value;}};
+  return{requests,searches,checks,agent,gradeKept,researchQueries,settle,setCustomGradeFilter(filter){options.customGradeFilter=filter;dirty=true;},replaceServer(value){thread=value;},get value(){return value;}};
 }
 async function onScreen(h){
   // The shopper opened seller listings for the AR: that card is now on screen.
@@ -130,6 +130,33 @@ test('the kept grade is used when the shopper then checks seller listings for a 
   await h.value.researchCard(gengar);await h.settle();
   assert.deepEqual(h.checks(),[gengar.card_id]);assert.match(h.researchQueries()[0],/PSA 9$/);
   h.value.newChat();await h.settle();assert.equal(h.value.flow.grade,'','New Chat drops the typed grade');
+});
+test('chat refreshes use the selected grade filter before querying either seller service',async()=>{
+  const h=harness({}, {shopifyEnabled:true});
+  await h.settle();
+  await h.value.send('Japanese Gengar PSA 10 under $1500');await h.settle();
+  await h.value.researchCard(AR);await h.settle();
+  const checkQueries=()=>h.requests.filter(r=>r.operation==='commerce/research').map(r=>r.payload);
+  const assertBoth=(queries,grade)=>{
+    assert.equal(queries.length,2);
+    assert.deepEqual(queries.map(q=>q.platforms.join(',')).sort(),['shopify','snkrdunk,mercari']);
+    for(const q of queries)assert.equal(q.query,shared.cardResearchQuery(AR,grade));
+  };
+  assertBoth(checkQueries(),'PSA 10');
+  const selections=[];
+  h.setCustomGradeFilter({selectPsaGrade(grade){selections.push(grade);return grade!=='9.5';}});
+  await h.settle();
+  await h.value.send('refresh offers');await h.settle();
+  assertBoth(checkQueries().slice(2),'');
+  await h.value.send('actually PSA 9 instead');await h.settle();
+  assertBoth(checkQueries().slice(4),'PSA 9');
+  await h.value.send('the 173/165 one. has the price gone up or down lately?');await h.settle();
+  assertBoth(checkQueries().slice(6),'');
+  assert.deepEqual(selections,['9'],'only the explicit grade command changes the filter');
+  await h.value.send('PSA 9.5');await h.settle();
+  assert.deepEqual(selections,['9','9.5']);
+  assert.match(h.value.localTurn.answer,/unavailable in the Grade filter/);
+  assert.equal(checkQueries().length,8,'unsupported filter grade triggers no new query');
 });
 test('an exact printing with a grade still opens the printing choice from the catalog search',async()=>{
   const h=harness({'Charizard ex SV3 223/197':[{...AR,card_id:'en:SV3:223/197:holo',name:'Charizard ex',set_code:'SV3',collector_number:'223/197'}]});await h.settle();

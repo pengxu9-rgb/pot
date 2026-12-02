@@ -3,7 +3,7 @@ import type {Research,Selection,Handoff} from "@/lib/pokemon/commerceTypes";
 import s from "./OfferJourney.module.css";
 const {sourceReadinessView,sourceReadAllowed}=require("@/lib/pokemon/sourceReadiness.cjs");
 const {handoffView}=require("@/lib/pokemon/bnsChatState.cjs");
-export default function OfferJourney({research,selection,receipt,browsingBeta=false,clock=Date.now()}:{research?:Research|null;selection?:Selection|null;receipt?:Handoff|null;browsingBeta?:boolean;clock?:number}){
+export default function OfferJourney({research,selection,receipt,browsingBeta=false,sandboxOrders=false,clock=Date.now()}:{research?:Research|null;selection?:Selection|null;receipt?:Handoff|null;browsingBeta?:boolean;sandboxOrders?:boolean;clock?:number}){
   const readiness=sourceReadinessView(research,browsingBeta),expired=!!selection&&Date.parse(selection.expires_at)<=clock;
   const handoff=receipt?handoffView(receipt,clock,selection?.expires_at):null;
   const canCheck=readiness.live&&(!selection||sourceReadAllowed(research,selection.offer.source));
@@ -16,6 +16,6 @@ export default function OfferJourney({research,selection,receipt,browsingBeta=fa
       <li><span>2</span><div><strong>Recheck your exact listing</strong><p>{browsingBeta?"Seller price and availability checks are switched off here. Catalog cards are not current seller listings.":selection?(expired?"Selection expired. Research and choose the listing again.":"Listing selected. Continuing rechecks its price, availability and card evidence; a selection does not reserve stock."):"Choose a seller listing before requesting a fresh availability and price check."}</p></div></li>
       <li><span>3</span><div><strong>Review the BNS next step</strong><p>{browsingBeta?"BNS quote requests are off in this beta.":handoff?`${handoff.title}. Review the selected URL, option and destination.`:!canCheck?"A new BNS check needs active source access and a selected listing.":quotes?"A supported quote can be checked after your listing choice and destination. Choose any provider option explicitly.":manual?"A manual URL request is available. Opening BNS does not submit an order or confirm its price.":"BNS quoting and handoff are not enabled for this check."}</p></div></li>
     </ol>
-    <p className={s.limit}>Orders and payments disabled. A quote or copied URL is not an order, a stock reservation or card authentication.</p>
+    <p className={s.limit}>{sandboxOrders?"Eligible Buy&Ship listings can proceed to sandbox checkout after you review the delivered quote.":"Orders and payments disabled. A quote or copied URL is not an order, a stock reservation or card authentication."}</p>
   </section>;
 }

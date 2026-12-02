@@ -94,3 +94,9 @@ test("a changed listing or unsafe order response clears the selection and never 
     assert.equal(h.value.receipt,null);assert.equal(h.value.selection,null);assert.ok(h.value.error);assert.ok(h.requests.every(r=>!r.operation.includes("order")&&!r.operation.includes("pay")));
   }
 });
+
+test("sandbox order guidance describes the eligible checkout path",()=>{
+  const html=render({sandboxOrders:true});
+  assert.match(html,/sandbox checkout after you review the delivered quote/);
+  assert.doesNotMatch(html,/Orders and payments disabled/);
+});
