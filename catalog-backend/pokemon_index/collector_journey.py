@@ -57,20 +57,20 @@ def _text(value,field,maximum=2000):
     return collector_inventory._text(value,field,maximum)
 
 
-def _reply_scope(db,text,languages):
-    t=collector_discovery._norm(text).strip(' .。!！')
+def _reply_scope(db,text,languages, *, exact_coordinates=False):
+    t=collector_discovery._norm(text).strip(' .。!?')
     language_replies={'japanese':'ja','japanese only':'ja','only japanese':'ja','in japanese':'ja',
         '日本語':'ja','日本語だけ':'ja','日文':'ja','日版':'ja',
         'english':'en','english only':'en','only english':'en','in english':'en','英語':'en','英文':'en','英版':'en'}
     if t in language_replies:return {'language':language_replies[t]}
     variants={'normal':'normal','non-holo':'normal','non holo':'normal','ノンホロ':'normal',
-        'holo':'holo','holographic':'holo','ホロ':'holo',
-        'master ball':'reverse_masterball','master ball reverse':'reverse_masterball',
-        'マスターボール':'reverse_masterball','大师球':'reverse_masterball',
-        'poke ball':'reverse_pokeball','poké ball':'reverse_pokeball','poke ball reverse':'reverse_pokeball',
-        'モンスターボール':'reverse_pokeball','精灵球':'reverse_pokeball'}
+        'holo':'holo','holographic':'holo','ホロ':'holo'}
     if t in variants:return {'variant':variants[t]}
-    if re.fullmatch(r'\d{1,3}/[a-z0-9\-]{1,32}',t):
+    ball=core.ball_finish_variant(t)
+    if ball:return {'variant':ball}
+    rarity=core.shiny_rarity_filter(t)
+    if exact_coordinates and rarity:return {'rarity':rarity}
+    if core.PRINTED_NUMBER.fullmatch(t):
         return collector_discovery.validate_scope({'collector_number':t})
     # Full release code only; arbitrary prose cannot silently alter a goal.
     if db.execute('SELECT 1 FROM card WHERE set_code=? LIMIT 1',(t.upper(),)).fetchone():return {'set_code':t.upper()}
@@ -289,7 +289,7 @@ def replay(db,request,*,revision=None):
         # A printed number supplied later is still a hard identity constraint.
         # Preferences cannot turn this narrowed goal back into soft discovery.
         if 'collector_number' in checked:hard_exact_goal=True;recommendation_mode=False
-        if set(patch)-{'language','set_code','collector_number','variant'}:raise ValueError('unsupported scope patch')
+        if set(patch)-{'language','set_code','collector_number','variant','rarity'}:raise ValueError('unsupported scope patch')
         newer=dict(filters)
         for k,v in patch.items():
             if v is None:newer.pop(k,None)
@@ -339,7 +339,7 @@ def replay(db,request,*,revision=None):
             baseline_query=collector_recommendation.positive_query(db,question) if collector_recommendation.is_goal(question) else question
             baseline=collector_discovery.execute(db,baseline_query,limit=1)
             hard_exact_goal=(baseline['task']=='exact_coordinates' or bool(baseline.get('requested_exact_card_id'))
-                or bool(re.search(r'(?<![a-z0-9/])\d{1,3}/[a-z0-9\-]{1,32}(?![a-z0-9/])',collector_discovery._norm(question))))
+                or bool(core.PRINTED_NUMBER.search(collector_discovery._norm(question))))
             if baseline['task']=='two_card_comparison':
                 active_comparison=baseline['comparison']
             recommendation_mode=(not hard_exact_goal and collector_recommendation.is_goal(question) and baseline['task'] in {
@@ -356,7 +356,9 @@ def replay(db,request,*,revision=None):
         elif kind=='refine':refine(turn['scope']);unparsed=None
         elif kind=='reply':
             text=_text(turn['text'],'reply',200)
-            patch=_reply_scope(db,text,previous['scope']['languages'])
+            scope=previous['scope']
+            patch=_reply_scope(db,text,scope['languages'], exact_coordinates=(
+                scope['task']=='exact_coordinates' or bool(scope.get('requested_exact_card_id'))))
             if patch is not None:
                 refine(patch);unparsed=None
                 if recommendation_mode and previous['scope']['task']=='collection_preferences_needed' and 'set_code' in patch:
