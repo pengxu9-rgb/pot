@@ -1,0 +1,113 @@
+"use strict";
+const test=require("node:test"),assert=require("node:assert/strict");
+const React=require("react"),{renderToStaticMarkup}=require("react-dom/server");
+const component=require("./helpers/shopifyBuyingUiHarness.cjs");
+const sample=require("./commerceSamples.cjs"),{product}=require("./shopifyCatalogSamples.cjs");
+const {normalizeCatalog}=require("../src/lib/pokemon/shopifyCatalog.cjs");
+const {defaultOfferFilters}=require("../src/lib/pokemon/shopperOfferFilters.cjs");
+
+// Mount the two real page layers. Network-backed agent state and order submission
+// are replaced at their component boundaries so this test cannot place an order.
+const empty=()=>null,asModule=component=>({__esModule:true,default:component});
+const Board=()=>null,Order=()=>null,Review=()=>null,ShopifyPaths=()=>null;
+function find(tree,type){
+  if(Array.isArray(tree))return tree.flatMap(node=>find(node,type));
+  if(!React.isValidElement(tree))return [];
+  return [...(tree.type===type?[tree]:[]),...find(tree.props.children,type)];
+}
+function page(t) {
+  const features={browsingBeta:true,readOnlyOffers:true,readOnlySources:["snkrdunk","mercari"],
+    shopifyEnabled:true,shopifyBuyingEnabled:true,bnsSandboxPreview:true,bnsSandboxOrders:true,orderPartition:"offline-preview"};
+  const holder=component("PrivateShopper.tsx",features,{"./MobileAgent":asModule(empty),"./PrivateWorkspace":asModule(empty),
+    "./PartnerHandoff":{},"./ShopperOfferFilters":asModule(empty)});
+  const clock=Date.parse("2026-10-22T01:05:00Z"),chosen=sample.offer(),receipt=sample.preview();
+  const card={card_id:sample.research().card_id,name:"Pikachu",language:"ja",set_code:"SV2A",collector_number:"173/165"};
+  const snkr=(id,grade)=>({...chosen,offer_id:id,source:"snkrdunk",native_id:id,
+    url:"https://snkrdunk.com/apparels/12345/used/"+id,grade:{...chosen.grade,value:grade}});
+  const offers=[chosen,snkr("53001","10"),snkr("53002","9"),
+    {...chosen,offer_id:"mercari9",grade:{...chosen.grade,value:"9"}}];
+  const products=["10","9"].map((grade,i)=>{
+    const p=product({id:String(i+1),number:"173/165"});
+    p.title=p.variants[0].title="Synthetic Japanese Pikachu SV2A 173/165 PSA "+grade;
+    return p;
+  });
+  const shop=normalizeCatalog({products},card,{now:clock});
+  const shop9=shop.offers.find(o=>o.grade.value==="9"),shop10=shop.offers.find(o=>o.grade.value==="10");
+  receipt.sandbox_order_recipient={country:"HK"};
+  receipt.sandbox_order_review="fixture-review";
+  const flow={research:{...sample.research(),offers},chosen,selection:sample.selection(),receipt,clock,
+    grade:"10",currency:"JPY",country:"HK",region:"",pending:"",rows:offers,certificateResults:{}};
+  const state={flow,card,ready:true,sheet:"compare",pending:"",error:"",thread:{id:"offline-chat"},messages:[],
+    cards:[],history:[],bookmarks:[],compareIds:[],feedback:{},shopify:{research:shop,pending:false,hidden:false}};
+  const shopChoice={result:{choice:null},pending:false,release(){}};
+  let choiceArgs;
+  const deps={"next/link":asModule(empty),"lucide-react":new Proxy({},{get:()=>empty}),
+    "./useMobileAgent":asModule(()=>state),"./useShopifyChoice":asModule(args=>{choiceArgs=args;return shopChoice;}),
+    "./OfferEvidenceBoard":asModule(Board),"./ShopifyBuyingPaths":asModule(ShopifyPaths),
+    "./BnsSandboxOrder":{...asModule(Order),BnsSandboxResume:empty},"../live/BnsReview":asModule(Review),
+    "./PrivateDecisionReview":asModule(empty),"./BnsSandboxDestination":asModule(empty),"./OfferJourney":asModule(empty),
+    "../live/LiveCollector":{CurrentCards:({children})=>children,CatalogArtwork:empty},
+    "../live/PsaCertificate":asModule(empty),"../live/CertificateEvidence":asModule(empty)};
+  const mobile=component("MobileAgent.tsx",holder.tree.props,deps);
+  t.after(()=>{mobile.dispose();holder.dispose();});
+  const render=()=>mobile.update(holder.tree.props);
+  const workspace=()=>mobile.tree.props.children.props;
+  const sheet=(part)=>find(workspace().dialog,part);
+  return {sheet,state,clock,shopChoice,shop9,shop10,chosen,receipt,render,
+    view:()=>renderToStaticMarkup(workspace().dialog),workspace,
+    board:()=>sheet(Board)[0].props,choiceArgs:()=>choiceArgs,
+    filters(patch={}){
+      holder.tree.props.listingFilters.controls.props.onChange({...defaultOfferFilters(),...patch});
+      holder.update({});render();
+    }};
+}
+
+test("the private comparison intersects marketplace and grade choices with Shopify variants and the active buying path",t=>{
+  const h=page(t);
+  assert.equal(h.workspace().offerCount,6);
+  h.filters({markets:["snkrdunk","shopify"],grades:["PSA:9"],estimateSnkrdunkFee:true});
+  assert.deepEqual(h.board().offers.map(o=>o.offer_id),["53002",h.shop9.offer_id]);
+  assert.equal(h.board().shopifyReturnedCount,1);
+  assert.equal(h.board().requestedPsaGrade,"");
+  assert.equal(h.choiceArgs().requestedGrade,"");
+  assert.equal(h.board().showSnkrdunkFeeEstimate,true);
+  assert.equal(h.workspace().offerCount,2);
+  h.shopChoice.result.choice=h.shop10.shopify_catalog;h.render();
+  assert.equal(h.sheet(ShopifyPaths).length,0,"the pre-filter Shopify variant may not continue");
+  h.shopChoice.result.choice=h.shop9.shopify_catalog;h.render();
+  assert.equal(h.sheet(ShopifyPaths).length,1,"the matching Shopify variant keeps its buying path");
+  h.filters({markets:["snkrdunk"],grades:["PSA:9"]});
+  assert.deepEqual(h.board().offers.map(o=>o.offer_id),["53002"]);
+  assert.equal(h.board().shopifyReturnedCount,0);
+  assert.equal(h.board().onShopifyReveal,undefined);
+  assert.equal(h.sheet(ShopifyPaths).length,0);
+  h.filters({markets:[],grades:null});
+  assert.equal(h.workspace().offerCount,0);
+  assert.deepEqual(h.board().offers,[]);
+  h.filters();
+  assert.equal(h.workspace().offerCount,6);
+  assert.equal(h.board().shopifyReturnedCount,2);
+  assert.equal(h.board().requestedPsaGrade,"10");
+  assert.equal(h.sheet(ShopifyPaths).length,1);
+});
+
+test("a filtered-out Buy&Ship seller loses its quote, checkout and selected-listing link until filters are reset",t=>{
+  const h=page(t);
+  h.state.sheet="handoff";h.render();
+  assert.equal(h.sheet(Order)[0].props.review,h.receipt.sandbox_order_review);
+  const originalQuote=h.sheet(Order)[0].props.quote;
+  for(const patch of [{markets:["snkrdunk"]},{grades:["PSA:9"]}]) {
+    h.filters(patch);
+    assert.equal(h.sheet(Review).length,0);
+    assert.equal(h.sheet(Order).length,0);
+    assert.match(h.view(),/selected seller is outside your current filters/);
+    h.state.sheet="compare";h.render();
+    assert.doesNotMatch(h.view(),/aria-label="Listing link"/);
+    h.filters();
+    assert.match(h.view(),/aria-label="Listing link"/);
+    h.state.sheet="handoff";h.render();
+    assert.equal(h.sheet(Review).length,1);
+    assert.equal(h.sheet(Order)[0].props.quote,originalQuote);
+    assert.equal(h.sheet(Order)[0].props.listing,h.chosen);
+  }
+});

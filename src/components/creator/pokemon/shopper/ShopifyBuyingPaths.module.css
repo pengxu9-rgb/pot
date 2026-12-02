@@ -8,3 +8,13 @@
 .pathDetail,.changed,.recheck{margin-top:16px;padding:16px;border-radius:12px;border:1px solid #ded3ec;background:#fff}.changed{border-color:#ddbc78;background:#fff9e9}.pathDetail h4{font-size:16px;margin:0 0 10px}.pathDetail>a{display:block;margin:12px 0 0;font-size:12px;overflow-wrap:anywhere}.continue{display:inline-block;font-weight:650;text-decoration:none}.destination{display:flex;gap:12px;margin:14px 0}.destination label{display:flex;flex:1;min-width:0;flex-direction:column;gap:7px;font-size:12px}.destination select,.destination input{box-sizing:border-box;width:100%;min-width:0;min-height:40px;border:1px solid #ded3ec;border-radius:8px;background:#fff;padding:8px;font:inherit}.scope{margin-bottom:0;font-size:11px!important}
 @media(max-width:600px){.panel{padding:15px;margin:14px 0;border-radius:14px}.header{gap:10px}.header h3{font-size:19px}.costs,.paths{grid-template-columns:minmax(0,1fr)}.costs{gap:8px}.costs div{padding:12px}.costs dd{font-size:18px;margin:6px 0}.paths button{padding:14px}.destination{flex-direction:column}.pathDetail,.changed,.recheck{padding:13px}}
 @media(max-width:600px){.evidence{padding:12px}.evidence dl{grid-template-columns:minmax(0,1fr)}}
+
+:global([data-pot-shopper]) .panel {background:var(--pot-inset);color:var(--pot-text);border-color:var(--pot-line)}
+:global([data-pot-shopper]) .panel :is(.scope,.references,.photoEvidence,.eyebrow,dt,small) {color:var(--pot-muted)}
+:global([data-pot-shopper]) .panel :is(.identity,.evidence,.costs,.pathDetail,select,input,.paths button) {color:var(--pot-text);background:var(--pot-panel);border-color:var(--pot-line)}
+:global([data-pot-shopper]) .panel :is(.warning,.changed) {background:#302b21;color:var(--pot-warning)}
+:global([data-pot-shopper]) .panel :is(.continue,.recheck) {color:var(--pot-ink);background:var(--pot-mint)}
+:global([data-pot-shopper]) .panel .textButton {color:var(--pot-mint)}
+:global([data-pot-shopper]) .panel :is(.costs div,.photoEvidence img) {background:var(--pot-panel)}
+:global([data-pot-shopper]) .panel button {background:var(--pot-panel);color:var(--pot-text);border-color:var(--pot-outline)}
+:global([data-pot-shopper]) .panel .paths button[aria-pressed=true] {background:var(--pot-selected);border-color:var(--pot-mint)}

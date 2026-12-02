@@ -776,13 +776,21 @@ function createDurableState({
             (signal) => fn(ctx, payload, { signal }),
             options.signal,
             options.deadline,
-            !['beginCommerce','finishCommerce','get'].includes(name),
+            !['beginCommerce','finishCommerce','get','checkOrderBudget'].includes(name),
           );
         },
       ]),
     );
   }
+  async function claimPartnerOrder(session, origin, claim, review) {
+    alive();
+    if (config.scope!=="beta") fail("partner_claim_unavailable");
+    return require("./partnerOrderAdmission.cjs").admitPartnerOrder({
+      backend,prefix:root,owner:ownerFor(session),origin,claim,review,deadline:now()+8000,
+    });
+  }
   return {
+    claimPartnerOrder,
     workspaceStore,
     conversationStore,
     validSession,

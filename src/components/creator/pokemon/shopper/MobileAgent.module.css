@@ -234,3 +234,83 @@
 /* Keep channel actions and two-line statuses the same size while checks settle. */
 .channelStrip li{flex:1 1 270px;flex-wrap:nowrap}.channelStrip li strong{flex-shrink:0}.channelStrip .channelText{display:flex;align-items:center;justify-content:flex-end;gap:8px;flex:1;min-width:0;min-height:36px;line-height:18px}.channelText>span{min-width:0}.channelText .channelNote{display:block;font-size:11px;line-height:15px;color:#6b7563;text-align:right}.channelStrip .channelText:has(.channelNote){flex-direction:column;align-items:flex-end;justify-content:center;gap:2px}.channelText .secondary{flex-shrink:0}.channelRefresh{flex:0 0 136px;justify-content:center}.shopifyNotice{margin:12px 0;font-size:13px;line-height:1.6;color:#4f5b47}
 @media(max-width:760px){.channelStrip li{flex-basis:100%}.channelRefresh{flex:1 1 100%}}
+
+/* The protected shopper also hosts these components in its full-width chat shell. */
+:global([data-pot-shopper]) .transcript {
+  min-height:0;
+  min-width:0;
+  padding:24px max(clamp(16px,4vw,48px),calc((100% - 710px)/2)) 14px;
+  scrollbar-color:var(--pot-outline) transparent;
+  overflow-wrap:anywhere;
+}
+:global([data-pot-shopper]) .transcript:has([aria-label="Get started with Ask Pot"]) {
+  padding-top:clamp(28px,9vh,112px);
+}
+:global([data-pot-shopper]) .brief {
+  align-items:center;flex-wrap:wrap;padding:7px 12px;gap:4px 12px;
+  background:var(--pot-canvas);border-color:var(--pot-line);
+}
+:global([data-pot-shopper]) .brief button {
+  min-height:30px;padding:3px 6px;background:transparent;color:var(--pot-muted);
+  border:0;font-size:12px;white-space:normal;
+}
+:global([data-pot-shopper]) .connected {color:var(--pot-muted);font-size:12px}
+:global([data-pot-shopper]) .connected i {background:var(--pot-mint)}
+:global([data-pot-shopper]) .ebayInviteLink {background:var(--pot-panel);color:var(--pot-mint);border-color:var(--pot-line)}
+:global([data-pot-shopper]) .messageByline {color:var(--pot-text);font-size:13px}
+:global([data-pot-shopper]) :is(.dot,.dotSmall) {background:var(--pot-selected)}
+:global([data-pot-shopper]) :is(.dot,.dotSmall) span {background:var(--pot-mint)}
+:global([data-pot-shopper]) .agentMessage>p {color:var(--pot-text);font-size:15px;line-height:1.65}
+:global([data-pot-shopper]) .userMessage>p {width:fit-content;max-width:90%;background:var(--pot-hover);border:0;color:var(--pot-text);font-size:15px}
+:global([data-pot-shopper]) :is(.product,.historyEvent,.catalogComparison,.printingChoice,.feedbackHistory,.preferences,.evidenceNotice,.empty,.receipt,.scopeNote,.selectedReview,.sourceDetails,.compareIdentity,.sessionState,.channelStrip li) {
+  color:var(--pot-text);background:var(--pot-panel);border-color:var(--pot-line);
+}
+:global([data-pot-shopper]) :is(.productTop,.productFoot,.grade,.cardActions button,.catalogComparison article,.history article,.history button,.shortlist article,.catalogTarget,.channelRefresh,.channelStrip button,.offer,.noArtwork,.preferences input,.preferences select,.preferences textarea,.destinationFields select,.destinationFields input,.liveFilters select,.selectedReview input,.catalogArtwork,.miniArtwork,.savedArtwork) {
+  color:var(--pot-text);background:var(--pot-inset);border-color:var(--pot-line);
+}
+:global([data-pot-shopper]) :is(.offerSelected,.receiptCheck,.recordedBadge,.freshBadge) {background:var(--pot-selected);color:var(--pot-mint);border-color:var(--pot-mint)}
+:global([data-pot-shopper]) :is(.productTop>span,.productTop button,.productInfo p,.productInfo small,.reasons p,.evidenceNotice p,.shopifyNotice,.printingChoice>p,.sheetContent>p,.catalogComparison p,.scopeNote,.previewNote,.betaPreviewNote,.productInfo .eyebrow,.messageByline small,.typing,.feedbackHistory,.sheetFooter>p,.sheetFooter>div>span,.selectedListing,.liveFilters label,.sourceDetails p,.sourceDetails span,.channelText,.channelNote,.shortlist p,.empty p,.history small,.history p,.preferences label,.selectedReview label) {
+  color:var(--pot-muted);
+}
+:global([data-pot-shopper]) :is(.agentMessage,.product,.printingChoice,.historyEvent,.evidenceNotice,.catalogComparison,.sheet) :is(h2,h3,h4,strong) {color:var(--pot-text)}
+:global([data-pot-shopper]) :is(.secondary,.stop,.suggestions button,.evidenceNotice button,.empty button) {
+  min-height:36px;background:var(--pot-panel);color:var(--pot-text);border-color:var(--pot-outline);border-radius:8px;
+}
+:global([data-pot-shopper]) :is(.primary,.compareButton) {background:var(--pot-mint);color:var(--pot-ink)!important;border-color:var(--pot-mint)}
+:global([data-pot-shopper]) :is(.failedMessage,.agentMessage>.failedMessage,.error) {color:var(--pot-error);background:transparent}
+:global([data-pot-shopper]) .cardNote {color:var(--pot-muted)!important;font-size:11px!important}
+:global([data-pot-shopper]) .composerArea {padding:8px max(clamp(12px,4vw,48px),calc((100% - 710px)/2)) 0;background:var(--pot-canvas);border-color:var(--pot-line)}
+:global([data-pot-shopper]) .suggestions {gap:6px;padding:0 0 8px}
+:global([data-pot-shopper]) .suggestions button {font-size:12px;padding:4px 10px}
+:global([data-pot-shopper]) .composer {width:100%;margin:0;align-items:center;padding:8px 9px 8px 14px;border:1px solid var(--pot-outline);border-radius:12px;background:var(--pot-panel);box-shadow:none}
+:global([data-pot-shopper]) .composer:focus-within {border-color:var(--pot-mint);outline:1px solid var(--pot-mint)}
+:global([data-pot-shopper]) .composer :is(input,textarea) {min-width:0;flex:1;color:var(--pot-text);font-size:16px;line-height:1.5;background:transparent;border:0;box-shadow:none;resize:none}
+:global([data-pot-shopper]) .composer :is(input,textarea):focus-visible {outline:0}
+:global([data-pot-shopper]) .composer :is(input,textarea)::placeholder {color:var(--pot-muted)}
+:global([data-pot-shopper]) .composer button {width:36px;height:36px;background:var(--pot-mint);color:var(--pot-ink);border-radius:50%}
+:global([data-pot-shopper]) .composer button:disabled {background:var(--pot-hover);color:var(--pot-muted);opacity:1}
+:global([data-pot-shopper]) .previewNote {line-height:1.4;text-align:center;font-size:11px;flex-wrap:wrap;gap:2px 8px}
+:global([data-pot-shopper]) .previewNote button {color:var(--pot-mint);font-size:12px}
+:global([data-pot-shopper]) .sheet {
+  --ink:var(--pot-text);--muted:var(--pot-muted);--line:var(--pot-line);--accent:var(--pot-mint);
+  inset:0;width:min(580px,calc(100vw - 32px));margin:auto;color:var(--pot-text);background:var(--pot-panel);
+  border:1px solid var(--pot-outline);border-radius:12px;box-shadow:0 20px 70px #0008;font-family:inherit;
+}
+:global([data-pot-shopper]) .sheet::backdrop {background:#080b10bd;backdrop-filter:none}
+:global([data-pot-shopper]) .sheetHandle {display:none}
+:global([data-pot-shopper]) :is(.sheetHeader,.sheetContent,.sheetFooter) {border-color:var(--pot-line);background:var(--pot-panel);scrollbar-color:var(--pot-outline) transparent}
+:global([data-pot-shopper]) .sheetHeader {min-width:0;padding-top:14px}
+:global([data-pot-shopper]) .sheetHeader button {background:transparent;color:var(--pot-text);width:40px;height:40px}
+:global([data-pot-shopper]) .comparisonSheet {width:min(1110px,calc(100vw - 40px))}
+:global([data-pot-shopper]) .scopeNote {font-size:12px}
+:global([data-pot-shopper]) .sheetFooter>p {font-size:11px}
+@media(max-width:820px) {
+  :global([data-pot-shopper]) .sheet {inset:auto 0 0;width:100%;max-width:100%;margin:0;max-height:94dvh;border-radius:14px 14px 0 0}
+  :global([data-pot-shopper]) .transcript {padding-top:17px}
+}
+:global([data-pot-shopper]) :is(.catalogArtwork,.miniArtwork,.savedArtwork)>div {background:var(--pot-inset);color:var(--pot-muted)}
+:global([data-pot-shopper]) :is(.shortlist article>div:nth-child(2)>button,.receipt input,.historyEvent button) {background:var(--pot-panel);color:var(--pot-text);border-color:var(--pot-outline)}
+:global([data-pot-shopper]) .compareIdentity p {color:var(--pot-muted);font-size:12px}
+
+.offerFilterBar {margin:12px 0 18px}
+.offerFilterBar>p {margin:8px 0;color:var(--pot-muted);font-size:13px}

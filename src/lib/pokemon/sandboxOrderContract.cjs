@@ -62,4 +62,4 @@ function validOrderResult(order) {
   return keys(order, fields);
 }
 
-module.exports = { orderOperation, reviewToken, validOrderRequest, validOrderResult, validOrderBasis, validRecipient, validPaymentAction };
+module.exports = { orderOperation, reviewToken, validOrderId:orderId, validOrderRequest, validOrderResult, validOrderBasis, validRecipient, validPaymentAction };

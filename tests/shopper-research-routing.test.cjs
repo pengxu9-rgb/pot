@@ -8,7 +8,7 @@ const shared=require('../src/lib/pokemon/mobileAgent.cjs');
 const AR={card_id:'ja:SV2A:173/165:holo',language:'ja',set_code:'SV2A',collector_number:'173/165',variant:'holo',name:'ピカチュウ',rarity:'Illustration rare'};
 const conversation=()=>({id:'current-chat',version:1,title:'Pikachu',createdAt:1,updatedAt:2,expiresAt:Date.now()+60000,busy:false,messages:[],workspace:null});
 
-function harness(catalog,extra={},savedThread=null,onChatAction=null){
+function harness(catalog,extra={},savedThread=null,onChatAction=null,firstWorkspace=null){
   const cells=[],effects=[],requests=[],modules=new Map();let cursor=0,dirty=true,value,desired=savedThread?.id||null,thread=savedThread;
   const React={
     useState(initial){const i=cursor++;if(!cells[i])cells[i]={value:typeof initial==='function'?initial():initial};return[cells[i].value,next=>{cells[i].value=typeof next==='function'?next(cells[i].value):next;dirty=true;}];},
@@ -23,7 +23,7 @@ function harness(catalog,extra={},savedThread=null,onChatAction=null){
     if(['bookmark-list','chat-list'].includes(operation))return[];
     if(operation==='chat-create'||operation==='chat-get')return thread??conversation();
     // The catalog agent answers every message it is sent; the harness records the text it received.
-    if(operation==='chat-send'){const before=thread??conversation();thread={...before,version:before.version+1,messages:[...before.messages,
+    if(operation==='chat-send'){const before=thread??conversation();thread={...before,workspace:before.workspace??firstWorkspace,version:before.version+1,messages:[...before.messages,
       {id:'u'+before.version,role:'user',text:payload.text,createdAt:3},{id:'a'+before.version,role:'assistant',status:'accepted',text:'ok',createdAt:4,cards:[]}]};return thread;}
     if(operation==='chat-action' && onChatAction){thread=onChatAction(thread,payload);return thread;}
     if(operation==='catalog/search')return{cards:structuredClone(catalog[payload.q]||[]),total:(catalog[payload.q]||[]).length};
@@ -657,5 +657,21 @@ test('a mistyped standalone grade gets local guidance and keeps the current grad
   assert.equal(h.requests.length, initialRequests);
   for (const text of ['not PSA 10', 'PSA 9 or 10', 'PSA 12345678', 'PSA 12 Pikachu', 'PSA 12%', 'https://example.invalid/PSA12']) {
     assert.equal(shared.requestedStandaloneGrade(text), undefined, text);
+  }
+});
+
+test('applying a delivered budget from new or explorer-only chat starts its actual brief before saving exact preferences',async()=>{
+  for(const existing of [null,conversation()]){
+    const workspace={version:1,result:{preferences:{}}};
+    const h=harness({}, {}, existing, (thread,{action})=>({...thread,version:thread.version+1,
+      workspace:{version:2,result:{preferences:action.preferences}}}),workspace);
+    await h.settle();
+    await h.value.updatePreferences(15000,'USD','','US','CA',true);
+    await h.settle();
+    assert.equal(h.value.budget,15000);assert.equal(h.value.budgetCurrency,'USD');
+    const writes=h.requests.filter(r=>['chat-create','chat-send','chat-action'].includes(r.operation));
+    assert.deepEqual(writes.map(r=>r.operation),existing?['chat-send','chat-action']:['chat-create','chat-send','chat-action']);
+    assert.equal(writes.at(-2).payload.id,writes.at(-1).payload.id);
+    assert.equal(writes.at(-1).payload.action.preferences.budget_minor,15000);
   }
 });

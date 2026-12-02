@@ -26,3 +26,8 @@
   font-weight: 650;
 }
 .review button:disabled { opacity: .6; }
+
+:global([data-pot-shopper]) .review {background:var(--pot-inset);color:var(--pot-text);border-color:var(--pot-line)}
+:global([data-pot-shopper]) .review :is(details,button) {border-color:var(--pot-line)}
+:global([data-pot-shopper]) .review button {background:var(--pot-panel);color:var(--pot-text)}
+:global([data-pot-shopper]) .note {color:var(--pot-muted)}

@@ -356,9 +356,13 @@ export default function useMobileAgent({browsingBeta=false,readOnlyOffers=false,
       if(active){const latest=await api<Conversation>("chat-get",{id:active.id},signal);if(current())adopt(latest);}if(result.error)throw result.error;
     });
   }
-  async function updatePreferences(nextBudget:number,currency:string,grade:string,country:string,region:string){
+  async function updatePreferences(nextBudget:number,currency:string,grade:string,country:string,region:string,startBrief=false){
     if(!canAct())return;
-    if(!threadRef.current?.workspace){setError("Ask a collecting question before sending preferences to the catalog agent.");return;}
+    if(!threadRef.current?.workspace){
+      if(!startBrief){setError("Ask a collecting question before sending preferences to the catalog agent.");return;}
+      const question=`Find ${card?.name || "Pokémon"} cards within my delivered budget of ${shared.money(nextBudget,currency)} ${currency}.`;
+      if(!await agentTurn(question) || !threadRef.current?.workspace) return;
+    }
     // Saved preferences replace a grade typed earlier in this chat.
     if(await catalogAction({type:"preferences",preferences:preferencePatch(nextBudget,currency,grade,country)}))flow.setRegion(region);
   }
@@ -382,5 +386,5 @@ export default function useMobileAgent({browsingBeta=false,readOnlyOffers=false,
   const gradeBrief=typedGradeShown===null?(thread?.workspace?gradePreference||"Any grade":"Your brief")
     : typedGradeShown?`PSA ${typedGradeShown} · this chat`:"Any grade · this chat";
   return {notice,localTurn,gradeBrief,typedGrade:typedGradeShown??"",ready,restoringConversation,error:error||flow.error,pending:pending||flow.pending||(shopify.pending?"shopify":"")||(transportPending?"commerce":"")||(psaPending?"psa":""),thread,history,bookmarks,bookmarkUnverified,messages,cards,draft,card,sheet,restoredResearchAnchor,certificate,certificateOfferId,openCertificate,certificateEvidenceOffer,openCertificateEvidence,useCertificateNumber,budget,budgetCurrency,gradePreference,compareIds,feedback,latestCatalogMessage,flow,shopify,soldReference,
-    transport,setPsaPending,setSheet,setError,setCertificate,send,researchCard,researchPsa10,historicalResearch,prepareHandoff,saveCard,updatePreferences,newChat,resume,toggleCompare,catalogAction,refreshConversation,stop};
+    transport,setPsaPending,setSheet,setError,setCertificate,send,searchCatalog,researchCard,researchPsa10,historicalResearch,prepareHandoff,saveCard,updatePreferences,newChat,resume,toggleCompare,catalogAction,refreshConversation,stop};
 }

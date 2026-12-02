@@ -71,3 +71,25 @@ test("listings from other sources are not recorded in the sandbox mode",()=>{
   const o={...v.offer(),source:"ebay_us",native_id:"123456789012",url:"https://www.ebay.com/itm/123456789012",currency:"USD"};
   assert.throws(()=>selected(o));
 });
+
+test("the signed quote binds to the accepted private handoff and remains readable only under that chat's current budget",async()=>{
+  const {createConversationService}=require("../src/lib/pokemon/conversations.cjs");
+  const {reviewBinding}=require("../src/lib/pokemon/shopperOrderBudget.cjs");
+  const review="review."+"r".repeat(43), offer=v.offer(), prepared=preview(offer);
+  prepared.quote.buyship.quote_id=randomUUID();
+  let doc={...selected(offer),expiresAt:now+60000,workspaceId:randomUUID()},budget=20000;
+  const service=createConversationService({now:()=>now,authenticate:async()=>({id:"signed-in-buyer"}),
+    store:{get:async()=>structuredClone(doc),put:async(_owner,_type,_id,next)=>{doc=next;}},
+    workspace:{get:async()=>({result:{preferences:{budget_minor:budget,currency:"HKD"}}})}});
+  const buyer={demoSession:"signed-in-session"},action={id:doc.id,operation:"handoff",request:req()};
+  const reservation=await service.beginCommerce(buyer,{...action,version:doc.version,request_id:randomUUID()});
+  await service.finishCommerce(buyer,{...action,event_id:reservation.event_id,response:prepared,
+    budgetBinding:reviewBinding({...prepared,sandbox_order_review:review})});
+  assert.equal(doc.messages.at(-1).status,"accepted");
+  assert.equal(doc.messages.at(-1).commerceInternal.orderBudget.amount,13000);
+  assert.doesNotMatch(JSON.stringify(doc),new RegExp(review.replace(".","\\.")));
+  assert.ok(!Object.hasOwn(history.publicMessages(doc.messages).at(-1),"commerceInternal"));
+  await service.checkOrderBudget(buyer,{id:doc.id,review});
+  budget=12000;
+  await assert.rejects(service.checkOrderBudget(buyer,{id:doc.id,review}),/order_budget_exceeded/);
+});

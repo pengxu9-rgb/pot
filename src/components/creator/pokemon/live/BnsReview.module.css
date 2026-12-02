@@ -5,3 +5,15 @@
    every review button dark text on the dark fill (L4). Every button is :enabled or :disabled, so this always applies and outranks it. */
 .review button:is(:enabled,:disabled){color:#fff}
 .quote dd small{display:block;max-width:18rem;line-height:1.4;margin-top:4px}
+
+:global([data-pot-shopper]) .review {
+  background:var(--pot-inset);color:var(--pot-text);border-color:var(--pot-line);border-radius:12px;
+}
+:global([data-pot-shopper]) .review :is(dt,small,.eyebrow,.hints,.limit) {color:var(--pot-muted)}
+:global([data-pot-shopper]) .review :is(.variant,.link input,select) {color:var(--pot-text);background:var(--pot-panel);border-color:var(--pot-outline)}
+:global([data-pot-shopper]) .review .variant:has(:checked) {color:var(--pot-text);background:var(--pot-selected);border-color:var(--pot-mint)}
+:global([data-pot-shopper]) .review :is(.link,dl>div) {border-color:var(--pot-line)}
+:global([data-pot-shopper]) .review .notice {border-color:var(--pot-warning);color:var(--pot-warning);background:#302b21}
+:global([data-pot-shopper]) .review button:is(:enabled,:disabled),
+:global([data-pot-shopper]) .review>a,
+:global([data-pot-shopper]) .review a.manualEntry {color:var(--pot-ink);background:var(--pot-mint);border-color:var(--pot-mint)}

@@ -10,7 +10,7 @@ module.exports=function componentHarness(name,initial,dependencies={},environmen
   const m={exports:{}};
   const compilerOptions={module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX,esModuleInterop:true};
   const code=ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions}).outputText;
-  vm.runInNewContext(code,{module:m,exports:m.exports,Date,Set,Map,Intl,AbortSignal,Event,window:environment.window,fetch:environment.fetch,
+  vm.runInNewContext(code,{module:m,exports:m.exports,Date,Set,Map,Intl,AbortSignal,AbortController,Event,window:environment.window,fetch:environment.fetch,
    navigator:environment.navigator||{clipboard:{async writeText(){throw Error('clipboard unavailable in offline harness');}}},
    require(id){
     if(id==='react')return hooks;

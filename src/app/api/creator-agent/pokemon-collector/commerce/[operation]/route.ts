@@ -60,6 +60,22 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ ope
       const {card}=await require("@/lib/pokemon/liveCatalog.cjs").liveCatalog().card(payload.card_id,req.signal);
       return json(200,await shopify.query(payload,{card,signal:req.signal}));
     }
+    const hasPartnerClaim=Object.hasOwn(payload ?? {}, "partner_claim");
+    const partnerClaim=hasPartnerClaim ? payload.partner_claim : null;
+    const partnerOrigin=hasPartnerClaim ? require("@/lib/pokemon/partnerHandoff.cjs").registeredPartnerOrigin() : null;
+    if(hasPartnerClaim){
+      if(operation!=="sandbox-order" || !require("@/lib/pokemon/partnerHandoff.cjs").validClaim(partnerClaim))
+        return json(400,{error:"invalid_commerce_request"});
+      if(!partnerOrigin)return json(403,{error:"partner_connection_disabled"});
+      payload={...payload};
+      delete payload.partner_claim;
+    }
+    const buyerConversation=payload?.conversation_id;
+    if(isOrder && Object.hasOwn(payload ?? {}, "conversation_id")){
+      if(!require("@/lib/pokemon/shopperOrderBudget.cjs").chatId(buyerConversation))
+        return json(400,{error:"invalid_commerce_request"});
+      payload={...payload};delete payload.conversation_id;
+    }
     const conversation=payload?.conversation;
     const localReadOnly=manualResearchEnabled()&&!conversation&&/^127\.0\.0\.1:[0-9]+$/.test(req.headers.get("host")||"");
     if(localReadOnly&&!["research","psa"].includes(operation))return json(403,{error:"collector_caller_denied"});
@@ -71,13 +87,37 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ ope
     }
     if (!isOrder) validateCommerceRequest(operation, payload);
     if(transientEbay&&!history.catalogAnchor(payload.card_id))return json(400,{error:"invalid_commerce_request"});
+    let checkoutBlocked = "";
     const invoke=async(reservation?:{event_id:string;started_at?:number})=>{
     const config = commerceConfiguration();
+    let outgoing = payload;
+    if(isOrder){
+      try {
+        if(!buyerConversation)throw Error("order_brief_unavailable");
+        await service.chats.checkOrderBudget({demoSession:session},{id:buyerConversation,review:payload.review},
+          {signal:req.signal,deadline:Date.now()+8000});
+      } catch(error) {
+        const issue=error instanceof Error && ["order_budget_exceeded","order_budget_currency"].includes(error.message)
+          ? error.message : "order_brief_unavailable";
+        // A missing acknowledgement can be recovered only after Buy&Ship confirms this exact quote is already ordered.
+        checkoutBlocked = issue;
+        if (operation === "sandbox-order") {
+          if (payload.retry !== true) throw Object.assign(Error(issue),{orderStatus:409});
+          outgoing = {...payload,recover_only:true};
+        }
+      }
+    }
+    if(partnerOrigin) {
+      const state=globalThis.pokemonCreatorGoogleState;
+      if(!state?.claimPartnerOrder)
+        throw Error("partner_claim_unavailable");
+      await state.claimPartnerOrder(session,partnerOrigin,partnerClaim,payload.review);
+    }
     const response = await fetch(config.url + "/commerce/" + operation, { method: "POST", redirect: "error", cache: "no-store",
       headers: { "Content-Type": "application/json", Authorization: "Bearer " + config.token,
         "X-Commerce-Owner": createHash("sha256").update("pokemon-commerce:" + session).digest("hex"),
         ...(reservation?{"X-Commerce-Action":reservation.event_id,"X-Commerce-Action-Started":String(reservation.started_at)}:{}) },
-      body: JSON.stringify(payload), signal: AbortSignal.any([req.signal, AbortSignal.timeout(operation === "research" ? 60000 : isOrder ? 41000 : 25000)]) });
+      body: JSON.stringify(outgoing), signal: AbortSignal.any([req.signal, AbortSignal.timeout(operation === "research" ? 60000 : isOrder ? 41000 : 25000)]) });
     const bodyReader = response.body?.getReader(); if (!bodyReader) throw Error("commerce_unavailable");
     const parts: Uint8Array[] = []; let length = 0;
     try { for (;;) { const r = await bodyReader.read(); if (r.done) break; length += r.value.length;
@@ -97,6 +137,14 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ ope
     if (isOrder) {
       if (!validOrderResult(value) || payload.order_id && value.order_id!==payload.order_id)
         throw Error("invalid_commerce_response");
+      if (checkoutBlocked) {
+        delete value.payment;
+        if (value.payment_issue === "payment_unavailable") {
+          delete value.payment_retry_proof;
+          if (value.status) delete value.payment_issue;
+          else value.payment_issue = "order_lookup_pending";
+        }
+      }
       return value;
     }
     if (operation==="handoff" && (Object.hasOwn(value,"sandbox_order_review") || Object.hasOwn(value,"sandbox_order_recipient"))) {
@@ -122,15 +170,22 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ ope
     const value=isOrder||localReadOnly||transientEbay?await invoke():await runCommerce({signal:req.signal,
       begin:()=>service.chats.beginCommerce({demoSession:session},{id:conversation.id,version:conversation.version,request_id:conversation.request_id,operation,request:payload},{signal:req.signal,deadline:Date.now()+8000}),
       finish:(reservation:{event_id:string},result:{response?:Record<string,unknown>;error?:string})=>{
+        let budgetBinding;
         if (result.response && Object.hasOwn(result.response,"sandbox_order_review")) {
+          budgetBinding=require("@/lib/pokemon/shopperOrderBudget.cjs").reviewBinding(result.response);
           result={...result,response:{...result.response}};
           delete result.response!.sandbox_order_review;
           delete result.response!.sandbox_order_recipient;
         }
-        return service.chats.finishCommerce({demoSession:session},{id:conversation.id,event_id:reservation.event_id,operation,request:payload,...result},{signal:AbortSignal.timeout(8000),deadline:Date.now()+8000});},invoke});
-    return json(200,value);
+        return service.chats.finishCommerce({demoSession:session},{id:conversation.id,event_id:reservation.event_id,operation,request:payload,...result,...(budgetBinding?{budgetBinding}:{})},{signal:AbortSignal.timeout(8000),deadline:Date.now()+8000});},invoke});
+    const result = json(200,value);
+    if (checkoutBlocked) result.headers.set("X-Pot-Checkout-Blocked",checkoutBlocked);
+    return result;
   } catch (e) {
     const code = e instanceof Error ? e.message : "";
+    if(code==="partner_request_claimed")return json(409,{error:code});
+    if(code==="partner_request_invalid")return json(400,{error:"invalid_commerce_request"});
+    if(code==="partner_claim_unavailable")return json(503,{error:code});
     if (e instanceof Error && "orderStatus" in e && typeof e.orderStatus==="number") return json(e.orderStatus,{error:code});
     if(["shopify_rate_limited","shopify_unavailable","shopify_listing_changed","shopify_listing_unavailable","shopify_product_changed","shopify_result_limit"].includes(code))return json(code==="shopify_rate_limited"?429:code.startsWith("shopify_listing_")||code==="shopify_product_changed"?409:503,{error:code});
     if(["pokeinvest_rate_limited","pokeinvest_daily_limit"].includes(code))return json(429,{error:code});
