@@ -48,6 +48,7 @@ def check_exact_printing_phrases(replay):
         ((base,), [jp151 + 'normal', master, poke]),
         ((base + ' Master Ball mirror',), [master]),
         ((base + ' Master Ball mirror?',), [master]),
+        ((base + ' Master Ball mirror.',), [master]),
         ((base + ' Poké Ball mirror',), [poke]),
         ((base + ' Master Ball',), [master]),
         ((base, 'Master Ball mirror'), [master]),

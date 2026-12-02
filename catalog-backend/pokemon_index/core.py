@@ -1243,6 +1243,7 @@ _BALL_FINISH = re.compile(
 _SHINY_RARITY = re.compile(r'\bshiny(?:\s+(?:(?:ultra\s+)?rare(?:\s+vmax|\s+v)?|rarity))?\b|色(?:違|ちが)い(?:の)?')
 _SHINY_RARITY_LABELS = {'shiny rare', 'shiny ultra rare', 'shiny rare v', 'shiny rare vmax'}
 _SHINY_RARITY_FILTERS = {'shiny'} | _SHINY_RARITY_LABELS
+PRINTED_NUMBER = re.compile(r'(?<![a-z0-9/])(?:[a-z]{1,4})?\d{1,3}/[a-z0-9-]{1,32}(?![a-z0-9/-])', re.I)
 PRINTING_ID_IN_QUESTION = re.compile(r'\b(ja|en):([a-z0-9.\-]+):([^\s:]+):([a-z0-9_\-]+)', re.I)
 
 
@@ -1323,7 +1324,7 @@ def catalog_search_internal(db: sqlite3.Connection, query: str, *,
         # follow the grammar used to recognize free-standing numeric coordinates.
         normalized = normalized[:printing_id.start()] + ' ' + normalized[printing_id.end():]
     if printing_id or collector_number or re.search(r'\d/\w', normalized):
-        normalized = normalized.rstrip(' ?!。')
+        normalized = normalized.rstrip(' .?!。')
     if question_intent:
         # Only bounded command/genre syntax is removed. Every supplied title
         # word and qualifier remains a constraint; unknown words cannot cause
@@ -1352,7 +1353,7 @@ def catalog_search_internal(db: sqlite3.Connection, query: str, *,
     # Consume coordinate occurrences by position, not every word that happens
     # to name a release. In "Mew MEW 001/165", the first Mew is still a name.
     number_positions=[i for i,term in enumerate(terms)
-                      if re.fullmatch(r'\d{1,3}/[a-z0-9\-]{1,32}',term)]
+                      if PRINTED_NUMBER.fullmatch(term)]
     coordinate_code=None;coordinate_number=None;coordinate_positions=set()
     ambiguous_coordinates=len(number_positions)>1
     if len(number_positions)==1:
@@ -1387,7 +1388,7 @@ def catalog_search_internal(db: sqlite3.Connection, query: str, *,
             normalize_collector_number(collector_number).upper() != coordinate_number))
     elif collector_number is not None:
         provided_number=normalize_collector_number(collector_number).upper()
-        if not re.fullmatch(r'\d{1,3}/[A-Z0-9\-]{1,32}',provided_number):raise ValueError('invalid collector number')
+        if not PRINTED_NUMBER.fullmatch(provided_number):raise ValueError('invalid collector number')
         coordinate_code=set_code.upper() if set_code else coordinate_code
         coordinate_number=provided_number
         if coordinate_code:

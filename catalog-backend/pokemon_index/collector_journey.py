@@ -70,7 +70,7 @@ def _reply_scope(db,text,languages, *, exact_coordinates=False):
     if ball:return {'variant':ball}
     rarity=core.shiny_rarity_filter(t)
     if exact_coordinates and rarity:return {'rarity':rarity}
-    if re.fullmatch(r'\d{1,3}/[a-z0-9\-]{1,32}',t):
+    if core.PRINTED_NUMBER.fullmatch(t):
         return collector_discovery.validate_scope({'collector_number':t})
     # Full release code only; arbitrary prose cannot silently alter a goal.
     if db.execute('SELECT 1 FROM card WHERE set_code=? LIMIT 1',(t.upper(),)).fetchone():return {'set_code':t.upper()}
@@ -339,7 +339,7 @@ def replay(db,request,*,revision=None):
             baseline_query=collector_recommendation.positive_query(db,question) if collector_recommendation.is_goal(question) else question
             baseline=collector_discovery.execute(db,baseline_query,limit=1)
             hard_exact_goal=(baseline['task']=='exact_coordinates' or bool(baseline.get('requested_exact_card_id'))
-                or bool(re.search(r'(?<![a-z0-9/])\d{1,3}/[a-z0-9\-]{1,32}(?![a-z0-9/])',collector_discovery._norm(question))))
+                or bool(core.PRINTED_NUMBER.search(collector_discovery._norm(question))))
             if baseline['task']=='two_card_comparison':
                 active_comparison=baseline['comparison']
             recommendation_mode=(not hard_exact_goal and collector_recommendation.is_goal(question) and baseline['task'] in {

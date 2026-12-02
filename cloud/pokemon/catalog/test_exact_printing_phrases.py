@@ -26,6 +26,12 @@ class ExactPrintingSearchTests(unittest.TestCase):
                     provenance='synthetic:exact-search', rights_reference='synthetic:no-display',
                     match_eligible=True)])
             revision = collector_journey.catalog_revision(db)
+            for number, expected in [('SV105/00122', [v]), ('SV106/00122', [])]:
+                question = 'English shiny Rillaboom V SWSH4.5SV ' + number
+                result = collector_journey.replay(db, {'turns': [
+                    {'type': 'ask', 'question': question}]}, revision=revision)
+                self.assertEqual(result['discovery']['task'], 'exact_coordinates')
+                self.assertEqual([c['card_id'] for c in result['candidate_cards']], expected)
             for cid, phrase, expected in [
                 (v, 'shiny', [v]), (v, 'shiny rare V?', [v]),
                 (vmax, 'shiny rare VMAX', [vmax]), (v, 'shiny rare VMAX', []),

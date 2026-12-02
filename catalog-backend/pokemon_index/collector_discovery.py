@@ -37,7 +37,7 @@ def validate_scope(value: dict | None) -> dict:
             if not re.fullmatch(r'[A-Z0-9.\-]{1,32}',item):raise ValueError('invalid release code')
         elif key=='collector_number':
             item=core.normalize_collector_number(item).upper()
-            if not re.fullmatch(r'\d{1,3}/[A-Z0-9\-]{1,32}',item):raise ValueError('invalid collector number')
+            if not core.PRINTED_NUMBER.fullmatch(item):raise ValueError('invalid collector number')
         elif key=='rarity':
             if core.shiny_rarity_filter(item)!=item:raise ValueError('unsupported exact-printing rarity filter')
         else:
@@ -622,7 +622,7 @@ def execute(db: sqlite3.Connection, question: str, *, limit: int = 50,
             if pool:
                 candidate_rows=_rows(db,'c.card_id IN ('+','.join('?' for _ in pool)+')',tuple(pool))
                 codes=release_codes()
-                numbers={explicit['collector_number']} if 'collector_number' in explicit else {core.normalize_collector_number(n).upper() for n in re.findall(r'\b\d{1,3}/[a-z0-9\-]+\b',text)}
+                numbers={explicit['collector_number']} if 'collector_number' in explicit else {core.normalize_collector_number(n).upper() for n in core.PRINTED_NUMBER.findall(text)}
                 exact=re.search(r'\b(ja|en):([a-z0-9.\-]+):([^\s:]+):([a-z0-9_\-]+)',text)
                 exact_id=core.card_id(exact[1],exact[2],exact[3].upper(),exact[4]) if exact else None
                 allowed=set()
@@ -654,7 +654,7 @@ def execute(db: sqlite3.Connection, question: str, *, limit: int = 50,
 
     cid = core.PRINTING_ID_IN_QUESTION.search(text)
     if 'rarity' in explicit and not cid and not (
-            'collector_number' in explicit or re.search(r'\b\d{1,3}/[a-z0-9\-]+\b',text)):
+            'collector_number' in explicit or core.PRINTED_NUMBER.search(text)):
         return dict(result, task='need_release_scope', next_question='Which printed set and number should we check for the requested rarity?')
     # An ID followed by a claimed rarity/finish still needs the same exact
     # printing check as a named search. The ID alone cannot validate the claim.
@@ -692,7 +692,7 @@ def execute(db: sqlite3.Connection, question: str, *, limit: int = 50,
         return dict(result,task='cross_language_relation',status='blocked',price_comparable=False,
                     required_evidence=['exact_base_printing_coordinates','verified_card_level_localization_relationship'],
                     next_question='Confirm the original card’s printed language, release, number and version. A translated name or shared number cannot establish an English/Japanese counterpart; verified card-level relationship evidence is needed.')
-    numbers = {explicit['collector_number']} if 'collector_number' in explicit else set(re.findall(r"\b\d{1,3}/[a-z0-9\-]+\b", text))
+    numbers = {explicit['collector_number']} if 'collector_number' in explicit else set(core.PRINTED_NUMBER.findall(text))
     if qualified_id:
         numbers = {cid[3]}
     if numbers:
