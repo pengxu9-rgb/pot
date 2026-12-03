@@ -1240,9 +1240,11 @@ def _catalog_subject_matches(db, row, requested_dex, *, literal_name=False, affi
 _BALL_FINISH = re.compile(
     r'(?<![a-z0-9_])(?P<ball>master\s*ball|pok[ée]\s*ball|マスターボール|モンスターボール|'
     r'大师球|大師球|精灵球|精靈球)(?:\s*(?:mirror|reverse(?:\s+holo)?|ミラー))?(?![a-z0-9_])')
-_SHINY_RARITY = re.compile(r'\bshiny(?:\s+(?:(?:ultra\s+)?rare(?:\s+vmax|\s+v)?|rarity))?\b|色(?:違|ちが)い(?:の)?')
+_SHINY_RARITY = re.compile(r'\bshiny(?:\s+(?:(?:ultra\s+)?rare(?:\s+vmax|\s+v)?|rarity))?\b|の?色(?:違|ちが)い(?:の)?')
 _SHINY_RARITY_LABELS = {'shiny rare', 'shiny ultra rare', 'shiny rare v', 'shiny rare vmax'}
 _SHINY_RARITY_FILTERS = {'shiny'} | _SHINY_RARITY_LABELS
+_PRINTING_LANGUAGE_NAMES = {'japanese': 'ja', '日本語': 'ja', '日本語版': 'ja',
+                            'english': 'en', '英語': 'en', '英語版': 'en'}
 PRINTED_NUMBER = re.compile(r'(?<![a-z0-9/])(?:[a-z]{1,4})?\d{1,3}/[a-z0-9-]{1,32}(?![a-z0-9/-])', re.I)
 PRINTING_ID_IN_QUESTION = re.compile(r'\b(ja|en):([a-z0-9.\-]+):([^\s:]+):([a-z0-9_\-]+)', re.I)
 
@@ -1252,7 +1254,7 @@ def has_printing_qualifier(text):
 
 
 def shiny_rarity_filter(phrase):
-    label = ' '.join(phrase.split())
+    label = ' '.join(phrase.split()).removeprefix('の')
     if label in _SHINY_RARITY_LABELS:
         return label
     if label in {'shiny', 'shiny rarity', '色違い', '色違いの', '色ちがい', '色ちがいの'}:
@@ -1268,8 +1270,19 @@ def ball_finish_variant(phrase):
     return 'reverse_masterball' if master else 'reverse_pokeball'
 
 
-def _printing_title_constraints(terms, *, identified_printing=False):
+def _printing_title_constraints(terms, *, identified_printing=False, known_sets=()):
     text = ' '.join(terms)
+    # Read an attached sentence mark as punctuation only after a known
+    # shiny search term. Preserve printed titles such as "Unown ?",
+    # "Imakuni?" and the period in "Mime Jr.".
+    if len(text) > 1 and text[-1] in '?!.。' and not text[-2].isspace():
+        question = text[:-1]
+        remainder, qualifiers = _SHINY_RARITY.subn(' ', question)
+        if qualifiers:
+            grouped, species = _species_title_terms(_BALL_FINISH.sub(' ', remainder).split())
+            if grouped and (grouped[-1] in species or grouped[-1] in known_sets
+                            or grouped[-1] in _PRINTING_LANGUAGE_NAMES or grouped[-1] in {'card', 'cards'}):
+                text = question
     balls = list(_BALL_FINISH.finditer(text))
     shiny = {shiny_rarity_filter(m[0]) for m in _SHINY_RARITY.finditer(text)}
     if not balls and not shiny:
@@ -1406,12 +1419,30 @@ def catalog_search_internal(db: sqlite3.Connection, query: str, *,
     ball_variants = set()
     rarity_filters = {requested_rarity} if requested_rarity else set()
     unconfirmed_rarities = set()
-    if exact_coordinates:
+    qualified_terms, parsed_balls, parsed_shiny = _printing_title_constraints(
+        title_terms, identified_printing=bool(printing_id), known_sets=known_set_tokens)
+    # A species plus a supported rarity is an identity search even when the
+    # shopper doesn't know the collector number. Other free text stays literal.
+    qualified_search = exact_coordinates or bool(parsed_shiny)
+    named_sets = set()
+    if qualified_search:
         from . import collector_discovery, collector_character_affiliation
-        title_terms, ball_variants, parsed_shiny = _printing_title_constraints(title_terms, identified_printing=bool(printing_id))
+        title_terms, ball_variants = qualified_terms, parsed_balls
+        requested_languages.update(_PRINTING_LANGUAGE_NAMES[t] for t in title_terms if t in _PRINTING_LANGUAGE_NAMES)
+        title_terms = [t for t in title_terms if t not in _PRINTING_LANGUAGE_NAMES
+                       and not (parsed_shiny and t in {'card', 'cards'})]
         if requested_rarity is None:
             rarity_filters = parsed_shiny
         title_terms, exact_species = _species_title_terms(title_terms)
+        if not exact_coordinates:
+            # Codes such as SMA and SV4A constrain the set. A species, title,
+            # mechanic or finish that also spells a set code keeps its meaning.
+            possible_sets = known_set_tokens.intersection(title_terms).difference(exact_species)
+            possible_sets -= {'ex', 'v', 'vmax', 'vstar', 'gx', 'v-union', 'no', 'not', 'without'}
+            named_sets = {code for code in possible_sets if db.execute(
+                'SELECT 1 FROM card WHERE name=? COLLATE NOCASE OR variant=? LIMIT 1',
+                (code, code)).fetchone() is None}
+            title_terms = [t for t in title_terms if t not in named_sets]
         for term in title_terms:
             if term in exact_species:
                 continue
@@ -1421,6 +1452,10 @@ def catalog_search_internal(db: sqlite3.Connection, query: str, *,
         # Some reviewed source records intentionally have no native dex fact.
         # Reuse their qualified source-name derivations solely for retrieval.
         if exact_species or species_terms:affiliations=collector_character_affiliation.affiliations(db)
+    # A source title or an accepted title alias must contain one of the
+    # requested species spellings before doing the full subject-evidence checks.
+    species_spellings = {unicodedata.normalize('NFKC', spelling).casefold()
+                         for dex, _, _ in exact_species.values() for spelling in _SPECIES_PAIRS[dex-1]}
     if language is not None:
         requested_languages.add(normalize_language(language))
     candidates = db.execute(
@@ -1450,7 +1485,8 @@ def catalog_search_internal(db: sqlite3.Connection, query: str, *,
         aliases.setdefault(cid, []).extend(names)
     def matches(row: sqlite3.Row) -> bool:
         if ambiguous_coordinates:return False
-        if rarity_filters and not exact_coordinates:return False
+        if named_sets and named_sets != {row['set_code'].casefold()}:return False
+        if rarity_filters and not qualified_search:return False
         if printing_id and (row['language'] != printing_id[1].lower() or row['variant'] != printing_id[4].lower()):
             return False
         if ball_variants and not (question_intent and variant):
@@ -1459,14 +1495,17 @@ def catalog_search_internal(db: sqlite3.Connection, query: str, *,
             return False
         if requested_languages and requested_languages != {row['language']}:
             return False
-        text = unicodedata.normalize(
-            "NFKC", f"{row['name']} {row['set_name'] or ''} {row['set_code']} {row['collector_number']} "
-            f"{row['language']} {row['variant']} {row['official_printing_type'] or ''} "
-            f"{' '.join(aliases.get(row['card_id'], []))} "
-            f"{'プリズムスター Prism Star' if row['official_printing_type'] == 'prism_star' else ''}"
-        ).casefold()
-        if not exact_coordinates:return all(term in text for term in terms)
+        if not qualified_search:
+            text = unicodedata.normalize(
+                "NFKC", f"{row['name']} {row['set_name'] or ''} {row['set_code']} {row['collector_number']} "
+                f"{row['language']} {row['variant']} {row['official_printing_type'] or ''} "
+                f"{' '.join(aliases.get(row['card_id'], []))} "
+                f"{'プリズムスター Prism Star' if row['official_printing_type'] == 'prism_star' else ''}"
+            ).casefold()
+            return all(term in text for term in terms)
         title_text=unicodedata.normalize('NFKC',row['name']+' '+' '.join(aliases.get(row['card_id'],[]))).casefold()
+        if species_spellings and not any(spelling in title_text for spelling in species_spellings):
+            return False
         source_species = _exact_species_title(row['name']) if exact_species else None
         printed_ids = _printed_species_ids(row['name']) if exact_species and not source_species else set()
         for term in title_terms:

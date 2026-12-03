@@ -340,6 +340,24 @@ def main():
         @runtime.catalog_request
         def verify_chain(db):
             chain_checks.extend(check_exact_printing_phrases(lambda payload: journey.replay(db, payload, revision=revision)))
+            for query, expected in [
+                ('ja shiny Pikachu', ['ja:SV4A:236/190:holo']),
+                ('Japanese shiny Pikachu?', ['ja:SV4A:236/190:holo']),
+                ('ja ピカチュウの色違い？', ['ja:SV4A:236/190:holo']),
+                ('Japanese shiny Pikachu SV4A 236/190', ['ja:SV4A:236/190:holo']),
+                ('ja shiny Pikachu SV4a', ['ja:SV4A:236/190:holo']),
+                ('ja ピカチュウの色違い', ['ja:SV4A:236/190:holo']),
+                ('en shiny Pikachu', ['en:SV04.5:131/091:holo']),
+                ('shiny Pikachu English?', ['en:SV04.5:131/091:holo']),
+                ('shiny Scyther SMA', ['en:SMA:SV1/094:standard']),
+                ('shiny Scyther SMA SV04.5', []),
+                ('ja not shiny Pikachu', []),
+                ('en shiny ultra rare Pikachu', []),
+            ]:
+                result = core.catalog_search_internal(db, query, limit=12)
+                require([c['card_id'] for c in result['cards']] == expected and result['total'] == len(expected),
+                        'explorer lookup without a collector number differs: '+query)
+                chain_checks.append({'query':query, 'card_ids':expected, 'total':len(expected)})
             require(not db.execute("SELECT 1 FROM discovery_card_facet WHERE card_id=? AND facet_type='dex_id' LIMIT 1", (target,)).fetchone(), 'actual target unexpectedly gained a fabricated dex facet')
             for query in ['ja Charizard ex SV4A 349/190', 'ja リザードンex SV4A 349/190', 'Charizard ex ja SV4A 349/190']:
                 body = core.catalog_search_internal(db, query, limit=12)
