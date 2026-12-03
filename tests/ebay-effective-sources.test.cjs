@@ -39,7 +39,7 @@ function sidecarConfiguration(e){
 async function pageProps(e){
  const file=path.join(ROOT,'src/app/creator/pokemon-collector/shopper/page.tsx'),mod={exports:{}},component=()=>null;
  const compiled=ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX,esModuleInterop:true}}).outputText;
- vm.runInNewContext(compiled,{module:mod,exports:mod.exports,URL,
+ vm.runInNewContext(compiled,{module:mod,exports:mod.exports,URL,process:{env:e},
   require(id){
    if(id==='react/jsx-runtime')return {jsx:(type,props)=>({type,props})};
    if(id==='next/headers')return {headers:async()=>new Headers({host:'synthetic-pot.invalid'})};
@@ -71,7 +71,10 @@ test('actual server Page passes the validated source profile through to the mobi
   assert.deepEqual(props.readOnlySources,scope.betaScope(e).researchSources);
   assert.equal(props.shopifyEnabled,false);assert.equal(props.shopifyBuyingEnabled,false);assert.equal(props.soldReferenceEnabled,false);assert.equal(props.ebayInviteOffersAvailable,false);
  }
+ const graded=await pageProps({...env(),POT_SHOPPER_CANDIDATE_GRADED_SEARCH_ENABLED:"true"});
+ assert.equal(graded.ebayStandalonePage,false);
  const active=await pageProps(browseEnv(Date.now()+60000));
+ assert.equal(active.ebayStandalonePage,true);
  assert.equal(active.browsingBeta,true);assert.equal(active.readOnlyOffers,true);
  assert.deepEqual(active.readOnlySources,['ebay_us']);
  assert.equal(active.shopifyEnabled,false);assert.equal(active.shopifyBuyingEnabled,false);

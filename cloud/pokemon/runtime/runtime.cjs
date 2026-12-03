@@ -11,7 +11,7 @@ const { failProxyResponse } = require("./proxy-response.cjs");
 const { apiPattern, quotaExempt } = require("./api-path.cjs");
 const { pagePathAllowed } = require("./page-path.cjs");
 const {
-  APP_HOST: startupCandidateHost, UAT_APP_HOST, candidateBodyLimit, candidateWindow, candidateRequest, candidateBody, candidatePrincipal,
+  APP_HOST: startupCandidateHost, UAT_APP_HOST, candidateBodyLimit, gradedCandidateEnabled, candidateWindow, candidateRequest, candidateBody, candidatePrincipal,
 } = require("./shopper-candidate.cjs");
 const { INVITE_OFFERS_API, INVITE_OFFERS_PAGE, inviteOffersPageMode } = require("../creator/src/lib/pokemon/ebayInviteAccess.cjs");
 const { createInviteOffersHandler } = require("../creator/src/lib/pokemon/ebayInviteRoute.cjs");
@@ -32,6 +32,8 @@ const candidateHost = orderUat ? UAT_APP_HOST : startupCandidateHost;
 if (candidateUntil !== null && !beta) throw new Error("shopper_candidate_requires_private_beta");
 const verifyBeta = beta ? require("./beta-entry/access.cjs").createBetaVerifier() : null;
 const ebayPolicy = beta ? regularEbaySearchPolicy(env) : null;
+const gradedCandidate = gradedCandidateEnabled(env);
+if (gradedCandidate && (candidateUntil === null || !ebayPolicy)) throw new Error("graded_candidate_requires_approved_search");
 const betaQuota = beta ? require("../creator/src/lib/pokemon/betaQuota.cjs").createBetaQuota({
   config: configuration, ebayPolicy: ebayPolicy || undefined,
   onFailure: details => process.stderr.write(JSON.stringify({event:"pokemon_beta_quota_failure",...details})+"\n"),
@@ -319,20 +321,24 @@ async function serveCandidate(req, res) {
     if (!req.complete) req.resume();
     if (!res.destroyed) { res.writeHead(status, { "Cache-Control": "private, no-store" }); res.end(); }
   };
-  if (!candidateRequest(req, candidateHost, candidateUntil)) return deny(404);
+  if (!candidateRequest(req, candidateHost, candidateUntil, Date.now(), gradedCandidate)) return deny(404);
   // The loopback server trusts only these gateway-created headers. In particular,
   // inbound identity, cookies and Next routing headers never reach the application.
   const headers = { host: origin.host, "accept-encoding": "identity" };
+  let verified;
   try {
-    const verified = await verifyBeta(req.headers["x-pot-beta-iap"]);
+    verified = await verifyBeta(req.headers["x-pot-beta-iap"]);
     bindPrincipalHeaders(headers, candidatePrincipal(verified, env.K_REVISION));
   } catch { return deny(401); }
+  const search = gradedCandidate && req.method === "POST" && req.url === INVITE_OFFERS_API;
+  const shopper = gradedCandidate && req.method === "GET" && (req.url === "/" || req.url === "/creator/pokemon-collector/shopper");
+  if ((search || shopper) && req.headers[SURFACE_HEADER] !== "candidate-graded") return deny(404);
   let body;
   if (req.method === "POST") {
     if (req.headers.origin !== origin.origin || req.headers["x-collector-intent"] !== "decision" ||
         !/^application\/json(?:;|$)/i.test(req.headers["content-type"] || "")) return deny(403);
     const chunks = [];
-    const limit = candidateBodyLimit(req.method, req.url, orderUat);
+    const limit = candidateBodyLimit(req.method, req.url, orderUat, gradedCandidate);
     let bytes = 0;
     try {
       for await (const chunk of req.iterator({ destroyOnReturn: false })) {
@@ -342,18 +348,25 @@ async function serveCandidate(req, res) {
       }
     } catch { return deny(400); }
     const received = Buffer.concat(chunks);
-    if (!candidateBody(received, req.url, orderUat)) return deny(400);
-    body = orderUat ? received : Buffer.from("{}");
-    if (orderUat && !quotaExempt(req.method, req.url) &&
-        !await admitBetaQuota(req, res, headers["x-pot-beta-principal"])) return;
+    if (!candidateBody(received, req.url, orderUat, gradedCandidate)) return deny(400);
+    body = (orderUat || gradedCandidate) ? received : Buffer.from("{}");
+    if ((orderUat || gradedCandidate && !search) && !quotaExempt(req.method, req.url) &&
+        !await admitBetaQuota(req, res, gradedCandidate ? verified : headers["x-pot-beta-principal"])) return;
     Object.assign(headers, {
       origin: origin.origin, "x-collector-intent": "decision",
       "content-type": "application/json", "content-length": String(body.length),
     });
   }
-  if (!candidateRequest(req, candidateHost, candidateUntil)) return deny(404);
+  if (!candidateRequest(req, candidateHost, candidateUntil, Date.now(), gradedCandidate)) return deny(404);
   const path = req.url === "/" ? "/creator/pokemon-collector/shopper" : req.url;
-  proxy(req, res, null, { headers, path, body });
+  if (search) {
+    // The approved provider reserves against the signed-in account across all revisions.
+    // Search results never touch the candidate's isolated conversation state.
+    bindPrincipalHeaders(headers, verified);
+    headers[SURFACE_HEADER] = "candidate-graded";
+    return sendInviteOffers(req, res, "candidate-graded", { headers, body });
+  }
+  proxy(req, res, shopper ? "candidate-graded" : null, { headers, path, body });
 }
 function inviteHeaders(req, searchSurface) {
   const headers = new Headers(req.headers);
@@ -362,25 +375,30 @@ function inviteHeaders(req, searchSurface) {
   if (searchSurface) headers.set(SURFACE_HEADER, searchSurface);
   return headers;
 }
-async function sendInviteOffers(req, res, searchSurface) {
+async function sendInviteOffers(req, res, searchSurface, candidate) {
   const stopped = new AbortController();
   const disconnect = () => stopped.abort();
+  const timer = candidate ? setTimeout(disconnect, Math.max(1, candidateUntil - Date.now())) : null;
   req.once("aborted", disconnect);
   res.once("close", disconnect);
   try {
     const request = new Request(origin.origin + INVITE_OFFERS_API, {
-      method: "POST", headers: inviteHeaders(req, searchSurface), body: Readable.toWeb(req), duplex: "half", signal: stopped.signal,
+      method: "POST", headers: candidate?.headers ?? inviteHeaders(req, searchSurface), body: candidate?.body ?? Readable.toWeb(req), duplex: "half", signal: stopped.signal,
     });
     const response = await inviteOffers(request);
     const body = await response.text();
-    if (res.destroyed || stopped.signal.aborted) return;
+    if (res.destroyed) return;
+    if (stopped.signal.aborted || (candidate && Date.now() >= candidateUntil)) {
+      res.writeHead(503, {"Cache-Control":"private, no-store"}); res.end(); return;
+    }
     res.writeHead(response.status, Object.fromEntries(response.headers));
     res.end(body);
   } catch {
-    if (res.destroyed || stopped.signal.aborted) return;
+    if (res.destroyed || res.writableEnded) return;
     res.writeHead(503, {"Content-Type":"application/json","Cache-Control":"private, no-store"});
     res.end(JSON.stringify({error:"ebay_invite_offers_unavailable"}));
   } finally {
+    if (timer) clearTimeout(timer);
     req.removeListener("aborted", disconnect);
     res.removeListener("close", disconnect);
   }

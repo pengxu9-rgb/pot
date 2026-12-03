@@ -157,7 +157,7 @@ test("the live proxy admits only the configured preview host and verifies IAP be
       },
       request(options) {
         assert.equal(options.method, "GET", "search POST must stay in the parent");
-        assert.equal(options.path, INVITE_OFFERS_PAGE);
+        assert.ok([INVITE_OFFERS_PAGE, "/creator/pokemon-collector/shopper"].includes(options.path));
         assert.equal(options.headers.host, new URL(origin).host);
         const upstream = new Writable({ write(_chunk, _encoding, done) { done(); } });
         upstream.once("finish", () => {
@@ -210,11 +210,13 @@ test("the live proxy admits only the configured preview host and verifies IAP be
         if (env.POT_EBAY_SEARCH_ENABLED === "true")
           assert.equal(env.POT_EBAY_SEARCH_CLIENT_SECRET, "synthetic-regular-client-secret");
         else assert.equal(env.EBAY_CLIENT_SECRET, "synthetic-client-secret");
-        return { async search(query, { signal, principal: account }) {
-          assert.equal(query, "Pikachu 025/165");
+        return { async search(query, { signal, principal: account, filters }) {
+          assert.equal(query, filters ? "Japanese PSA 10" : "Pikachu 025/165");
           assert.equal(signal.aborted, false);
           searched++;
           await reserveProviderCalls?.({ signal, principal: account });
+          if (filters) return {offers:[], coverage:{source:"ebay_us", checkedListings:0, maxListings:10,
+            exhaustive:false, offset:0, nextOffset:null, pageStatus:"end"}};
           return { offers: [{ title: "Synthetic price", priceMinor: 595, itemUrl: "https://www.ebay.com/itm/100000000001",
             observedAt: time, seller: "private fixture" }] };
         } };
@@ -235,7 +237,7 @@ test("the live proxy admits only the configured preview host and verifies IAP be
     assert.equal(nextChildEnv.POT_EBAY_SEARCH_CLIENT_SECRET, undefined);
     assert.equal(nextChildEnv.POT_EBAY_SEARCH_API_LIMIT_PER_DAY, undefined);
     return async (host, signed = true, method = "POST", extras = {}) => {
-      const req = Readable.from(method === "POST" ? [Buffer.from(JSON.stringify({ query: "Pikachu 025/165" }))] : []);
+      const req = Readable.from(method === "POST" ? [Buffer.from(JSON.stringify(extras.body ?? { query: "Pikachu 025/165" }))] : []);
       Object.assign(req, { method, url: extras.path ?? (method === "POST" ? INVITE_OFFERS_API : INVITE_OFFERS_PAGE), headers: {
         host, origin, "x-collector-intent": "decision", "content-type": "application/json",
         ...(signed ? { "x-pot-beta-iap": "synthetic-edge-assertion" } : {}),
@@ -311,6 +313,24 @@ test("the live proxy admits only the configured preview host and verifies IAP be
   assert.equal(liveResult.res.status, 200);
   assert.equal(JSON.parse(liveResult.res.body).offers.length, 1);
   assert.deepEqual([quota, searched, ebayQuota], [1, 2, 1], "regular eBay must not consume ordinary Pot quota");
+  const gradedHost = "shopper-candidate---" + scope.APP_HOST;
+  const gradedEnv = {...regularEnv, K_REVISION:"pot-beta-app-shopprev-0123456789ab",
+    POT_SHOPPER_CANDIDATE_ENABLED:"true", POT_SHOPPER_CANDIDATE_GRADED_SEARCH_ENABLED:"true",
+    POT_SHOPPER_CANDIDATE_UNTIL:new Date(Date.now()+60_000).toISOString()};
+  const gradedApp = await start(gradedEnv);
+  const marked = {headers:{[SURFACE_HEADER]:"candidate-graded"}};
+  const shopperPage = { ...marked, path:"/creator/pokemon-collector/shopper" };
+  assert.match((await gradedApp(gradedHost,true,"GET",shopperPage)).res.body,/Search eBay US/);
+  assert.equal((await gradedApp(gradedHost,true,"GET",marked)).res.status,404);
+  const searchBody = {query:"Japanese PSA 10",filters:{language:"ja",grader:"PSA",grade:"10",currency:"USD",maxPriceExclusiveMinor:30000}};
+  const gradedRead = {...marked,body:searchBody};
+  assert.equal((await gradedApp(gradedHost,false,"POST",gradedRead)).res.status,401);
+  assert.equal((await gradedApp(gradedHost,true,"POST",{body:searchBody})).res.status,404);
+  assert.equal((await gradedApp(gradedHost,true,"POST",marked)).res.status,400);
+  const candidateResult = await gradedApp(gradedHost,true,"POST",gradedRead);
+  assert.equal(candidateResult.res.status,200);
+  assert.deepEqual(JSON.parse(candidateResult.res.body).filters,searchBody.filters);
+  assert.deepEqual([quota,searched,ebayQuota], [1,3,2]);
   for (const invalid of [{ POT_EBAY_SEARCH_CLIENT_SECRET: undefined }, { EBAY_DELETION_FIRESTORE_DATABASE: "wrong" }]) {
     const incomplete = await start({ ...regularEnv, ...invalid });
     assert.equal((await incomplete(scope.APP_HOST, true, "GET", regular)).res.status, 404);

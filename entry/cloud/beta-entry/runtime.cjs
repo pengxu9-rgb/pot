@@ -1,7 +1,7 @@
 "use strict";
 const http=require("node:http"),https=require("node:https");
 const {createBetaVerifier,createBetaRouteGuard,config}=require("./access.cjs");
-const {ENTRY_HOST,APP_HOST,UAT_ENTRY_HOST,UAT_APP_HOST,candidateBodyLimit,candidateWindow,candidateRequest,candidateBody}=require("../shopper-candidate.cjs");
+const {ENTRY_HOST,APP_HOST,UAT_ENTRY_HOST,UAT_APP_HOST,gradedCandidateEnabled,candidateBodyLimit,candidateWindow,candidateRequest,candidateBody}=require("../shopper-candidate.cjs");
 if(process.env.K_SERVICE!=="pot-beta"||process.env.GOOGLE_CLOUD_PROJECT!=="pivota-prod")throw Error("invalid_beta_configuration");
 const SEARCH_PAGE="/creator/pokemon-collector/ebay";
 const SEARCH_API="/api/creator-agent/pokemon-collector/ebay-invite-offers";
@@ -18,6 +18,7 @@ const retainedUpstream=config.publicOrigin===regularOrigin&&config.upstream===ap
  config.upstreamAudience==="https://pot-beta-app-gpx4jyrubq-uw.a.run.app"&&config.upstreamOrigin==="http://127.0.0.1:9015";
 const candidateExpiry=candidateWindow(process.env,"pot-beta");
 const shopperCandidate=candidateExpiry!==null;
+const gradedCandidate=gradedCandidateEnabled(process.env);
 const orderUat=process.env.POT_BNS_SANDBOX_ORDERS_ENABLED==="true";
 const candidateHost=orderUat?UAT_ENTRY_HOST:ENTRY_HOST;
 const regularSearch=!preview&&!shopperCandidate&&retainedUpstream&&process.env.POT_EBAY_SEARCH_ENABLED==="true";
@@ -62,7 +63,7 @@ const server=http.createServer(async(req,res)=>{
   const assertion=req.headers["x-goog-iap-jwt-assertion"];
   try{await verify(assertion);}catch{fail(res,401,"beta_sign_in_required");return;}
   if(!routeAllowed(req)||(preview&&!previewRoute(req))||
-     (shopperCandidate&&!candidateRequest(req,candidateHost,candidateExpiry))){fail(res,404,"route_unavailable");return;}
+     (shopperCandidate&&!candidateRequest(req,candidateHost,candidateExpiry,Date.now(),gradedCandidate))){fail(res,404,"route_unavailable");return;}
   const pathname=new URL(req.url,regularOrigin).pathname;
   if(!orderUat&&/^\/api\/creator-agent\/pokemon-collector\/commerce\/sandbox-order(?:-status)?$/.test(pathname)){
     fail(res,404,"route_unavailable");return;
@@ -70,21 +71,22 @@ const server=http.createServer(async(req,res)=>{
   const searchRoute=pathname===SEARCH_PAGE||pathname===SEARCH_API;
   const regular=regularSearch&&req.headers.host===regularHost;
   const exactSearch=(req.method==="GET"&&req.url===SEARCH_PAGE)||(req.method==="POST"&&req.url===SEARCH_API);
-  if(searchRoute&&(!exactSearch||(!preview&&!regular))){fail(res,404,"route_unavailable");return;}
+  if(searchRoute&&(!exactSearch||(!preview&&!regular&&!(gradedCandidate&&req.method==="POST"&&req.url===SEARCH_API)))){fail(res,404,"route_unavailable");return;}
   const shopper=req.method==="GET"&&(req.url==="/"||req.url===SHOPPER||req.url.startsWith(SHOPPER+"?"));
   if(req.url==="/health"){res.writeHead(200,{"Content-Type":"application/json","Cache-Control":"no-store"});res.end(JSON.stringify({ok:true,mode:"invite_only_browsing_beta",orders_enabled:false,payments_enabled:false,marketplace_enabled:false,bns_enabled:false,psa_enabled:false}));return;}
-  const bodyLimit=shopperCandidate?candidateBodyLimit(req.method,req.url,orderUat):262144;
+  const bodyLimit=shopperCandidate?candidateBodyLimit(req.method,req.url,orderUat,gradedCandidate):262144;
   if(Number(req.headers["content-length"]||0)>bodyLimit){fail(res,413,"request_too_large");return;}
   const chunks=[];let size=0;
   try{for await(const b of req){size+=b.length;if(size>bodyLimit){fail(res,413,"request_too_large");return;}chunks.push(b);}}catch{fail(res,400,"request_unavailable");return;}
   const body=Buffer.concat(chunks);
-  if(shopperCandidate&&req.method==="POST"&&!candidateBody(body,req.url,orderUat)){fail(res,400,"request_unavailable");return;}
+  if(shopperCandidate&&req.method==="POST"&&!candidateBody(body,req.url,orderUat,gradedCandidate)){fail(res,400,"request_unavailable");return;}
   let auth;try{auth=await identity();}catch{fail(res,503,"beta_unavailable");return;}
   if(shopperCandidate&&Date.now()>=candidateExpiry){fail(res,404,"route_unavailable");return;}
   // No browser cookie, caller identity header or browser-supplied search surface crosses over.
   // The app independently verifies this same signed IAP assertion.
   const headers={Authorization:"Bearer "+auth,Host:upstream.host,"Accept-Encoding":"identity","X-Pot-Beta-Iap":assertion};
   if(preview&&searchRoute)headers[SEARCH_SURFACE]="preview";
+  else if(gradedCandidate&&(searchRoute||shopper))headers[SEARCH_SURFACE]="candidate-graded";
   else if(regular&&(searchRoute||shopper))headers[SEARCH_SURFACE]="regular";
   if(req.method==="POST")Object.assign(headers,{Origin:config.upstreamOrigin,"Content-Type":"application/json","X-Collector-Intent":"decision"});
   const target=https.request({hostname:upstream.hostname,path:req.url==="/"?SHOPPER:req.url,method:req.method,headers},reply=>{
