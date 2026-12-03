@@ -40,6 +40,21 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ ope
       if (size > 32768) { await reader.cancel(); return json(413, { error: "request_too_large" }); } chunks.push(r.value); }
     } finally { reader.releaseLock(); }
     let payload; try { payload = JSON.parse(Buffer.concat(chunks).toString("utf8")); } catch { return json(400, { error: "invalid_commerce_request" }); }
+    const comparison = Object.hasOwn(payload ?? {}, "comparison_action");
+    const comparisonAction = comparison ? payload.comparison_action : undefined;
+    if (comparison) {
+      const principal = req.headers.get("x-pot-beta-principal");
+      if (!beta?.bnsSandboxPreview || transientEbay || !principal || !/^[a-f0-9]{64}$/.test(principal) ||
+          principalSession(principal) !== session) return json(403, {error:"collector_caller_denied"});
+      if (!["research", "select", "handoff"].includes(operation)) return json(403, {error:"read_only_scope"});
+      if (typeof comparisonAction !== "string" || !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(comparisonAction) ||
+          Object.hasOwn(payload,"conversation") || Object.hasOwn(payload,"partner_claim")) return json(400,{error:"invalid_commerce_request"});
+      payload={...payload};delete payload.comparison_action;
+      if (operation==="research" && (!Array.isArray(payload.platforms) || !payload.platforms.length ||
+          !payload.platforms.every((source:unknown)=>source==="snkrdunk"||source==="mercari") ||
+          Object.hasOwn(payload,"product_urls"))) return json(400,{error:"invalid_commerce_request"});
+      if (operation==="handoff" && payload.forwarder!=="buyship") return json(400,{error:"invalid_commerce_request"});
+    }
     if(transientEbay&&(!Array.isArray(payload?.platforms)||payload.platforms.length!==1||
       !["ebay","ebay_us"].includes(payload.platforms[0])))return json(403,{error:"read_only_scope"});
     if(operation==="reference"){
@@ -83,11 +98,19 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ ope
     if(localReadOnly&&!["research","psa"].includes(operation))return json(403,{error:"collector_caller_denied"});
     if (isOrder) {
       if (!validOrderRequest(operation, payload)) return json(400, {error:"invalid_commerce_request"});
-    } else if(!transientEbay){
+    } else if(!transientEbay && !comparison){
       if(!localReadOnly)history.context(conversation);
       payload={...payload};delete payload.conversation;
     }
     if (!isOrder) validateCommerceRequest(operation, payload);
+    if (comparison && operation==="research") {
+      if (!history.catalogAnchor(payload.card_id)) return json(400,{error:"invalid_commerce_request"});
+      const {card}=await require("@/lib/pokemon/liveCatalog.cjs").liveCatalog().card(payload.card_id,req.signal);
+      if (card?.card_id!==payload.card_id) throw Error("invalid_commerce_response");
+      const {cardResearchQuery,researchGradeFilter}=require("@/lib/pokemon/commerceChat.cjs");
+      const grade=researchGradeFilter(payload.query);
+      payload={...payload,query:cardResearchQuery(card,grade?`PSA ${grade}`:"")};
+    }
     if(transientEbay&&!history.catalogAnchor(payload.card_id))return json(400,{error:"invalid_commerce_request"});
     let checkoutBlocked = "";
     const invoke=async(reservation?:{event_id:string;started_at?:number})=>{
@@ -117,7 +140,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ ope
     }
     const response = await fetch(config.url + "/commerce/" + operation, { method: "POST", redirect: "error", cache: "no-store",
       headers: { "Content-Type": "application/json", Authorization: "Bearer " + config.token,
-        "X-Commerce-Owner": createHash("sha256").update("pokemon-commerce:" + session).digest("hex"),
+        "X-Commerce-Owner": createHash("sha256").update((comparison ? "pokemon-shopper-comparison:" : "pokemon-commerce:") + session).digest("hex"),
         ...(reservation?{"X-Commerce-Action":reservation.event_id,"X-Commerce-Action-Started":String(reservation.started_at)}:{}) },
       body: JSON.stringify(outgoing), signal: AbortSignal.any([req.signal, AbortSignal.timeout(operation === "research" ? 60000 : isOrder ? 41000 : 25000)]) });
     const bodyReader = response.body?.getReader(); if (!bodyReader) throw Error("commerce_unavailable");
@@ -150,7 +173,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ ope
       return value;
     }
     if (operation==="handoff" && (Object.hasOwn(value,"sandbox_order_review") || Object.hasOwn(value,"sandbox_order_recipient"))) {
-      if (!sandboxOrderAccess(beta, req.headers)) {
+      if (comparison || !sandboxOrderAccess(beta, req.headers)) {
         delete value.sandbox_order_review;
         delete value.sandbox_order_recipient;
       }
@@ -159,6 +182,13 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ ope
         throw Error("invalid_commerce_response");
     }
     validateCommerceResponse(operation, value);
+    if (comparison) {
+      const allowed = operation==="research" ? payload.platforms : ["snkrdunk","mercari"];
+      const offers = operation==="research" ? value.offers : [value.offer];
+      if (value.mode!=="on_demand_research" || offers.some((offer:{source:string})=>!allowed.includes(offer?.source)) ||
+          operation==="research" && value.platforms.some((platform:{source:string})=>!allowed.includes(platform.source)))
+        throw Error("invalid_commerce_response");
+    }
     if (operation === "research" && value.card_id !== payload.card_id) throw Error("invalid_commerce_response");
     if (operation === "psa" && value.verification.certificate_number !== payload.certificate_number) throw Error("invalid_commerce_response");
     if (operation === "read-certificate" && (value.offer.offer_id!==payload.offer_id||value.offer.observed_at!==payload.expected_observed_at||value.offer.price_minor!==payload.expected_price_minor||value.offer.currency!==payload.currency)) throw Error("invalid_commerce_response");
@@ -169,7 +199,10 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ ope
     };
     // eBay research belongs to the authenticated session and guarded sidecar,
     // without a durable pending marker or an offer in conversation history.
-    const value=isOrder||localReadOnly||transientEbay?await invoke():await runCommerce({signal:req.signal,
+    // The sidecar admits this action to its shared ledger and owns the short-lived
+    // offer/selection. No conversation, reusable order authorization or new chat slot is needed.
+    const value=comparison?await invoke({event_id:comparisonAction,started_at:Date.now()}):
+      isOrder||localReadOnly||transientEbay?await invoke():await runCommerce({signal:req.signal,
       begin:()=>service.chats.beginCommerce({demoSession:session},{id:conversation.id,version:conversation.version,request_id:conversation.request_id,operation,request:payload},{signal:req.signal,deadline:Date.now()+8000}),
       finish:(reservation:{event_id:string},result:{response?:Record<string,unknown>;error?:string})=>{
         let budgetBinding;
