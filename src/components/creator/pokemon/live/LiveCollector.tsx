@@ -1,12 +1,10 @@
 "use client";
 import {
-  createContext,
   useCallback,
   useContext,
   useEffect,
   useRef,
   useState,
-  type ReactNode,
 } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -31,6 +29,8 @@ import {
   POKEMON_CHAT_PATH as ROOT,
 } from "../../pokemonClient";
 import s from "./Live.module.css";
+import { CurrentCards, CurrentDetails, ArtworkReadFailure } from "./CurrentCards";
+export { CurrentCards } from "./CurrentCards";
 import MarketPanel from "./MarketPanel";
 import CommercePanel from "./CommercePanel";
 import useConversationCommerce from "./useConversationCommerce";
@@ -70,7 +70,7 @@ type CatalogCard = Card & {
   media_availability?: MediaAvailability;
   variant_dimension_hold?: VariantDimensionHold;
 };
-type Detail = {
+export type Detail = {
   card: CatalogCard;
   set: { name: string | null; release_date: string | null } | null;
   source_image_facts: {
@@ -163,56 +163,6 @@ function errorText(e: unknown) {
     : "The live service is unavailable. Try again.";
 }
 type BatchDetails = { schema: "pokemon.live-card-details.v1"; cards: Detail[] };
-const CurrentDetails = createContext<{
-  cards: Detail[] | null;
-  error: string;
-} | null>(null);
-export function CurrentCards({
-  cards,
-  children,
-}: {
-  cards: Card[];
-  children: ReactNode;
-}) {
-  const key = JSON.stringify([...new Set(cards.map((c) => c.card_id))]);
-  const [state, setState] = useState<{
-    key: string;
-    cards: Detail[] | null;
-    error: string;
-  }>({ key: "", cards: null, error: "" });
-  useEffect(() => {
-    const c = new AbortController(),
-      ids: string[] = JSON.parse(key);
-    setState({ key, cards: null, error: "" });
-    if (!ids.length) {
-      setState({ key, cards: [], error: "" });
-      return;
-    }
-    api<BatchDetails>("catalog/card", { card_ids: ids }, c.signal)
-      .then((value) => {
-        if (
-          value.schema !== "pokemon.live-card-details.v1" ||
-          !Array.isArray(value.cards) ||
-          value.cards.length !== ids.length ||
-          value.cards.some((d, i) => d.card.card_id !== ids[i])
-        )
-          throw new Error("The catalog response failed validation.");
-        if (!c.signal.aborted) setState({ key, cards: value.cards, error: "" });
-      })
-      .catch((e) => {
-        if (!c.signal.aborted)
-          setState({ key, cards: null, error: errorText(e) });
-      });
-    return () => c.abort();
-  }, [key]);
-  return (
-    <CurrentDetails.Provider
-      value={state.key === key ? state : { cards: null, error: "" }}
-    >
-      {children}
-    </CurrentDetails.Provider>
-  );
-}
 const credits = (d: Detail) => [
   ...new Set(
     d.discovery_facets
@@ -248,8 +198,10 @@ function Scan({
   const imageRef = useCallback((node: HTMLImageElement | null) => {
     imageNode.current = node;
     // A cached image can finish before React attaches its load listener.
-    if (node?.complete && node.naturalWidth > 0)
-      setImage(previous => previous?.src === src && previous.status === "loaded" ? previous : { src, status: "loaded" });
+    if (node?.complete && node.currentSrc) {
+      const status = node.naturalWidth > 0 ? "loaded" : "failed";
+      setImage(previous => previous?.src === src && previous.status === status ? previous : { src, status });
+    }
   }, [src]);
   const sourceReference = media?.basis === "catalog_source_reference";
   const gif = sourceReference && media?.source_animation?.schema === "pokemon.source-GIF-animation.v1" ? media.source_animation : undefined;
@@ -267,7 +219,9 @@ function Scan({
               onClick={(event) => {
                 event.preventDefault();
                 event.stopPropagation();
-                setImage(null);
+                if (currentDetails?.requested.has(card.card_id))
+                  currentDetails.retry(card.card_id, media);
+                else setImage(null);
               }}
             >
               Retry this scan
@@ -348,9 +302,11 @@ function TitleReviewNote({ card }: { card: Card }) {
 // The mobile surface uses the same admitted image evidence and delivery path.
 export function CatalogArtwork({ card }: { card: Card }) {
   const state = useContext(CurrentDetails);
-  const detail = state?.cards?.find((value) => value.card.card_id === card.card_id);
-  if (!state?.cards) return <div role="status">{state?.error ? "Image unavailable" : "Loading card artwork…"}</div>;
-  if (!detail) return <div>Image unavailable</div>;
+  const read = state?.reads.get(card.card_id);
+  if (!state?.requested.has(card.card_id)) return <div>Image unavailable</div>;
+  if (!read) return <div role="status">Loading card artwork…</div>;
+  if ("error" in read) return <ArtworkReadFailure retry={() => state.retry(card.card_id)} />;
+  const detail = read.detail;
   return <Scan card={detail.card} media={detail.media_evidence} numberHeld={detail.source_scan_hold || !!detail.card.variant_dimension_hold}
     peerDetails={state.cards} />;
 }
@@ -374,16 +330,17 @@ function Tile({
   const context = useSearchParams().get("conversation"),
     state = useContext(CurrentDetails);
   if (!state) throw new Error("Current card reads are required.");
-  const current = state.cards?.find((d) => d.card.card_id === card.card_id),
-    error = state.error;
-  if (error)
+  const read = state.reads.get(card.card_id);
+  if (read && "error" in read)
     return (
       <article className={s.tile} data-card-id={card.card_id}>
         <p role="status">Current card unavailable</p>
         <p className={s.id}>{card.card_id}</p>
-        <p>{error}</p>
+        <p>{read.error}</p>
+        <button type="button" onClick={() => state.retry(card.card_id)}>Retry card details</button>
       </article>
     );
+  const current = read?.detail;
   if (!current)
     return (
       <article className={s.tile} data-card-id={card.card_id}>

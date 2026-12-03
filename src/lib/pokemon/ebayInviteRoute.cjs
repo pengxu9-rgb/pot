@@ -2,6 +2,9 @@
 
 const { inviteOffersRequestMode } = require("./ebayInviteAccess.cjs");
 
+const { LISTINGS_PER_SEARCH } = require("./ebaySearchConfig.cjs");
+const { validInventoryFilters, validPageOffset } = require("./ebayInventoryFilters.cjs");
+
 const samples = [
   { title: "Pokémon TCG Pikachu 025/165 Scarlet & Violet 151", priceMinor: 595,
     url: "https://www.ebay.com/itm/100000000001", condition: "Near Mint" },
@@ -33,10 +36,12 @@ async function readQuery(request) {
       chunks.push(part.value);
     }
     const input = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks)));
-    if (!input || Array.isArray(input) || Object.keys(input).join() !== "query" || typeof input.query !== "string") return null;
+    if (!input || Array.isArray(input) || Object.keys(input).some(key => !["query", "filters", "offset"].includes(key)) || typeof input.query !== "string") return null;
     if (/[\x00-\x1f\x7f]/u.test(input.query)) return null;
     const query = input.query.trim();
-    return query.length >= 2 && query.length <= 120 ? query : null;
+    if (query.length < 2 || query.length > 120 || input.filters !== undefined && !validInventoryFilters(input.filters) ||
+        input.offset !== undefined && (!input.filters || !validPageOffset(input.offset))) return null;
+    return {query, filters: input.filters, offset: input.offset};
   } catch {
     return null;
   } finally {
@@ -54,21 +59,39 @@ function createInviteOffersHandler({ env = process.env, now = Date.now, search }
   return async function handle(request) {
     const mode = inviteOffersRequestMode(request, env, now());
     if (!mode || (mode === "live" && !search)) return error(403, "ebay_invite_offers_unavailable");
-    const query = await readQuery(request);
-    if (!query) return error(400, "ebay_invite_offers_invalid_query");
+    const input = await readQuery(request);
+    if (!input) return error(400, "ebay_invite_offers_invalid_query");
     if (request.signal.aborted) return error(503, "ebay_invite_offers_unavailable");
+    const {query, filters, offset} = input;
     if (mode === "synthetic") {
+      if (filters) return error(503, "ebay_invite_offers_unavailable");
       return reply(200, { mode, offers: syntheticOffers(query), observedAt: new Date(now()).toISOString() });
     }
     try {
-      const result = await search(query, { signal: request.signal, principal: request.headers.get("x-pot-beta-principal") });
+      const result = await search(query, { signal: request.signal, principal: request.headers.get("x-pot-beta-principal"), ...(filters ? {filters, offset: offset ?? 0} : {}) });
       if (request.signal.aborted || inviteOffersRequestMode(request, env, now()) !== "live")
         return error(503, "ebay_invite_offers_unavailable");
-      const offers = result.offers.map(({ title, priceMinor, itemUrl, condition }) => ({
-        title, priceMinor, url: itemUrl, ...(condition ? { condition } : {}),
+      let coverage;
+      if (filters) {
+        const checked = result.coverage?.checkedListings;
+        const page = result.coverage;
+        if (!page || page.offset !== (offset ?? 0) || !["more","end","limit","unknown"].includes(page.pageStatus) ||
+            (page.pageStatus === "more" ? !validPageOffset(page.nextOffset) || page.nextOffset !== page.offset + LISTINGS_PER_SEARCH :
+              page.nextOffset !== null)) return error(503, "ebay_invite_offers_unavailable");
+        if (result.coverage?.source !== "ebay_us" || result.coverage.maxListings !== LISTINGS_PER_SEARCH ||
+            result.coverage.exhaustive !== false || !Number.isInteger(checked) || checked < 0 || checked > LISTINGS_PER_SEARCH ||
+            !Array.isArray(result.offers) || result.offers.length > checked || !result.offers.every(offer =>
+              offer.language === filters.language && offer.grader === filters.grader && offer.grade === filters.grade &&
+              offer.currency === "USD" && Number.isSafeInteger(offer.priceMinor) && offer.priceMinor > 0 &&
+              offer.priceMinor < filters.maxPriceExclusiveMinor)) return error(503, "ebay_invite_offers_unavailable");
+        coverage = {source: "ebay_us", checkedListings: checked, maxListings: LISTINGS_PER_SEARCH, exhaustive: false,
+          offset: page.offset, nextOffset: page.nextOffset, pageStatus: page.pageStatus};
+      }
+      const offers = result.offers.map(({ title, priceMinor, itemUrl, condition, language, grader, grade, currency }) => ({
+        title, priceMinor, url: itemUrl, ...(condition ? { condition } : {}), ...(filters ? {language, grader, grade, currency} : {}),
       }));
       const observedAt = result.offers[0]?.observedAt || new Date(now()).toISOString();
-      return reply(200, { mode, offers, observedAt });
+      return reply(200, { mode, offers, observedAt, ...(filters ? {filters, coverage} : {}) });
     } catch (failure) {
       if (failure?.code === "ebay_invite_offers_invalid_query")
         return error(400, "ebay_invite_offers_invalid_query");

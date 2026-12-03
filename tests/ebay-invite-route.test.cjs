@@ -317,3 +317,38 @@ test("the live proxy admits only the configured preview host and verifies IAP be
     assert.equal((await incomplete(scope.APP_HOST, true, "GET", { path: "/health" })).res.status, 200);
   }
 });
+
+test("filtered eBay response is private, bounded to the checked source and unavailable in synthetic mode", async () => {
+  const filters = {language:"en", grader:"PSA", grade:"8.5", currency:"USD", maxPriceExclusiveMinor:30001};
+  const input = {query:"English PSA 8.5", filters, offset:10};
+  const coverage = {source:"ebay_us", checkedListings:2, maxListings:10, exhaustive:false, offset:10, nextOffset:20, pageStatus:"more"};
+  const offer = {title:"Pikachu", itemUrl:"https://www.ebay.com/itm/111111111111", priceMinor:30000,
+    observedAt:time, language:"en", grader:"PSA", grade:"8.5", currency:"USD"};
+  let result = {offers:[offer], coverage:{...coverage, private:"not returned"}};
+  let calls = 0;
+  const handle = createInviteOffersHandler({env:live, now:() => NOW, search:async (q, opts) => {
+    calls++;
+    assert.equal(q, input.query);
+    assert.deepEqual(opts.filters, filters);
+    assert.equal(opts.offset, 10);
+    assert.equal(opts.principal, principal);
+    return result;
+  }});
+  const response = await handle(req(input, admission));
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get("cache-control"), /private, no-store/);
+  assert.deepEqual(await response.json(), {mode:"live", observedAt:time, filters, coverage, offers:[{
+    title:offer.title, url:offer.itemUrl, priceMinor:30000, language:"en", grader:"PSA", grade:"8.5", currency:"USD"}]});
+  assert.equal((await handle(req({...input, filters:{...filters, priceBasis:"delivered"}}, admission))).status, 400);
+  assert.equal((await handle(req(input))).status, 403);
+  for (const offset of [null,-10,1,11,10.5,10000,"10","https://api.ebay.com/next"]) {
+    assert.equal((await handle(req({...input, offset}, admission))).status, 400);
+  }
+  assert.equal((await handle(req({query:input.query,offset:0}, admission))).status, 400);
+  assert.equal(calls, 1);
+  for (result of [{offers:[]}, {offers:[offer], coverage:{...coverage, exhaustive:true}},
+    {offers:[{...offer, priceMinor:30001}], coverage}, {offers:[{...offer, grade:"10"}], coverage}])
+    assert.equal((await handle(req(input, admission))).status, 503);
+  const synthetic = createInviteOffersHandler({env:local, now:() => NOW, search:() => assert.fail("provider called")});
+  assert.equal((await synthetic(req(input))).status, 503);
+});

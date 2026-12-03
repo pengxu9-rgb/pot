@@ -12,3 +12,13 @@
 .tools button,.tools a,.tool{display:inline-flex;align-items:center;gap:4px;min-height:34px;color:var(--pot-muted);font-size:12px}
 .tools button:hover,.tools a:hover,.tool:hover{color:var(--pot-mint)}
 @media(max-width:550px){.welcome{align-content:start;padding:clamp(22px,5vh,44px) 16px 14px}.dock{padding-inline:12px}}
+.inventory{flex:1;min-height:0;overflow:auto;padding:24px 18px}
+.inventoryInner{max-width:710px;margin:0 auto;line-height:1.55}
+.inventoryInner h2{margin:22px 0 6px;font-family:var(--pot-serif);font-size:clamp(21px,3.8vw,28px)}
+.inventoryInner p,.inventoryInner small{color:var(--pot-muted);overflow-wrap:anywhere}
+.inventoryInner .buyer{width:fit-content;max-width:90%;margin-left:auto;padding:8px 14px;border-radius:12px;background:var(--pot-hover);color:var(--pot-text)}
+.inventoryInner ul{list-style:none;padding:0;margin:12px 0}
+.inventoryInner li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:14px;align-items:baseline;padding:10px 0;border-bottom:1px solid var(--pot-line)}
+.inventoryInner a{color:var(--pot-mint);text-decoration:underline;text-underline-offset:3px;overflow-wrap:anywhere}
+.inventoryInner .tool{display:block;text-decoration:underline;text-underline-offset:3px;margin-top:8px}
+.inventoryPages{display:flex;gap:18px}

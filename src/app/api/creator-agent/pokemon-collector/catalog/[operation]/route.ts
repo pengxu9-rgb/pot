@@ -59,7 +59,7 @@ export async function POST(
       operation === "card" &&
       (Object.keys(payload).length !== 1 ||
         !(
-          typeof payload.card_id === "string" || Array.isArray(payload.card_ids)
+          typeof payload.card_id === "string" || Array.isArray(payload.card_ids) || Array.isArray(payload.artwork_card_ids)
         ))
     )
       return json(400, { error: "invalid_catalog_request" });
@@ -72,6 +72,8 @@ export async function POST(
           ? await liveCatalog().market(payload, req.signal)
           : operation === "search"
             ? await liveCatalog().search(payload, req.signal)
+            : Array.isArray(payload.artwork_card_ids)
+              ? await liveCatalog().cards(payload.artwork_card_ids, req.signal, { artwork: true })
             : Array.isArray(payload.card_ids)
               ? await liveCatalog().cards(payload.card_ids, req.signal)
               : await liveCatalog().card(payload.card_id, req.signal);
