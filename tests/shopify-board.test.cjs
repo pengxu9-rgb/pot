@@ -3,9 +3,13 @@ const test=require('node:test'),assert=require('node:assert/strict'),fs=require(
 const {card,product}=require('./shopifyCatalogSamples.cjs'),{normalizeCatalog}=require('../src/lib/pokemon/shopifyCatalog.cjs');
 function board(){const m={exports:{}},source=fs.readFileSync(path.resolve(__dirname,'../src/components/creator/pokemon/shopper/OfferEvidenceBoard.tsx'),'utf8'),code=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020,jsx:ts.JsxEmit.ReactJSX,esModuleInterop:true}}).outputText;
  vm.runInNewContext(code,{module:m,exports:m.exports,Date,Set,Map,require(id){if(id==='react'||id==='react/jsx-runtime')return require(id);if(id.endsWith('.css'))return new Proxy({},{get:(_t,k)=>String(k)});if(id.startsWith('@/lib/'))return require(path.resolve(__dirname,'../src/lib',id.slice(6)));throw Error('Unexpected '+id);}});return props=>React.createElement(m.exports.default,props);}
-test('actual comparison renders separate currencies, merchant IDs, direct images, disclosure and no purchase controls',()=>{
- const p=product({cert:'12345678',description:'Stock photo; certificate number will vary.'});p.media.push({type:'image',url:'https://cdn.shopify.com/s/files/1/0001/files/shared-back.png'});const r=normalizeCatalog({products:[p,product({id:'2',shop:'2',currency:'JPY'})]},card),Board=board();
- const markup=renderToStaticMarkup(React.createElement(Board,{offers:r.offers,cardId:card.card_id,research:r,clock:Date.now(),onShopifyDetail(){}}));
+test('actual comparison renders separate currencies, merchant IDs, direct images, disclosure and no purchase controls',t=>{
+ const p=product({cert:'12345678',description:'Stock photo; certificate number will vary.'});p.media.push({type:'image',url:'https://cdn.shopify.com/s/files/1/0001/files/shared-back.png'});const r=normalizeCatalog({products:[p,product({id:'2',shop:'2',currency:'JPY'})]},card);
+ const board=require('./helpers/comparisonBoardHarness.cjs')({offers:r.offers,cardId:card.card_id,research:r,clock:Date.now(),onShopifyDetail(){}});
+ t.after(()=>board.dispose());
+ assert.doesNotMatch(board.html,/<img\b/);
+ board.expandListingPhotos();
+ const markup=board.html;
  assert.match(markup,/Shopify stores/);assert.match(markup,/Synthetic seller 1/);assert.match(markup,/Shared catalog product images/);assert.match(markup,/seller\/copy unconfirmed/);assert.match(markup,/Merchant discloses stock photos/);assert.match(markup,/certificate numbers may vary/);assert.match(markup,/USD/);assert.match(markup,/JPY/);assert.match(markup,/Check listing/);assert.doesNotMatch(markup,/Lowest in this sample/);assert.doesNotMatch(markup,/Select listing|Check BNS quote|Read number from listing photos/);assert.match(markup,/src="https:\/\/cdn.shopify.com/);assert.doesNotMatch(markup,/\/_next\/image|media_path/);
 });
 
