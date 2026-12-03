@@ -3,7 +3,7 @@ const test=require('node:test'),assert=require('node:assert/strict'),fs=require(
 const {card,product}=require('./shopifyCatalogSamples.cjs'),{normalizeCatalog}=require('../src/lib/pokemon/shopifyCatalog.cjs');
 function walk(node,predicate,result=[]){if(Array.isArray(node))node.forEach(n=>walk(n,predicate,result));else if(React.isValidElement(node)){if(predicate(node))result.push(node);walk(node.props.children,predicate,result);}return result;}
 function board(props){
- const hooks={...React,useState:v=>[v,()=>{}],useRef:v=>({current:v}),useEffect(){}},m={exports:{}},file=path.resolve(__dirname,'../src/components/creator/pokemon/shopper/OfferEvidenceBoard.tsx');
+ const hooks={...React,useState:v=>[typeof v==="function"?v():v,()=>{}],useRef:v=>({current:v}),useEffect(){}},m={exports:{}},file=path.resolve(__dirname,'../src/components/creator/pokemon/shopper/OfferEvidenceBoard.tsx');
  const code=ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020,jsx:ts.JsxEmit.ReactJSX,esModuleInterop:true}}).outputText;
  vm.runInNewContext(code,{module:m,exports:m.exports,Date,Set,Map,require(id){if(id==='react')return hooks;if(id==='react/jsx-runtime')return require(id);if(id.endsWith('.css'))return {__esModule:true,default:new Proxy({},{get:(_,k)=>String(k)})};if(id.startsWith('@/lib/'))return require(path.resolve(__dirname,'../src/lib',id.slice(6)));throw Error('Unexpected '+id);}});
  return m.exports.default({initialSection:"all",...props});

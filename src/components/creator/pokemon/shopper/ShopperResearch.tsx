@@ -68,7 +68,7 @@ export default function ShopperResearch({filterControls,filtersActive,previousOf
       {chosen.length<2 && <p className={s.help}>Choose {chosen.length?"one more printing":"two printings"} in Card explorer to compare their identity and recent sales. <button onClick={onExplore}>Find a printing →</button></p>}
       <CurrentCards cards={artworkCards}><div className={s.pair}>{chosen.map(card=><article key={card.card_id} className={s.detail}>
         <div className={s.heading}><span>{card.set_name||card.set_code}</span><button aria-label={"Remove "+card.name+" "+card.collector_number+" from comparison"} onClick={()=>toggle(card)}><X size={16}/></button></div>
-        <div className={s.identity}><div className={s.art}><CatalogArtwork card={card}/></div><div><h3>{card.name}</h3><p>{identity(card)}</p>{card.rarity&&<small>{card.rarity}</small>}</div></div>
+        <div className={s.identity}><div className={s.art}><CatalogArtwork card={card} lookupReference/></div><div><h3>{card.name}</h3><p>{identity(card)}</p>{card.rarity&&<small>{card.rarity}</small>}</div></div>
         <Sales card={card} enabled={soldEnabled&&ready} grade={grade}/>
         <button className={s.secondary} disabled={!ready} onClick={()=>onSellers(card)}>Find seller listings</button>
       </article>)}</div></CurrentCards>
@@ -87,7 +87,7 @@ export default function ShopperResearch({filterControls,filtersActive,previousOf
       {!submitted&&!cards.length&&<p className={s.help}>Search by card name or by set and collector number, such as SV4a 236/190. Cards from this chat and your shortlist also appear here.</p>}
       <CurrentCards cards={artworkCards}><div className={s.grid}>{visible.map(card=>{
         const selected=chosen.some(c=>c.card_id===card.card_id);
-        return <article className={s.tile} key={card.card_id}><div className={s.identity}><div className={s.art}><CatalogArtwork card={card}/></div><button aria-expanded={inspected?.card_id===card.card_id} onClick={()=>setInspected(inspected?.card_id===card.card_id?null:card)}><strong>{card.name}</strong><small>{identity(card)}</small></button></div>
+        return <article className={s.tile} key={card.card_id}><div className={s.identity}><div className={s.art}><CatalogArtwork card={card} lookupReference/></div><button aria-expanded={inspected?.card_id===card.card_id} onClick={()=>setInspected(inspected?.card_id===card.card_id?null:card)}><strong>{card.name}</strong><small>{identity(card)}</small></button></div>
         <div className={s.row}><button className={s.secondary} disabled={!ready} onClick={()=>onSellers(card)}>Find sellers</button>
         <button aria-pressed={selected} disabled={!selected&&chosen.length===2} onClick={()=>toggle(card)}><Columns2 size={15}/>{selected?"Added":"Compare"}</button></div>
         {inspected?.card_id===card.card_id&&<div className={s.inspect}><h3>{card.set_name||card.set_code}</h3>{card.rarity&&<small>{card.rarity}</small>}<Sales card={card} enabled={soldEnabled&&ready} grade={grade}/></div>}</article>;

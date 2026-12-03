@@ -14,6 +14,15 @@ module.exports=function boardHarness(initial){
     {module:m,exports:m.exports,Date,Set,Map,require(id){if(id==="react")return hooks;if(id.endsWith(".css"))return {__esModule:true,default:new Proxy({},{get:(_,k)=>String(k)})};if(id.startsWith("@/lib/"))return require(path.resolve(__dirname,"../../src/lib",id.slice(6)));return require(id);}});
   function render(){let attempts=0;do{if(++attempts>12)throw Error("board render did not settle");cursor=0;dirty=false;tree=m.exports.default(props);while(effects.length)effects.shift()();}while(dirty);return tree;}
   render();return {get tree(){return tree;},get html(){return renderToStaticMarkup(tree);},find:fn=>walk(tree,fn),
+    expandListingPhotos(){
+      const panels=walk(tree,n=>n.type==="details" && typeof n.props.onToggle==="function");
+      if(!panels.length)throw Error("No listing details to expand");
+      for(const panel of panels){
+        const target={open:true};
+        panel.props.onToggle({target,currentTarget:target});
+      }
+      render();
+    },
     update(next){props={...props,...next};render();},click(label){const button=walk(tree,n=>n.type==="button"&&renderToStaticMarkup(React.createElement(React.Fragment,null,n.props.children))===label)[0];if(!button||button.props.disabled)throw Error("No enabled button: "+label);button.props.onClick();render();},
     filter(label,value){walk(tree,n=>n.type==="select"&&n.props["aria-label"]===label)[0].props.onChange({target:{value}});render();},
     dispose(){for(const cell of cells)cell?.cleanup?.();}};

@@ -32,6 +32,7 @@ import s from "./Live.module.css";
 import { CurrentCards, CurrentDetails, ArtworkReadFailure } from "./CurrentCards";
 export { CurrentCards } from "./CurrentCards";
 import MarketPanel from "./MarketPanel";
+import ReferenceArtwork from "./ReferenceArtwork";
 import CommercePanel from "./CommercePanel";
 import useConversationCommerce from "./useConversationCommerce";
 import CommerceChat, { type ChatCommerceRequest } from "./CommerceChat";
@@ -71,6 +72,7 @@ type CatalogCard = Card & {
   variant_dimension_hold?: VariantDimensionHold;
 };
 export type Detail = {
+  reference_lookup_available?: boolean;
   card: CatalogCard;
   set: { name: string | null; release_date: string | null } | null;
   source_image_facts: {
@@ -300,13 +302,17 @@ function TitleReviewNote({ card }: { card: Card }) {
   );
 }
 // The mobile surface uses the same admitted image evidence and delivery path.
-export function CatalogArtwork({ card }: { card: Card }) {
+export function CatalogArtwork({ card, lookupReference = false }: { card: Card; lookupReference?: boolean }) {
   const state = useContext(CurrentDetails);
   const read = state?.reads.get(card.card_id);
   if (!state?.requested.has(card.card_id)) return <div>Image unavailable</div>;
   if (!read) return <div role="status">Loading card artwork…</div>;
   if ("error" in read) return <ArtworkReadFailure retry={() => state.retry(card.card_id)} />;
   const detail = read.detail;
+  if (lookupReference && detail.reference_lookup_available && detail.primary_image?.status === "missing" &&
+      !detail.media_evidence && !detail.source_scan_hold && !detail.card.variant_dimension_hold)
+    return <ReferenceArtwork key={card.card_id+detail.primary_image.identity_sha256} id={card.card_id}
+      identity={detail.primary_image.identity_sha256} name={detail.card.name}/>;
   return <Scan card={detail.card} media={detail.media_evidence} numberHeld={detail.source_scan_hold || !!detail.card.variant_dimension_hold}
     peerDetails={state.cards} />;
 }

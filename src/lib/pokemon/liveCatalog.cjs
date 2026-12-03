@@ -415,6 +415,11 @@ function createLiveCatalog({
   const storedImages = imageDelivery?.driver === "gcs"
     ? imageStore || catalogImageStore.createCatalogImageStore({ config: imageDelivery, fetchImpl })
     : null;
+  const {createReferenceLookup, referenceWindow, peerFor} = require("./shopperReferenceArtwork.cjs");
+  const lookupReference = createReferenceLookup();
+  const canLookUpReference = value => imageDelivery?.driver === "gcs" && referenceWindow() && peerFor(value);
+  const withReferenceAvailability = value => value && canLookUpReference(value)
+    ? {...value, reference_lookup_available:true} : value;
   async function bounded(run, signal, deadline) {
     const controller = new AbortController();
     if (signal?.aborted) fail("catalog_cancelled");
@@ -745,10 +750,25 @@ function createLiveCatalog({
         async (s) => {
           const value = await detail(id, s);
           await admitFamily(value, s);
-          return { ...value, backend: config.baseUrl, data_source: "live_catalog" };
+          return { ...withReferenceAvailability(value), backend: config.baseUrl, data_source: "live_catalog" };
         },
         signal,
       );
+    },
+    async referenceArtwork(id, signal) {
+      if (imageDelivery?.driver !== "gcs" || !referenceWindow()) fail("catalog_access_denied");
+      return bounded(async s => {
+        const readPeer = async (cardId, stop) => {
+          const value = await detail(cardId, stop);
+          await admitFamily(value, stop);
+          return value;
+        };
+        const current = await readPeer(id,s);
+        const image = await lookupReference(current,{signal:s,readPeer,readMedia:this.media.bind(this)});
+        if (!referenceWindow()) fail("catalog_access_denied");
+        return {schema:"pokemon.private-reference-thumbnail.v1",card_id:id,
+          identity_sha256:current.primary_image.identity_sha256,reference:image};
+      },signal,Math.min(Date.now()+24000,Date.parse(process.env.POT_SHOPPER_CANDIDATE_UNTIL)));
     },
     async cards(ids, signal, { artwork = false } = {}) {
       if (
@@ -785,7 +805,7 @@ function createLiveCatalog({
                 if (!["catalog_record_unavailable", "invalid_live_catalog_response", "live_catalog_unavailable"].includes(error?.code))
                   throw error;
               }
-              cards[index] = { card_id: ids[index], detail: value };
+              cards[index] = { card_id: ids[index], detail: withReferenceAvailability(value) };
             }
           }),
         );

@@ -618,3 +618,18 @@ test('seller fields cannot turn a download, empty holder or fan-made proxy into 
     assert.equal(result.offers.length, Number(eligible), title);
   }
 });
+
+test('only allowed listing photos from the exact eligible detail can reach a graded result',async()=>{
+  const first='https://i.ebayimg.com/images/g/example/s-l1600.jpg';
+  const second='https://i.ebayimg.com/images/g/other/s-l1600.webp';
+  for (const [approval, expected] of [[undefined, undefined], ['synthetic-photo-test', [first,second]]]) {
+    const h=fixture({overrides:{EBAY_PHOTO_DISPLAY_APPROVAL:approval},entries:[summary(1)],
+      detailReply:async n=>json(graded(n,{image:{imageUrl:first},additionalImages:[
+        {imageUrl:first},{imageUrl:second},{imageUrl:'https://example.invalid/image.jpg'}
+      ]}))});
+    const result=await h.provider.search('Japanese PSA 10',{filters:baseFilters});
+    assert.equal(result.offers.length,1);
+    assert.deepEqual(result.offers[0].photoUrls, expected);
+    assert.equal(h.calls.length,3);
+  }
+});

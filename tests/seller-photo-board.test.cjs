@@ -1,16 +1,18 @@
 'use strict';
-const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),{createRequire}=require('node:module');
-const localRequire=createRequire(path.resolve(__dirname,'../package.json')),ts=localRequire('typescript'),React=localRequire('react'),{renderToStaticMarkup}=localRequire('react-dom/server');
+const test=require('node:test'),assert=require('node:assert/strict');
+const mountBoard=require('./helpers/comparisonBoardHarness.cjs');
 const {sellerPhotoEvidence}=require('../src/lib/pokemon/sellerPhotoEvidence.cjs');
 const samples=require('./commerceSamples.cjs'),{readiness}=require('./sourceReadinessSamples.cjs');
 const before='2026-10-24T11:55:00Z',clock=Date.parse('2026-10-24T12:00:00Z'),cardId='ja:S8B:279/184:holo';
 function listing(id){return {offer_id:id,source:'mercari',native_id:id,title:'Synthetic listing '+id,url:'https://jp.mercari.com/item/'+id,price_minor:10000,currency:'JPY',availability:'available',observed_at:before,fresh_until:'2026-10-24T12:10:00Z',scope:'listing',listing_status:'on_sale',evidence_ref:'synthetic:evidence:first',identity_status:'unverified_candidate',grade:{company:'PSA',value:'10',kind:'slab',certificate_verified:false},certificate:{number_claim:null,status:'number_missing',physical_authenticity:'not_verified'}};}
 function photo(offer,overrides={}){return {media_path:'/api/creator/pokemon/seller-photo/'+'a'.repeat(64),role:'listing_photo',source:offer.source,listing_id:offer.native_id,listing_url:offer.url,evidence_ref:'synthetic:evidence:first',observed_at:before,...overrides};}
 function board(offers,mode='on_demand_research'){
- const file=path.resolve(__dirname,'../src/components/creator/pokemon/shopper/OfferEvidenceBoard.tsx'),m={exports:{}};
- const code=ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{jsx:ts.JsxEmit.ReactJSX,module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020}}).outputText;
- vm.runInNewContext(code,{module:m,exports:m.exports,require(id){if(id.endsWith('.module.css'))return {__esModule:true,default:new Proxy({},{get:(_,key)=>String(key)})};if(id.startsWith('@/lib/'))return localRequire(path.resolve(__dirname,'../src/lib',id.slice(6)));return localRequire(id);},Date,Intl});
- return renderToStaticMarkup(React.createElement(m.exports.default,{initialSection:"all",offers,cardId,clock,mode,research:{...samples.research(),card_id:cardId,checked_at:before,offers,source_readiness:readiness()}}));
+ const board=mountBoard({initialSection:"all",offers,cardId,clock,mode,research:{...samples.research(),card_id:cardId,checked_at:before,offers,source_readiness:readiness()}});
+ try {
+   assert.doesNotMatch(board.html,/<img\b/);
+   board.expandListingPhotos();
+   return board.html;
+ } finally {board.dispose();}
 }
 test('only exact-listing, same-origin and observed photo bindings can render',()=>{
  const first=listing('seller1'),good=photo(first),wrapped={...first,seller_photos:{state:'available',items:[good]}};
@@ -59,7 +61,7 @@ test('synthetic offer fixtures never render test images as actual seller photos'
 
 test('supported listing attachments need display authority and retain the exact listing provenance',()=>{
  const o=listing('supported');o.listing_photos=[{url:'https://static.mercdn.net/item/detail/orig/photos/supported_1.jpg',role:'listing_photo',listing_url:o.url,evidence_ref:o.evidence_ref,observed_at:before}];
- const html=board([o]);assert.equal((html.match(/<img /g)||[]).length,2);
+ const html=board([o]);assert.equal((html.match(/<img /g)||[]).length,1);
  assert.match(html,/physical-copy connection unverified/);assert.match(html,/Photo source: synthetic:evidence:first · https:\/\/jp\.mercari\.com\/item\/supported/);
  assert.match(html,/Record matching and photos do not authenticate/);
 });

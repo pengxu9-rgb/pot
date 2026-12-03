@@ -72,11 +72,15 @@ test("grade, label, language, currency and quantity boundaries survive a mixed s
   assert.match(html,/PSA 10 · seller claim/);assert.match(html,/Certificate number missing/);assert.match(html,/Authenticity not verified/);
 });
 
-test("printing, source-photo and certificate evidence stay separately qualified on the real board",()=>{
+test("printing, source-photo and certificate evidence stay separately qualified on the real board",t=>{
   const o=otherPrinting(offer("photo"),"edition","first_edition");o.listing_photos=[photo(o)];
-  const html=render([o]);assert.match(html,/Catalog version Japanese · SV2A · 173\/165 · holo · first edition/);
+  const board=require("./helpers/comparisonBoardHarness.cjs")({initialSection:"all",offers:[o],cardId,clock:now,research:{...sample.research(),offers:[o],source_readiness:readiness()}});
+  t.after(()=>board.dispose());
+  assert.doesNotMatch(board.html,/<img\b/);
+  board.expandListingPhotos();
+  const html=board.html;assert.match(html,/Catalog version Japanese · SV2A · 173\/165 · holo · first edition/);
   assert.match(html,/physical-copy connection unverified/);assert.match(html,/Photo source: fixture:exact-listing-photo · https:\/\/jp\.mercari\.com\/item\/photo/);
-  const row=html.match(/<article\b[\s\S]*?<\/article>/)[0], [summary,details]=row.split('<details class="details">');
+  const row=html.match(/<article\b[\s\S]*?<\/article>/)[0], [summary,details]=row.split(/<details\b[^>]*class="details"[^>]*>/);
   assert.match(summary,/Certificate number missing/);assert.match(summary,/PSA 10 · seller claim/);
   assert.doesNotMatch(summary,/Catalog version|Photo source:|Record matching and photos/);
   assert.match(details,/Record matching and photos do not authenticate/);
