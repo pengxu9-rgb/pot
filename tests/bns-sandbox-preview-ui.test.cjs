@@ -111,8 +111,9 @@ const count=(html,text)=>html.split(text).length-1;
 
 test('each eligible SNKRDUNK and Mercari listing gets a sandbox quote button only in the sandbox mode',()=>{
   const sandbox=board({onSandboxQuote(){}});
-  assert.equal(count(sandbox,SANDBOX_BUTTON),3,'SNKRDUNK, Mercari and the Mercari slab claim');assert.equal(count(sandbox,MANUAL_BUTTON),0);
+  assert.equal(count(sandbox,SANDBOX_BUTTON),2,'only the two quotable listings');assert.equal(count(sandbox,MANUAL_BUTTON),0);
   assert.match(sandbox,/aria-label="Get a Buy&amp;Ship sandbox quote: SNKRDUNK listing 67890"/);assert.match(sandbox,/aria-label="Get a Buy&amp;Ship sandbox quote: Mercari listing m11111111111"/);
+  assert.match(sandbox,/aria-label="Review Buy&amp;Ship manual handoff: Mercari listing m22222222222"/);
   // The manual Mercari mode keeps its own button, for Mercari only.
   const manual=board({research:research(MANUAL_FORWARDERS),onMercariReview(){}});
   assert.equal(count(manual,MANUAL_BUTTON),2);assert.equal(count(manual,'sandbox'),0);
@@ -120,7 +121,7 @@ test('each eligible SNKRDUNK and Mercari listing gets a sandbox quote button onl
   const plain=board({});assert.equal(count(plain,SANDBOX_BUTTON),0);assert.equal(count(plain,MANUAL_BUTTON),0);
   // A source whose reads are off gets no button; stale listings get none either.
   const off=research();off.source_readiness=off.source_readiness.map(r=>r.source==='snkrdunk'?{...r,status:'configured_offline',listing_read_enabled:false,blocker:'source_disabled',photo_display:'not_approved'}:r);
-  const offHtml=board({research:off,onSandboxQuote(){}});assert.equal(count(offHtml,SANDBOX_BUTTON),2);assert.doesNotMatch(offHtml,/sandbox quote: SNKRDUNK/);
+  const offHtml=board({research:off,onSandboxQuote(){}});assert.equal(count(offHtml,SANDBOX_BUTTON),1);assert.doesNotMatch(offHtml,/sandbox quote: SNKRDUNK/);
   const stale=research(SANDBOX_FORWARDERS,[{...snkr(),observed_at:new Date(Date.now()-7200000).toISOString(),fresh_until:new Date(Date.now()-3600000).toISOString()}]);
   assert.equal(count(board({research:stale,onSandboxQuote(){}}),SANDBOX_BUTTON),0);
 });
@@ -280,7 +281,7 @@ function page({mode='sandbox',sheet='compare',receipt=null,chosen=null}={}){
 
 test('the shopper page shows sandbox controls only in the sandbox mode and keeps PSA, orders and payment hidden',()=>{
   const sandbox=page();
-  assert.equal(count(sandbox,SANDBOX_BUTTON),3);assert.equal(count(sandbox,MANUAL_BUTTON),0);
+  assert.equal(count(sandbox,SANDBOX_BUTTON),2);assert.equal(count(sandbox,MANUAL_BUTTON),0);
   assert.match(sandbox,/aria-label="Sandbox quote destination"/);assert.match(sandbox,/aria-label="Sandbox quote US state"/);
   assert.match(sandbox,/Buy&amp;Ship sandbox test quotes · No orders or payments/);
   assert.doesNotMatch(sandbox,/aria-label="Buying path"|Listing-check destination|Look up a PSA certificate record|Check BNS quote|Prepare URL handoff/);

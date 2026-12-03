@@ -19,6 +19,7 @@ const ROOT="/creator/pokemon-collector/shopper";
 // replayed. Each attempt costs quota, so state_* codes stay with readRetry and
 // the generic Retry-After (60 s) is not honoured: contention clears in seconds.
 const BOOT_RETRY="beta_limit_unavailable",BOOT_ATTEMPTS=2,BOOT_BACKOFF_MS=1500;
+import type {GradedIntent} from "./GradedListingSearch";
 type Sheet="offers"|"compare"|"preferences"|"saved"|"history"|"handoff"|"psa"|"certificate-evidence"|null;
 export type CatalogDraft={text:string;cards:Card[];product_urls:string[];grade:string;catalogOnly?:boolean;total?:number;relaxed?:string};
 export default function useMobileAgent({customGradeFilter,browsingBeta=false,readOnlyOffers=false,readOnlySources=["snkrdunk"],shopifyEnabled=false,shopifyBuyingEnabled=false,soldReferenceEnabled=false,manualMercariHandoff=false,bnsSandboxPreview=false}:{customGradeFilter?:{selectPsaGrade:(grade:string)=>boolean};browsingBeta?:boolean;readOnlyOffers?:boolean;readOnlySources?:string[];shopifyEnabled?:boolean;shopifyBuyingEnabled?:boolean;soldReferenceEnabled?:boolean;manualMercariHandoff?:boolean;bnsSandboxPreview?:boolean}={}){
@@ -31,7 +32,8 @@ export default function useMobileAgent({customGradeFilter,browsingBeta=false,rea
     [localTurn,setLocalTurn]=useState<{asked:string;answer:string;lang:string}|null>(null);
   const generation=useRef(0),refreshRead=useRef(0),flight=useRef<AbortController|null>(null),running=useRef(false),nativeGrade=useRef(""),typedGrade=useRef<string|null>(null),lastLanguage=useRef("unknown"),researchUrlContext=useRef<{cardId:string;urls:string[]}|null>(null),threadRef=useRef(thread);threadRef.current=thread;
   const transportRunning=useRef(false);
-  const transport=useConversationCommerce(thread,adopt,()=>setReady(false),busy=>{transportRunning.current=busy;setTransportPending(busy);});
+  const transport=useConversationCommerce(thread,adopt,()=>setReady(false),busy=>{transportRunning.current=busy;setTransportPending(busy);},readOnlyOffers&&bnsSandboxPreview);
+  const [gradedOfferSearch,setGradedOfferSearch]=useState<{cardId:string;intent:GradedIntent}|null>(null);
   const ebayBrowseOnly=browsingBeta&&readOnlyOffers&&readOnlySources.length===1&&readOnlySources[0]==="ebay_us";
   // Seller listings are off when only the catalog can be browsed: answers must not point at them.
   const listings=!(browsingBeta&&!readOnlyOffers);
@@ -71,7 +73,7 @@ export default function useMobileAgent({customGradeFilter,browsingBeta=false,rea
   };
   const said=(asked:string,answer:string)=>{const lang=languageOf(asked);return {asked,answer:shared.localize(answer,lang),lang};};
   function keepTypedGrade(grade:string|null){typedGrade.current=grade;setTypedGradeShown(grade);}
-  function clearCurrent(){setNotice("");setLocalTurn(null);setRestoredResearchAnchor(false);setCertificateEvidenceOffer(null);shopify.reset();soldReference.reset();flow.reset();researchUrlContext.current=null;setCard(null);setDraft(null);setCertificate("");setCertificateOfferId("");setSheet(null);setCompareIds([]);}
+  function clearCurrent(){setGradedOfferSearch(null);setNotice("");setLocalTurn(null);setRestoredResearchAnchor(false);setCertificateEvidenceOffer(null);shopify.reset();soldReference.reset();flow.reset();researchUrlContext.current=null;setCard(null);setDraft(null);setCertificate("");setCertificateOfferId("");setSheet(null);setCompareIds([]);}
   useEffect(()=>{
     // Native address updates may be batched. An older echo must not open a chat we already left.
     if(typeof window!=="undefined"&&window.location&&new URLSearchParams(window.location.search).get("conversation")!==desired)return;
@@ -246,9 +248,10 @@ export default function useMobileAgent({customGradeFilter,browsingBeta=false,rea
     await task("catalog",async(signal,current)=>{const result=await api<{cards:Card[];total:number}>("catalog/search",{q:query,offset:0},signal);if(current())setDraft({text:query,cards:result.cards.slice(0,12),product_urls:[],grade:"",catalogOnly:true,total:result.total});});
   }
   // turn: the shopper's line and Pot's answer that led to this check, shown beside it; any earlier pair goes.
-  async function researchCard(value:Card,urls?:string[],requestedGrade?:string,turn?:{asked:string;answer:string;lang:string}){
+  async function researchCard(value:Card,urls?:string[],requestedGrade?:string,turn?:{asked:string;answer:string;lang:string},intent?:GradedIntent){
     if(browsingBeta&&!readOnlyOffers){setSheet("offers");return;}
-    if(!canAct())return;setLocalTurn(turn||null);
+    if(!canAct() || intent && value.language!==intent.language)return;
+    setGradedOfferSearch(intent?{cardId:value.card_id,intent}:null);setLocalTurn(turn||null);
     const productUrls=shared.urlsForResearch({cardId:value.card_id,explicit:urls,draft,active:researchUrlContext.current});
     researchUrlContext.current={cardId:value.card_id,urls:productUrls};
     // Explicit chat instructions still choose their requested search. A new grade filter
@@ -375,7 +378,7 @@ export default function useMobileAgent({customGradeFilter,browsingBeta=false,rea
     if(running.current||flow.running.current||shopify.running.current||psaPending||transportRunning.current)return false;
     const previous=threadRef.current;
     if(desired){running.current=true;setReady(false);}
-    generation.current++;flight.current?.abort();setThread(null);threadRef.current=null;
+    generation.current++;flight.current?.abort();transport.invalidate?.();setThread(null);threadRef.current=null;
     clearCurrent();nativeGrade.current="";lastLanguage.current="unknown";keepTypedGrade(null);flow.setGrade("");
     setBudget(null);setBudgetCurrency(null);setGradePreference("");flow.setCountry("HK");flow.setRegion("");setError("");setPending("");
     if(desired)router.replace(ROOT,{scroll:false});
@@ -390,6 +393,6 @@ export default function useMobileAgent({customGradeFilter,browsingBeta=false,rea
   const restoringConversation=!ready&&!!desired&&!thread;
   const gradeBrief=typedGradeShown===null?(thread?.workspace?gradePreference||"Any grade":"Your brief")
     : typedGradeShown?`PSA ${typedGradeShown} · this chat`:"Any grade · this chat";
-  return {notice,localTurn,gradeBrief,typedGrade:typedGradeShown??"",ready,restoringConversation,error:error||flow.error,pending:pending||flow.pending||(shopify.pending?"shopify":"")||(transportPending?"commerce":"")||(psaPending?"psa":""),thread,history,bookmarks,bookmarkUnverified,messages,cards,draft,card,sheet,restoredResearchAnchor,certificate,certificateOfferId,openCertificate,certificateEvidenceOffer,openCertificateEvidence,useCertificateNumber,budget,budgetCurrency,gradePreference,compareIds,feedback,latestCatalogMessage,flow,shopify,soldReference,
+  return {notice,localTurn,temporaryComparison:transport.isTemporaryComparison?.()===true,gradedOfferSearch,gradeBrief,typedGrade:typedGradeShown??"",ready,restoringConversation,error:error||flow.error,pending:pending||flow.pending||(shopify.pending?"shopify":"")||(transportPending?"commerce":"")||(psaPending?"psa":""),thread,history,bookmarks,bookmarkUnverified,messages,cards,draft,card,sheet,restoredResearchAnchor,certificate,certificateOfferId,openCertificate,certificateEvidenceOffer,openCertificateEvidence,useCertificateNumber,budget,budgetCurrency,gradePreference,compareIds,feedback,latestCatalogMessage,flow,shopify,soldReference,
     transport,setPsaPending,setSheet,setError,setCertificate,send,searchCatalog,researchCard,researchPsa10,historicalResearch,prepareHandoff,saveCard,updatePreferences,newChat,resume,toggleCompare,catalogAction,refreshConversation,stop};
 }

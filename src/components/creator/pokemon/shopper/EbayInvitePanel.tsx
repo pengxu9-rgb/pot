@@ -2,9 +2,9 @@
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { flushSync } from "react-dom";
-import { ArrowLeft, ArrowUpRight, Search } from "lucide-react";
+import { ArrowLeft, Search } from "lucide-react";
 import Link from "next/link";
-import EbayListingPhotos from "./EbayListingPhotos";
+import EbayOfferDetails from "./EbayOfferDetails";
 const { listingPhotoUrl } = require("@/lib/pokemon/listingEvidence.cjs");
 import styles from "./EbayInvitePanel.module.css";
 import pot from "./MobileAgent.module.css";
@@ -157,6 +157,7 @@ export default function EbayInvitePanel({ mode }: { mode: Results["mode"] }) {
           {mode === "synthetic" && <p className={styles.synthetic}>Synthetic test data</p>}
           <p>Find Pokémon card listings and see their asking prices in USD. Check shipping and current availability on eBay.</p>
         </div>
+        {mode==="live"&&<Link className={styles.back} href="/creator/pokemon-collector/shopper#offers" prefetch={false}>Compare sellers in Pot</Link>}
         <form className={styles.form} method="post" onSubmit={search}>
           <label htmlFor="ebay-card-query">Pokémon card</label>
           <div className={styles.formRow}>
@@ -194,13 +195,8 @@ function OfferResults({ query, results }: { query: string; results: Results }) {
           return (
             <li key={`${index}:${offer.url}`} className={styles.offer}>
               <div className={styles.offerDetails}>
-                <h3>{offer.title}</h3>
-                {offer.condition && <p>{offer.condition}</p>}
-                {url && <a className={styles.listingLink} href={url} target="_blank" rel="noopener noreferrer"
-                  aria-label={`View ${offer.title} on eBay (opens in a new tab)`}>
-                  View on eBay <ArrowUpRight size={16} aria-hidden="true" />
-                </a>}
-                {url && <EbayListingPhotos key={observedAt+url} offer={{url,photoUrls:offer.photoUrls}}/>}
+                {url ? <EbayOfferDetails key={observedAt+url} offer={{...offer,url}} description={offer.condition}/> :
+                  <><h3>{offer.title}</h3>{offer.condition&&<p>{offer.condition}</p>}</>}
               </div>
               <div className={styles.price}>
                 <strong>{usd.format(offer.priceMinor / 100)}</strong>

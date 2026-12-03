@@ -17,6 +17,8 @@ export default function PrivateShopper({partnerOrigin,...props}:Props) {
   const crossCardEbayOnly=!!props.ebayInviteOffersAvailable && !enabled.some(id=>id==="ebay_us" || id==="ebay");
   const marketChoices=crossCardEbayOnly ? [...enabled,"ebay_us"] : enabled;
   const listingFilters={
+    marketSources:enabled.filter(id=>choices.markets===null || choices.markets.includes(id==="ebay"?"ebay_us":id)),
+    allowsGrade:(grade:string)=>choices.grades===null || choices.grades.includes("PSA:"+grade),
     controls:<ShopperOfferFilters value={choices} onChange={setChoices} sources={marketChoices} crossCardEbayOnly={crossCardEbayOnly}/>,
     matches:(offer:Offer)=>matchesOfferFilters(offer,choices,enabled),
     customized:choices.markets!==null||choices.grades!==null,

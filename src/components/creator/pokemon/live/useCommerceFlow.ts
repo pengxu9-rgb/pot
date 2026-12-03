@@ -16,6 +16,7 @@ export default function useCommerceFlow({transport=pokemonApi,canStart=()=>true,
     [selectedOfferId,setSelectedOfferId]=useState(""),[grade,setGradeState]=useState(""),[currency,setCurrencyState]=useState("JPY"),
     [country,setCountryState]=useState("HK"),[region,setRegionState]=useState(""),[forwarder,setForwarderState]=useState(""),
     [variantChoice,setVariantChoice]=useState<VariantChoice|null>(null),[pending,setPending]=useState(""),[error,setError]=useState(""),[clock,setClock]=useState(Date.now()),[receivedAt,setReceivedAt]=useState(0),[certificateResults,setCertificateResults]=useState<Record<string,PsaVerification>>({}),[recheckRequired,setRecheckRequired]=useState(false),[finalChecked,setFinalChecked]=useState(false);
+  const [researchNotStarted,setResearchNotStarted]=useState(false);
   const flight=useRef<AbortController|null>(null),generation=useRef(0),running=useRef(false);
   const rows:Offer[]=visibleOffers(research?.offers||[],grade,currency),
     chosen=(manualMercariHandoff||bnsSandboxPreview?research?.offers:rows)?.find(o=>o.offer_id===selectedOfferId),
@@ -30,7 +31,7 @@ export default function useCommerceFlow({transport=pokemonApi,canStart=()=>true,
     const timer=setTimeout(()=>setClock(Date.now()),Math.max(1,Math.min(...deadlines)-Date.now()+5));return()=>clearTimeout(timer);
   },[selection,receipt,receivedAt,clock,research,certificateResults]);
   function invalidateSelection(){setFinalChecked(false);setSelection(null);setReceipt(null);setVariantChoice(null);setReceivedAt(0);setError("");}
-  function reset(){generation.current++;flight.current?.abort();running.current=false;setPending("");setResearch(null);setCertificateResults({});setSelectedOfferId("");setRecheckRequired(false);invalidateSelection();}
+  function reset(){setResearchNotStarted(false);generation.current++;flight.current?.abort();running.current=false;setPending("");setResearch(null);setCertificateResults({});setSelectedOfferId("");setRecheckRequired(false);invalidateSelection();}
   function stop(){generation.current++;flight.current?.abort();running.current=false;setPending("");invalidateSelection();if(pending==="select"||pending==="handoff"||pending==="recheck-handoff"){setSelectedOfferId("");setRecheckRequired(true);}setError(STOPPED_ERROR);}
   function clearStoppedError(){setError(current=>current===STOPPED_ERROR||current===CHECK_UNFINISHED?"":current);}
   function contextChanged(){generation.current++;flight.current?.abort();running.current=false;setPending("");invalidateSelection();if(pending==="select"||pending==="handoff"||pending==="recheck-handoff"){setSelectedOfferId("");setRecheckRequired(true);}}
@@ -44,12 +45,12 @@ export default function useCommerceFlow({transport=pokemonApi,canStart=()=>true,
     if(running.current||!config.current.canStart())return;
     running.current=true;const c=new AbortController(),mine=++generation.current;flight.current=c;setPending(kind);setError("");
     const current=()=>mine===generation.current&&!c.signal.aborted;
-    try{await work(c.signal,current);}catch(e){if(current()){invalidateSelection();if(kind==="select"||kind==="handoff"||kind==="recheck-handoff"){setSelectedOfferId("");setRecheckRequired(true);}setError(e instanceof Error&&e.name!=="AbortError"?e.message:CHECK_UNFINISHED);}}
+    try{await work(c.signal,current);}catch(e){if(current()){if(kind==="research")setResearchNotStarted((e as {sellerResearchNotStarted?:boolean})?.sellerResearchNotStarted===true);invalidateSelection();if(kind==="select"||kind==="handoff"||kind==="recheck-handoff"){setSelectedOfferId("");setRecheckRequired(true);}setError(e instanceof Error&&e.name!=="AbortError"?e.message:CHECK_UNFINISHED);}}
     finally{if(mine===generation.current){running.current=false;setPending("");setClock(Date.now());}}
   }
   async function researchOffers(payload:{card_id:string;query:string;platforms:string[];product_urls?:string[]}){
     if(running.current||!config.current.canStart())return;
-    setResearch(null);setCertificateResults({});setSelectedOfferId("");invalidateSelection();
+    setResearchNotStarted(false);setResearch(null);setCertificateResults({});setSelectedOfferId("");invalidateSelection();
     await task("research",async(signal,current)=>{
       const result=await config.current.transport<Research>("commerce/research",payload,signal);validateCommerceResponse("research",result);
       if(result.card_id!==payload.card_id)throw Error("The research did not match this catalog printing.");
@@ -143,6 +144,6 @@ export default function useCommerceFlow({transport=pokemonApi,canStart=()=>true,
     if(certificateBlocksSelection(result)&&selectedOfferId===offerId){setSelectedOfferId("");invalidateSelection();}
   }
   const bindingKey=JSON.stringify([research?.card_id,selectedOfferId,selection?.selection_id,selectionExpired,country,region,forwarder,grade,currency]);
-  return {research,selection,receipt,selectedOfferId,chosen,rows,grade,currency,country,region,forwarder,pending,error,clock,selectionExpired,variantExpired,variantKey,running,bindingKey,
+  return {research,researchNotStarted,selection,receipt,selectedOfferId,chosen,rows,grade,currency,country,region,forwarder,pending,error,clock,selectionExpired,variantExpired,variantKey,running,bindingKey,
     certificateResults,recheckRequired,finalChecked,finalRecheck,recordCertificateResult,setGrade,setCurrency,setCountry,setRegion,setForwarder,setError,chooseOffer,researchOffers,selectOffer,pickVariant,prepareHandoff,reset,stop,clearStoppedError,invalidateSelection};
 }

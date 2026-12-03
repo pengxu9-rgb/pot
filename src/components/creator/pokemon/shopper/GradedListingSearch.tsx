@@ -1,25 +1,26 @@
 "use client";
 
 import {useCallback, useEffect, useRef, useState} from "react";
-import EbayListingPhotos from "./EbayListingPhotos";
+import EbayOfferDetails from "./EbayOfferDetails";
+import type {ReactNode} from "react";
 import {flushSync} from "react-dom";
 import styles from "./PrivateWorkspace.module.css";
 
-type Intent = {
+export type GradedIntent = {
   language:"ja"|"en"; grader:"PSA"; grade:string; currency:"USD";
   priceMinor:number; comparison:"lt"|"lte"; priceBasis:"item_ask";
 };
-type Filters = Pick<Intent,"language"|"grader"|"grade"|"currency"> & {maxPriceExclusiveMinor:number};
-type Offer = Pick<Intent,"language"|"grader"|"grade"|"currency"> & {title:string; priceMinor:number; url:string;photoUrls?:string[]};
+type Filters = Pick<GradedIntent,"language"|"grader"|"grade"|"currency"> & {maxPriceExclusiveMinor:number};
+type Offer = Pick<GradedIntent,"language"|"grader"|"grade"|"currency"> & {title:string; priceMinor:number; url:string;photoUrls?:string[]};
 type Result = {offers:Offer[]; observedAt:string; checked:number; nextOffset:number|null; pageStatus:PageStatus};
 type PageStatus = "more"|"end"|"limit"|"unknown";
-type Turn = {question:string; intent:Intent; offset:number} & (
+type Turn = {question:string; intent:GradedIntent; ebayOnly:boolean; offset:number} & (
   {status:"searching"|"expired"} | {status:"error"; message:string; retry:boolean} | {status:"done"; result:Result}
 );
-const {parseBroadShoppingIntent,refineBroadShoppingIntent}: {parseBroadShoppingIntent:(value:string)=>Intent|null; refineBroadShoppingIntent:(value:string,previous:Intent)=>Intent|null} = require("@/lib/pokemon/broadShoppingIntent.cjs");
+const {parseBroadShoppingIntent,refineBroadShoppingIntent}: {parseBroadShoppingIntent:(value:string)=>GradedIntent|null; refineBroadShoppingIntent:(value:string,previous:GradedIntent)=>GradedIntent|null} = require("@/lib/pokemon/broadShoppingIntent.cjs");
 const {listingPhotoUrl} = require("@/lib/pokemon/listingEvidence.cjs");
 const usd = new Intl.NumberFormat("en-US", {style:"currency",currency:"USD"});
-const language = (intent:Intent) => intent.language === "ja" ? "Japanese" : "English";
+const language = (intent:GradedIntent) => intent.language === "ja" ? "Japanese" : "English";
 const freshness = 5 * 60_000;
 const itemLink = /^https:\/\/www\.ebay\.com\/itm\/[0-9]{8,20}$/;
 
@@ -67,19 +68,19 @@ export function useGradedListingSearch(available:boolean, filterAllows?:(grade:s
   useEffect(() => {
     if (turn?.status !== "done") return;
     const deadline = Math.min(Date.now(),Date.parse(turn.result.observedAt)) + freshness;
-    const expire = () => setTurn(current => current === turn ? {question:turn.question,intent:turn.intent,offset:turn.offset,status:"expired"} : current);
+    const expire = () => setTurn(current => current === turn ? {question:turn.question,intent:turn.intent,offset:turn.offset,ebayOnly:turn.ebayOnly,status:"expired"} : current);
     const check = () => { if (Date.now() >= deadline) expire(); };
     const timer = window.setTimeout(expire,Math.max(0,deadline-Date.now()));
     document.addEventListener("visibilitychange",check);
     return () => { window.clearTimeout(timer); document.removeEventListener("visibilitychange",check); };
   },[turn]);
 
-  async function search(question:string,intent:Intent,offset=0) {
+  async function search(question:string,intent:GradedIntent,offset=0,ebayOnly=false) {
     clear();
-    const base = {question,intent,offset};
+    const base = {question,intent,offset,ebayOnly};
     const error = (message:string,retry=false) => setTurn({...base,status:"error",message,retry});
     if (!available) return error("Cross-card eBay US search is unavailable in this workspace. You can still look up a card by name in Card explorer.");
-    if (filterAllows && !filterAllows(intent.grade)) return error("Your marketplace or grade selection excludes this search. Update the filters in Card explorer and ask again.");
+    if (filterAllows && !filterAllows(intent.grade)) return error("Your filters exclude this eBay search.");
     const {grader,grade,currency} = intent;
     const filters = {language:intent.language,grader,grade,currency,maxPriceExclusiveMinor:intent.priceMinor + (intent.comparison === "lte" ? 1 : 0)};
     if (filters.maxPriceExclusiveMinor > 100_000_000_000) return error("This price exceeds the supported search range. Enter a lower USD amount.");
@@ -108,35 +109,40 @@ export function useGradedListingSearch(available:boolean, filterAllows?:(grade:s
     }
   }
   function submit(question:string) {
-    const intent = parseBroadShoppingIntent(question) || (turn && refineBroadShoppingIntent(question,turn.intent));
+    const initial = parseBroadShoppingIntent(question);
+    const intent = initial || (turn && refineBroadShoppingIntent(question,turn.intent));
     if (!intent) {
       if (!turn) return false;
+      if (/\d+\/[0-9]+|^(?:find|search|compare|look up|show)(?: me)? (?:sellers? |offers? |cards? )?(?:for )?[A-Z][a-z]+/.test(question) ||
+          /(?:查|搜|找).*(?:卡号|卡號|皮卡丘|喷火龙|噴火龍)/u.test(question)) { clear();return false; }
       setNeedsContext(true);
       return true;
     }
-    void search(question,intent);
+    void search(question,intent,0,/\bon ebay\b/i.test(question) || (!initial && !!turn?.ebayOnly));
     return true;
   }
   function readPage(offset:number) {
-    if (turn && Number.isInteger(offset) && offset >= 0 && offset <= 9990 && offset % 10 === 0) void search(turn.question,turn.intent,offset);
+    if (turn && Number.isInteger(offset) && offset >= 0 && offset <= 9990 && offset % 10 === 0) void search(turn.question,turn.intent,offset,turn.ebayOnly);
   }
   return {turn,submit,clear,readPage,needsContext};
 }
 
-export function GradedListingTurn({turn,onPage,onClose,needsContext}:{turn:Turn;needsContext:boolean;onPage:(offset:number)=>void;onClose:()=>void}) {
+export function GradedListingTurn({turn,onPage,onClose,needsContext,marketplacePicker,broadMarketResults,onFindPrinting}:{onFindPrinting?:()=>void;turn:Turn;marketplacePicker?:ReactNode;broadMarketResults?:ReactNode;needsContext:boolean;onPage:(offset:number)=>void;onClose:()=>void}) {
   const {intent} = turn;
   const price = usd.format(intent.priceMinor / 100);
   return <section className={styles.inventory} aria-label="Graded seller listings">
     <div className={styles.inventoryInner}>
       <p className={styles.buyer}>{turn.question}</p>
       <h2>{language(intent)} PSA {intent.grade} · {intent.comparison === "lt" ? "under "+price : price+" or less"}</h2>
+      {!turn.ebayOnly && broadMarketResults}
+      {!turn.ebayOnly && marketplacePicker}
       {turn.status === "searching" && <p role="status">Checking current eBay US listings…</p>}
       {turn.status === "error" && <p role="alert">{turn.message}</p>}
       {turn.status === "expired" && <p role="status">These listings have expired. Search again for current prices.</p>}
       {turn.status === "done" && <>
         <p role="status">{turn.result.offers.length ? turn.result.offers.length + (turn.result.offers.length === 1 ? " match" : " matches") : "No matches"} among {turn.result.checked} eligible eBay US listings checked.</p>
         <p>Page {turn.offset / 10 + 1} · Up to 10 listings checked at a time. Prices exclude shipping and tax. Language and grade come from the seller.</p>
-        <ul>{turn.result.offers.map(o => <li key={o.url}><a href={o.url} target="_blank" rel="noopener noreferrer">{o.title}</a><strong>{usd.format(o.priceMinor / 100)}</strong><EbayListingPhotos key={turn.result.observedAt+o.url} offer={o}/></li>)}</ul>
+        <ul>{turn.result.offers.map(o => <li key={turn.result.observedAt+o.url}><EbayOfferDetails offer={o} onFindPrinting={turn.ebayOnly ? undefined : onFindPrinting} description={language(intent)+" · PSA "+intent.grade+" · seller reported"}/><strong>{usd.format(o.priceMinor / 100)}</strong></li>)}</ul>
         <small>Checked <time dateTime={turn.result.observedAt}>{new Date(turn.result.observedAt).toLocaleTimeString()}</time></small>
         <nav aria-label="Listing pages" className={styles.inventoryPages}>
           {turn.offset > 0 && <button className={styles.tool} onClick={()=>onPage(turn.offset-10)}>Previous page</button>}

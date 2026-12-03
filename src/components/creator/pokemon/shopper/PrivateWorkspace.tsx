@@ -4,6 +4,10 @@ import {ArrowUp, Bookmark, Columns2, Square} from "lucide-react";
 import ShopperShell,{ShopperWelcome,shopperStyles,type ShopperView} from "./ShopperShell";
 import {GradedListingTurn,useGradedListingSearch} from "./GradedListingSearch";
 import ShopperResearch from "./ShopperResearch";
+import SellerPrintingPicker from "./SellerPrintingPicker";
+import ShopifyGradedListings from "./ShopifyGradedListings";
+import type {Card} from "@/lib/pokemon/types";
+import type {GradedIntent} from "./GradedListingSearch";
 import ShopperOrders from "./ShopperOrders";
 import {PartnerRequestBanner} from "./PartnerHandoff";
 import type {Offer} from "@/lib/pokemon/commerceTypes";
@@ -12,10 +16,10 @@ import s from "./PrivateWorkspace.module.css";
 
 type Agent=ReturnType<typeof useMobileAgent>;
 export type ListingFilters={
-  controls:ReactNode; matches:(offer:Offer)=>boolean; customized:boolean; customGrade:boolean; selectPsaGrade:(grade:string)=>boolean; showFee:boolean; showShopify:boolean; allowsEbayGrade?:(grade:string)=>boolean;
+  marketSources?:string[];allowsGrade?:(grade:string)=>boolean;controls:ReactNode; matches:(offer:Offer)=>boolean; customized:boolean; customGrade:boolean; selectPsaGrade:(grade:string)=>boolean; showFee:boolean; showShopify:boolean; allowsEbayGrade?:(grade:string)=>boolean;
 };
 export type WorkspaceProps={
-  listingFilters?:ListingFilters; offerCount?:number;
+  onMarketResearch:(card:Card,intent?:GradedIntent)=>void;listingFilters?:ListingFilters; offerCount?:number;
   agent:Agent; conversation:ReactNode; dialog:ReactNode; resume:ReactNode;
   input:string; onInput:(text:string)=>void; onSubmit:(text:string)=>void; onStop:()=>void;
   busy:boolean; canAct:boolean; soldEnabled:boolean; canFindSellers:boolean; orderPartition:string|null; ebaySearch:boolean; ebayStandalonePage?:boolean;
@@ -23,14 +27,20 @@ export type WorkspaceProps={
 
 function currentView():ShopperView {
   const value=window.location.hash.slice(1);
-  return value==="explorer"||value==="compare"||value==="orders"?value:"chat";
+  return value==="explorer"||value==="compare"||value==="offers"||value==="orders"?value:"chat";
 }
 
-export default function PrivateWorkspace({listingFilters,offerCount,agent:a,conversation,dialog,resume,input,onInput,onSubmit,onStop,busy,canAct,soldEnabled,canFindSellers,orderPartition,ebaySearch,ebayStandalonePage=true}:WorkspaceProps) {
+export default function PrivateWorkspace({onMarketResearch,listingFilters,offerCount,agent:a,conversation,dialog,resume,input,onInput,onSubmit,onStop,busy,canAct,soldEnabled,canFindSellers,orderPartition,ebaySearch,ebayStandalonePage=true}:WorkspaceProps) {
   const [view,setView]=useState<ShopperView>("chat"), [visitedResearch,setVisitedResearch]=useState(false);
+  const labels:Record<string,string>={snkrdunk:"SNKRDUNK",mercari:"Mercari",shopify:"Shopify stores",ebay:"eBay US",ebay_us:"eBay US"};
+  const markets=listingFilters?.marketSources?.map(id=>labels[id]||id) || [];
+  const [printingSeed,setPrintingSeed]=useState<{query:string;scope:string}|null>(null);
   const textarea=useRef<HTMLTextAreaElement>(null);
   const {turn,submit:submitGraded,clear:clearGraded,readPage,needsContext} = useGradedListingSearch(ebaySearch,listingFilters?.allowsEbayGrade);
-  useEffect(() => { clearGraded(); },[a.thread?.id,a.sheet,view,ebaySearch,clearGraded]);
+  useEffect(() => { clearGraded(); },[a.thread?.id,view,ebaySearch,clearGraded]);
+  useEffect(() => {
+    if (a.sheet && a.sheet!=="compare" && a.sheet!=="handoff") clearGraded();
+  },[a.sheet,clearGraded]);
   const welcome=!turn&&a.ready&&!busy&&!a.error&&!a.thread?.busy&&!a.restoringConversation&&!a.messages.length&&!a.draft&&!a.notice&&!a.localTurn;
   useEffect(()=>{
     function sync(){
@@ -61,6 +71,10 @@ export default function PrivateWorkspace({listingFilters,offerCount,agent:a,conv
     a.flow.setCountry("US");a.flow.setRegion("CA");
     void a.searchCatalog(query);
   }
+  const broadScope=turn ? JSON.stringify([turn.intent.language,turn.intent.grader,turn.intent.grade,turn.intent.currency,turn.intent.priceMinor,turn.intent.comparison]) : "";
+  const marketPicker=(intent?:GradedIntent)=>canFindSellers && markets.length>0 && (!intent || listingFilters?.allowsGrade?.(intent.grade)!==false) &&
+    <SellerPrintingPicker key={intent?.language||"all"} language={intent?.language} seed={intent && printingSeed?.scope===broadScope?printingSeed:undefined} sources={markets} ready={canAct} activeCard={a.card}
+      onChoose={card=>onMarketResearch(card,intent)}/>;
   const composer=<form className={s.composer} onSubmit={event=>{event.preventDefault();if(!canAct||!input.trim())return;
     if(/^(?:(?:please )?(?:show|view|track|open|check)(?: me)? (?:my |the )?orders?(?: status)?|my orders|order status)[.!?]?$/i.test(input.trim())){
       onInput("");navigate("orders");return;
@@ -80,14 +94,16 @@ export default function PrivateWorkspace({listingFilters,offerCount,agent:a,conv
       {welcome?<div className={s.welcome}><ShopperWelcome disabled={!canAct} prompts={[
         {kind:"find",label:"Find a card",detail:"Japanese shiny Pikachu",onSelect:()=>onSubmit("Find Japanese shiny Pikachu SV4a 236/190")},
         {kind:"compare",label:"Compare cards",detail:"Choose two printings",onSelect:()=>navigate("compare")},
-        ...(canFindSellers?[{kind:"sellers" as const,label:"Find seller offers",detail:"Research PSA 10 listings",onSelect:()=>void a.researchPsa10()}]:[]),
-      ]}>{composer}</ShopperWelcome></div>:<>{turn ? <GradedListingTurn turn={turn} needsContext={needsContext} onPage={readPage} onClose={clearGraded}/> : conversation}<footer className={s.dock}>
+        ...(canFindSellers?[{kind:"sellers" as const,label:"Compare seller offers",detail:"Choose a card and marketplace",onSelect:()=>navigate("offers")}]:[]),
+      ]}>{composer}</ShopperWelcome></div>:<>{turn ? <GradedListingTurn onFindPrinting={markets.length && listingFilters?.allowsGrade?.(turn.intent.grade)!==false ? ()=>setPrintingSeed({query:"",scope:broadScope}) : undefined} broadMarketResults={listingFilters?.marketSources?.includes("shopify") && listingFilters?.allowsGrade?.(turn.intent.grade)!==false ?
+          <ShopifyGradedListings key={broadScope} intent={turn.intent} onFindPrinting={query=>setPrintingSeed({query,scope:broadScope})}/> : undefined}
+          marketplacePicker={marketPicker(turn.intent)} turn={turn} needsContext={needsContext} onPage={readPage} onClose={clearGraded}/> : conversation}<footer className={s.dock}>
         {busy&&a.pending!=="history"&&<button type="button" className={s.tool} onClick={onStop}><Square size={13}/> Stop this check</button>}
         {composer}
       </footer></>}
       <div className={s.tools}>
         <button disabled={busy} onClick={()=>a.setSheet("saved")}><Bookmark size={15}/> Shortlist{a.bookmarks.length?" · "+a.bookmarks.length:""}</button>
-        {!turn&&canFindSellers&&<button disabled={busy} onClick={()=>a.setSheet("compare")}><Columns2 size={15}/> Seller listings</button>}
+        {!turn&&canFindSellers&&<button disabled={busy} onClick={()=>a.card?a.setSheet("compare"):navigate("offers")}><Columns2 size={15}/> Compare seller offers</button>}
         {/* The protected eBay page expects document navigation. */}
         {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
         {ebaySearch&&ebayStandalonePage&&<a href="/creator/pokemon-collector/ebay">Search eBay US ↗</a>}
@@ -99,6 +115,12 @@ export default function PrivateWorkspace({listingFilters,offerCount,agent:a,conv
         previousOffers={a.card && offerCount!==undefined ? {card:a.card,count:offerCount,open:()=>a.setSheet("compare")} : undefined}
         onCompare={()=>navigate("compare")} onExplore={()=>navigate("explorer")} onSellers={card=>void a.researchCard(card,undefined,listingFilters?.customGrade?"":undefined)}/>
     </div>}
+    {view==="offers"&&<section className={shopperStyles.workspace} aria-label="Seller offers">
+      <h2 className={shopperStyles.workspaceTitle}>Seller offers</h2>
+      {listingFilters?.controls}
+      {marketPicker() || <p role="status">{canFindSellers?"Choose a marketplace to check offers for a catalog printing.":"Seller checks are unavailable in this workspace."}</p>}
+      {ebaySearch&&ebayStandalonePage&&<a href="/creator/pokemon-collector/ebay">Search eBay US listings</a>}
+    </section>}
     {view==="orders"&&<section className={shopperStyles.workspace}><h2 className={shopperStyles.workspaceTitle}>Orders</h2><ShopperOrders partition={orderPartition}/></section>}
     {dialog}
   </ShopperShell>;

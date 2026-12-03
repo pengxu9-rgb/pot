@@ -1,0 +1,96 @@
+"use strict";
+const test=require("node:test"),assert=require("node:assert/strict");
+const mount=require("./helpers/shopifyBuyingUiHarness.cjs");
+const {gradedOfferScope}=require("../src/lib/pokemon/gradedOfferScope.cjs");
+const card={card_id:"ja:SV4A:236/190:holo",name:"ピカチュウ",language:"ja",set_code:"SV4A",collector_number:"236/190"};
+const intent={language:"ja",grader:"PSA",grade:"10",currency:"USD",priceMinor:30000,comparison:"lt",priceBasis:"item_ask"};
+const source="https://www.ebay.com/itm/100000000001";
+
+test("a broad USD ask distinguishes confirmed matches, unresolved original currencies, and excluded listings",()=>{
+  const offer={card_id:card.card_id,price_minor:29999,currency:"USD",listing_quantity:1,grade:{kind:"slab",company:"PSA",value:"10"},
+    identity_evidence:{status:"candidate",target_card_id:card.card_id,claims:{language:"ja"}}};
+  const scope=(changes,search=intent)=>gradedOfferScope({...offer,...changes},card,search);
+  assert.equal(scope({}),"matching"); assert.equal(scope({price_minor:30000}),"excluded");
+  assert.equal(scope({price_minor:30000},{...intent,comparison:"lte"}),"matching");
+  assert.equal(scope({currency:"JPY"}),"needs_check");
+  assert.equal(scope({listing_quantity:null}),"needs_check");
+  assert.equal(scope({listing_quantity:3}),"excluded");
+  assert.equal(scope({identity_evidence:{status:"candidate",claims:{language:null}}}),"needs_check");
+  assert.equal(scope({identity_evidence:{status:"candidate",claims:{language:"en"}}}),"excluded");
+  assert.equal(scope({card_id:"ja:X:001/001:holo"}),"excluded");
+  assert.equal(scope({identity_evidence:{status:"conflict"}}),"excluded");
+  assert.equal(scope({grade:{kind:"slab",company:"PSA",value:"9"}}),"excluded");
+  assert.equal(scope({price_minor:null}),"excluded");
+});
+test("picker keeps the graded language, ignores replaced searches and selects an actual catalog printing",async t=>{
+  const requests=[],picks=[];
+  const ui=mount("SellerPrintingPicker.tsx",{language:"ja",ready:true,sources:["SNKRDUNK","Mercari","Shopify stores"],onChoose:c=>picks.push(c)},{
+    "../../pokemonClient":{pokemonApi:(op,input,signal)=>new Promise(resolve=>requests.push({op,input,signal,resolve}))}});
+  t.after(()=>ui.dispose());
+  const submit=text=>{
+    ui.find(e=>e.type==="input")[0].props.onChange({target:{value:text}});ui.update({});
+    ui.find(e=>e.type==="form")[0].props.onSubmit({preventDefault(){}});ui.update({});
+  };
+  submit("Charizard");submit("SV4a 236/190");assert.equal(requests[0].signal.aborted,true);
+  assert.equal(requests[1].op,"catalog/search");assert.equal(requests[1].input.q,"ja SV4a 236/190");
+  requests[1].resolve({cards:[card,{...card,card_id:"en:FOO:236/190:holo",language:"en"}],total:2,offset:0});
+  requests[0].resolve({cards:[],offset:0,total:0});await new Promise(setImmediate);ui.update({});
+  const choices=ui.find(e=>e.type==="button" && e.props.children?.some?.(c=>c?.props?.children==="Compare offers →"));
+  assert.equal(choices.length,1);choices[0].props.onClick();
+  assert.deepEqual(picks,[card]);assert.match(ui.html,/SNKRDUNK · Mercari · Shopify stores/);
+});
+test("eBay listing titles open native details, retain a secondary original link and never offer a provider quote",t=>{
+  const ui=mount("EbayOfferDetails.tsx",{offer:{title:"Japanese Pikachu PSA 10",url:source},description:"Japanese · PSA 10"},{});
+  t.after(()=>ui.dispose());
+  assert.equal(ui.find(e=>e.type==="summary")[0].props.children,"Japanese Pikachu PSA 10");
+  const links=ui.find(e=>e.type==="a");
+  assert.equal(links.length,1);assert.equal(links[0].props.href,source);
+  assert.match(ui.html,/Shipping and tax are separate/);assert.doesNotMatch(ui.html,/Buy&amp;Ship|Place order/);
+});
+
+function conversationTransport(api,allow=true) {
+  const path=require("node:path"),fs=require("node:fs"),ts=require("typescript"),vm=require("node:vm");
+  const refs=[];let index=0;
+  const hooks={useRef(initial){return refs[index++]??(refs[index-1]={current:initial});},
+    useCallback(fn){return fn;}};
+  const exports={};
+  const script=ts.transpileModule(fs.readFileSync(path.join(__dirname,"../src/components/creator/pokemon/live/useConversationCommerce.ts"),"utf8"),
+    {compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
+  vm.runInNewContext(script,{exports,require:id=>id==="react"?hooks:{pokemonApi:api},crypto:require("node:crypto"),AbortController,setTimeout,clearTimeout});
+  return function render(thread=null){index=0;return exports.default(thread,()=>{},()=>{},undefined,allow);};
+}
+test("a full chat opens one temporary research chain, with separate action IDs and no saved transaction",async()=>{
+  const calls=[],capacity=Object.assign(Error("Saved chats are full"),{code:"workspace_retention_limit"});
+  const render=conversationTransport(async(op,body)=>{calls.push([op,body]);if(op==="chat-create")throw capacity;return {operation:op};});
+  const transport=render(),offer="snkrdunk:1234";
+  await transport("commerce/research",{card_id:card.card_id,platforms:["snkrdunk","mercari"]});
+  await transport("commerce/select",{card_id:card.card_id,offer_id:offer});
+  await transport("commerce/handoff",{selection_id:"chosen-listing",destination:{country:"HK"}});
+  assert.deepEqual(calls.map(([op])=>op),["chat-create","commerce/research","commerce/select","commerce/handoff"]);
+  const actions=calls.slice(1).map(([,body])=>body.comparison_action);
+  assert.ok(actions.every(id=>/^[a-f0-9-]{36}$/.test(id)));assert.equal(new Set(actions).size,3);
+  assert.ok(calls.every(([,body])=>!("conversation" in body)));assert.equal(transport.isTemporaryComparison(),true);
+  await assert.rejects(transport("commerce/read-certificate",{}),{code:"workspace_retention_limit"});
+  transport.invalidate();assert.equal(transport.isTemporaryComparison(),false);
+  await assert.rejects(transport("commerce/select",{offer_id:offer}),{code:"workspace_retention_limit"});
+});
+test("another chat failure, a disabled workspace or a provider error cannot replay the research request",async()=>{
+  for (const [allow,code,expected] of [[false,"workspace_retention_limit",0],[true,"state_unavailable",0],[true,"workspace_retention_limit",1]]) {
+    const calls=[];
+    const transport=conversationTransport(async op=>{calls.push(op);if(op==="chat-create")throw Object.assign(Error(code),{code});throw Error("market unavailable");},allow)();
+    await assert.rejects(transport("commerce/research",{card_id:card.card_id}),failure=>{
+      assert.equal(failure.sellerResearchNotStarted===true,expected===0);return true;});
+    assert.equal(calls.filter(op=>op==="commerce/research").length,expected);
+  }
+});
+test("a failed chat admission is distinguished from an unanswered marketplace",()=>{
+  const {mergeResearch}=require("../src/lib/pokemon/shopifyCatalog.cjs");
+  const {comparisonChannels}=require("../src/lib/pokemon/comparisonChannels.cjs");
+  const result=mergeResearch(null,{card_id:card.card_id,offers:[],platforms:[{source:"shopify",status:"researched",method:"api"}]},card.card_id,
+    {requestedSources:["snkrdunk","mercari"],primaryNotStarted:true,primaryError:"Open an existing chat."});
+  const coverage=comparisonChannels(result);
+  for(const source of ["snkrdunk","mercari"]){
+    const row=coverage.rows.find(r=>r.source===source);
+    assert.equal(row.state,"Check not started");assert.equal(row.method,"No request sent");
+  }
+});
