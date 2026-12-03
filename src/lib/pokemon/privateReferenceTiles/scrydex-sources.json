@@ -1,0 +1,66 @@
+[
+  {
+    "source_id": "mcd14-5",
+    "source_page": "https://scrydex.com/pokemon/cards/pikachu/mcd14-5",
+    "source_image": "https://images.scrydex.com/pokemon/mcd14-5/large",
+    "source_sha256": "13782e9de089569bb6f95222d761f22ee3aa1a282236a6438644f18be03ad276",
+    "thumbnail_sha256": "b17e609e1b8e31363b3b9ace8f776998531dc1984d90f663bcb8d640c9c53b9b",
+    "native_id": "2014xy-5",
+    "language": "en",
+    "set_name": "McDonald's Collection 2014",
+    "printed_total": 12,
+    "name": "Pikachu",
+    "targets": {
+      "en:2014XY:005/012:holo_mcdonalds": "acbedd206ad544b5b5abf6b86b58689919d955de7be1694a48939b0663fec015",
+      "en:2014XY:005/012:unverified_api_family": "a9f45885fea4c976617b4f1b5be3da05b66b53f5314a9323907973d591f2344b"
+    }
+  },
+  {
+    "source_id": "mcd15-6",
+    "source_page": "https://scrydex.com/pokemon/cards/pikachu/mcd15-6",
+    "source_image": "https://images.scrydex.com/pokemon/mcd15-6/large",
+    "source_sha256": "6d64023370951f7f0db0b36a8e877cf926f693b70aa054ffc7fb855f23b3c76c",
+    "thumbnail_sha256": "401faa567daf92499f475175b5d669bffd709af6bf79fef3ef8d733356d89b1d",
+    "native_id": "2015xy-6",
+    "language": "en",
+    "set_name": "McDonald's Collection 2015",
+    "printed_total": 12,
+    "name": "Pikachu",
+    "targets": {
+      "en:2015XY:006/012:holo": "41bc0aed2a481b2cfd9cb5d9c71d412426e7b59fae7ffe78782d67ad7533a135",
+      "en:2015XY:006/012:unverified_api_family": "594000ad2065d9d2b9d42d32c3bdc797ed0ff563385203ed67264b67ef34c398"
+    }
+  },
+  {
+    "source_id": "mcd17-5",
+    "source_page": "https://scrydex.com/pokemon/cards/pikachu/mcd17-5",
+    "source_image": "https://images.scrydex.com/pokemon/mcd17-5/large",
+    "source_sha256": "4809be14fb6573dabafb9c9045643fd0dd532090739ed99db1b9a2e5e27cb62e",
+    "thumbnail_sha256": "45512be6df63718ca1e445176e32379b2c09065c5a47c781db5d102bac3deb03",
+    "native_id": "2017sm-5",
+    "language": "en",
+    "set_name": "McDonald's Collection 2017",
+    "printed_total": 12,
+    "name": "Pikachu",
+    "targets": {
+      "en:2017SM:005/012:holo": "a48cf3dcee92a32cf93b927e593f11ad4ab80d0c7174307cb172f533ab4cde5d",
+      "en:2017SM:005/012:unverified_api_family": "7d3ab7c780546b41ddd9748b77d70fc369ad7e797953549a0834d94ca4abb479"
+    }
+  },
+  {
+    "source_id": "mcd18-4",
+    "source_page": "https://scrydex.com/pokemon/cards/pikachu/mcd18-4",
+    "source_image": "https://images.scrydex.com/pokemon/mcd18-4/large",
+    "source_sha256": "ceb848f61966b423d28a51db5468f03ab54262c372fba5d162dfa513aedf3edd",
+    "thumbnail_sha256": "b5c5fa2848e787d049bc8cbc58e9f324eeb32af885f09f48ca855d6363a1b95a",
+    "native_id": "2018sm-4",
+    "language": "en",
+    "set_name": "McDonald's Collection 2018",
+    "printed_total": 12,
+    "name": "Pikachu",
+    "targets": {
+      "en:2018SM:004/012:holo": "09e542bc79105add08e55ee4bcb172600fcfb395ade0a04a602bfe9c6a086885",
+      "en:2018SM:004/012:unverified_api_family": "44247a1d9fb7505f45f8133b2e8384ff6092c76ca77f27c934ec5e15cc0c344d"
+    }
+  }
+]

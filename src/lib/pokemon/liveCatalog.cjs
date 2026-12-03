@@ -415,9 +415,10 @@ function createLiveCatalog({
   const storedImages = imageDelivery?.driver === "gcs"
     ? imageStore || catalogImageStore.createCatalogImageStore({ config: imageDelivery, fetchImpl })
     : null;
-  const {createReferenceLookup, referenceDeadline, peerFor} = require("./shopperReferenceArtwork.cjs");
+  const {createReferenceLookup, referenceDeadline, peerFor, reviewedReferenceFor} = require("./shopperReferenceArtwork.cjs");
   const lookupReference = createReferenceLookup();
-  const canLookUpReference = value => imageDelivery?.driver === "gcs" && referenceDeadline() && peerFor(value);
+  const canLookUpReference = value => imageDelivery?.driver === "gcs" && referenceDeadline() &&
+    (peerFor(value) || reviewedReferenceFor(value));
   const withReferenceAvailability = value => value && canLookUpReference(value)
     ? {...value, reference_lookup_available:true} : value;
   async function bounded(run, signal, deadline) {

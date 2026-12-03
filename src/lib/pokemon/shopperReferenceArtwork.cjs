@@ -1,6 +1,9 @@
 "use strict";
 const {betaScope, PROJECT, SERVICE} = require("./betaScope.cjs");
 
+const {createHash} = require("node:crypto");
+const reviewedSources = require("./privateReferenceTiles/scrydex-sources.json");
+
 const apiLicense = "https://github.com/tcgdex/cards-database/blob/master/LICENSE";
 const coordinate = s => typeof s === "string" && /^[A-Za-z0-9][A-Za-z0-9._-]{0,42}$/.test(s);
 const equalNumber = (a,b) => coordinate(a) && coordinate(b) &&
@@ -64,6 +67,31 @@ function identity(d) {
 function sameRecord(a,b) {
   return a && b && ["language","set","release","total","number","name"].every(k => a[k] === b[k]);
 }
+// Both printed variants and unresolved catalog families can use a set-and-number
+// reference. Bind each to the reviewed snapshot; a new identity needs a new review.
+function reviewedReferenceFor(detail) {
+  if (!missing(detail)) return null;
+  const {card, primary_image} = detail;
+  if (card.card_id !== [card.language,card.set_code,card.collector_number,card.variant].join(":") ||
+      !/^[a-f0-9]{64}$/.test(primary_image.identity_sha256 || "")) return null;
+  const id = identity(detail);
+  if (!id) return null;
+  return reviewedSources.find(source =>
+    Object.hasOwn(source.targets,card.card_id) && source.targets[card.card_id] === primary_image.identity_sha256 &&
+    source.language === id.language && source.name === id.name &&
+    source.set_name === id.release && source.printed_total === id.total &&
+    (id.nativeId === null || id.nativeId === source.native_id)) ?? null;
+}
+
+function privateThumbnail(source) {
+  if (!source) return null;
+  const thumbnail = require("./privateReferenceTiles/scrydex-thumbnails.json")[source.source_id];
+  if (typeof thumbnail !== "string" ||
+      createHash("sha256").update(Buffer.from(thumbnail, "base64")).digest("hex") !== source.thumbnail_sha256)
+    throw new Error("invalid reviewed reference thumbnail");
+  return {provider:"Scrydex", native_id:source.source_id, source_url:source.source_page, thumbnail};
+}
+
 function peerFor(detail) {
   if (!missing(detail)) return null;
   const id = identity(detail);
@@ -78,13 +106,15 @@ function createReferenceLookup({preview=(...args)=>require("./imagePreview.cjs")
   const thumbnails = new Map();
   return async function lookup(detail, {readPeer,readMedia,signal}) {
     signal.throwIfAborted();
+    const reviewed = reviewedReferenceFor(detail);
     const peerId = peerFor(detail);
-    if (!peerId) return null;
+    if (!peerId) return reviewed && identity(detail)?.nativeId ? privateThumbnail(reviewed) : null;
     const peer = await readPeer(peerId,signal);
     const source = identity(peer);
     if (peer.card.card_id !== peerId || !source?.nativeId || !sameRecord(identity(detail),source) ||
-        peer.source_scan_hold || peer.primary_image?.status !== "current" ||
-        peer.card.variant_dimension_hold || !peer.media_evidence) return null;
+        peer.source_scan_hold || peer.card.variant_dimension_hold) return null;
+    if (reviewed && reviewedReferenceFor(peer) === reviewed) return privateThumbnail(reviewed);
+    if (peer.primary_image?.status !== "current" || !peer.media_evidence) return null;
     const ev = peer.media_evidence, ref = peer.catalog_source_image;
     if (ev.basis !== "catalog_source_reference" || ref?.status !== "current" ||
         !ev.current_endpoint || !ref.current_endpoint || ref.card_id !== peerId ||
@@ -108,4 +138,4 @@ function createReferenceLookup({preview=(...args)=>require("./imagePreview.cjs")
     return {provider,native_id:ref.source_card_id,thumbnail};
   };
 }
-module.exports={createReferenceLookup,referenceDeadline,peerFor};
+module.exports={createReferenceLookup,referenceDeadline,peerFor,reviewedReferenceFor};
