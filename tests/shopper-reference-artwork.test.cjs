@@ -112,3 +112,109 @@ test("reference POST uses only the private candidate gateway and its authenticat
   assert.equal(requestAllowed(headers,env),true);
   headers.set("host",APP_HOST);assert.equal(requestAllowed(headers,env),false);
 });
+
+const scrydexSources = require("../src/lib/pokemon/privateReferenceTiles/scrydex-sources.json");
+const reviewedSets = [
+  ["2014XY","005/012","holo_mcdonalds","mcd14-5"],
+  ["2015XY","006/012","holo","mcd15-6"],
+  ["2017SM","005/012","holo","mcd17-5"],
+  ["2018SM","004/012","holo","mcd18-4"],
+];
+function promoDetails([setCode, number, finish, sourceId]) {
+  const {target,peer} = fixtures(), source = scrydexSources.find(row => row.source_id === sourceId);
+  const setName = "McDonald's Collection "+setCode.slice(0,4);
+  const localNumber = String(Number(number.split("/")[0]));
+  const nativeId = setCode.toLowerCase()+"-"+localNumber;
+  const apiPin="tcgdex-api:v2:en:sets/"+setCode.toLowerCase()+":sha256:"+H;
+  const familyId = ["en",setCode,number,"unverified_api_family"].join(":");
+  for (const [detail,variant] of [[target,finish],[peer,"unverified_api_family"]]) {
+    const cardId = ["en",setCode,number,variant].join(":");
+    detail.card = {...detail.card,card_id:cardId,variant,set_code:setCode,collector_number:number,
+      provenance:detail===peer ? apiPin : "tcgdex:"+revision+":data/McDonald's Collection/"+setName+"/"+localNumber+".ts:sha256:"+H,
+      attributes:detail===peer ? {source_card_ids:[nativeId],printing_variant_unresolved:true} : {}};
+    detail.set = {...detail.set,set_code:setCode,name:setName,provenance:apiPin};
+    detail.primary_image = {status:"missing",reason:"no_primary_image_recorded",identity_sha256:source.targets[cardId]};
+    detail.media_evidence = null;
+    detail.catalog_source_image = null;
+    detail.variants_at_number = [{card_id:familyId,variant:"unverified_api_family"}];
+  }
+  return {target,peer};
+}
+
+test("all eight reviewed Pikachu printings show their own edition-neutral source-card thumbnail",async()=>{
+  const sharp = require("sharp"), ids = new Set(), digests = new Set();
+  const lookup = createReferenceLookup();
+  for (const spec of reviewedSets) {
+    const {target,peer} = promoDetails(spec), sourceId = spec[3];
+    for (const card of [target,peer]) {
+      const result = await lookup(card, {signal:AbortSignal.timeout(2000),
+        readPeer:async id=>{assert.equal(id,peer.card.card_id);return peer;},
+        readMedia:async()=>assert.fail("no additional image reads for a packaged reference")});
+      assert.equal(result?.provider,"Scrydex");
+      assert.equal(result.native_id,sourceId);
+      assert.equal(result.source_url,"https://scrydex.com/pokemon/cards/pikachu/"+sourceId);
+      const bytes = Buffer.from(result.thumbnail,"base64");
+      const image = await sharp(bytes).raw().toBuffer({resolveWithObject:true});
+      assert.ok(image.info.height>image.info.width && image.info.width>=300 && image.info.width<=360 && image.info.height<=512);
+      const hash = createHash("sha256").update(bytes).digest("hex");
+      assert.equal(hash,scrydexSources.find(row=>row.source_id===sourceId).thumbnail_sha256);
+      ids.add(card.card.card_id);digests.add(hash);
+    }
+  }
+  assert.equal(ids.size,8);
+  assert.deepEqual(new Set(scrydexSources.flatMap(source=>Object.keys(source.targets))),ids);
+  assert.equal(digests.size,4);
+});
+
+test("reviewed thumbnails require the current target, eligible variant and current confirmed family",async()=>{
+  const lookup=createReferenceLookup(), {target,peer}=promoDetails(reviewedSets[0]);
+  const read=(card,family=peer)=>lookup(card,{signal:new AbortController().signal,readPeer:async()=>family,
+    readMedia:async()=>assert.fail("unexpected catalog image read")});
+  for (const change of [r=>{r.card.card_id=r.card.card_id.replace("2014XY","2015XY");},
+    r=>{r.primary_image.identity_sha256=H;},r=>{r.set.name="French release";},
+    r=>{r.card.variant="unknown";r.card.card_id=r.card.card_id.replace(/:[^:]+$/,":unknown");delete r.primary_image.identity_sha256;},
+    r=>{r.card.name="Raichu";}, r=>{r.card.language="ja";},r=>{r.card.collector_number="006/012";},
+    r=>{r.source_scan_hold=true;},r=>{r.card.variant_dimension_hold={};},r=>{r.card.title_review={};},
+    r=>{r.card.attributes.identity_review_required=true;},r=>{r.primary_image.status="held";},
+    r=>{r.primary_image.status="current";}]) {
+    for(const detail of [target,peer]) {
+      const wrong=structuredClone(detail);change(wrong);
+      assert.equal(await read(wrong),null);
+    }
+  }
+  assert.equal(await read({...target,variants_at_number:[]}),null);
+  for(const change of [r=>{r.primary_image.status="held";},r=>{r.card.variant_dimension_hold={};},
+    r=>{r.card.attributes.source_card_ids=["2014xy-6"];},r=>{r.primary_image.identity_sha256=H;},
+    r=>{r.card.card_id=target.card.card_id;}]) {
+    const wrong=structuredClone(peer);change(wrong);
+    assert.equal(await read(target,wrong),null);
+  }
+  // A new admissible source on the current family takes precedence.
+  const current=structuredClone(peer);
+  const evidence={...admitted,card_id:peer.card.card_id};
+  current.primary_image.status="current";
+  current.media_evidence={...evidence,basis:"catalog_source_reference"};
+  current.catalog_source_image={...evidence,status:"current",source_provider:"tcgdex",source_card_id:"2014xy-5"};
+  const updated=await createReferenceLookup({preview:async()=>({body:Buffer.from("fresh")})})(target,{
+    signal:new AbortController().signal,readPeer:async()=>current,readMedia:async()=>({})});
+  assert.equal(updated.provider,"TCGdex");
+});
+
+test("the private source thumbnail links to the documented card and identifies its unverified finish", async t=>{
+  const mount=require("./helpers/shopifyBuyingUiHarness.cjs");
+  const {peer}=promoDetails(reviewedSets[0]);
+  const reference=await createReferenceLookup()(peer,{signal:new AbortController().signal});
+  const {card_id:id}=peer.card,{identity_sha256:identity}=peer.primary_image;
+  for(const [candidate,valid] of [[reference,true],[{...reference,source_url:"https://scrydex.com/"},false],
+    [{...reference,source_url:"https://other.invalid/mcd14-5"},false]]) {
+    const ui=mount("../live/ReferenceArtwork.tsx",{id,identity,name:"Pikachu"},{
+      "../../pokemonClient":{pokemonApi:async()=>({schema:"pokemon.private-reference-thumbnail.v1",
+        card_id:id,identity_sha256:identity,reference:candidate})}});
+    t.after(()=>ui.dispose());await new Promise(setImmediate);ui.update({});
+    assert.equal(ui.find(e=>e.type==="img").length,valid?1:0);
+    if (valid) {
+      assert.equal(ui.find(e=>e.type==="a")[0].props.href,reference.source_url);
+      assert.match(ui.html,/Scrydex reference/);assert.match(ui.html,/Finish and edition unverified/);
+    }
+  }
+});
