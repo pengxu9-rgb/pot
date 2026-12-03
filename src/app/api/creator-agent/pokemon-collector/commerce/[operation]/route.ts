@@ -56,6 +56,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ ope
       // never passed to beginCommerce/finishCommerce or the durable chat store.
       const shopify=require("@/lib/pokemon/shopifyCatalogServer.cjs");
       if(!shopify.enabled())return json(403,{error:"shopify_disabled"});
+      if(Object.hasOwn(payload,"shopify_graded_search"))
+        return json(200,await require("@/lib/pokemon/shopifyGraded.cjs").queryGraded(payload,{signal:req.signal}));
       validateCommerceRequest(operation,payload);
       const {card}=await require("@/lib/pokemon/liveCatalog.cjs").liveCatalog().card(payload.card_id,req.signal);
       return json(200,await shopify.query(payload,{card,signal:req.signal}));
