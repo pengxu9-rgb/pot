@@ -19,6 +19,7 @@
 .inventoryInner .buyer{width:fit-content;max-width:90%;margin-left:auto;padding:8px 14px;border-radius:12px;background:var(--pot-hover);color:var(--pot-text)}
 .inventoryInner ul{list-style:none;padding:0;margin:12px 0}
 .inventoryInner li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:14px;align-items:baseline;padding:10px 0;border-bottom:1px solid var(--pot-line)}
+.inventoryPrice{display:grid;justify-items:end;white-space:nowrap}
 .inventoryInner a{color:var(--pot-mint);text-decoration:underline;text-underline-offset:3px;overflow-wrap:anywhere}
 .inventoryInner .tool{display:block;text-decoration:underline;text-underline-offset:3px;margin-top:8px}
 .inventoryPages{display:flex;gap:18px}

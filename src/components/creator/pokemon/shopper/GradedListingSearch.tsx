@@ -127,14 +127,14 @@ function ListingPhotos({offer}:{offer:Offer}) {
   const [failed,setFailed] = useState<string[]>([]);
   const photos = offer.photoUrls ?? [];
   return <details className={styles.listingPhotos} onToggle={event=>setOpened(event.currentTarget.open)}>
-    <summary>Listing photos</summary>
+    <summary>eBay listing photos</summary>
     {opened && <>
       {photos.filter(url=>!failed.includes(url)).map((url,index)=>
         <img key={url} src={url} alt={`eBay listing photo ${index+1}`} referrerPolicy="no-referrer"
           onError={()=>setFailed(previous=>previous.includes(url)?previous:[...previous,url])}/>)}
       {photos.length > failed.length && <small>Photo from this eBay listing. Check the card and slab against the seller’s description.</small>}
-      <a href={offer.url} target="_blank" rel="noopener noreferrer">View photos on eBay ↗</a>
     </>}
+    <a href={offer.url} target="_blank" rel="noopener noreferrer">View photos on eBay ↗</a>
   </details>;
 }
 
@@ -151,7 +151,11 @@ export function GradedListingTurn({turn,onPage,onClose,needsContext}:{turn:Turn;
       {turn.status === "done" && <>
         <p role="status">{turn.result.offers.length ? turn.result.offers.length + (turn.result.offers.length === 1 ? " match" : " matches") : "No matches"} among {turn.result.checked} eligible eBay US listings checked.</p>
         <p>Page {turn.offset / 10 + 1} · Up to 10 listings checked at a time. Prices exclude shipping and tax. Language and grade come from the seller.</p>
-        <ul>{turn.result.offers.map(o => <li key={o.url}><a href={o.url} target="_blank" rel="noopener noreferrer">{o.title}</a><strong>{usd.format(o.priceMinor / 100)}</strong><ListingPhotos key={turn.result.observedAt+o.url} offer={o}/></li>)}</ul>
+        <ul>{turn.result.offers.map(o => <li key={o.url}>
+          <a href={o.url} target="_blank" rel="noopener noreferrer">{o.title}</a>
+          <div className={styles.inventoryPrice}><strong>{usd.format(o.priceMinor / 100)}</strong><small>eBay US</small></div>
+          <ListingPhotos key={turn.result.observedAt+o.url} offer={o}/>
+        </li>)}</ul>
         <small>Checked <time dateTime={turn.result.observedAt}>{new Date(turn.result.observedAt).toLocaleTimeString()}</time></small>
         <nav aria-label="Listing pages" className={styles.inventoryPages}>
           {turn.offset > 0 && <button className={styles.tool} onClick={()=>onPage(turn.offset-10)}>Previous page</button>}
