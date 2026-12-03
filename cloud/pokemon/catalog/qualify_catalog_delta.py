@@ -342,6 +342,10 @@ def main():
             chain_checks.extend(check_exact_printing_phrases(lambda payload: journey.replay(db, payload, revision=revision)))
             for query, expected in [
                 ('ja shiny Pikachu', ['ja:SV4A:236/190:holo']),
+                ('Japanese shiny Pikachu?', ['ja:SV4A:236/190:holo']),
+                ('ja ピカチュウの色違い？', ['ja:SV4A:236/190:holo']),
+                ('Japanese shiny Pikachu SV4A 236/190', ['ja:SV4A:236/190:holo']),
+                ('ja shiny Pikachu SV4a', ['ja:SV4A:236/190:holo']),
                 ('ja ピカチュウの色違い', ['ja:SV4A:236/190:holo']),
                 ('en shiny Pikachu', ['en:SV04.5:131/091:holo']),
                 ('ja not shiny Pikachu', []),

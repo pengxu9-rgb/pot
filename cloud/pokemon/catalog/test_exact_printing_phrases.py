@@ -79,6 +79,9 @@ class ExactPrintingSearchTests(unittest.TestCase):
         en = 'en:SV04.5:131/091:holo'
         unmapped = 'ja:TEST:237/190:holo'
         trainer = 'en:TEST:001/100:normal'
+        punctuation = 'en:TEST:004/100:normal'
+        unown = 'en:TEST:005/100:normal'
+        mime_jr = 'en:TEST:006/100:holo'
         rows = [
             (jp, 'ピカチュウ', 'S', 25),
             (unmapped, 'ピカチュウ', 'S', 25),
@@ -87,6 +90,10 @@ class ExactPrintingSearchTests(unittest.TestCase):
             ('en:TEST:002/100:holo', 'Mewtwo', 'Shiny rare', 150),
             ('en:TEST:003/100:holo', 'Pikachu', 'Shiny rare', 26),
             (trainer, 'Shiny Charm', 'Uncommon', None),
+            (punctuation, 'Imakuni?', 'Uncommon', None),
+            (unown, 'Unown ?', 'Uncommon', 201),
+            (mime_jr, 'Mime Jr.', 'Shiny rare', 439),
+            ('en:SV2A:007/100:normal', 'Pikachu', 'C', 25),
         ]
         with closing(sqlite3.connect(':memory:')) as db:
             db.row_factory = sqlite3.Row
@@ -101,6 +108,17 @@ class ExactPrintingSearchTests(unittest.TestCase):
                                (cid, 'dex_id', str(dex), 'synthetic:explorer', 'synthetic:no-display'))
             for query, expected in [
                 ('ja shiny Pikachu', [jp]), ('Japanese shiny Pikachu', [jp]),
+                ('Japanese shiny Pikachu?', [jp]), ('ja shiny Pikachu?', [jp]),
+                ('Japanese shiny Pikachu.', [jp]), ('ja ピカチュウの色違い！', [jp]),
+                ('日本語版 ピカチュウの色違い？', [jp]), ('ja ピカチュウの色違い？', [jp]),
+                ('Japanese shiny Pikachu SV4A 236/190', [jp]), ('ja shiny Pikachu SV4A 236/190', [jp]),
+                ('English shiny Pikachu SV4A 236/190', []), ('en shiny Pikachu SV4A 236/190', []),
+                ('ja shiny Pikachu SV4a', [jp]), ('Japanese shiny Pikachu SV4a?', [jp]),
+                ('ja shiny Pikachu SV2A', []), ('ja shiny Pikachu SV4a SV2A', []),
+                ('ja shiny Pikachu unknownset', []), ('ja shiny Pikachu unknownset?', []),
+                ('ja shiny Pikachu Mew', []), ('ja not shiny Pikachu?', []),
+                ('Imakuni?', [punctuation]), ('Unown ?', [unown]),
+                ('en shiny Mime Jr.', [mime_jr]), ('en shiny Mime Jr.?', [mime_jr]),
                 ('English shiny Pikachu cards', [en]), ('en shiny ピカチュウ', [en]),
                 ('日本語版 色違いのピカチュウ', [jp]), ('ja ピカチュウの色違い', [jp]),
                 ('shiny Pikachu', [en, jp]), ('shiny Mew', []),

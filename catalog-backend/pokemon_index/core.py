@@ -1268,8 +1268,19 @@ def ball_finish_variant(phrase):
     return 'reverse_masterball' if master else 'reverse_pokeball'
 
 
-def _printing_title_constraints(terms, *, identified_printing=False):
+def _printing_title_constraints(terms, *, identified_printing=False, known_sets=()):
     text = ' '.join(terms)
+    # Read an attached sentence mark as punctuation only after a known
+    # shiny search term. Preserve printed titles such as "Unown ?",
+    # "Imakuni?" and the period in "Mime Jr.".
+    if len(text) > 1 and text[-1] in '?!.。' and not text[-2].isspace():
+        question = text[:-1]
+        remainder, qualifiers = _SHINY_RARITY.subn(' ', question)
+        if qualifiers:
+            grouped, species = _species_title_terms(_BALL_FINISH.sub(' ', remainder).split())
+            if grouped and (grouped[-1] in species or grouped[-1] in known_sets
+                            or grouped[-1] in {'card', 'cards'}):
+                text = question
     balls = list(_BALL_FINISH.finditer(text))
     shiny = {shiny_rarity_filter(m[0]) for m in _SHINY_RARITY.finditer(text)}
     if not balls and not shiny:
@@ -1407,21 +1418,28 @@ def catalog_search_internal(db: sqlite3.Connection, query: str, *,
     rarity_filters = {requested_rarity} if requested_rarity else set()
     unconfirmed_rarities = set()
     qualified_terms, parsed_balls, parsed_shiny = _printing_title_constraints(
-        title_terms, identified_printing=bool(printing_id))
+        title_terms, identified_printing=bool(printing_id), known_sets=known_set_tokens)
     # A species plus a supported rarity is an identity search even when the
     # shopper doesn't know the collector number. Other free text stays literal.
     qualified_search = exact_coordinates or bool(parsed_shiny)
+    named_sets = set()
     if qualified_search:
         from . import collector_discovery, collector_character_affiliation
         title_terms, ball_variants = qualified_terms, parsed_balls
-        if not exact_coordinates:
-            language_names = {'japanese': 'ja', '日本語': 'ja', '日本語版': 'ja',
-                              'english': 'en', '英語': 'en', '英語版': 'en'}
-            requested_languages.update(language_names[t] for t in title_terms if t in language_names)
-            title_terms = [t for t in title_terms if t not in language_names and t not in {'card', 'cards'}]
+        language_names = {'japanese': 'ja', '日本語': 'ja', '日本語版': 'ja',
+                          'english': 'en', '英語': 'en', '英語版': 'en'}
+        requested_languages.update(language_names[t] for t in title_terms if t in language_names)
+        title_terms = [t for t in title_terms if t not in language_names
+                       and not (parsed_shiny and t in {'card', 'cards'})]
         if requested_rarity is None:
             rarity_filters = parsed_shiny
         title_terms, exact_species = _species_title_terms(title_terms)
+        if not exact_coordinates:
+            # Distinctive source codes such as SV4A constrain the set even
+            # without a collector number. Preserve Mew and Porygon2 as names.
+            named_sets = {term for term in title_terms if term in known_set_tokens
+                          and term not in exact_species and any(c.isdigit() for c in term)}
+            title_terms = [t for t in title_terms if t not in named_sets]
         for term in title_terms:
             if term in exact_species:
                 continue
@@ -1464,6 +1482,7 @@ def catalog_search_internal(db: sqlite3.Connection, query: str, *,
         aliases.setdefault(cid, []).extend(names)
     def matches(row: sqlite3.Row) -> bool:
         if ambiguous_coordinates:return False
+        if named_sets and named_sets != {row['set_code'].casefold()}:return False
         if rarity_filters and not qualified_search:return False
         if printing_id and (row['language'] != printing_id[1].lower() or row['variant'] != printing_id[4].lower()):
             return False
