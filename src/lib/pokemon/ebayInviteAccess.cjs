@@ -16,7 +16,12 @@ function inviteOffersPageMode(headers, env = process.env, now = Date.now()) {
       ? "synthetic" : null;
   }
   const surface = headers.get(SURFACE_HEADER);
-  const regular = surface === "regular" && env.POT_EBAY_SEARCH_ENABLED === "true" &&
+  const expires = Date.parse(env.POT_SHOPPER_CANDIDATE_UNTIL);
+  const candidate = surface === "candidate-graded" && env.POT_SHOPPER_CANDIDATE_GRADED_SEARCH_ENABLED === "true" &&
+    env.POT_SHOPPER_CANDIDATE_ENABLED === "true" && env.POT_BNS_SANDBOX_ORDERS_ENABLED !== "true" &&
+    /^pot-beta-app-shopprev-[a-f0-9]{12}$/.test(env.K_REVISION || "") &&
+    expires > now && expires - now <= 2 * 60 * 60_000;
+  const regular = (candidate || surface === "regular" && env.POT_SHOPPER_CANDIDATE_GRADED_SEARCH_ENABLED !== "true") && env.POT_EBAY_SEARCH_ENABLED === "true" &&
     env.POT_EBAY_INVITE_OFFERS_ENABLED !== "true" && env.EBAY_DELETION_STATE_GUARD_ENABLED === "true";
   const preview = surface === "preview" && env.POT_EBAY_SEARCH_ENABLED !== "true" &&
     env.POT_EBAY_INVITE_OFFERS_ENABLED === "true" && Date.parse(env.POT_EBAY_INVITE_OFFERS_READ_UNTIL) > now;

@@ -60,7 +60,7 @@ function createInviteOffersHandler({ env = process.env, now = Date.now, search }
     const mode = inviteOffersRequestMode(request, env, now());
     if (!mode || (mode === "live" && !search)) return error(403, "ebay_invite_offers_unavailable");
     const input = await readQuery(request);
-    if (!input) return error(400, "ebay_invite_offers_invalid_query");
+    if (!input || (env.POT_SHOPPER_CANDIDATE_GRADED_SEARCH_ENABLED === "true" && !input.filters)) return error(400, "ebay_invite_offers_invalid_query");
     if (request.signal.aborted) return error(503, "ebay_invite_offers_unavailable");
     const {query, filters, offset} = input;
     if (mode === "synthetic") {

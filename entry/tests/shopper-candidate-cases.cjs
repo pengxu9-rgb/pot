@@ -65,6 +65,54 @@ module.exports = function registerCandidateTests({ harness, config, stable, regi
     assert.deepEqual(entry.audienceRequests, [config.upstreamAudience]);
   });
 
+  test('the time-limited graded shopper forwards only signed-in scoped inventory and catalog reads', async () => {
+    const entry = open({regular:'true', graded:'true'});
+    const header = 'x-pot-ebay-search-surface';
+    const filters = {language:'ja', grader:'PSA', grade:'10', currency:'USD', maxPriceExclusiveMinor:30000};
+    const post = (name, body, headers={}) => entry.request(api+name, 'POST', {origin, body, ...headers});
+    const body = JSON.stringify({query:'Japanese PSA 10', filters, offset:10});
+    const media = api+'media?' + new URLSearchParams({
+      card_id:'ja:TEST:1/1:normal', event_id:'source-image-fact:'+ '1'.repeat(64), image_sha256:'2'.repeat(64), rendition:'tile',
+    });
+    assert.equal(await entry.request(shopper,'GET',{origin, assertion:''}),401);
+    assert.equal(await post('ebay-invite-offers',body,{assertion:''}),401);
+    assert.equal(await entry.request(shopper,'GET',{origin:stable}),404);
+    assert.equal(await post('ebay-invite-offers',body,{origin:stable}),404);
+    assert.equal(await post('ebay-invite-offers',body,{'x-collector-intent':''}),404);
+    assert.equal(await post('ebay-invite-offers',body,{'content-encoding':'gzip'}),404);
+    for (const invalid of ['{"query":"Pikachu"}','{"query":"Japan","filters":{}}','{"query":"Japan","filters":[]}', 'null'])
+      assert.equal(await post('ebay-invite-offers',invalid),400);
+    assert.equal(await post('ebay-invite-offers',' '.repeat(1025)),413);
+    for (const name of ['chat-send','chat-create','bookmark-add','commerce/sandbox-order','commerce/sandbox-order-status','catalog/market'])
+      assert.equal(await post(name,'{}'),404);
+    for (const path of ['/creator/pokemon-collector/ebay', media+'&extra=1',media+'&rendition=tile',api+'media?card_id=1'])
+      assert.equal(await entry.request(path,'GET',{origin}),404);
+    assert.equal(entry.forwarded.length,0);
+    for (const path of ['/',shopper]) assert.equal(await entry.request(path,'GET',{origin,[header]:'regular'}),200);
+    assert.equal(await post('ebay-invite-offers',body,{[header]:'regular',cookie:'forged'}),200);
+    for (const [name,payload] of [['bootstrap',{}],['chat-list',{}],['bookmark-list',{}],
+      ['catalog/search',{q:'Pikachu',offset:0}],['catalog/card',{artwork_card_ids:['ja:TEST:1/1:normal']}]])
+      assert.equal(await post(name,JSON.stringify(payload),{[header]:'candidate-graded'}),200);
+    assert.equal(await entry.request(media,'GET',{origin}),200);
+    assert.equal(await entry.request(asset,'GET',{origin}),200);
+    assert.deepEqual(entry.forwarded.map(row=>row.headers[header]),[
+      'candidate-graded','candidate-graded','candidate-graded',undefined,undefined,undefined,undefined,undefined,undefined,undefined,
+    ]);
+    for(const row of entry.forwarded){
+      assert.equal(row.hostname,appHost);
+      assert.equal(row.headers['X-Pot-Beta-Iap'],signed);
+      assert.equal(row.headers.cookie,undefined);
+    }
+  });
+
+  test('the graded flag requires both the regular search and the active shopper candidate configuration', () => {
+    for (const settings of [
+      {graded:'TRUE',regular:'true'}, {graded:'true'}, {graded:'true',regular:'true',candidate:'false'},
+      {graded:'true',regular:'true',orders:'true'}, {graded:'true',regular:'true',preview:'true'},
+      {graded:'true',regular:'true',expires:new Date(Date.now()-1).toISOString()},
+    ]) assert.throws(()=>open(settings), /invalid_shopper_candidate_configuration/);
+  });
+
   test('preview rejects other hosts, wrong origins, other shopper actions, and unexpected payloads', async () => {
     const entry = open();
     const get = (url, opts = {}) => entry.request(url, 'GET', { origin, ...opts });

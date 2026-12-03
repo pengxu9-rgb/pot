@@ -18,7 +18,7 @@ export type WorkspaceProps={
   listingFilters?:ListingFilters; offerCount?:number;
   agent:Agent; conversation:ReactNode; dialog:ReactNode; resume:ReactNode;
   input:string; onInput:(text:string)=>void; onSubmit:(text:string)=>void; onStop:()=>void;
-  busy:boolean; canAct:boolean; soldEnabled:boolean; canFindSellers:boolean; orderPartition:string|null; ebaySearch:boolean;
+  busy:boolean; canAct:boolean; soldEnabled:boolean; canFindSellers:boolean; orderPartition:string|null; ebaySearch:boolean; ebayStandalonePage?:boolean;
 };
 
 function currentView():ShopperView {
@@ -26,7 +26,7 @@ function currentView():ShopperView {
   return value==="explorer"||value==="compare"||value==="orders"?value:"chat";
 }
 
-export default function PrivateWorkspace({listingFilters,offerCount,agent:a,conversation,dialog,resume,input,onInput,onSubmit,onStop,busy,canAct,soldEnabled,canFindSellers,orderPartition,ebaySearch}:WorkspaceProps) {
+export default function PrivateWorkspace({listingFilters,offerCount,agent:a,conversation,dialog,resume,input,onInput,onSubmit,onStop,busy,canAct,soldEnabled,canFindSellers,orderPartition,ebaySearch,ebayStandalonePage=true}:WorkspaceProps) {
   const [view,setView]=useState<ShopperView>("chat"), [visitedResearch,setVisitedResearch]=useState(false);
   const textarea=useRef<HTMLTextAreaElement>(null);
   const {turn,submit:submitGraded,clear:clearGraded,readPage,needsContext} = useGradedListingSearch(ebaySearch,listingFilters?.allowsEbayGrade);
@@ -90,7 +90,7 @@ export default function PrivateWorkspace({listingFilters,offerCount,agent:a,conv
         {!turn&&canFindSellers&&<button disabled={busy} onClick={()=>a.setSheet("compare")}><Columns2 size={15}/> Seller listings</button>}
         {/* The protected eBay page expects document navigation. */}
         {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
-        {ebaySearch&&<a href="/creator/pokemon-collector/ebay">Search eBay US ↗</a>}
+        {ebaySearch&&ebayStandalonePage&&<a href="/creator/pokemon-collector/ebay">Search eBay US ↗</a>}
       </div>
     </section>}
     {visitedResearch&&<div hidden={view!=="explorer"&&view!=="compare"} key={a.thread?.id||"new"}>
