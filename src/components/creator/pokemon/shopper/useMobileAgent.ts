@@ -22,7 +22,7 @@ const BOOT_RETRY="beta_limit_unavailable",BOOT_ATTEMPTS=2,BOOT_BACKOFF_MS=1500;
 import type {GradedIntent} from "./GradedListingSearch";
 type Sheet="offers"|"compare"|"preferences"|"saved"|"history"|"handoff"|"psa"|"certificate-evidence"|null;
 export type CatalogDraft={text:string;cards:Card[];product_urls:string[];grade:string;catalogOnly?:boolean;total?:number;relaxed?:string};
-export default function useMobileAgent({customGradeFilter,browsingBeta=false,readOnlyOffers=false,readOnlySources=["snkrdunk"],shopifyEnabled=false,shopifyBuyingEnabled=false,soldReferenceEnabled=false,manualMercariHandoff=false,bnsSandboxPreview=false}:{customGradeFilter?:{selectPsaGrade:(grade:string)=>boolean};browsingBeta?:boolean;readOnlyOffers?:boolean;readOnlySources?:string[];shopifyEnabled?:boolean;shopifyBuyingEnabled?:boolean;soldReferenceEnabled?:boolean;manualMercariHandoff?:boolean;bnsSandboxPreview?:boolean}={}){
+export default function useMobileAgent({selectedMarketSources,customGradeFilter,browsingBeta=false,readOnlyOffers=false,readOnlySources=["snkrdunk"],shopifyEnabled=false,shopifyBuyingEnabled=false,soldReferenceEnabled=false,manualMercariHandoff=false,bnsSandboxPreview=false}:{selectedMarketSources?:string[];customGradeFilter?:{selectPsaGrade:(grade:string)=>boolean};browsingBeta?:boolean;readOnlyOffers?:boolean;readOnlySources?:string[];shopifyEnabled?:boolean;shopifyBuyingEnabled?:boolean;soldReferenceEnabled?:boolean;manualMercariHandoff?:boolean;bnsSandboxPreview?:boolean}={}){
   const router=useRouter(),params=useSearchParams(),desired=params.get("conversation");
   const [transportPending,setTransportPending]=useState(false),[psaPending,setPsaPending]=useState(false),[ready,setReady]=useState(false),[error,setError]=useState(""),[pending,setPending]=useState(""),[thread,setThread]=useState<Conversation|null>(null),
     [history,setHistory]=useState<ConversationSummary[]>([]),[bookmarks,setBookmarks]=useState<Bookmark[]>([]),[bookmarkUnverified,setBookmarkUnverified]=useState(false),
@@ -34,6 +34,12 @@ export default function useMobileAgent({customGradeFilter,browsingBeta=false,rea
   const transportRunning=useRef(false);
   const transport=useConversationCommerce(thread,adopt,()=>setReady(false),busy=>{transportRunning.current=busy;setTransportPending(busy);},readOnlyOffers&&bnsSandboxPreview);
   const [gradedOfferSearch,setGradedOfferSearch]=useState<{cardId:string;intent:GradedIntent}|null>(null);
+  const [requestedMarkets,setRequestedMarkets]=useState<{cardId:string;sources:string[]}|null>(null);
+  const enabledPrimary=readOnlyOffers?readOnlySources:["mercari","snkrdunk","ebay"];
+  const selected=(id:string)=>selectedMarketSources===undefined || selectedMarketSources.some(source=>(source==="ebay"?"ebay_us":source)===(id==="ebay"?"ebay_us":id));
+  const primaryMarkets=enabledPrimary.filter(selected);
+  const checkShopify=shopifyEnabled && selected("shopify");
+  const selectedSources=[...primaryMarkets.map(id=>id==="ebay"?"ebay_us":id),...(checkShopify?["shopify"]:[])];
   const ebayBrowseOnly=browsingBeta&&readOnlyOffers&&readOnlySources.length===1&&readOnlySources[0]==="ebay_us";
   // Seller listings are off when only the catalog can be browsed: answers must not point at them.
   const listings=!(browsingBeta&&!readOnlyOffers);
@@ -73,7 +79,7 @@ export default function useMobileAgent({customGradeFilter,browsingBeta=false,rea
   };
   const said=(asked:string,answer:string)=>{const lang=languageOf(asked);return {asked,answer:shared.localize(answer,lang),lang};};
   function keepTypedGrade(grade:string|null){typedGrade.current=grade;setTypedGradeShown(grade);}
-  function clearCurrent(){setGradedOfferSearch(null);setNotice("");setLocalTurn(null);setRestoredResearchAnchor(false);setCertificateEvidenceOffer(null);shopify.reset();soldReference.reset();flow.reset();researchUrlContext.current=null;setCard(null);setDraft(null);setCertificate("");setCertificateOfferId("");setSheet(null);setCompareIds([]);}
+  function clearCurrent(){setRequestedMarkets(null);setGradedOfferSearch(null);setNotice("");setLocalTurn(null);setRestoredResearchAnchor(false);setCertificateEvidenceOffer(null);shopify.reset();soldReference.reset();flow.reset();researchUrlContext.current=null;setCard(null);setDraft(null);setCertificate("");setCertificateOfferId("");setSheet(null);setCompareIds([]);}
   useEffect(()=>{
     // Native address updates may be batched. An older echo must not open a chat we already left.
     if(typeof window!=="undefined"&&window.location&&new URLSearchParams(window.location.search).get("conversation")!==desired)return;
@@ -260,9 +266,14 @@ export default function useMobileAgent({customGradeFilter,browsingBeta=false,rea
     flow.setGrade(grade);setRestoredResearchAnchor(false);setDraft(null);setCard(value);setCertificate("");setSheet("compare");setError("");
     const query=shared.cardResearchQuery(value,grade?`PSA ${grade}`:"");
     shopify.reset();
-    // Both are primary, independent reads. Never trigger Shopify after an empty
-    // or failed crawl. Its response bypasses the durable commerce transport.
-    await Promise.all([flow.researchOffers({card_id:value.card_id,query,platforms:readOnlyOffers?readOnlySources:["mercari","snkrdunk","ebay"],...(productUrls.length?{product_urls:productUrls}:{})}),...(shopifyEnabled?[shopify.check(value.card_id,query)]:[]),...(soldReferenceEnabled?[soldReference.load(value.card_id)]:[])]);
+    setRequestedMarkets({cardId:value.card_id,sources:selectedSources});
+    if(!primaryMarkets.length)flow.reset();
+    if(!selectedSources.length){soldReference.reset();return;}
+    const checks:Promise<unknown>[]=[];
+    if(primaryMarkets.length)checks.push(flow.researchOffers({card_id:value.card_id,query,platforms:primaryMarkets,...(productUrls.length?{product_urls:productUrls}:{})}));
+    if(checkShopify)checks.push(shopify.check(value.card_id,query));
+    if(soldReferenceEnabled)checks.push(soldReference.load(value.card_id));
+    await Promise.all(checks);
   }
   async function researchPsa10(){
     if(!canAct())return;
@@ -393,6 +404,6 @@ export default function useMobileAgent({customGradeFilter,browsingBeta=false,rea
   const restoringConversation=!ready&&!!desired&&!thread;
   const gradeBrief=typedGradeShown===null?(thread?.workspace?gradePreference||"Any grade":"Your brief")
     : typedGradeShown?`PSA ${typedGradeShown} · this chat`:"Any grade · this chat";
-  return {notice,localTurn,temporaryComparison:transport.isTemporaryComparison?.()===true,gradedOfferSearch,gradeBrief,typedGrade:typedGradeShown??"",ready,restoringConversation,error:error||flow.error,pending:pending||flow.pending||(shopify.pending?"shopify":"")||(transportPending?"commerce":"")||(psaPending?"psa":""),thread,history,bookmarks,bookmarkUnverified,messages,cards,draft,card,sheet,restoredResearchAnchor,certificate,certificateOfferId,openCertificate,certificateEvidenceOffer,openCertificateEvidence,useCertificateNumber,budget,budgetCurrency,gradePreference,compareIds,feedback,latestCatalogMessage,flow,shopify,soldReference,
+  return {notice,localTurn,selectedSources,requestedMarkets,temporaryComparison:transport.isTemporaryComparison?.()===true,gradedOfferSearch,gradeBrief,typedGrade:typedGradeShown??"",ready,restoringConversation,error:error||flow.error,pending:pending||flow.pending||(shopify.pending?"shopify":"")||(transportPending?"commerce":"")||(psaPending?"psa":""),thread,history,bookmarks,bookmarkUnverified,messages,cards,draft,card,sheet,restoredResearchAnchor,certificate,certificateOfferId,openCertificate,certificateEvidenceOffer,openCertificateEvidence,useCertificateNumber,budget,budgetCurrency,gradePreference,compareIds,feedback,latestCatalogMessage,flow,shopify,soldReference,
     transport,setPsaPending,setSheet,setError,setCertificate,send,searchCatalog,researchCard,researchPsa10,historicalResearch,prepareHandoff,saveCard,updatePreferences,newChat,resume,toggleCompare,catalogAction,refreshConversation,stop};
 }

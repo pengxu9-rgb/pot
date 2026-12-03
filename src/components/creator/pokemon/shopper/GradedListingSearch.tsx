@@ -15,7 +15,7 @@ type Offer = Pick<GradedIntent,"language"|"grader"|"grade"|"currency"> & {title:
 type Result = {offers:Offer[]; observedAt:string; checked:number; nextOffset:number|null; pageStatus:PageStatus};
 type PageStatus = "more"|"end"|"limit"|"unknown";
 type Turn = {question:string; intent:GradedIntent; ebayOnly:boolean; offset:number} & (
-  {status:"searching"|"expired"} | {status:"error"; message:string; retry:boolean} | {status:"done"; result:Result}
+  {status:"searching"|"expired"} | {status:"skipped";message:string} | {status:"error"; message:string; retry:boolean} | {status:"done"; result:Result}
 );
 const {parseBroadShoppingIntent,refineBroadShoppingIntent}: {parseBroadShoppingIntent:(value:string)=>GradedIntent|null; refineBroadShoppingIntent:(value:string,previous:GradedIntent)=>GradedIntent|null} = require("@/lib/pokemon/broadShoppingIntent.cjs");
 const {listingPhotoUrl} = require("@/lib/pokemon/listingEvidence.cjs");
@@ -79,8 +79,8 @@ export function useGradedListingSearch(available:boolean, filterAllows?:(grade:s
     clear();
     const base = {question,intent,offset,ebayOnly};
     const error = (message:string,retry=false) => setTurn({...base,status:"error",message,retry});
-    if (!available) return error("Cross-card eBay US search is unavailable in this workspace. You can still look up a card by name in Card explorer.");
-    if (filterAllows && !filterAllows(intent.grade)) return error("Your filters exclude this eBay search.");
+    if (!available) return setTurn({...base,status:"skipped",message:"eBay US inventory search is unavailable in this workspace."});
+    if (filterAllows && !filterAllows(intent.grade)) return setTurn({...base,status:"skipped",message:"eBay US was skipped for the current marketplace and grade choices."});
     const {grader,grade,currency} = intent;
     const filters = {language:intent.language,grader,grade,currency,maxPriceExclusiveMinor:intent.priceMinor + (intent.comparison === "lte" ? 1 : 0)};
     if (filters.maxPriceExclusiveMinor > 100_000_000_000) return error("This price exceeds the supported search range. Enter a lower USD amount.");
@@ -137,6 +137,7 @@ export function GradedListingTurn({turn,onPage,onClose,needsContext,marketplaceP
       {!turn.ebayOnly && broadMarketResults}
       {!turn.ebayOnly && marketplacePicker}
       {turn.status === "searching" && <p role="status">Checking current eBay US listings…</p>}
+      {turn.status === "skipped" && <p role="status">{turn.message}</p>}
       {turn.status === "error" && <p role="alert">{turn.message}</p>}
       {turn.status === "expired" && <p role="status">These listings have expired. Search again for current prices.</p>}
       {turn.status === "done" && <>

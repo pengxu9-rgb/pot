@@ -48,6 +48,41 @@ test("eBay listing titles open native details, retain a secondary original link 
   assert.match(ui.html,/Shipping and tax are separate/);assert.doesNotMatch(ui.html,/Buy&amp;Ship|Place order/);
 });
 
+test("closing a listing discards its photo panel; opening again requires a fresh photo expansion",t=>{
+  const Photos=()=>null,ui=mount("EbayOfferDetails.tsx",{offer:{title:"Pikachu",url:source,photoUrls:["https://i.ebayimg.com/images/g/test/s-l500.jpg"]}},
+    {"./EbayListingPhotos":{__esModule:true,default:Photos}});
+  t.after(()=>ui.dispose());
+  const panels=()=>ui.find(e=>e.type===Photos).length;
+  function toggle(open){const element={open};ui.find(e=>e.type==="details")[0].props.onToggle({target:element,currentTarget:element});ui.update({});}
+  assert.equal(panels(),0);toggle(true);assert.equal(panels(),1);toggle(false);assert.equal(panels(),0);toggle(true);assert.equal(panels(),1);
+});
+
+test("market selection determines exactly which services receive a request, including refresh and no markets",async t=>{
+  const harness=require("./helpers/shopifyHookHarness.cjs"),calls=[];
+  const {normalizeCatalog}=require("../src/lib/pokemon/shopifyCatalog.cjs");
+  const props={browsingBeta:true,readOnlyOffers:true,readOnlySources:["snkrdunk","mercari"],shopifyEnabled:true,selectedMarketSources:["shopify"]};
+  const flow={running:{current:false},grade:"",pending:"",research:null,reset(){this.research=null;},setGrade(){},setCountry(){},setRegion(){},
+    async researchOffers(p){calls.push([...p.platforms]);this.research={card_id:p.card_id};}};
+  const api=async(op,p)=>{
+    if(op==="bootstrap")return{};if(["bookmark-list","chat-list"].includes(op))return [];
+    if(op==="commerce/research"){calls.push([...p.platforms]);return normalizeCatalog({products:[]},card);}
+    assert.fail("Unexpected request "+op);
+  };
+  const h=harness("shopper/useMobileAgent.ts",{props,api,dependencies:{"../live/useCommerceFlow":{__esModule:true,default:()=>flow},
+    "../live/useConversationCommerce":{__esModule:true,default:()=>()=>assert.fail("Chat creation was unexpected")}}});
+  t.after(()=>h.dispose());await h.settle();
+  async function check(selected,expected){
+    props.selectedMarketSources=selected;h.render();await h.settle();calls.length=0;
+    await h.value.researchCard(card,[],"10");await h.settle();
+    assert.deepEqual(calls,expected);assert.deepEqual([...h.value.requestedMarkets.sources],expected.flat());
+  }
+  await check(["shopify"],[["shopify"]]);
+  await check(["mercari"],[["mercari"]]);assert.equal(h.value.shopify.research,null);
+  await check([],[]);assert.equal(flow.research,null);
+  await check(["snkrdunk","mercari","shopify"],[["snkrdunk","mercari"],["shopify"]]);
+  await check(["shopify"],[["shopify"]]);assert.equal(flow.research,null);
+});
+
 function conversationTransport(api,allow=true) {
   const path=require("node:path"),fs=require("node:fs"),ts=require("typescript"),vm=require("node:vm");
   const refs=[];let index=0;
