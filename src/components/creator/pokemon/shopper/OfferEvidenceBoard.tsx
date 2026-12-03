@@ -78,7 +78,6 @@ export default function OfferEvidenceBoard({offers,cardId,cardName,selectedId=""
       return next;
     });
   }
-  useEffect(()=>setExpandedPhotos(new Set()),[cardId]);
   const targetOnScreen=useRef(cardId),revealShopify=useRef<{cardId:string;release:ShopifyRelease|null}|null>(null);
   useEffect(()=>{if(targetOnScreen.current!==cardId){targetOnScreen.current=cardId;revealShopify.current=null;setSection("all");setSource("all");setSort("source");setPins([]);}},[cardId]);
   const channelCoverage=comparisonChannels(research);
@@ -86,6 +85,14 @@ export default function OfferEvidenceBoard({offers,cardId,cardName,selectedId=""
   const quality=comparisonQuality(offers,cardId,clock,certificateResults,requestedPsaGrade);
   const statusOf=(o:Offer)=>comparisonAssessment(o,cardId,clock,certificateResults[o.offer_id],requestedPsaGrade).section as Exclude<Section,"all">;
   const visible=qualityOffers(quality,{section,source,sort},cardId,clock) as Offer[];
+  const visiblePhotoPanels=JSON.stringify(visible.map(offer=>JSON.stringify([cardId,offer.offer_id,offer.observed_at])));
+  useEffect(()=>{
+    const present=new Set<string>(JSON.parse(visiblePhotoPanels));
+    setExpandedPhotos(previous=>{
+      const retained=new Set([...previous].filter(key=>present.has(key)));
+      return retained.size===previous.size ? previous : retained;
+    });
+  },[visiblePhotoPanels]);
   const sectionOrder=["available","review","excluded","sold"] as const;
   const sortedGroups=sectionOrder.flatMap(status=>isolatedGroups(visible.filter(o=>statusOf(o)===status),cardId,clock,{sort:status==="available"?sort:"source"})) as Group[];
   sortedGroups.sort((a,b)=>sectionOrder.indexOf(statusOf(a.offers[0]))-sectionOrder.indexOf(statusOf(b.offers[0])));
@@ -209,7 +216,7 @@ export default function OfferEvidenceBoard({offers,cardId,cardName,selectedId=""
           {action(offer)}
         </div>
         <ul className={s.why} role="list" aria-label="Why this price">{priceTags(offer,{clock,certificate:cert,photos:{shown:photos.length,hidden:!photoAccess&&!!e.listingPhotos?.length},targetCardId:cardId,reasons:qualification.reasons}).map((t:{kind:string;tone:string;text:string})=><li key={t.kind} className={t.tone==="good"?s.matched:t.tone==="danger"?s.danger:t.tone==="warning"?s.warning:undefined}>{t.text}</li>)}</ul>
-        <details key={photoPanelKey} className={s.details} onToggle={event=>{
+        <details key={photoPanelKey} open={photosExpanded} className={s.details} onToggle={event=>{
           if(event.target===event.currentTarget)setPhotoPanel(photoPanelKey,event.currentTarget.open);
         }}><summary>Listing details &amp; photos{photos.length?` · ${photos.length} ${photos.length===1?"photo":"photos"}`:""}</summary>
         <div className={s.detailsBody}>

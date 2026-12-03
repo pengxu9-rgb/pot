@@ -210,4 +210,10 @@ test("the browser receives a merchant image source only after its exact offer is
   assert.match(board.html,/physical-copy connection unverified/);
   toggle(false);
   assert.doesNotMatch(board.html,/<img\b/);
+  toggle(true);
+  board.update({offers:[]});
+  board.update({offers:[listing]});
+  assert.doesNotMatch(board.html,/<img\b/);
+  toggle(true);
+  assert.match(board.html,/<img\b/);
 });
