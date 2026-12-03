@@ -252,14 +252,12 @@ function createEbayInviteOffers({ env = process.env, fetchImpl = fetch, now = Da
           diagnostic.details++;
           const verdict = listingOffer(result.value, batch[index], new Date(now()).toISOString());
           if (verdict.candidate) {
-            if (filters) {
-              verdict.candidate.matches = matchesInventory(result.value, verdict.candidate.offer.priceMinor, filters);
-              if (verdict.candidate.matches && /^[A-Za-z0-9._:-]{3,128}$/.test(env.EBAY_PHOTO_DISPLAY_APPROVAL || '')) {
-                const item = result.value;
-                const images = [item.image, ...(Array.isArray(item.additionalImages) ? item.additionalImages.slice(0, 7) : [])];
-                const photos = [...new Set(images.map(image => listingPhotoUrl(image?.imageUrl, 'ebay_us')).filter(Boolean))];
-                if (photos.length) verdict.candidate.offer.photoUrls = photos;
-              }
+            if (filters) verdict.candidate.matches = matchesInventory(result.value, verdict.candidate.offer.priceMinor, filters);
+            if ((filters ? verdict.candidate.matches : regular) && /^[A-Za-z0-9._:-]{3,128}$/.test(env.EBAY_PHOTO_DISPLAY_APPROVAL || '')) {
+              const item = result.value;
+              const images = [item.image, ...(Array.isArray(item.additionalImages) ? item.additionalImages.slice(0, 7) : [])];
+              const photos = [...new Set(images.map(image => listingPhotoUrl(image?.imageUrl, 'ebay_us')).filter(Boolean))];
+              if (photos.length) verdict.candidate.offer.photoUrls = photos;
             }
             candidates.push(verdict.candidate);
           }

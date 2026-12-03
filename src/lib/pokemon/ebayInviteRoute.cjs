@@ -90,7 +90,7 @@ function createInviteOffersHandler({ env = process.env, now = Date.now, search }
       }
       const offers = result.offers.map(({ title, priceMinor, itemUrl, condition, language, grader, grade, currency, photoUrls }) => ({
         title, priceMinor, url: itemUrl, ...(condition ? { condition } : {}), ...(filters ? {language, grader, grade, currency} : {}),
-        ...(filters && /^[A-Za-z0-9._:-]{3,128}$/.test(env.EBAY_PHOTO_DISPLAY_APPROVAL || "") &&
+        ...((filters || env.POT_EBAY_SEARCH_ENABLED === "true") && /^[A-Za-z0-9._:-]{3,128}$/.test(env.EBAY_PHOTO_DISPLAY_APPROVAL || "") &&
             Array.isArray(photoUrls) && photoUrls.length > 0 && photoUrls.length <= 8 &&
             photoUrls.every(url => listingPhotoUrl(url, "ebay_us")) ? {photoUrls} : {}),
       }));

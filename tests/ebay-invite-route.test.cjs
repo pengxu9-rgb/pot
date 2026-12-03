@@ -131,6 +131,34 @@ test("regular search requires the authenticated regular surface and returns a pr
   assert.match(response.headers.get("cache-control"), /private, no-store/);
 });
 
+test("ordinary references use the authenticated beta environment without a candidate expiry", () => {
+  const {referenceDeadline} = require("../src/lib/pokemon/shopperReferenceArtwork.cjs");
+  const regular = {...live, ...permanentSearchEnv(), K_REVISION: "pot-beta-app-shopreg-0123456789ab"};
+  assert.equal(referenceDeadline(regular, NOW), Infinity);
+  for (const patch of [{K_REVISION:"pot-beta-app-other"}, {K_SERVICE:"other"}, {GOOGLE_CLOUD_PROJECT:"other"},
+    {POKEMON_CREATOR_GOOGLE_ONLY:"false"}, {POKEMON_CREATOR_STATE_MAINTENANCE:"true"},
+    {POT_SHOPPER_CANDIDATE_ENABLED:"true"}, {POT_SHOPPER_CANDIDATE_UNTIL:time}, {POT_BNS_SANDBOX_ORDERS_ENABLED:"true"}])
+    assert.equal(referenceDeadline({...regular,...patch}, NOW), 0);
+});
+
+test("ordinary eBay search returns authorized item photos only on the authenticated surface", async () => {
+  const photo = "https://i.ebayimg.com/images/g/sample/s-l1600.jpg";
+  const requestHeaders = {...admission,[SURFACE_HEADER]:"regular"};
+  const offer = {title:"Pikachu",priceMinor:1200,itemUrl:"https://www.ebay.com/itm/120000000001",observedAt:time};
+  for (const [approval,urls,expected] of [[undefined,[photo],undefined],["test-display",[photo],[photo]],
+      ["test-display",["https://example.invalid/photo.jpg"],undefined]]) {
+    const env = {...live,...permanentSearchEnv(),EBAY_PHOTO_DISPLAY_APPROVAL:approval};
+    const handle = createInviteOffersHandler({env,now:()=>NOW,search:async()=>({offers:[{...offer,photoUrls:urls}]})});
+    const response = await handle(req(undefined,requestHeaders));
+    assert.equal(response.status,200);
+    assert.match(response.headers.get("cache-control"),/private, no-store/);
+    const body = await response.json();
+    assert.deepEqual(body.offers[0].photoUrls,expected);
+    assert.equal(body.offers[0].url,offer.itemUrl);
+    assert.equal((await handle(req())).status,403);
+  }
+});
+
 test("the runtime admits only the exact dedicated routes", () => {
   assert.equal(apiPattern.test(INVITE_OFFERS_API), true);
   assert.equal(apiPattern.test(INVITE_OFFERS_API + "/extra"), false);
@@ -371,4 +399,27 @@ test("filtered eBay response is private, bounded to the checked source and unava
     assert.equal((await handle(req(input, admission))).status, 503);
   const synthetic = createInviteOffersHandler({env:local, now:() => NOW, search:() => assert.fail("provider called")});
   assert.equal((await synthetic(req(input))).status, 503);
+});
+
+test("listing photos mount on expansion and retain the listing link after an image fails", t => {
+  const mount = require("./helpers/shopifyBuyingUiHarness.cjs");
+  const url = "https://www.ebay.com/itm/120000000010";
+  const image = "https://i.ebayimg.com/images/g/sample/s-l1600.jpg";
+  const panel = mount("EbayListingPhotos.tsx", { offer: { url, photoUrls: [image] } });
+  t.after(() => panel.dispose());
+  function toggle(open) {
+    panel.find(node => node.type === "details")[0].props.onToggle({currentTarget:{open}});
+    panel.update({});
+  }
+  assert.equal(panel.find(node => node.type === "img").length, 0);
+  toggle(true);
+  const img = panel.find(node => node.type === "img")[0];
+  assert.equal(img.props.src, image);
+  assert.equal(img.props.referrerPolicy, "no-referrer");
+  img.props.onError();
+  panel.update({});
+  assert.equal(panel.find(node => node.type === "img").length, 0);
+  assert.equal(panel.find(node => node.type === "a")[0].props.href, url);
+  toggle(false);
+  assert.equal(panel.find(node => node.type === "img" || node.type === "a").length, 0);
 });

@@ -619,6 +619,18 @@ test('seller fields cannot turn a download, empty holder or fan-made proxy into 
   }
 });
 
+test('ordinary ungraded searches only attach photos from the unsuppressed item detail',async()=>{
+  const photo = n => `https://i.ebayimg.com/images/g/sample${n}/s-l1600.jpg`;
+  const h = fixture({
+    entries:[summary(1),summary(2)],overrides:{...permanentSearchEnv(),EBAY_PHOTO_DISPLAY_APPROVAL:'test-photo-use'},
+    reserveProviderCalls:async()=>{},detailReply:n=>json(detail(n,{image:{imageUrl:photo(n)}})), log(){},
+  });
+  await h.db.ledger.accept(receipt(2));
+  const {offers} = await h.provider.search(query,{principal:'a'.repeat(64)});
+  assert.deepEqual(offers.map(offer=>offer.photoUrls),[[photo(1)]]);
+  assert.equal(h.calls.length,4);
+});
+
 test('only allowed listing photos from the exact eligible detail can reach a graded result',async()=>{
   const first='https://i.ebayimg.com/images/g/example/s-l1600.jpg';
   const second='https://i.ebayimg.com/images/g/other/s-l1600.webp';

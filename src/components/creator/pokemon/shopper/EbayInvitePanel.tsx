@@ -4,6 +4,8 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { flushSync } from "react-dom";
 import { ArrowLeft, ArrowUpRight, Search } from "lucide-react";
 import Link from "next/link";
+import EbayListingPhotos from "./EbayListingPhotos";
+const { listingPhotoUrl } = require("@/lib/pokemon/listingEvidence.cjs");
 import styles from "./EbayInvitePanel.module.css";
 import pot from "./MobileAgent.module.css";
 
@@ -16,7 +18,7 @@ const checkedAt = new Intl.DateTimeFormat("en-US", {
   timeZone: "UTC",
 });
 
-type Offer = { title: string; priceMinor: number; url: string; condition?: string };
+type Offer = { title: string; priceMinor: number; url: string; condition?: string; photoUrls?: string[] };
 type Results = { mode: "synthetic" | "live"; offers: Offer[]; observedAt: string };
 type SearchState =
   | { status: "ready" }
@@ -40,7 +42,9 @@ function isOffer(value: unknown): value is Offer {
   const row = value as Partial<Offer>;
   return typeof row.title === "string" && !!row.title && typeof row.priceMinor === "number" &&
     Number.isSafeInteger(row.priceMinor) && row.priceMinor >= 0 && typeof row.url === "string" &&
-    (row.condition === undefined || typeof row.condition === "string");
+    (row.condition === undefined || typeof row.condition === "string") &&
+    (row.photoUrls === undefined || Array.isArray(row.photoUrls) && row.photoUrls.length <= 8 &&
+      row.photoUrls.every(url => listingPhotoUrl(url, "ebay_us")));
 }
 
 function parseResults(value: unknown): Results | null {
@@ -196,6 +200,7 @@ function OfferResults({ query, results }: { query: string; results: Results }) {
                   aria-label={`View ${offer.title} on eBay (opens in a new tab)`}>
                   View on eBay <ArrowUpRight size={16} aria-hidden="true" />
                 </a>}
+                {url && <EbayListingPhotos key={observedAt+url} offer={{url,photoUrls:offer.photoUrls}}/>}
               </div>
               <div className={styles.price}>
                 <strong>{usd.format(offer.priceMinor / 100)}</strong>
