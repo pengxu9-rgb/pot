@@ -8,12 +8,12 @@ const {
 }=require("@/lib/pokemon/shopperOfferFilters.cjs");
 
 export type ShopperOfferFilterValue={markets:string[]|null;grades:string[]|null;estimateSnkrdunkFee:boolean};
-type Props={value:ShopperOfferFilterValue;sources:string[];onChange:(updated:ShopperOfferFilterValue)=>void};
+type Props={value:ShopperOfferFilterValue;sources:string[];crossCardEbayOnly?:boolean;onChange:(updated:ShopperOfferFilterValue)=>void};
 type Market={id:string;label:string;unavailable?:boolean};
 type Grade={id:string;label:string};
 type Kind="markets"|"grades";
 
-export default function ShopperOfferFilters({value,sources,onChange}:Props){
+export default function ShopperOfferFilters({value,sources,crossCardEbayOnly=false,onChange}:Props){
   const [open,setOpen]=useState<Kind|null>(null);
   const root=useRef<HTMLDivElement>(null);
   const marketButton=useRef<HTMLButtonElement>(null), gradeButton=useRef<HTMLButtonElement>(null);
@@ -83,7 +83,7 @@ export default function ShopperOfferFilters({value,sources,onChange}:Props){
               return <div key={market.id}>
                 <label className={s.choice}>
                   <input type="checkbox" checked={activeMarkets.includes(market.id)} disabled={disabled} onChange={()=>tick("markets",market.id)}/>
-                  {market.label}{disabled&&<small className={s.unavailable}>Unavailable</small>}
+                  {market.label}{market.id==="ebay_us" && crossCardEbayOnly && <small className={s.unavailable}>Cross-card search</small>}{disabled&&<small className={s.unavailable}>Unavailable</small>}
                 </label>
                 {market.id==="snkrdunk" && <label className={s.fee}>
                   <input type="checkbox" checked={canEstimate&&value.estimateSnkrdunkFee} disabled={!canEstimate}

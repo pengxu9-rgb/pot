@@ -469,7 +469,11 @@ function createLiveCatalog({
           cache: "no-store",
         },
         fetchImpl,
-      );
+      ).catch(error => {
+        family.operationGuard(signal);
+        if (error instanceof TypeError && !error.code) fail("live_catalog_unavailable");
+        throw error;
+      });
       activeResponse(response, signal);
       if (
         response.status !== 503 ||
@@ -746,7 +750,7 @@ function createLiveCatalog({
         signal,
       );
     },
-    async cards(ids, signal) {
+    async cards(ids, signal, { artwork = false } = {}) {
       if (
         !Array.isArray(ids) ||
         !ids.length ||
@@ -766,10 +770,27 @@ function createLiveCatalog({
             while (next < ids.length) {
               s.throwIfAborted();
               const index = next++;
-              cards[index] = await detail(ids[index], s, budget);
+              if (!artwork) {
+                cards[index] = await detail(ids[index], s, budget);
+                continue;
+              }
+              let value = null;
+              try {
+                const current = await detail(ids[index], s, budget);
+                await admitFamily(current, s, budget);
+                value = current;
+              } catch (error) {
+                // Only a failed record can be isolated. Auth, shared budgets,
+                // cancellation and family revision failures stop the whole read.
+                if (!["catalog_record_unavailable", "invalid_live_catalog_response", "live_catalog_unavailable"].includes(error?.code))
+                  throw error;
+              }
+              cards[index] = { card_id: ids[index], detail: value };
             }
           }),
         );
+        if (artwork)
+          return { schema: "pokemon.artwork-details.v1", rows: cards };
         await admitFamily(cards, s, budget);
         return {
           schema: "pokemon.live-card-details.v1",

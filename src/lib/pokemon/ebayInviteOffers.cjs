@@ -8,6 +8,8 @@ const { parseLegacyOwnerHold } = require('./legacyOwnerHold.cjs');
 const { PROJECT, SERVICE, STATE_BUCKET } = require('./betaScope.cjs');
 const { approvedOAuth, regularEbaySearchPolicy, LISTINGS_PER_SEARCH, PROVIDER_CALLS_PER_SEARCH, QUEUE_BUCKET } = require('./ebaySearchConfig.cjs');
 
+const { languageNames, validInventoryFilters, validPageOffset, inventoryPage, providerPriceFilter, matchesInventory } = require('./ebayInventoryFilters.cjs');
+
 const api = 'https://api.ebay.com';
 const marketplace = 'EBAY_US';
 const singleCardCategory = '183454';
@@ -173,9 +175,11 @@ function createEbayInviteOffers({ env = process.env, fetchImpl = fetch, now = Da
     return data;
   }
 
-  async function search(query, { signal, principal } = {}) {
+  async function search(query, { signal, principal, filters, offset } = {}) {
     if (!config || now() >= config.until) fail(disabled);
-    if (typeof query !== 'string' || query.length < 2 || !boundedText(query, 120)) fail(invalidQuery);
+    if (typeof query !== 'string' || query.length < 2 || !boundedText(query, 120) ||
+        filters !== undefined && !validInventoryFilters(filters) ||
+        offset !== undefined && (!filters || !validPageOffset(offset))) fail(invalidQuery);
     if ((!regular && (inFlight || remaining < PROVIDER_CALLS_PER_SEARCH)) ||
         (signal !== undefined && (!(signal instanceof AbortSignal) || signal.aborted))) fail(unavailable);
     if (!regular) inFlight = true;
@@ -201,12 +205,16 @@ function createEbayInviteOffers({ env = process.env, fetchImpl = fetch, now = Da
       if (!boundedText(token?.access_token, 8192) || !/^[!-~]+$/.test(token.access_token)) fail(unavailable);
       const headers = { Authorization: `Bearer ${token.access_token}`, 'X-EBAY-C-MARKETPLACE-ID': marketplace, Accept: 'application/json' };
       diagnostic.stage = 'search';
-      const filters = new URLSearchParams({ q: query, limit: String(maxResults), category_ids: singleCardCategory,
-        filter: 'buyingOptions:{FIXED_PRICE},deliveryCountry:US',
-        aspect_filter: `categoryId:${singleCardCategory},Game:{${cardGame}}` });
-      const summary = await request(`/buy/browse/v1/item_summary/search?${filters}`, { method: 'GET', headers }, requestScope, 393_216);
+      const listingFilter = 'buyingOptions:{FIXED_PRICE},deliveryCountry:US';
+      const searchParams = new URLSearchParams({ q: query, limit: String(maxResults), category_ids: singleCardCategory,
+        filter: filters ? listingFilter + ',conditionIds:{2750},' + providerPriceFilter(filters.maxPriceExclusiveMinor) : listingFilter,
+        aspect_filter: `categoryId:${singleCardCategory},Game:{${cardGame}}` + (filters ? `,Language:{${languageNames[filters.language]}}` : '') });
+      if (filters) searchParams.set('offset', String(offset ?? 0));
+      const summary = await request(`/buy/browse/v1/item_summary/search?${searchParams}`, { method: 'GET', headers }, requestScope, 393_216);
       const entries = summary?.itemSummaries ?? (summary?.total === 0 ? [] : null);
       if (!Array.isArray(entries) || entries.length > maxResults) fail(unavailable);
+      if (filters && ((offset > 0 || summary.offset !== undefined) && summary.offset !== (offset ?? 0) ||
+          summary.limit !== undefined && summary.limit !== maxResults)) fail(unavailable);
       diagnostic.summaries = entries.length;
       if (Number.isInteger(summary?.total)) diagnostic.total = summary.total;
       diagnostic.stage = 'details';
@@ -242,7 +250,10 @@ function createEbayInviteOffers({ env = process.env, fetchImpl = fetch, now = Da
         settled.forEach((result, index) => {
           diagnostic.details++;
           const verdict = listingOffer(result.value, batch[index], new Date(now()).toISOString());
-          if (verdict.candidate) candidates.push(verdict.candidate);
+          if (verdict.candidate) {
+            if (filters) verdict.candidate.matches = matchesInventory(result.value, verdict.candidate.offer.priceMinor, filters);
+            candidates.push(verdict.candidate);
+          }
           else count(diagnostic.dropped, verdict.reason);
         });
       }
@@ -251,9 +262,12 @@ function createEbayInviteOffers({ env = process.env, fetchImpl = fetch, now = Da
       diagnostic.stage = 'suppression';
       const deleted = await guard.suppressed(before, candidates.map(candidate => candidate.seller), deadline, signal);
       if (signal?.aborted || now() >= deadline || !(deleted instanceof Set)) fail(unavailable);
-      const offers = candidates.filter(candidate => !deleted.has(candidate.seller)).map(candidate => candidate.offer);
-      Object.assign(diagnostic, { outcome: 'ok', stage: 'done', suppressed: candidates.length - offers.length, offers: offers.length });
-      return { offers };
+      const publicCandidates = candidates.filter(candidate => !deleted.has(candidate.seller));
+      const offers = filters ? publicCandidates.filter(candidate => candidate.matches).map(({offer}) => ({...offer,
+        language: filters.language, grader: filters.grader, grade: filters.grade})) : publicCandidates.map(candidate => candidate.offer);
+      Object.assign(diagnostic, { outcome: 'ok', stage: 'done', suppressed: candidates.length - publicCandidates.length, offers: offers.length });
+      return filters ? {offers, coverage: {source: 'ebay_us', checkedListings: publicCandidates.length,
+        maxListings: maxResults, exhaustive: false, ...inventoryPage(offset ?? 0, entries.length, summary.total)}} : {offers};
     } catch (error) {
       if (regular && error?.code === 'beta_usage_limit') { diagnostic.outcome = 'usage_limit'; throw error; }
       fail(unavailable);

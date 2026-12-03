@@ -2,6 +2,7 @@
 import {useEffect,useRef,useState,type ReactNode} from "react";
 import {ArrowUp, Bookmark, Columns2, Square} from "lucide-react";
 import ShopperShell,{ShopperWelcome,shopperStyles,type ShopperView} from "./ShopperShell";
+import {GradedListingTurn,useGradedListingSearch} from "./GradedListingSearch";
 import ShopperResearch from "./ShopperResearch";
 import ShopperOrders from "./ShopperOrders";
 import {PartnerRequestBanner} from "./PartnerHandoff";
@@ -11,7 +12,7 @@ import s from "./PrivateWorkspace.module.css";
 
 type Agent=ReturnType<typeof useMobileAgent>;
 export type ListingFilters={
-  controls:ReactNode; matches:(offer:Offer)=>boolean; customized:boolean; customGrade:boolean; selectPsaGrade:(grade:string)=>boolean; showFee:boolean; showShopify:boolean;
+  controls:ReactNode; matches:(offer:Offer)=>boolean; customized:boolean; customGrade:boolean; selectPsaGrade:(grade:string)=>boolean; showFee:boolean; showShopify:boolean; allowsEbayGrade?:(grade:string)=>boolean;
 };
 export type WorkspaceProps={
   listingFilters?:ListingFilters; offerCount?:number;
@@ -28,7 +29,9 @@ function currentView():ShopperView {
 export default function PrivateWorkspace({listingFilters,offerCount,agent:a,conversation,dialog,resume,input,onInput,onSubmit,onStop,busy,canAct,soldEnabled,canFindSellers,orderPartition,ebaySearch}:WorkspaceProps) {
   const [view,setView]=useState<ShopperView>("chat"), [visitedResearch,setVisitedResearch]=useState(false);
   const textarea=useRef<HTMLTextAreaElement>(null);
-  const welcome=a.ready&&!busy&&!a.error&&!a.thread?.busy&&!a.restoringConversation&&!a.messages.length&&!a.draft&&!a.notice&&!a.localTurn;
+  const {turn,submit:submitGraded,clear:clearGraded,readPage,needsContext} = useGradedListingSearch(ebaySearch,listingFilters?.allowsEbayGrade);
+  useEffect(() => { clearGraded(); },[a.thread?.id,a.sheet,view,ebaySearch,clearGraded]);
+  const welcome=!turn&&a.ready&&!busy&&!a.error&&!a.thread?.busy&&!a.restoringConversation&&!a.messages.length&&!a.draft&&!a.notice&&!a.localTurn;
   useEffect(()=>{
     function sync(){
       const next=currentView();
@@ -53,6 +56,7 @@ export default function PrivateWorkspace({listingFilters,offerCount,agent:a,conv
   }
   function searchPartner(query:string){
     if(!canAct)return;
+    clearGraded();
     navigate("chat");
     a.flow.setCountry("US");a.flow.setRegion("CA");
     void a.searchCatalog(query);
@@ -61,28 +65,29 @@ export default function PrivateWorkspace({listingFilters,offerCount,agent:a,conv
     if(/^(?:(?:please )?(?:show|view|track|open|check)(?: me)? (?:my |the )?orders?(?: status)?|my orders|order status)[.!?]?$/i.test(input.trim())){
       onInput("");navigate("orders");return;
     }
+    if(submitGraded(input.trim())){onInput("");return;}
     onSubmit(input);}}>
     <textarea aria-label="Message Pot" ref={textarea} rows={1} placeholder="Ask about a card, a seller, or an order…" value={input} maxLength={2000} disabled={!canAct}
       onChange={event=>onInput(event.target.value)} onKeyDown={event=>{if(event.key==="Enter"&&!event.shiftKey&&!event.nativeEvent.isComposing){event.preventDefault();event.currentTarget.form?.requestSubmit();}}}/>
-    <div><span>{a.card ? [a.card.name,a.card.set_code,a.card.collector_number].filter(Boolean).join(" · ") : "Pokémon cards"}</span>
+    <div><span>{!turn && a.card ? [a.card.name,a.card.set_code,a.card.collector_number].filter(Boolean).join(" · ") : "Pokémon cards"}</span>
       <button aria-label="Send message" disabled={!canAct||!input.trim()}><ArrowUp size={19}/></button></div>
   </form>;
-  return <ShopperShell view={view} busy={busy} onNavigate={navigate} onNewChat={()=>{if(a.newChat()){onInput("");setVisitedResearch(false);navigate("chat");}}}
+  return <ShopperShell view={view} busy={busy} onNavigate={navigate} onNewChat={()=>{if(a.newChat()){clearGraded();onInput("");setVisitedResearch(false);navigate("chat");}}}
     onHistory={()=>{navigate("chat");a.setSheet("history");}} onPreferences={()=>a.setSheet("preferences")}>
     <PartnerRequestBanner disabled={!canAct} onSearch={searchPartner}/>
     {view==="chat"&&<section className={shopperStyles.chat} aria-label="Chat with Pot">
-      {resume}
+      {!turn && resume}
       {welcome?<div className={s.welcome}><ShopperWelcome disabled={!canAct} prompts={[
         {kind:"find",label:"Find a card",detail:"Japanese shiny Pikachu",onSelect:()=>onSubmit("Find Japanese shiny Pikachu SV4a 236/190")},
         {kind:"compare",label:"Compare cards",detail:"Choose two printings",onSelect:()=>navigate("compare")},
         ...(canFindSellers?[{kind:"sellers" as const,label:"Find seller offers",detail:"Research PSA 10 listings",onSelect:()=>void a.researchPsa10()}]:[]),
-      ]}>{composer}</ShopperWelcome></div>:<>{conversation}<footer className={s.dock}>
+      ]}>{composer}</ShopperWelcome></div>:<>{turn ? <GradedListingTurn turn={turn} needsContext={needsContext} onPage={readPage} onClose={clearGraded}/> : conversation}<footer className={s.dock}>
         {busy&&a.pending!=="history"&&<button type="button" className={s.tool} onClick={onStop}><Square size={13}/> Stop this check</button>}
         {composer}
       </footer></>}
       <div className={s.tools}>
         <button disabled={busy} onClick={()=>a.setSheet("saved")}><Bookmark size={15}/> Shortlist{a.bookmarks.length?" · "+a.bookmarks.length:""}</button>
-        {canFindSellers&&<button disabled={busy} onClick={()=>a.setSheet("compare")}><Columns2 size={15}/> Seller listings</button>}
+        {!turn&&canFindSellers&&<button disabled={busy} onClick={()=>a.setSheet("compare")}><Columns2 size={15}/> Seller listings</button>}
         {/* The protected eBay page expects document navigation. */}
         {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
         {ebaySearch&&<a href="/creator/pokemon-collector/ebay">Search eBay US ↗</a>}

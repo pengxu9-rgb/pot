@@ -466,3 +466,135 @@ test('a failed detail call fails the whole search, is named in the diagnostic li
   assert.deepEqual(requested, [1, 2, 3, 4, 5]);
   assert.deepEqual({ stage: run.lines[0].stage, status: run.lines[0].http.details, outcome: run.lines[0].outcome }, { stage: 'details', status: 429, outcome: 'unavailable' });
 });
+
+const baseFilters = { language: 'ja', grader: 'PSA', grade: '10', currency: 'USD', maxPriceExclusiveMinor: 30000 };
+const sellerDescriptor = (name, content) => ({ name, values: [{ content }] });
+const japaneseGame = [{ name: 'Game', value: 'Pokémon TCG' }, { name: 'Language', value: 'Japanese' }];
+const inStock = [{ estimatedAvailabilityStatus: 'IN_STOCK', estimatedAvailableQuantity: 2 }];
+const descriptors = grade => [sellerDescriptor('Professional Grader', 'Professional Sports Authenticator (PSA)'),
+  sellerDescriptor('Grade', grade), { name: 'Certification Number', additionalInfo: 'private' }];
+function graded(n, extras = {}) {
+  return detail(n, { title: 'Japanese Pikachu PSA 10', localizedAspects: japaneseGame, conditionId: '2750',
+    conditionDescriptors: descriptors('10'), estimatedAvailabilities: inStock, ...extras });
+}
+
+test('cross-printing search applies source filters and checks fresh native asks at strict and inclusive USD boundaries', async () => {
+  const seenPrices = ['299.99', '300.00', '300.01', '100.00'];
+  const principal = 'c'.repeat(64);
+  for (const [bound, providerMax, expected] of [[30000, '299.99', [29999]], [30001, '300.00', [29999, 30000]]]) {
+    const filters = { ...baseFilters, maxPriceExclusiveMinor: bound };
+    let reserved = 0;
+    const h = fixture({ entries: [1,2,3,4].map(summary), overrides: permanentSearchEnv(),
+      reserveProviderCalls: async options => { assert.equal(options.principal, principal); reserved++; },
+      detailReply: n => json(graded(n, { price: { value: seenPrices[n - 1], currency: 'USD' } })) });
+    await h.db.ledger.accept(receipt(4));
+    const result = await h.provider.search('Japanese PSA 10', { filters, principal });
+    assert.deepEqual(result.coverage, { source: 'ebay_us', checkedListings: 3, maxListings: 10, exhaustive: false,
+      offset:0, nextOffset:null, pageStatus:'unknown' });
+    assert.deepEqual(result.offers.map(x => x.priceMinor), expected);
+    assert.ok(result.offers.every(x => x.grade === '10' && x.grader === 'PSA' && x.language === 'ja' && x.currency === 'USD'));
+    assert.ok(result.offers.every(x => !Object.keys(x).includes('seller')));
+    const params = h.calls[1].url.searchParams;
+    assert.equal(params.get('q'), 'Japanese PSA 10');
+    assert.equal(params.get('filter'), 'buyingOptions:{FIXED_PRICE},deliveryCountry:US,conditionIds:{2750},price:[..' + providerMax + '],priceCurrency:USD');
+    assert.equal(params.get('aspect_filter'), 'categoryId:183454,Game:{Pokémon TCG},Language:{Japanese}');
+    assert.equal(params.get('limit'), '10');
+    assert.equal(reserved, 1);
+    assert.equal(h.calls.length, 6);
+  }
+});
+
+test('cross-printing searches use actual structured facets for each supported exact PSA grade and either language', async () => {
+  const { gradeChoices } = require('../src/lib/pokemon/shopperOfferFilters.cjs');
+  for (const id of gradeChoices.filter(choice => choice.startsWith('PSA:'))) {
+    const grade = id.slice(4);
+    const filters = { ...baseFilters, grade, language: 'en' };
+    const en = [...japaneseGame.slice(0, 1), {name:'Language', value:'English'}];
+    const h = fixture({ entries: [summary(1), summary(2)], detailReply: n => json(graded(n, {
+      title: 'Pikachu PSA ' + grade, localizedAspects: n === 1 ? en : japaneseGame, conditionDescriptors: descriptors(grade) })) });
+    const result = await h.provider.search('English PSA ' + grade, { filters });
+    assert.deepEqual(result.offers.map(x => [x.language, x.grade, x.priceMinor]), [['en', grade, 120]]);
+    assert.match(h.calls[1].url.searchParams.get('aspect_filter'), /Language:\{English\}$/);
+  }
+});
+
+test('cross-printing matches reject incomplete, contradictory, converted, unavailable or ended evidence', async () => {
+  const rejects = [
+    { localizedAspects: japaneseGame.slice(0, 1) }, { conditionDescriptors: undefined }, { conditionId: '4000' },
+    { conditionDescriptors: descriptors('9') }, { conditionDescriptors: [sellerDescriptor('Grade', '10'),
+      sellerDescriptor('Professional Grader', 'Certified Guaranty Company (CGC)')] },
+    { localizedAspects: [...japaneseGame, { name: 'Grade', value: '9' }] },
+    { title: 'English Pikachu PSA 10' }, { title: 'Japanese Pikachu PSA 9' },
+    { title: 'Japanese Pikachu PSA 10 candidate' }, { title: 'Japanese Pikachu custom slab PSA 10' },
+    { title: 'BGS10 Japanese Pikachu' }, { title: 'Japanese Pikachu PSA 10?' },
+    { price: { currency: 'USD', value: '20', convertedFromValue: '19', convertedFromCurrency: 'EUR' } },
+    { price: { currency: 'JPY', value: '20' } }, { estimatedAvailabilities: undefined },
+    { estimatedAvailabilities: [{ estimatedAvailabilityStatus: 'OUT_OF_STOCK' }] },
+    { estimatedAvailabilities: [{ estimatedAvailabilityStatus: 'IN_STOCK', estimatedAvailableQuantity: 0 }] },
+    { itemEndDate: at(-1) }, { priceDisplayCondition: 'ONLY_SHOW_ON_REQUEST' },
+  ];
+  for (const override of rejects) {
+    const h = fixture({ entries: [summary(1)], detailReply: n => json(graded(n, override)), log() {} });
+    const result = await h.provider.search('Japanese PSA 10', { filters: baseFilters });
+    assert.deepEqual(result.offers, [], JSON.stringify(override));
+    assert.equal(result.coverage.exhaustive, false);
+  }
+});
+
+test('invalid structured constraints never reserve quota or call eBay', async () => {
+  for (const invalid of [{language:'ko'}, {language:['ja']}, {grader:'CGC'}, {grade: '09'}, {grade:'9.5'}, {grade:10},
+    {currency:'CAD'}, {maxPriceExclusiveMinor:1.5}, {maxPriceExclusiveMinor:0}, {maxPriceExclusiveMinor:1e12}, {surprise:true}]) {
+    const h = fixture({overrides:permanentSearchEnv(), reserveProviderCalls: () => assert.fail('unvalidated quota use')});
+    await assert.rejects(h.provider.search(query, {filters: {...baseFilters, ...invalid}}), {code:'ebay_invite_offers_invalid_query'});
+    assert.equal(h.calls.length, 0);
+  }
+});
+
+test('inventory pagination uses validated numeric offsets, never provider URLs, and reserves quota on every page', async () => {
+  const sellerSummaries = [1,2,3,4,5,6,7,8,9,9].map(summary);
+  let calls = 0;
+  let reservations = 0;
+  const h = fixture({overrides:permanentSearchEnv(), reserveProviderCalls: async () => { reservations++; },
+    searchReply: () => json({itemSummaries: calls++ === 0 ? sellerSummaries : [summary(1)], total:11, offset: (calls-1)*10,
+      limit:10, next:'https://unexpected.invalid/arbitrary'}), detailReply: n => json(graded(n)), log() {}});
+  const first = await h.provider.search('Japanese PSA 10', {filters:baseFilters});
+  assert.equal(first.coverage.nextOffset, 10);
+  assert.equal(first.coverage.pageStatus, 'more');
+  const second = await h.provider.search('Japanese PSA 10', {filters:baseFilters, offset:first.coverage.nextOffset});
+  assert.deepEqual(second.coverage, {source:'ebay_us', checkedListings:1, maxListings:10, exhaustive:false, offset:10, nextOffset:null, pageStatus:'end'});
+  assert.deepEqual(h.calls.filter(c=>c.url.pathname.endsWith('search')).map(c=>c.url.searchParams.get('offset')), ['0','10']);
+  assert.equal(reservations, 2);
+  for (const offset of [-10,1,9,11,10.5,10000,null,'10']) {
+    await assert.rejects(h.provider.search('Japanese PSA 10',{filters:baseFilters, offset}), {code:'ebay_invite_offers_invalid_query'});
+  }
+  await assert.rejects(h.provider.search('Japanese PSA 10',{offset:10}), {code:'ebay_invite_offers_invalid_query'});
+  assert.equal(reservations, 2);
+  const {inventoryPage} = require('../src/lib/pokemon/ebayInventoryFilters.cjs');
+  for (const total of [10000,10100]) assert.deepEqual(inventoryPage(9990,10,total), {offset:9990,nextOffset:null,pageStatus:'limit'});
+  for (const [count,total] of [[10,9],[10,null],[1,11],[0,10],[10,-1],[10,'11']])
+    assert.deepEqual(inventoryPage(0,count,total), {offset:0,nextOffset:null,pageStatus:'unknown'});
+  for (const returnedOffset of [0, undefined]) {
+    const wrongPage = fixture({searchReply: () => json({itemSummaries:[], total:0, offset:returnedOffset, limit:10}), log() {}});
+    await assert.rejects(wrongPage.provider.search('Japanese PSA 10', {filters:baseFilters, offset:10}), unavailable);
+  }
+});
+
+test('Pokémon ex and genuine reprint names remain eligible; former grades do not establish the current slab', async () => {
+  const cases = [
+    ['Japanese Charizard ex PSA 10 SV3', '10 - Gem Mint', true],
+    ['Japanese Charizard EX PSA GEM-MT 10', 'Gem Mint 10', true],
+    ['Japanese Custom Catcher PSA 10', '10', true],
+    ['Japanese Charizard classic collection reprint PSA 10', 'GEM-MT 10', true],
+    ['Japanese Charizard ex-PSA 10', '10', false],
+    ['Japanese Charizard formerly PSA 10', '10', false],
+    ['Previously graded by PSA 10 Japanese Charizard', '10', false],
+    ['Japanese Charizard ex PSA 10', '9 - Gem Mint', false],
+    ['Japanese Charizard ex PSA 10', '10 - Mint', false],
+    ['Japanese Charizard ex PSA 10', '10 - Gem Mint OC', false],
+    ['Japanese Charizard ex PSA MINT 9', '10 - Gem Mint', false],
+  ];
+  for (const [title, grade, expected] of cases) {
+    const h = fixture({ entries:[summary(1)], detailReply:n=>json(graded(n, {title, conditionDescriptors:descriptors(grade)})), log() {} });
+    assert.equal((await h.provider.search('Japanese PSA 10', {filters:baseFilters})).offers.length, Number(expected), title + ', ' + grade);
+  }
+});

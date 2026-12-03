@@ -14,8 +14,10 @@ export default function PrivateShopper({partnerOrigin,...props}:Props) {
   const sources=props.readOnlyOffers ? (props.readOnlySources || ["snkrdunk"]) :
     props.browsingBeta ? [] : ["snkrdunk","mercari","ebay_us"];
   const enabled=[...new Set([...sources,...(props.shopifyEnabled?["shopify"]:[])])];
+  const crossCardEbayOnly=!!props.ebayInviteOffersAvailable && !enabled.some(id=>id==="ebay_us" || id==="ebay");
+  const marketChoices=crossCardEbayOnly ? [...enabled,"ebay_us"] : enabled;
   const listingFilters={
-    controls:<ShopperOfferFilters value={choices} onChange={setChoices} sources={enabled}/>,
+    controls:<ShopperOfferFilters value={choices} onChange={setChoices} sources={marketChoices} crossCardEbayOnly={crossCardEbayOnly}/>,
     matches:(offer:Offer)=>matchesOfferFilters(offer,choices,enabled),
     customized:choices.markets!==null||choices.grades!==null,
     customGrade:choices.grades!==null,
@@ -25,6 +27,7 @@ export default function PrivateShopper({partnerOrigin,...props}:Props) {
       setChoices(current=>({...current,grades:[id]}));
       return true;
     },
+    allowsEbayGrade:(grade:string)=>(choices.markets===null || choices.markets.includes("ebay_us")) && (choices.grades===null || choices.grades.includes("PSA:"+grade)),
     showFee:choices.estimateSnkrdunkFee,
     showShopify:choices.markets===null||choices.markets.includes("shopify"),
   };
