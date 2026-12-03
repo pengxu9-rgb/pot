@@ -74,6 +74,53 @@ class ExactPrintingSearchTests(unittest.TestCase):
             self.assertEqual(unknown_rarity['cards'], [])
             self.assertEqual(unknown_rarity['total'], 0)
 
+    def test_explorer_search_by_species_and_rarity_without_a_number(self):
+        jp = 'ja:SV4A:236/190:holo'
+        en = 'en:SV04.5:131/091:holo'
+        unmapped = 'ja:TEST:237/190:holo'
+        trainer = 'en:TEST:001/100:normal'
+        rows = [
+            (jp, 'ピカチュウ', 'S', 25),
+            (unmapped, 'ピカチュウ', 'S', 25),
+            (en, 'Pikachu', 'Shiny rare', 25),
+            ('ja:TEST:238/190:holo', 'ピカチュウ', 'C', 25),
+            ('en:TEST:002/100:holo', 'Mewtwo', 'Shiny rare', 150),
+            ('en:TEST:003/100:holo', 'Pikachu', 'Shiny rare', 26),
+            (trainer, 'Shiny Charm', 'Uncommon', None),
+        ]
+        with closing(sqlite3.connect(':memory:')) as db:
+            db.row_factory = sqlite3.Row
+            core.init_db(db)
+            for cid, name, rarity, dex in rows:
+                language, code, number, variant = cid.split(':')
+                core.import_cards(db, [dict(language=language, set_code=code, collector_number=number,
+                    variant=variant, name=name, rarity=rarity, provenance='synthetic:explorer',
+                    rights_reference='synthetic:no-display', match_eligible=True)])
+                if dex is not None:
+                    db.execute('INSERT INTO card_facet VALUES (?, ?, ?, ?, ?)',
+                               (cid, 'dex_id', str(dex), 'synthetic:explorer', 'synthetic:no-display'))
+            for query, expected in [
+                ('ja shiny Pikachu', [jp]), ('Japanese shiny Pikachu', [jp]),
+                ('English shiny Pikachu cards', [en]), ('en shiny ピカチュウ', [en]),
+                ('日本語版 色違いのピカチュウ', [jp]), ('ja ピカチュウの色違い', [jp]),
+                ('shiny Pikachu', [en, jp]), ('shiny Mew', []),
+                ('en shiny ultra rare Pikachu', []), ('ja not shiny Pikachu', []),
+                ('shiny Pikachu typo', []), ('ja shiny Pikachu 100/100', []),
+                ('ja English shiny Pikachu', []), ('Shiny Charm', [trainer]),
+                ('ja:SV4A:236/190:holo', [jp]), ('SV4a 236/190', [jp]),
+            ]:
+                with self.subTest(query=query):
+                    result = core.catalog_search_internal(db, query)
+                    self.assertEqual(sorted(c['card_id'] for c in result['cards']), sorted(expected))
+                    self.assertEqual(result['total'], len(expected))
+            self.assertEqual(core.catalog_search_internal(db, 'ja shiny Pikachu')['unmapped_rarity_ids'],
+                             [unmapped])
+            page = core.catalog_search_internal(db, 'shiny Pikachu', limit=1, offset=1)
+            self.assertEqual(page['total'], 2)
+            self.assertEqual([c['card_id'] for c in page['cards']], [jp])
+            self.assertEqual(core.catalog_search_internal(db, 'shiny Pikachu', variant='normal')['total'], 0)
+            self.assertEqual(core.catalog_search_internal(db, 'ピカチュウ')['total'], 3)
+
 
 if __name__ == '__main__':
     unittest.main()
