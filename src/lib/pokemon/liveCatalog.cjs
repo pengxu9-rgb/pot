@@ -415,9 +415,9 @@ function createLiveCatalog({
   const storedImages = imageDelivery?.driver === "gcs"
     ? imageStore || catalogImageStore.createCatalogImageStore({ config: imageDelivery, fetchImpl })
     : null;
-  const {createReferenceLookup, referenceWindow, peerFor} = require("./shopperReferenceArtwork.cjs");
+  const {createReferenceLookup, referenceDeadline, peerFor} = require("./shopperReferenceArtwork.cjs");
   const lookupReference = createReferenceLookup();
-  const canLookUpReference = value => imageDelivery?.driver === "gcs" && referenceWindow() && peerFor(value);
+  const canLookUpReference = value => imageDelivery?.driver === "gcs" && referenceDeadline() && peerFor(value);
   const withReferenceAvailability = value => value && canLookUpReference(value)
     ? {...value, reference_lookup_available:true} : value;
   async function bounded(run, signal, deadline) {
@@ -756,7 +756,8 @@ function createLiveCatalog({
       );
     },
     async referenceArtwork(id, signal) {
-      if (imageDelivery?.driver !== "gcs" || !referenceWindow()) fail("catalog_access_denied");
+      const until = referenceDeadline();
+      if (imageDelivery?.driver !== "gcs" || !until) fail("catalog_access_denied");
       return bounded(async s => {
         const readPeer = async (cardId, stop) => {
           const value = await detail(cardId, stop);
@@ -765,10 +766,10 @@ function createLiveCatalog({
         };
         const current = await readPeer(id,s);
         const image = await lookupReference(current,{signal:s,readPeer,readMedia:this.media.bind(this)});
-        if (!referenceWindow()) fail("catalog_access_denied");
+        if (!referenceDeadline()) fail("catalog_access_denied");
         return {schema:"pokemon.private-reference-thumbnail.v1",card_id:id,
           identity_sha256:current.primary_image.identity_sha256,reference:image};
-      },signal,Math.min(Date.now()+24000,Date.parse(process.env.POT_SHOPPER_CANDIDATE_UNTIL)));
+      },signal,Math.min(Date.now()+24000,until));
     },
     async cards(ids, signal, { artwork = false } = {}) {
       if (

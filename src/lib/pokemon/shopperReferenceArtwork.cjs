@@ -1,17 +1,25 @@
 "use strict";
+const {betaScope, PROJECT, SERVICE} = require("./betaScope.cjs");
 
 const apiLicense = "https://github.com/tcgdex/cards-database/blob/master/LICENSE";
 const coordinate = s => typeof s === "string" && /^[A-Za-z0-9][A-Za-z0-9._-]{0,42}$/.test(s);
 const equalNumber = (a,b) => coordinate(a) && coordinate(b) &&
   (a === b || (/^\d{1,6}$/.test(a) && /^\d{1,6}$/.test(b) && Number(a) === Number(b)));
 
-function referenceWindow(env = process.env, now = Date.now()) {
+function referenceDeadline(env = process.env, now = Date.now()) {
+  if (env.GOOGLE_CLOUD_PROJECT !== PROJECT || env.K_SERVICE !== SERVICE ||
+      env.POT_BNS_SANDBOX_ORDERS_ENABLED === "true") return 0;
+  const revision = env.K_REVISION || "";
+  if (/^pot-beta-app-shopreg-[a-f0-9]{12}$/.test(revision)) {
+    if (env.POT_SHOPPER_CANDIDATE_ENABLED === "true" || env.POT_SHOPPER_CANDIDATE_GRADED_SEARCH_ENABLED === "true" ||
+        env.POT_SHOPPER_CANDIDATE_UNTIL !== undefined || env.POKEMON_CREATOR_STATE_MAINTENANCE !== "false") return 0;
+    try { return betaScope(env, now) ? Infinity : 0; }
+    catch { return 0; }
+  }
   const until = Date.parse(env.POT_SHOPPER_CANDIDATE_UNTIL);
-  return env.GOOGLE_CLOUD_PROJECT === "pivota-prod" && env.K_SERVICE === "pot-beta-app" &&
-    /^pot-beta-app-shopprev-[a-f0-9]{12}$/.test(env.K_REVISION || "") &&
+  return /^pot-beta-app-shopprev-[a-f0-9]{12}$/.test(revision) &&
     env.POT_SHOPPER_CANDIDATE_ENABLED === "true" && env.POT_SHOPPER_CANDIDATE_GRADED_SEARCH_ENABLED === "true" &&
-    env.POT_EBAY_SEARCH_ENABLED === "true" && env.POT_BNS_SANDBOX_ORDERS_ENABLED !== "true" &&
-    Number.isFinite(until) && now < until && until - now <= 7200000;
+    env.POT_EBAY_SEARCH_ENABLED === "true" && Number.isFinite(until) && now < until && until - now <= 7200000 ? until : 0;
 }
 function missing(d) {
   return d?.primary_image?.status === "missing" && d.primary_image.reason === "no_primary_image_recorded" &&
@@ -100,4 +108,4 @@ function createReferenceLookup({preview=(...args)=>require("./imagePreview.cjs")
     return {provider,native_id:ref.source_card_id,thumbnail};
   };
 }
-module.exports={createReferenceLookup,referenceWindow,peerFor};
+module.exports={createReferenceLookup,referenceDeadline,peerFor};

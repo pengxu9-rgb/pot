@@ -1,7 +1,7 @@
 "use strict";
 const test=require("node:test"), assert=require("node:assert/strict");
 const {createHash}=require("node:crypto");
-const {createReferenceLookup,referenceWindow,peerFor}=require("../src/lib/pokemon/shopperReferenceArtwork.cjs");
+const {createReferenceLookup,referenceDeadline,peerFor}=require("../src/lib/pokemon/shopperReferenceArtwork.cjs");
 const {createLiveCatalog}=require("../src/lib/pokemon/liveCatalog.cjs");
 const H="a".repeat(64), revision="b".repeat(40);
 const license="https://github.com/tcgdex/cards-database/blob/";
@@ -33,11 +33,11 @@ const candidate={GOOGLE_CLOUD_PROJECT:"pivota-prod",K_SERVICE:"pot-beta-app",K_R
   POT_SHOPPER_CANDIDATE_ENABLED:"true",POT_SHOPPER_CANDIDATE_GRADED_SEARCH_ENABLED:"true",POT_EBAY_SEARCH_ENABLED:"true"};
 test("private reference reads require the approved graded candidate and an unexpired bounded window",()=>{
   const now=Date.now(), env={...candidate,POT_SHOPPER_CANDIDATE_UNTIL:new Date(now+10000).toISOString()};
-  assert.ok(referenceWindow(env,now));
+  assert.ok(referenceDeadline(env,now));
   for(const extra of [{K_SERVICE:"pot-beta"},{K_REVISION:"ordinary"},{POT_EBAY_SEARCH_ENABLED:"false"},
     {POT_BNS_SANDBOX_ORDERS_ENABLED:"true"},{POT_SHOPPER_CANDIDATE_UNTIL:new Date(now-1).toISOString()}])
-    assert.equal(referenceWindow({...env,...extra},now),false);
-  assert.equal(referenceWindow(env,now-7200000),false);
+    assert.equal(referenceDeadline({...env,...extra},now),0);
+  assert.equal(referenceDeadline(env,now-7200000),0);
 });
 test("same native card reference reads its own pinned bytes, never a name-only or held variant",async()=>{
   const {target,peer}=fixtures();
