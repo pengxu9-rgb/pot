@@ -49,3 +49,17 @@ test('invalid broad requests cannot add a product URL, conversation, checkout, s
   }
   assert.equal(read,false);
 });
+
+test('bulk offers, grading accessories and replacement labels are excluded whether advertised by the merchant variant or its parent',async()=>{
+  for (const level of ['product','variant']) {
+    const variants = ['10 copies','x10','×2','×10','2枚','兩張','two cards','replacement label','custom slab label','3-card lot'];
+    const products = variants.map((suffix,i)=>{
+      const p = listing(i+1);
+      if (level==='product') p.title += ' ' + suffix;
+      else p.variants[0].title += ' ' + suffix;
+      return p;
+    });
+    const result = await queryGraded(payload,{fetchImpl:async()=>Response.json(response(products)),clock:()=>now});
+    assert.deepEqual(result.offers,[],level);
+  }
+});

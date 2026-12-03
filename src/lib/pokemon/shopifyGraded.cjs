@@ -2,8 +2,11 @@
 const {languageNames, validInventoryFilters, conflictingTitle} = require('./ebayInventoryFilters.cjs');
 const {TTL, publicUrl, variantId, productId, merchantId, gradeClaim, claimsFromTitle} = require('./shopifyCatalog.cjs');
 const {readCatalog} = require('./shopifyCatalogServer.cjs');
+const {wordingCautions} = require('./likelyMatch.cjs');
 const limit = 20;
-const nonSingle = /\b(?:pair|duo|trio|bulk|lots?|bundles?|playset|accessor(?:y|ies)|case|holder|display stand|sleeves?|packs?|collection box|plush|sticker|repacks?|mystery|jumbo|oversize[d]?|booster|digital|videogame|video game|cartridge|pre[- ]?order|set of \d+|\d+[- ](?:cards?|slabs?)|[2-9]\d*x|x[2-9]\d*)\b|セット|まとめ|オリパ|スリーブ|ケース/iu;
+const disqualifyingCautions = new Set(['more than one card or a choice of cards','not the card itself','not an original card']);
+const merchandise = /\b(?:pair|duo|trio|accessor(?:y|ies)|case|holder|display stand|sleeves?|packs?|collection box|plush|repacks?|booster|video\s?game|cartridge|pre[- ]?order|(?:replacement|replica|reproduction|custom) (?:slab )?label|grading service|set of \d+)\b|セット|オリパ|スリーブ|ケース/iu;
+const multipleUnits = /\b(?:two|three|four|five|six|seven|eight|nine|ten|multiple|several|[2-9]|[1-9]\d+)[ -]+(?:cards?|copies|slabs?)\b|[×✕]\s*(?:[2-9]|[1-9]\d+)|(?:[2-9]|[1-9]\d+)\s*[×✕]|(?:[2-9]|[1-9]\d+|[两兩二三四五六七八九十])\s*[枚张張]/iu;
 
 function invalid(code) {
   throw Object.assign(new Error(code), {code});
@@ -34,8 +37,9 @@ function gradedOffers(catalog, filters, now) {
       const shopHost = new URL(seller.url).hostname.replace(/^www\./, '');
       if (new URL(variant.url).hostname.replace(/^www\./, '') !== shopHost) continue;
       const normalized = title.normalize('NFKC');
-      const combined = product.title + ' ' + normalized;
-      if (nonSingle.test(combined) || conflictingTitle(combined, filters) ||
+      const combined = (product.title + ' ' + normalized).normalize('NFKC');
+      if (merchandise.test(combined) || multipleUnits.test(combined) ||
+          wordingCautions(combined).some(reason=>disqualifyingCautions.has(reason)) || conflictingTitle(combined, filters) ||
           !/(?:\bpok[eé]mon\b|ポケモンカード|ポケカ)/iu.test(normalized)) continue;
       const grade = gradeClaim(normalized), claims = claimsFromTitle(normalized);
       if (grade.company !== 'PSA' || grade.value !== filters.grade || claims.language !== filters.language) continue;
