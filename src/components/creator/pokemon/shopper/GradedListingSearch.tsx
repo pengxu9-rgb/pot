@@ -9,13 +9,14 @@ type Intent = {
   priceMinor:number; comparison:"lt"|"lte"; priceBasis:"item_ask";
 };
 type Filters = Pick<Intent,"language"|"grader"|"grade"|"currency"> & {maxPriceExclusiveMinor:number};
-type Offer = Pick<Intent,"language"|"grader"|"grade"|"currency"> & {title:string; priceMinor:number; url:string};
+type Offer = Pick<Intent,"language"|"grader"|"grade"|"currency"> & {title:string; priceMinor:number; url:string;photoUrls?:string[]};
 type Result = {offers:Offer[]; observedAt:string; checked:number; nextOffset:number|null; pageStatus:PageStatus};
 type PageStatus = "more"|"end"|"limit"|"unknown";
 type Turn = {question:string; intent:Intent; offset:number} & (
   {status:"searching"|"expired"} | {status:"error"; message:string; retry:boolean} | {status:"done"; result:Result}
 );
 const {parseBroadShoppingIntent,refineBroadShoppingIntent}: {parseBroadShoppingIntent:(value:string)=>Intent|null; refineBroadShoppingIntent:(value:string,previous:Intent)=>Intent|null} = require("@/lib/pokemon/broadShoppingIntent.cjs");
+const {listingPhotoUrl} = require("@/lib/pokemon/listingEvidence.cjs");
 const usd = new Intl.NumberFormat("en-US", {style:"currency",currency:"USD"});
 const language = (intent:Intent) => intent.language === "ja" ? "Japanese" : "English";
 const freshness = 5 * 60_000;
@@ -36,7 +37,8 @@ function parseResult(payload:unknown, filters:Filters,offset:number):Result|null
   if (!data.offers.every(o => o && o.language === filters.language && o.grade === filters.grade &&
       o.grader === filters.grader && o.currency === "USD" && typeof o.title === "string" && o.title.trim().length > 0 &&
       typeof o.url === "string" && itemLink.test(o.url) && Number.isSafeInteger(o.priceMinor) && o.priceMinor > 0 &&
-      o.priceMinor < filters.maxPriceExclusiveMinor) || new Set(data.offers.map(o=>o.url)).size !== data.offers.length) return null;
+      o.priceMinor < filters.maxPriceExclusiveMinor && (o.photoUrls === undefined || Array.isArray(o.photoUrls) && o.photoUrls.length <= 8 &&
+        o.photoUrls.every(url => listingPhotoUrl(url,"ebay_us")))) || new Set(data.offers.map(o=>o.url)).size !== data.offers.length) return null;
   return {offers:[...data.offers].sort((a,b)=>a.priceMinor-b.priceMinor),observedAt:data.observedAt,checked:coverage.checkedListings,nextOffset:coverage.nextOffset,pageStatus:coverage.pageStatus};
 }
 
@@ -120,6 +122,22 @@ export function useGradedListingSearch(available:boolean, filterAllows?:(grade:s
   return {turn,submit,clear,readPage,needsContext};
 }
 
+function ListingPhotos({offer}:{offer:Offer}) {
+  const [opened,setOpened] = useState(false);
+  const [failed,setFailed] = useState<string[]>([]);
+  const photos = offer.photoUrls ?? [];
+  return <details className={styles.listingPhotos} onToggle={event=>setOpened(event.currentTarget.open)}>
+    <summary>Listing photos</summary>
+    {opened && <>
+      {photos.filter(url=>!failed.includes(url)).map((url,index)=>
+        <img key={url} src={url} alt={`eBay listing photo ${index+1}`} referrerPolicy="no-referrer"
+          onError={()=>setFailed(previous=>previous.includes(url)?previous:[...previous,url])}/>)}
+      {photos.length > failed.length && <small>Photo from this eBay listing. Check the card and slab against the seller’s description.</small>}
+      <a href={offer.url} target="_blank" rel="noopener noreferrer">View photos on eBay ↗</a>
+    </>}
+  </details>;
+}
+
 export function GradedListingTurn({turn,onPage,onClose,needsContext}:{turn:Turn;needsContext:boolean;onPage:(offset:number)=>void;onClose:()=>void}) {
   const {intent} = turn;
   const price = usd.format(intent.priceMinor / 100);
@@ -133,7 +151,7 @@ export function GradedListingTurn({turn,onPage,onClose,needsContext}:{turn:Turn;
       {turn.status === "done" && <>
         <p role="status">{turn.result.offers.length ? turn.result.offers.length + (turn.result.offers.length === 1 ? " match" : " matches") : "No matches"} among {turn.result.checked} eligible eBay US listings checked.</p>
         <p>Page {turn.offset / 10 + 1} · Up to 10 listings checked at a time. Prices exclude shipping and tax. Language and grade come from the seller.</p>
-        <ul>{turn.result.offers.map(o => <li key={o.url}><a href={o.url} target="_blank" rel="noopener noreferrer">{o.title}</a><strong>{usd.format(o.priceMinor / 100)}</strong></li>)}</ul>
+        <ul>{turn.result.offers.map(o => <li key={o.url}><a href={o.url} target="_blank" rel="noopener noreferrer">{o.title}</a><strong>{usd.format(o.priceMinor / 100)}</strong><ListingPhotos key={turn.result.observedAt+o.url} offer={o}/></li>)}</ul>
         <small>Checked <time dateTime={turn.result.observedAt}>{new Date(turn.result.observedAt).toLocaleTimeString()}</time></small>
         <nav aria-label="Listing pages" className={styles.inventoryPages}>
           {turn.offset > 0 && <button className={styles.tool} onClick={()=>onPage(turn.offset-10)}>Previous page</button>}

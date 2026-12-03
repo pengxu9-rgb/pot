@@ -184,8 +184,30 @@ test("pinning affordances stay separate from the explicitly selected quote listi
 test("offered-copy photos are shown only from validated listing attachments, never substituted catalog art",()=>{
   const missing=offer("missing",{image_url:"https://catalog.example/art.jpg"}),missingHtml=render([missing]);
   assert.doesNotMatch(missingHtml,/<img\b|catalog\.example/);assert.match(missingHtml,/No photos of this offered copy were extracted/);assert.match(missingHtml,/Catalog artwork is not physical-copy evidence/);
-  const o=offer("photo");o.listing_photos=[photo(o)];const permission={research:{...sample.research(),offers:[o],source_readiness:readiness()}};const html=render([o],permission);assert.equal((html.match(/<img\b/g)||[]).length,2);
-  assert.match(html,/offered copy/);assert.match(html,/physical-copy connection unverified/);assert.match(html,/referrerPolicy="no-referrer"/);
+  const o=offer("photo");o.listing_photos=[photo(o)];const permission={research:{...sample.research(),offers:[o],source_readiness:readiness()}};const html=render([o],permission);assert.equal((html.match(/<img\b/g)||[]).length,0);
+  assert.match(html,/Listing details &amp; photos · 1 photo/);
+  assert.doesNotMatch(html,/src="https:\/\/static\.mercdn/);
   for(const research of [undefined,{...sample.research(),source_readiness:[{}]},{...sample.research(),source_readiness:readiness({photos:false})}]){const hidden=render([o],{research});assert.doesNotMatch(hidden,/<img\b|href="https:\/\/static\.mercdn/);assert.match(hidden,/display permission is confirmed/);}
   const unsafe=render([{...o,listing_photos:[photo(o,{url:"https://catalog.example/art.jpg"})]}],permission);assert.doesNotMatch(unsafe,/<img\b|catalog\.example/);assert.match(unsafe,/No photo<br\/>shown/);
+});
+
+test("the browser receives a merchant image source only after its exact offer is expanded", t=>{
+  const listing=offer("lazy-photo");listing.listing_photos=[photo(listing)];
+  const research={...sample.research(),offers:[listing],source_readiness:readiness()};
+  const board=require("./helpers/comparisonBoardHarness.cjs")({
+    offers:[listing],research,cardId,clock,initialSection:"all",
+  });
+  t.after(()=>board.dispose());
+  function toggle(open) {
+    const target={open};
+    board.find(node=>node.type==="details" && typeof node.props.onToggle==="function")[0].props.onToggle({target,currentTarget:target});
+    board.update({});
+  }
+  assert.doesNotMatch(board.html,/<img\b/);
+  toggle(true);
+  assert.match(board.html,/<img\b/);
+  assert.ok(board.html.includes('src="'+listing.listing_photos[0].url+'"'));
+  assert.match(board.html,/physical-copy connection unverified/);
+  toggle(false);
+  assert.doesNotMatch(board.html,/<img\b/);
 });

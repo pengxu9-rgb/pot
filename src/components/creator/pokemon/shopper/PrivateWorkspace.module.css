@@ -22,3 +22,8 @@
 .inventoryInner a{color:var(--pot-mint);text-decoration:underline;text-underline-offset:3px;overflow-wrap:anywhere}
 .inventoryInner .tool{display:block;text-decoration:underline;text-underline-offset:3px;margin-top:8px}
 .inventoryPages{display:flex;gap:18px}
+
+.listingPhotos{grid-column:1/-1;font-size:.88rem}
+.listingPhotos summary{cursor:pointer;width:fit-content;color:var(--pot-text)}
+.listingPhotos img{display:inline-block;vertical-align:top;width:auto;max-width:100%;max-height:260px;margin:.6rem .5rem .35rem 0;object-fit:contain}
+.listingPhotos small,.listingPhotos a{display:block;width:fit-content}

@@ -2,6 +2,7 @@
 
 const { inviteOffersRequestMode } = require("./ebayInviteAccess.cjs");
 
+const { listingPhotoUrl } = require("./listingEvidence.cjs");
 const { LISTINGS_PER_SEARCH } = require("./ebaySearchConfig.cjs");
 const { validInventoryFilters, validPageOffset } = require("./ebayInventoryFilters.cjs");
 
@@ -87,8 +88,11 @@ function createInviteOffersHandler({ env = process.env, now = Date.now, search }
         coverage = {source: "ebay_us", checkedListings: checked, maxListings: LISTINGS_PER_SEARCH, exhaustive: false,
           offset: page.offset, nextOffset: page.nextOffset, pageStatus: page.pageStatus};
       }
-      const offers = result.offers.map(({ title, priceMinor, itemUrl, condition, language, grader, grade, currency }) => ({
+      const offers = result.offers.map(({ title, priceMinor, itemUrl, condition, language, grader, grade, currency, photoUrls }) => ({
         title, priceMinor, url: itemUrl, ...(condition ? { condition } : {}), ...(filters ? {language, grader, grade, currency} : {}),
+        ...(filters && /^[A-Za-z0-9._:-]{3,128}$/.test(env.EBAY_PHOTO_DISPLAY_APPROVAL || "") &&
+            Array.isArray(photoUrls) && photoUrls.length > 0 && photoUrls.length <= 8 &&
+            photoUrls.every(url => listingPhotoUrl(url, "ebay_us")) ? {photoUrls} : {}),
       }));
       const observedAt = result.offers[0]?.observedAt || new Date(now()).toISOString();
       return reply(200, { mode, offers, observedAt, ...(filters ? {filters, coverage} : {}) });
