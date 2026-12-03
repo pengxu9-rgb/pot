@@ -82,6 +82,7 @@ class ExactPrintingSearchTests(unittest.TestCase):
         punctuation = 'en:TEST:004/100:normal'
         unown = 'en:TEST:005/100:normal'
         mime_jr = 'en:TEST:006/100:holo'
+        shiny_scyther = 'en:SMA:SV1/094:standard'
         rows = [
             (jp, 'ピカチュウ', 'S', 25),
             (unmapped, 'ピカチュウ', 'S', 25),
@@ -94,6 +95,11 @@ class ExactPrintingSearchTests(unittest.TestCase):
             (unown, 'Unown ?', 'Uncommon', 201),
             (mime_jr, 'Mime Jr.', 'Shiny rare', 439),
             ('en:SV2A:007/100:normal', 'Pikachu', 'C', 25),
+            (shiny_scyther, 'Scyther', 'Shiny rare', 123),
+            ('en:MEW:008/100:holo', 'Scyther', 'Shiny rare', 123),
+            ('en:N:009/100:holo', 'Scyther', 'Shiny rare', 123),
+            ('en:EX:010/100:holo', 'Scyther', 'Shiny rare', 123),
+            ('en:TEST:011/100:normal', 'N', 'Uncommon', None),
         ]
         with closing(sqlite3.connect(':memory:')) as db:
             db.row_factory = sqlite3.Row
@@ -120,6 +126,10 @@ class ExactPrintingSearchTests(unittest.TestCase):
                 ('Imakuni?', [punctuation]), ('Unown ?', [unown]),
                 ('en shiny Mime Jr.', [mime_jr]), ('en shiny Mime Jr.?', [mime_jr]),
                 ('English shiny Pikachu cards', [en]), ('en shiny ピカチュウ', [en]),
+                ('shiny Pikachu English?', [en]), ('ja shiny Pikachu English?', []),
+                ('shiny Scyther SMA', [shiny_scyther]), ('shiny Scyther sma?', [shiny_scyther]),
+                ('shiny Scyther SMA TEST', []), ('shiny Scyther SMA unknown', []),
+                ('shiny Scyther MEW', []), ('shiny Scyther N', []), ('shiny ex Scyther', []),
                 ('日本語版 色違いのピカチュウ', [jp]), ('ja ピカチュウの色違い', [jp]),
                 ('shiny Pikachu', [en, jp]), ('shiny Mew', []),
                 ('en shiny ultra rare Pikachu', []), ('ja not shiny Pikachu', []),

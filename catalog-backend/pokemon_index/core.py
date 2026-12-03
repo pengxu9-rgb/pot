@@ -1243,6 +1243,8 @@ _BALL_FINISH = re.compile(
 _SHINY_RARITY = re.compile(r'\bshiny(?:\s+(?:(?:ultra\s+)?rare(?:\s+vmax|\s+v)?|rarity))?\b|の?色(?:違|ちが)い(?:の)?')
 _SHINY_RARITY_LABELS = {'shiny rare', 'shiny ultra rare', 'shiny rare v', 'shiny rare vmax'}
 _SHINY_RARITY_FILTERS = {'shiny'} | _SHINY_RARITY_LABELS
+_PRINTING_LANGUAGE_NAMES = {'japanese': 'ja', '日本語': 'ja', '日本語版': 'ja',
+                            'english': 'en', '英語': 'en', '英語版': 'en'}
 PRINTED_NUMBER = re.compile(r'(?<![a-z0-9/])(?:[a-z]{1,4})?\d{1,3}/[a-z0-9-]{1,32}(?![a-z0-9/-])', re.I)
 PRINTING_ID_IN_QUESTION = re.compile(r'\b(ja|en):([a-z0-9.\-]+):([^\s:]+):([a-z0-9_\-]+)', re.I)
 
@@ -1279,7 +1281,7 @@ def _printing_title_constraints(terms, *, identified_printing=False, known_sets=
         if qualifiers:
             grouped, species = _species_title_terms(_BALL_FINISH.sub(' ', remainder).split())
             if grouped and (grouped[-1] in species or grouped[-1] in known_sets
-                            or grouped[-1] in {'card', 'cards'}):
+                            or grouped[-1] in _PRINTING_LANGUAGE_NAMES or grouped[-1] in {'card', 'cards'}):
                 text = question
     balls = list(_BALL_FINISH.finditer(text))
     shiny = {shiny_rarity_filter(m[0]) for m in _SHINY_RARITY.finditer(text)}
@@ -1426,19 +1428,20 @@ def catalog_search_internal(db: sqlite3.Connection, query: str, *,
     if qualified_search:
         from . import collector_discovery, collector_character_affiliation
         title_terms, ball_variants = qualified_terms, parsed_balls
-        language_names = {'japanese': 'ja', '日本語': 'ja', '日本語版': 'ja',
-                          'english': 'en', '英語': 'en', '英語版': 'en'}
-        requested_languages.update(language_names[t] for t in title_terms if t in language_names)
-        title_terms = [t for t in title_terms if t not in language_names
+        requested_languages.update(_PRINTING_LANGUAGE_NAMES[t] for t in title_terms if t in _PRINTING_LANGUAGE_NAMES)
+        title_terms = [t for t in title_terms if t not in _PRINTING_LANGUAGE_NAMES
                        and not (parsed_shiny and t in {'card', 'cards'})]
         if requested_rarity is None:
             rarity_filters = parsed_shiny
         title_terms, exact_species = _species_title_terms(title_terms)
         if not exact_coordinates:
-            # Distinctive source codes such as SV4A constrain the set even
-            # without a collector number. Preserve Mew and Porygon2 as names.
-            named_sets = {term for term in title_terms if term in known_set_tokens
-                          and term not in exact_species and any(c.isdigit() for c in term)}
+            # Codes such as SMA and SV4A constrain the set. A species, title,
+            # mechanic or finish that also spells a set code keeps its meaning.
+            possible_sets = known_set_tokens.intersection(title_terms).difference(exact_species)
+            possible_sets -= {'ex', 'v', 'vmax', 'vstar', 'gx', 'v-union', 'no', 'not', 'without'}
+            named_sets = {code for code in possible_sets if db.execute(
+                'SELECT 1 FROM card WHERE name=? COLLATE NOCASE OR variant=? LIMIT 1',
+                (code, code)).fetchone() is None}
             title_terms = [t for t in title_terms if t not in named_sets]
         for term in title_terms:
             if term in exact_species:

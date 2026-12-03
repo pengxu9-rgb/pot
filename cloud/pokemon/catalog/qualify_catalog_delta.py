@@ -348,6 +348,9 @@ def main():
                 ('ja shiny Pikachu SV4a', ['ja:SV4A:236/190:holo']),
                 ('ja ピカチュウの色違い', ['ja:SV4A:236/190:holo']),
                 ('en shiny Pikachu', ['en:SV04.5:131/091:holo']),
+                ('shiny Pikachu English?', ['en:SV04.5:131/091:holo']),
+                ('shiny Scyther SMA', ['en:SMA:SV1/094:standard']),
+                ('shiny Scyther SMA SV04.5', []),
                 ('ja not shiny Pikachu', []),
                 ('en shiny ultra rare Pikachu', []),
             ]:
