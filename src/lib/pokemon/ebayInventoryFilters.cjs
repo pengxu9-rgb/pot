@@ -73,11 +73,14 @@ function hasSellerClaims(item, filters) {
 function conflictingTitle(rawTitle, filters) {
   const title = rawTitle.normalize('NFKC');
   const wrongItem = /\b(?:raw|ungraded|replica|proxy card|custom slab|counterfeit|lot|bundle|fake|digital card|pick your|grade ready|graded? potential)\b/i;
+  const digitalOnly = /\b(?:digital(?:[ -]+(?:download|file|code))?|download)[ -]+only\b/i;
+  const noCard = /\b(?:slab[ -]+(?:case|holder)[ -]+only|no[ -]+(?:physical[ -]+)?cards?[ -]+included|cards?[ -]+not[ -]+included)\b/i;
+  const fanProxy = /\bfan[ -]+made[ -]+(?:proxy|proxies)\b/i;
   const formerGrade = /\b(?:former(?:ly)?|previously)\s+(?:graded\s+(?:by\s+)?)?PSA|\bex[-‐‑–—]PSA|^ex\s+PSA/i;
   const otherGrader = /\b(?:BGS|CGC|ARS|PGC|SGC)(?![a-z])/i;
   const disclaimed = /\b(?:not|non)[ -]*(?:PSA|Japanese|English|graded)/i;
   const emptySlab = /\b(?:empty|cracked)\s*(?:out|slab|case|holder)|out of (?:the )?slab|未鑑定|ケース割/i;
-  if ([wrongItem, formerGrade, otherGrader, disclaimed, emptySlab].some(pattern => pattern.test(title))) return true;
+  if ([wrongItem, digitalOnly, noCard, fanProxy, formerGrade, otherGrader, disclaimed, emptySlab].some(pattern => pattern.test(title))) return true;
   for (const mention of title.matchAll(/\bPSA\s*[-:]?\s*(?:graded\s*)?(?:(?:gem[ -]?(?:mt|mint)|mint|nm(?:[ -]?mt)?)\s*)?((?:10|[1-9])(?:\.[05])?)(?![\d.])/gi)) {
     if (Number(mention[1]) !== Number(filters.grade) || /^\s*(?:[?+]|candidate\b|potential\b|contender\b|ready\b)/i.test(title.slice(mention.index + mention[0].length))) return true;
   }

@@ -598,3 +598,23 @@ test('Pokémon ex and genuine reprint names remain eligible; former grades do no
     assert.equal((await h.provider.search('Japanese PSA 10', {filters:baseFilters})).offers.length, Number(expected), title + ', ' + grade);
   }
 });
+
+test('seller fields cannot turn a download, empty holder or fan-made proxy into a physical graded card', async () => {
+  const titles = [
+    ['Japanese Pikachu PSA 10 DIGITAL DOWNLOAD ONLY', false],
+    ['Japanese Pikachu PSA 10 slab case only - no card included', false],
+    ['Japanese Pikachu PSA 10 - slab holder only', false],
+    ['Japanese Pikachu PSA 10 display box, card not included', false],
+    ['Japanese Pikachu PSA 10 fan-made proxy', false],
+    ['Japanese Pikachu PSA 10 fan made proxy', false],
+    ['Japanese Porygon Digital Pokémon PSA 10', true],
+    ['Japanese Fan Rotom PSA 10 in a protective slab case', true],
+    ['Japanese Charizard ex PSA 10 - display case included', true],
+    ['Japanese Pikachu PSA 10 - no card number printed', true],
+  ];
+  for (const [title, eligible] of titles) {
+    const h = fixture({entries:[summary(1)], detailReply:n=>json(graded(n, {title})), log() {}});
+    const result = await h.provider.search('Japanese PSA 10', {filters:baseFilters});
+    assert.equal(result.offers.length, Number(eligible), title);
+  }
+});
