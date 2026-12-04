@@ -49,3 +49,12 @@
   font-size: 13px;
   line-height: 1.45;
 }
+
+:global([data-pot-shopper]) .panel {background:transparent;border:0;padding:0;min-width:0}
+:global([data-pot-shopper]) .values {display:flex;flex-wrap:wrap;gap:8px 14px}
+:global([data-pot-shopper]) .values>div {background:transparent;padding:0;border:0;min-width:0}
+:global([data-pot-shopper]) .values strong {font-size:1.125rem;font-variant-numeric:tabular-nums}
+:global([data-pot-shopper]) .history summary,:global([data-pot-shopper]) .method summary {cursor:pointer;color:var(--pot-text);font-size:.8125rem;padding:5px 0}
+:global([data-pot-shopper]) .method summary {color:var(--pot-muted);font-size:.75rem}
+:global([data-pot-shopper]) .panel .footer {flex-wrap:wrap;margin:0}
+:global([data-pot-shopper]) .controls {min-width:0}

@@ -986,3 +986,7 @@
     animation-duration: 0.01ms !important;
   }
 }
+
+.artworkCredit {max-width:100%;text-align:left;font-size:.75rem;line-height:1.35;color:var(--pot-muted)}
+.artworkCredit summary {cursor:pointer}
+.artworkCredit p {padding-top:4px}

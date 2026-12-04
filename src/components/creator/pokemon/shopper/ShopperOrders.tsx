@@ -61,17 +61,16 @@ function TabReceipts({partition}:{partition:string}) {
     {current && <OrderForm key={current.review} partition={partition} review={current.review}
       quoteId={current.quote_id} amount={current.grand_total} lastRead={history.find(item=>item.order_id===current.order_id)}/>}
     {archived.length>0 &&
-      <section aria-label="Saved Buy&Ship receipts"><h2>Saved receipts</h2>
-        <p className={s.description}>Last status reported by Buy&amp;Ship for orders reviewed in this tab.</p>
+      <section aria-label="Saved Buy&Ship receipts"><h2>Test receipts in this tab</h2>
         {archived.map(item=><SavedReceipt key={item.order_id} item={item}/>)}
       </section>}
     {!current && !history.length && !issue && <div className={s.blank}><h2>No receipts in this tab yet</h2>
-      <p>Choose a seller offer and approve its delivered quote. Your Buy&amp;Ship sandbox order will appear here.</p></div>}
+      <p>Your Buy&amp;Ship test orders appear here.</p></div>}
   </div>;
 }
 
 export default function ShopperOrders({partition}:{partition:string|null}) {
   if(!partition)return <div className={s.blank}><h2>Sandbox checkout is unavailable</h2>
-    <p>This shopper session supports card research. Buy&amp;Ship order receipts are available in an invited checkout session.</p></div>;
+    <p>Open an invited checkout session to see Buy&amp;Ship receipts.</p></div>;
   return <TabReceipts key={partition} partition={partition}/>;
 }

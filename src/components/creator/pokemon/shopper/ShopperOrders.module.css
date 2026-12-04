@@ -110,3 +110,8 @@
   font-size: 1.1875rem;
   white-space: nowrap;
 }
+
+.workspace .saved {margin:0;padding:0;background:transparent;border:0;border-bottom:1px solid var(--pot-line);border-radius:0}
+.workspace .saved summary {min-height:64px}
+.workspace .saved .amount {font-size:1.125rem}
+.blank {padding:20px 0;border:0;border-top:1px solid var(--pot-line);border-radius:0;background:transparent}
