@@ -435,10 +435,12 @@ class ApprovedSources:
   if not p['crawl_approved'] or self.crawler is None or source not in self.crawler.authorized_sources: raise SourceWiringError('crawl not approved')
   return 'crawl'
  @_serialized
- def search(self,source,query,limit=3):
+ def search(self,source,query,limit=3,*,title_rule=None):
   operation_epoch=self._operation_epoch()
   self._guard(); method=self._method(source); adapter=self.api if method=='api' else self.crawler
-  response=adapter.search(query,limit=limit) if method=='api' else adapter.search(source,query,limit=limit)
+  options={'limit':limit}
+  if method=='crawl' and title_rule is not None: options['title_rule']=title_rule
+  response=adapter.search(query,limit=limit) if method=='api' else adapter.search(source,query,**options)
   self._authorize_dispatch(source,method)
   if not isinstance(response,dict) or response.get('source')!=source or not isinstance(response.get('listings'),list) or len(response['listings'])>limit: raise SourceWiringError('invalid producer response')
   pending={};pending_times={};pending_snapshots={};pending_native={};ids=set();rows=[];captures=[]
