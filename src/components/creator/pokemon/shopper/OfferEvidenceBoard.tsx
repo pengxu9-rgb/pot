@@ -12,6 +12,7 @@ const {photosAllowed,sourceReadAllowed}=require("@/lib/pokemon/sourceReadiness.c
 const {comparisonChannels}=require("@/lib/pokemon/comparisonChannels.cjs");
 const {certificateRecordView}=require("@/lib/pokemon/certificateRecordView.cjs");
 const {shopifyCoverage}=require("@/lib/pokemon/shopifyCoverage.cjs");
+const {shopperOfferDecision}=require("@/lib/pokemon/shopperOfferDecision.cjs");
 const {comparisonQuality,comparisonAssessment,qualityOffers}=require("@/lib/pokemon/comparisonQuality.cjs");
 const {sellerSummaryView}=require("@/lib/pokemon/sellerEvidence.cjs");
 const {mercariManualOfferAllowed,bnsSandboxListingAllowed,bnsSandboxQuotable}=require("@/lib/pokemon/bnsChatState.cjs");
@@ -36,6 +37,13 @@ const releaseMessage:Record<ShopifyRelease["reason"],string>={
 };
 const evidenceName:Record<string,string>={snkr_used_condition:"Exact listing condition field",structured_seller_claim:"Structured seller claim",seller_title_claim:"Listing title",no_grade_claim:"No grade evidence reported",ambiguous_seller_title_claim:"Conflicting or ambiguous title"};
 type Group={key:string;label:string;offers:Offer[];comparisonNote:string;priceComparable:boolean;section?:string};
+type MarketDecision={
+  kind:"recommendation"|"comparison"|"single"|"none";
+  title:string;
+  reason:string;
+  rows:{offerId:string;source:string;price:string|null;label:string;currency?:string}[];
+  recommendedOfferId?:string;
+};
 type Section="all"|"available"|"review"|"excluded"|"sold";
 const sectionName:Record<Section,string>={all:"All listings",available:"Comparable",review:"Needs checking",excluded:"Excluded from comparison",sold:"Sold or unavailable"};
 function shortGrade(e:any){return e.gradeKind==="raw"?`Raw · ${e.sellerCondition||"condition unknown"}`:e.gradeKind==="slab"?`${e.gradeCompany} ${e.gradeValue}${e.specialLabel?` · ${e.specialLabel.replaceAll("_"," ")}`:""}`:"Grade unknown";}
@@ -73,7 +81,7 @@ function InlineListingPhoto({src,alt}:{src:string;alt:string}) {
     <img src={src} alt={alt} loading="lazy" referrerPolicy="no-referrer"/>
   </button>;
 }
-export default function OfferEvidenceBoard({offers,cardId,cardName,selectedId="",busy=false,clock=Date.now(),onSelect,onCertificate,onReadCertificate,onMercariReview,onSandboxQuote,onShopifyDetail,onShopifyProduct,onShopifyChoose,certificateResults={},research,mode,photoDisplayUrl=(url:string)=>url,controls,about,shopifyFirst=false,shopifyReleased=null,shopifyPending=false,onShopifyReadAgain,shopifyBlockHeight,onShopifyVisibleCountChange,shopifyReturnedCount,onShopifyReveal,requestedPsaGrade="",initialSection="all",filteredMarkets=false,showSnkrdunkFeeEstimate=false,cardLayout=false,referenceArtwork}:{offers:Offer[];cardId:string;cardName?:string;selectedId?:string;busy?:boolean;clock?:number;onSelect?:(offerId:string)=>void;onCertificate?:(offer:Offer)=>void;onReadCertificate?:(offer:Offer)=>void;onShopifyDetail?:(offer:Offer)=>void;onShopifyProduct?:(offer:Offer)=>void;onShopifyChoose?:(offer:Offer)=>void;onMercariReview?:(offerId:string)=>void;onSandboxQuote?:(offerId:string)=>void;certificateResults?:Record<string,PsaVerification>;research?:Research;mode?:string;photoDisplayUrl?:(url:string)=>string;controls?:React.ReactNode;about?:React.ReactNode;shopifyFirst?:boolean;shopifyReleased?:ShopifyRelease|null;shopifyPending?:boolean;onShopifyReadAgain?:()=>void;shopifyBlockHeight?:{current:number};onShopifyVisibleCountChange?:(count:number)=>void;shopifyReturnedCount?:number;onShopifyReveal?:()=>void;requestedPsaGrade?:string;initialSection?:Section;filteredMarkets?:boolean;showSnkrdunkFeeEstimate?:boolean;cardLayout?:boolean;referenceArtwork?:React.ReactNode}){
+export default function OfferEvidenceBoard({offers,cardId,cardName,selectedId="",busy=false,clock=Date.now(),onSelect,onCertificate,onReadCertificate,onMercariReview,onSandboxQuote,onShopifyDetail,onShopifyProduct,onShopifyChoose,certificateResults={},research,mode,photoDisplayUrl=(url:string)=>url,controls,about,shopifyFirst=false,shopifyReleased=null,shopifyPending=false,onShopifyReadAgain,shopifyBlockHeight,onShopifyVisibleCountChange,shopifyReturnedCount,onShopifyReveal,requestedPsaGrade="",initialSection="all",filteredMarkets=false,showSnkrdunkFeeEstimate=false,cardLayout=false,referenceArtwork,ebayComparisonSlotRef}:{offers:Offer[];cardId:string;cardName?:string;selectedId?:string;busy?:boolean;clock?:number;onSelect?:(offerId:string)=>void;onCertificate?:(offer:Offer)=>void;onReadCertificate?:(offer:Offer)=>void;onShopifyDetail?:(offer:Offer)=>void;onShopifyProduct?:(offer:Offer)=>void;onShopifyChoose?:(offer:Offer)=>void;onMercariReview?:(offerId:string)=>void;onSandboxQuote?:(offerId:string)=>void;certificateResults?:Record<string,PsaVerification>;research?:Research;mode?:string;photoDisplayUrl?:(url:string)=>string;controls?:React.ReactNode;about?:React.ReactNode;shopifyFirst?:boolean;shopifyReleased?:ShopifyRelease|null;shopifyPending?:boolean;onShopifyReadAgain?:()=>void;shopifyBlockHeight?:{current:number};onShopifyVisibleCountChange?:(count:number)=>void;shopifyReturnedCount?:number;onShopifyReveal?:()=>void;requestedPsaGrade?:string;initialSection?:Section;filteredMarkets?:boolean;showSnkrdunkFeeEstimate?:boolean;cardLayout?:boolean;referenceArtwork?:React.ReactNode;ebayComparisonSlotRef?:React.Ref<HTMLDivElement>}){
   const [section,setSection]=useState<Section>(initialSection),[localSource,setSource]=useState("all"),[sort,setSort]=useState("source"),[pins,setPins]=useState<string[]>([]),[revealRequest,setRevealRequest]=useState(0);
   const source=filteredMarkets?"all":localSource;
   const [expandedPhotos,setExpandedPhotos]=useState<Set<string>>(()=>new Set());
@@ -93,6 +101,13 @@ export default function OfferEvidenceBoard({offers,cardId,cardName,selectedId=""
   const quality=comparisonQuality(offers,cardId,clock,certificateResults,requestedPsaGrade);
   const statusOf=(o:Offer)=>comparisonAssessment(o,cardId,clock,certificateResults[o.offer_id],requestedPsaGrade).section as Exclude<Section,"all">;
   const visible=qualityOffers(quality,{section,source,sort},cardId,clock) as Offer[];
+  const listingElements=useRef(new Map<string,HTMLElement>());
+  function goToListing(id:string){
+    const target=listingElements.current.get(id);
+    if(target){target.focus({preventScroll:true});target.scrollIntoView({block:"center"});}
+  }
+  const decision:MarketDecision|null=
+    cardLayout?shopperOfferDecision({offers:visible,research,cardId,cardName,requestedPsaGrade,clock,certificateResults}):null;
   const visiblePhotoPanels=JSON.stringify(visible.map(offer=>JSON.stringify([cardId,offer.offer_id,offer.observed_at])));
   useEffect(()=>{
     const present=new Set<string>(JSON.parse(visiblePhotoPanels));
@@ -214,9 +229,12 @@ export default function OfferEvidenceBoard({offers,cardId,cardName,selectedId=""
           e.catalogCoordinates?.status==="coordinates_match" || identity?.matched_fields?.includes("set_code")&&identity?.matched_fields?.includes("collector_number")?"Set and number match · printing unconfirmed":cardMatch;
         const sandbox=!!onSandboxQuote&&sourceReadAllowed(research,offer.source)&&status!=="excluded"&&bnsSandboxListingAllowed(offer,cardId,clock,record);
         const canQuote=sandbox&&bnsSandboxQuotable(offer,cardId,clock,record);
-        const originalUrl=purchase?.url||offer.url;
-        const canOpen=!offer.synthetic&&mode!=="synthetic_fixture"&&offer.scope==="listing";
-        return <article key={offer.offer_id} className={(cardLayout?s.offerCard:s.offer)+(selectedId===offer.offer_id?" "+s.selected:"")} aria-label={`${sourceName(offer.source)} listing ${offer.native_id}, ${e.seller.label}`}>
+        const originalUrl=isEbay(offer.source)?purchase?.url:offer.url;
+        const featured=decision?.recommendedOfferId===offer.offer_id;
+        const recommended=featured&&decision?.kind==="recommendation";
+        const canOpen=!!originalUrl&&!offer.synthetic&&mode!=="synthetic_fixture"&&offer.scope==="listing";
+        return <article key={offer.offer_id} data-featured={featured||undefined} data-recommended={recommended||undefined} tabIndex={cardLayout?-1:undefined}
+          ref={cardLayout?element=>{if(element)listingElements.current.set(offer.offer_id,element);else listingElements.current.delete(offer.offer_id);}:undefined} className={(cardLayout?s.offerCard:s.offer)+(selectedId===offer.offer_id?" "+s.selected:"")} aria-label={`${sourceName(offer.source)} listing ${offer.native_id}, ${e.seller.label}`}>
         {cardLayout?<><div className={s.cardContent}>
           <div className={s.offerImage}>
             {thumbnail?<button type="button" aria-label={`Review ${sourceName(offer.source)} listing ${offer.native_id}`} aria-expanded={photosExpanded} onClick={()=>setPhotoPanel(photoPanelKey,!photosExpanded)}>
@@ -226,7 +244,7 @@ export default function OfferEvidenceBoard({offers,cardId,cardName,selectedId=""
 
           </div>
           <div className={s.cardCopy}>
-            <span className={s.imageSource}>{sourceName(offer.source)}{thumbnail?(offer.source==="shopify"?" · Merchant image":" · Listing photo"):referenceArtwork?" · Card reference":""}</span>
+            <span className={s.imageSource}>{featured&&<strong className={s.recommendedTag}>{recommended?"Recommended":"Inspect first"} · </strong>}{sourceName(offer.source)}{thumbnail?(offer.source==="shopify"?" · Merchant image":" · Listing photo"):referenceArtwork?" · Card reference":""}</span>
           <button type="button" className={s.listingTitleButton} aria-expanded={photosExpanded} onClick={()=>setPhotoPanel(photoPanelKey,!photosExpanded)}>{offer.title}</button>
           <p className={s.cardPrice}>{e.hasPrice?<><strong>{money(offer.price_minor,offer.currency)}</strong> <small>{offer.currency}</small></>:"Price unavailable"}</p>
           {feeEstimate(offer,showSnkrdunkFeeEstimate)}
@@ -237,7 +255,8 @@ export default function OfferEvidenceBoard({offers,cardId,cardName,selectedId=""
         </div>
           <div className={s.cardActions}>
             {canQuote?<button type="button" disabled={busy} className={s.choose} aria-label={`Buy here · Get a Buy&Ship test quote for ${sourceName(offer.source)} listing ${offer.native_id}`} onClick={()=>{if(!busy)onSandboxQuote?.(offer.offer_id);}}>Buy here <small>Test quote</small></button>:
-              shopifyChoice(offer,"Buy here",true)||(canOpen&&<a href={originalUrl} target="_blank" rel={purchase?.affiliate?"sponsored noopener noreferrer":"noopener noreferrer"}>View listing ↗</a>)}
+              shopifyChoice(offer,"Buy here",true)}
+            {canOpen&&<a href={originalUrl} target="_blank" rel={purchase?.affiliate?"sponsored noopener noreferrer":"noopener noreferrer"}>View listing ↗</a>}
             {purchase?.disclosure&&<small className={s.affiliateDisclosure}>{purchase.disclosure}</small>}
           </div>
         </>:<>
@@ -332,7 +351,18 @@ export default function OfferEvidenceBoard({offers,cardId,cardName,selectedId=""
     </section>;
   const filterOptions=<details className={s.filters}><summary>Filter &amp; sort <span>{sectionName[section]}{!filteredMarkets && ` · ${source==="all"?"All platforms":sourceName(source)}`} · {sort==="price"?"Lowest comparable price":"Default order"}</span></summary><div className={s.controls}>{controls}<label>Show<select aria-label="Offer status filter" value={section} onChange={e=>setSection(e.target.value as Section)}><option value="all">All listings ({all.length})</option>{sectionOrder.map(key=><option key={key} value={key}>{sectionName[key]} ({counts[key]})</option>)}</select></label>{!filteredMarkets&&<label>Marketplace<select aria-label="Marketplace filter" value={source} onChange={e=>setSource(e.target.value)}><option value="all">All platforms</option>{sources.map(v=><option key={v} value={v}>{sourceName(v)}</option>)}</select></label>}<label>Order<select aria-label="Offer sort order" value={sort} onChange={e=>setSort(e.target.value)}><option value="source">Default order</option><option value="price">Lowest comparable price</option></select></label></div></details>;
   return <section className={s.board+(cardLayout?" "+s.cardBoard:"")} aria-label="Seller offer comparison">
-    <div className={s.toolbar}><strong>Item prices</strong><span>{showSnkrdunkFeeEstimate?"SNKRDUNK estimates include a 3.5% fee. Shipping and taxes are separate.":"Shipping, taxes and fees are separate."}</span></div>
+    {decision&&<section className={s.decision} aria-label="Marketplace price comparison">
+      <h3>{decision.title}</h3>
+      <p>{decision.reason}</p>
+      {decision.rows.length>0&&<ul className={s.decisionRows}>{decision.rows.map(row=>
+        <li key={row.offerId}><button type="button" className={s.marketRow} data-featured={row.offerId===decision.recommendedOfferId||undefined}
+          onClick={()=>goToListing(row.offerId)}>
+          <span className={s.marketSource}>{row.source}<small>{row.label}</small></span>
+          <strong>{row.price??"Price unavailable"}{row.price&&row.currency&&<small className={s.priceCode}> {row.currency}</small>}</strong><span aria-hidden="true">↓</span><span className={s.srOnly}>Show listing</span>
+        </button></li>)}</ul>}
+    </section>}
+    {cardLayout&&ebayComparisonSlotRef&&<div ref={ebayComparisonSlotRef} className={s.independentComparison}/>}
+    <div className={decision?s.priceScope:s.toolbar}>{!decision&&<strong>Item prices</strong>}<span>{showSnkrdunkFeeEstimate?"SNKRDUNK estimates include a 3.5% fee. Shipping and taxes are separate.":decision?"Item prices exclude shipping, taxes and fees.":"Shipping, taxes and fees are separate."}</span></div>
     {returnedShopify>0&&(!cardLayout||hiddenShopify>0)&&<div className={s.sourceShortcut}>
       <section aria-label="Shopify listing visibility" role="status">
         <strong>{returnedShopify} Shopify {returnedShopify===1?"listing":"listings"}</strong>
