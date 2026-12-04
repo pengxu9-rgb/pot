@@ -16,17 +16,17 @@ function validInventoryFilters(value) {
 
 // Browse caps each result set at 10,000 and requires offsets aligned to its page size.
 const resultWindow = 10_000;
-function validPageOffset(offset) {
-  return Number.isInteger(offset) && offset >= 0 && offset < resultWindow && offset % LISTINGS_PER_SEARCH === 0;
+function validPageOffset(offset, pageSize = LISTINGS_PER_SEARCH) {
+  return Number.isInteger(offset) && offset >= 0 && offset + pageSize <= resultWindow && offset % pageSize === 0;
 }
 
-function inventoryPage(offset, count, total) {
-  const next = offset + LISTINGS_PER_SEARCH;
+function inventoryPage(offset, count, total, pageSize = LISTINGS_PER_SEARCH) {
+  const next = offset + pageSize;
   let pageStatus = 'unknown';
   if (Number.isSafeInteger(total) && total >= 0 && (!count || offset + count <= total)) {
-    if (next >= resultWindow && total >= resultWindow) pageStatus = 'limit';
+    if (!validPageOffset(next, pageSize) && (total > next || total >= resultWindow)) pageStatus = 'limit';
     else if (offset + count >= total) pageStatus = 'end';
-    else if (count === LISTINGS_PER_SEARCH) pageStatus = 'more';
+    else if (count === pageSize) pageStatus = 'more';
   }
   return {offset, nextOffset: pageStatus === 'more' ? next : null, pageStatus};
 }

@@ -23,10 +23,18 @@ function approvedOAuth(env, clientId = env.EBAY_CLIENT_ID, clientSecret = env.EB
     bounded(clientId, 512) && !clientId.includes(":") && bounded(clientSecret, 2048);
 }
 
-function quotaLimit(value) {
+function searchPageSize(env) {
+  const setting = env.POT_EBAY_SEARCH_LISTINGS_PER_SEARCH;
+  if (setting === undefined) return LISTINGS_PER_SEARCH;
+  return typeof setting === "string" && setting === setting.trim() && /^(?:[1-9]|10)$/.test(setting) ? Number(setting) : null;
+}
+
+function callsPerPage(pageSize) { return 2 + pageSize; }
+
+function quotaLimit(value, minimum) {
   if (!/^[1-9][0-9]{0,5}$/.test(value || "")) return null;
   const count = Number(value);
-  return count >= PROVIDER_CALLS_PER_SEARCH ? count : null;
+  return count >= minimum ? count : null;
 }
 
 function regularEbaySearchPolicy(env = process.env) {
@@ -40,8 +48,11 @@ function regularEbaySearchPolicy(env = process.env) {
       !env.POT_EBAY_SEARCH_CLIENT_ID || !env.POT_EBAY_SEARCH_CLIENT_SECRET ||
       !approvedOAuth(env, env.POT_EBAY_SEARCH_CLIENT_ID, env.POT_EBAY_SEARCH_CLIENT_SECRET)) return null;
 
-  const minute = quotaLimit(env.POT_EBAY_SEARCH_API_LIMIT_PER_MINUTE);
-  const day = quotaLimit(env.POT_EBAY_SEARCH_API_LIMIT_PER_DAY);
+  const pageSize = searchPageSize(env);
+  if (pageSize === null) return null;
+  const minimum = callsPerPage(pageSize);
+  const minute = quotaLimit(env.POT_EBAY_SEARCH_API_LIMIT_PER_MINUTE, minimum);
+  const day = quotaLimit(env.POT_EBAY_SEARCH_API_LIMIT_PER_DAY, minimum);
   if (minute === null || day === null || minute > day) return null;
   try {
     parseLegacyOwnerHold(env.EBAY_DELETION_LEGACY_HOLD_MANIFEST, env.EBAY_DELETION_LEGACY_HOLD_SHA256, {
@@ -52,7 +63,7 @@ function regularEbaySearchPolicy(env = process.env) {
   } catch {
     return null;
   }
-  return { minute, day };
+  return pageSize === LISTINGS_PER_SEARCH ? {minute, day} : {minute, day, pageSize};
 }
 
 // Run only after validating the gateway's IAP assertion and before rewriting Host.
@@ -64,6 +75,6 @@ function gatewayEbaySearchSurface(headers, env, regularPolicy) {
 }
 
 module.exports = {
-  approvedOAuth, gatewayEbaySearchSurface, regularEbaySearchPolicy,
+  approvedOAuth, gatewayEbaySearchSurface, regularEbaySearchPolicy, searchPageSize, callsPerPage,
   LISTINGS_PER_SEARCH, PREVIEW_APP_HOST, PROVIDER_CALLS_PER_SEARCH, QUEUE_BUCKET, SURFACE_HEADER,
 };

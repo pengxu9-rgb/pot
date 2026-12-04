@@ -423,3 +423,37 @@ test("listing photos mount on expansion and retain the listing link after an ima
   toggle(false);
   assert.equal(panel.find(node => node.type === "img" || node.type === "a").length, 0);
 });
+
+test("regular printing searches can read a second three-listing page; the caller cannot choose the page size", async () => {
+  const env = {...live, ...permanentSearchEnv(), POT_EBAY_SEARCH_LISTINGS_PER_SEARCH:"3"};
+  const signed = {...admission, [SURFACE_HEADER]:"regular"};
+  const offsets = [];
+  const handle = createInviteOffersHandler({env, now:()=>NOW, search:async (_, {offset}) => {
+    offsets.push(offset);
+    return {offers:[], coverage:{source:"ebay_us", maxListings:3, checkedListings:0, exhaustive:false,
+      offset, pageStatus:offset ? "end" : "more", nextOffset:offset ? null : 3}};
+  }});
+  const body = {query:"Dark Charizard 21/82"};
+  const first = await handle(req(body,signed));
+  assert.equal(first.status, 200);
+  const next = (await first.json()).coverage.nextOffset;
+  const second = await handle(req({...body, offset:next},signed));
+  assert.equal(second.status, 200);
+  assert.equal((await second.json()).coverage.pageStatus, "end");
+  assert.equal((await handle(req({...body, offset:2},signed))).status, 400);
+  assert.equal((await handle(req({...body, pageSize:10},signed))).status, 400);
+  assert.deepEqual(offsets, [0,3]);
+});
+
+test('upstream and Pot throttles have distinct response codes and honor Retry-After', async () => {
+  const env = {...live,...permanentSearchEnv()};
+  for (const code of ['beta_usage_limit','ebay_upstream_usage_limit']) {
+    const handle = createInviteOffersHandler({env,now:()=>NOW,search:async()=>{
+      throw Object.assign(Error('private'),{code,retryAfter:35});
+    }});
+    const response = await handle(req(undefined,{...admission,[SURFACE_HEADER]:'regular'}));
+    assert.equal(response.status,429);
+    assert.equal(response.headers.get('retry-after'),'35');
+    assert.deepEqual(await response.json(),{error:code});
+  }
+});

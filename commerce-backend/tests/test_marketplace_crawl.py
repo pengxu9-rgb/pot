@@ -79,6 +79,24 @@ class PublicMarketplaceCrawlTests(unittest.TestCase):
         with self.assertRaisesRegex(CrawlBlocked, "source_access_not_authorized"):
             crawler.detail(EBAY)
 
+    def test_access_rules_timeout_never_dispatches_product_search(self):
+        for source in ("snkrdunk", "mercari"):
+            with self.subTest(source=source):
+                crawler, _ = self.crawler()
+                with patch.object(crawler, "_request", side_effect=TimeoutError()) as request:
+                    result = crawler.search(source, "Dark Charizard 21/82")
+                self.assertEqual(result["message"], "robots_unavailable")
+                self.assertEqual([call.args[2] for call in request.call_args_list], ["robots"])
+
+    def test_reachable_snkr_page_with_only_navigation_has_no_listing_links(self):
+        from urllib.parse import urlencode
+        query = "Dark Charizard 21/82"
+        search = "https://snkrdunk.com/search?" + urlencode({"keywords": query})
+        crawler, _ = self.crawler({search: '<a href="/about">About</a>'})
+        result = crawler.search("snkrdunk", query)
+        self.assertEqual(result["message"], "public_search_has_no_listing_links")
+        self.assertEqual(result["listings"], [])
+
     def test_enabled_transport_still_rejects_private_api_paths_and_private_dns(self):
         with self.assertRaisesRegex(CrawlBlocked, "marketplace_path_not_allowed"):
             PublicHTMLFetch(enabled=True)("https://jp.mercari.com/api/private")
@@ -305,8 +323,8 @@ class PublicMarketplaceCrawlTests(unittest.TestCase):
             with self.subTest(label):
                 crawler, _ = self.crawler({search: page} if page else {})
                 result = crawler.search("snkrdunk", query)
-                self.assertEqual((result["status"], result["message"]), ("blocked", "public_search_unavailable"))
-                self.assertTrue(result["discovery_error"])
+                self.assertEqual((result["status"], result["message"]), ("blocked", "http_403" if page else "public_search_unavailable"))
+                self.assertEqual(result["discovery_error"], "http_403" if page else "public_search_unavailable")
                 self.assertEqual(result["listings"], [])
         # Only the "no match" outcome is rewritten. A different block after an unreadable search keeps its own reason.
         crawler, _ = self.crawler({SNKR_USED: "<html><form action='/login'><input type='password'></form></html>"}, snkr_seed_urls=[SNKR_USED])
@@ -518,7 +536,7 @@ class PublicMarketplaceCrawlTests(unittest.TestCase):
                 self.assertLessEqual(len(fetch.calls), 8)
 
     def test_ambiguous_mirror_title_is_not_excluded_at_discovery(self):
-        from pokemon_index.listing_evidence import conflicting_ball_mirror
+        from pokemon_index.marketplace_query import conflicting_ball_mirror
         for title in ("Master Ball [SV2a 153/165]", "Pikachu reverse holo", "モンボミラーではありません",
                       "ピカチュウ モンスターボールミラー / マスターボールミラー"):
             with self.subTest(title=title):

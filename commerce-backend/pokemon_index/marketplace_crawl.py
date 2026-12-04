@@ -29,7 +29,8 @@ from .ebay_discovery import browse_urls as validate_ebay_browse_urls, listing_an
 from .mercari_discovery import preload_product_urls
 from .public_robots import RobotsPolicy
 from .seller_evidence import extracted_seller, seller_identity, snkr_seller_summary
-from .listing_evidence import MIRROR_TERMS, conflicting_ball_mirror, extracted_listing_evidence, platform_product_reference
+from .listing_evidence import extracted_listing_evidence, platform_product_reference
+from .marketplace_query import MIRROR_TERMS, conflicting_ball_mirror
 
 USER_AGENT = "PokemonPublicResearch/1.0"
 HOSTS = {"mercari": {"jp.mercari.com"}, "ebay_us": {"www.ebay.com", "ebay.com"},
@@ -590,7 +591,10 @@ class Crawler:
     def _allowed(self, url, source):
         origin = "https://" + urlsplit(url).hostname
         if origin not in self._robots:
-            status, body, _ = self._request(origin + "/robots.txt", source, "robots")
+            try:
+                status, body, _ = self._request(origin + "/robots.txt", source, "robots")
+            except OSError:
+                raise CrawlBlocked("robots_unavailable") from None
             if status != 200:
                 raise CrawlBlocked("robots_unavailable")
             robot = RobotsPolicy(body)
@@ -861,7 +865,13 @@ class Crawler:
                         except (ValueError, TypeError):
                             pass
                 except (CrawlBlocked, OSError, TimeoutError) as exc:
-                    result["discovery_error"] = str(exc)[:160]
+                    known = {"robots_unavailable", "robots_disallowed", "robots_pacing_requires_scheduled_crawl",
+                             "http_403", "http_429", "public_page_challenge", "login_required",
+                             "crawl_budget_exhausted", "shared_dispatch_denied", "redirect_limit"}
+                    reason = str(exc) if isinstance(exc, CrawlBlocked) else None
+                    result["discovery_error"] = reason if reason in known else "public_search_unavailable"
+                    if reason in {"http_429", "shared_dispatch_denied", "crawl_budget_exhausted", "robots_unavailable"}:
+                        raise
                 if not links:
                     seed_fallback = True
                     grounded = (len(query_context["numbers"]) == 1 or
@@ -891,6 +901,8 @@ class Crawler:
                         except ET.ParseError as exc:
                             raise CrawlBlocked("invalid_public_sitemap") from exc
                     if not links:
+                        if "discovery_error" not in result and not self.seeds and not self.sitemaps:
+                            raise CrawlBlocked("public_search_has_no_listing_links")
                         raise CrawlBlocked("query_mapping_required")
                     result["message"] = "query_bound_public_seed_research"
                 else:
@@ -1036,5 +1048,5 @@ class Crawler:
         # an HTTP 403 or a challenge page ended as "no matching listing".
         if ("discovery_error" in result and result["status"] == "blocked"
                 and result["message"] == "query_mapping_required"):
-            result["message"] = "public_search_unavailable"
+            result["message"] = result["discovery_error"]
         return result

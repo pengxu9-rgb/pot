@@ -57,6 +57,10 @@ function betaScope(env=process.env,now=Date.now()){
     imageNamespace:env.POKEMON_CREATOR_IMAGE_NAMESPACE,retentionMs:RETENTION_MS,readOnlyCrawl,readOnlyEbay,
     ebayReadAvailable:readOnlyEbay&&env.POKEMON_CREATOR_STATE_MAINTENANCE==="false"&&
       Date.parse(env.POKEMON_COMMERCE_EBAY_READ_UNTIL)>now,
+    marketReadPreview: env.POT_SHOPPER_CANDIDATE_MARKET_READS==="true" && env.POT_SHOPPER_CANDIDATE_ENABLED==="true" &&
+      env.POT_SHOPPER_CANDIDATE_GRADED_SEARCH_ENABLED==="true" && env.POKEMON_COMMERCE_BETA_CRAWL==="marketplaces_readonly_v1" &&
+      /^pot-beta-app-shopprev-[0-9a-f]{12}$/.test(env.K_REVISION||"") && Date.parse(env.POT_SHOPPER_CANDIDATE_UNTIL)>now &&
+      Date.parse(env.POT_SHOPPER_CANDIDATE_UNTIL)-now<=2*60*60_000,
     shopifyBuying:env.POKEMON_SHOPIFY_BUYING_ENABLED==="true",manualMercariHandoff,bnsSandboxPreview,bnsSandboxOrders,
     researchSources:readOnlyEbay?["ebay_us"]:(manualMercariHandoff||bnsSandboxPreview||env.POKEMON_COMMERCE_BETA_CRAWL==="marketplaces_readonly_v1")?["snkrdunk","mercari"]:["snkrdunk"]};
 }

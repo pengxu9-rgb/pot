@@ -645,3 +645,29 @@ test('only allowed listing photos from the exact eligible detail can reach a gra
     assert.equal(h.calls.length,3);
   }
 });
+
+test('configured three-listing pages advance by three and recheck each seller', async () => {
+  let page = 0, reservations = 0;
+  const h = fixture({overrides:{...permanentSearchEnv(),POT_EBAY_SEARCH_LISTINGS_PER_SEARCH:'3'},
+    reserveProviderCalls:async () => { reservations++; },
+    searchReply:() => json({itemSummaries:(page ? [4] : [1,2,3]).map(summary), offset:3*page++, limit:3, total:4}),
+    detailReply:n => json(graded(n)), log() {}});
+  const first = await h.provider.search('Japanese PSA 10', {filters:baseFilters});
+  const last = await h.provider.search('Japanese PSA 10', {filters:baseFilters,offset:first.coverage.nextOffset});
+  assert.equal(first.coverage.maxListings, 3);
+  assert.equal(first.coverage.nextOffset, 3);
+  assert.equal(last.coverage.pageStatus, 'end');
+  assert.equal(reservations, 2);
+  assert.deepEqual(h.calls.filter(c=>c.url.pathname.endsWith('search')).map(c=>c.url.searchParams.get('limit')), ['3','3']);
+  assert.equal(h.calls.filter(c=>c.url.pathname.includes('/item/')).length, 4);
+});
+
+test('a real upstream limit preserves a bounded retry signal independently from Pot reservations', async () => {
+  for (const [value,seconds] of [['75',75],[new Date(NOW+90000).toUTCString(),90],['yesterday',60],['2029',2029],['2028-01-02',60]]) {
+    const h=fixture({overrides:permanentSearchEnv(), reserveProviderCalls:async()=>{},
+      searchReply:()=>new Response(null,{status:429,headers:{'Retry-After':value}}),log(){}});
+    await assert.rejects(h.provider.search('Pikachu'),
+      error=>error.code==='ebay_upstream_usage_limit' && error.retryAfter===seconds);
+    assert.equal(h.calls.length,2);
+  }
+});

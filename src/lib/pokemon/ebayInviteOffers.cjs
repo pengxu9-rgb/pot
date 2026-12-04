@@ -7,7 +7,7 @@ const { createRuntimeDeletionLedger } = require('./ebayDeletionRuntime.cjs');
 const { boundedJSON, createGoogleObjectBackend } = require('./googleObjectBackend.cjs');
 const { parseLegacyOwnerHold } = require('./legacyOwnerHold.cjs');
 const { PROJECT, SERVICE, STATE_BUCKET } = require('./betaScope.cjs');
-const { approvedOAuth, regularEbaySearchPolicy, LISTINGS_PER_SEARCH, PROVIDER_CALLS_PER_SEARCH, QUEUE_BUCKET } = require('./ebaySearchConfig.cjs');
+const { approvedOAuth, regularEbaySearchPolicy, callsPerPage, LISTINGS_PER_SEARCH, PROVIDER_CALLS_PER_SEARCH, QUEUE_BUCKET } = require('./ebaySearchConfig.cjs');
 
 const { languageNames, validInventoryFilters, validPageOffset, inventoryPage, providerPriceFilter, matchesInventory } = require('./ebayInventoryFilters.cjs');
 
@@ -15,7 +15,6 @@ const api = 'https://api.ebay.com';
 const marketplace = 'EBAY_US';
 const singleCardCategory = '183454';
 const cardGame = 'Pokémon TCG';
-const maxResults = LISTINGS_PER_SEARCH;
 // Detail calls run a few at a time: ten in a row would take most of the time allowed for one search.
 const detailConcurrency = 5;
 const maxPreviewBudget = 4 * PROVIDER_CALLS_PER_SEARCH;
@@ -143,7 +142,9 @@ function listingOffer(item, reference, observedAt) {
 const writeDiagnostic = line => { try { process.stdout.write(JSON.stringify(line) + '\n'); } catch { /* logging never fails a search */ } };
 
 function createEbayInviteOffers({ env = process.env, fetchImpl = fetch, now = Date.now, deletionGuard, reserveProviderCalls, log = writeDiagnostic } = {}) {
-  const regular = typeof reserveProviderCalls === 'function' && regularEbaySearchPolicy(env) !== null;
+  const policy = typeof reserveProviderCalls === 'function' ? regularEbaySearchPolicy(env) : null;
+  const regular = policy !== null;
+  const maxResults = policy?.pageSize ?? LISTINGS_PER_SEARCH;
   const config = regular ? { until: Infinity } : liveConfiguration(env, now());
   const clientId = regular ? env.POT_EBAY_SEARCH_CLIENT_ID : env.EBAY_CLIENT_ID;
   const clientSecret = regular ? env.POT_EBAY_SEARCH_CLIENT_SECRET : env.EBAY_CLIENT_SECRET;
@@ -167,8 +168,25 @@ function createEbayInviteOffers({ env = process.env, fetchImpl = fetch, now = Da
       if (seenStatus === undefined || seenStatus === 200) scope.diagnostic.http[scope.diagnostic.stage] = requestSignal.aborted ? 'aborted' : response.status;
     }
     if (requestSignal.aborted || response.status !== 200) {
+      const retryHeader = response.headers?.get('retry-after');
       if (response.body) await response.body.cancel().catch(() => {});
       if (!requestSignal.aborted && allowMissing && response.status === 404) return null;
+      if (!requestSignal.aborted && regular && response.status === 429) {
+        let retryAfter = 60;
+        if (typeof retryHeader === 'string') {
+          const trimmed = retryHeader.trim();
+          if (/^[0-9]{1,9}$/.test(trimmed)) {
+            retryAfter = Math.max(1, Number(trimmed));
+          } else {
+            const parsedDate = Date.parse(trimmed);
+            if (Number.isFinite(parsedDate) && new Date(parsedDate).toUTCString() === trimmed) {
+              retryAfter = Math.max(1, Math.ceil((parsedDate - now()) / 1000));
+            }
+          }
+        }
+        const err = Object.assign(new Error('ebay_upstream_usage_limit'), { code: 'ebay_upstream_usage_limit', retryAfter });
+        throw err;
+      }
       fail(unavailable);
     }
     const data = await boundedJSON(response, maxBytes);
@@ -178,9 +196,10 @@ function createEbayInviteOffers({ env = process.env, fetchImpl = fetch, now = Da
 
   async function search(query, { signal, principal, filters, offset } = {}) {
     if (!config || now() >= config.until) fail(disabled);
+    const paged = Boolean(filters) || (regular && maxResults < LISTINGS_PER_SEARCH);
     if (typeof query !== 'string' || query.length < 2 || !boundedText(query, 120) ||
         filters !== undefined && !validInventoryFilters(filters) ||
-        offset !== undefined && (!filters || !validPageOffset(offset))) fail(invalidQuery);
+        offset !== undefined && (!paged || !validPageOffset(offset, maxResults))) fail(invalidQuery);
     if ((!regular && (inFlight || remaining < PROVIDER_CALLS_PER_SEARCH)) ||
         (signal !== undefined && (!(signal instanceof AbortSignal) || signal.aborted))) fail(unavailable);
     if (!regular) inFlight = true;
@@ -191,7 +210,7 @@ function createEbayInviteOffers({ env = process.env, fetchImpl = fetch, now = Da
     try {
       guard ??= productionDeletionGuard(env);
       const deadline = Math.min(config.until, now() + maxOperationMs + (regular ? 8000 : 0));
-      const requestScope = { deadline, signal, remaining: PROVIDER_CALLS_PER_SEARCH, diagnostic };
+      const requestScope = { deadline, signal, remaining: callsPerPage(maxResults), diagnostic };
       const before = await guard.begin(deadline, signal);
       diagnostic.stage = 'reserve';
       if (regular) await reserveProviderCalls({ signal, principal });
@@ -210,11 +229,11 @@ function createEbayInviteOffers({ env = process.env, fetchImpl = fetch, now = Da
       const searchParams = new URLSearchParams({ q: query, limit: String(maxResults), category_ids: singleCardCategory,
         filter: filters ? listingFilter + ',conditionIds:{2750},' + providerPriceFilter(filters.maxPriceExclusiveMinor) : listingFilter,
         aspect_filter: `categoryId:${singleCardCategory},Game:{${cardGame}}` + (filters ? `,Language:{${languageNames[filters.language]}}` : '') });
-      if (filters) searchParams.set('offset', String(offset ?? 0));
+      if (paged) searchParams.set('offset', String(offset ?? 0));
       const summary = await request(`/buy/browse/v1/item_summary/search?${searchParams}`, { method: 'GET', headers }, requestScope, 393_216);
       const entries = summary?.itemSummaries ?? (summary?.total === 0 ? [] : null);
       if (!Array.isArray(entries) || entries.length > maxResults) fail(unavailable);
-      if (filters && ((offset > 0 || summary.offset !== undefined) && summary.offset !== (offset ?? 0) ||
+      if (paged && ((offset > 0 || summary.offset !== undefined) && summary.offset !== (offset ?? 0) ||
           summary.limit !== undefined && summary.limit !== maxResults)) fail(unavailable);
       diagnostic.summaries = entries.length;
       if (Number.isInteger(summary?.total)) diagnostic.total = summary.total;
@@ -273,10 +292,11 @@ function createEbayInviteOffers({ env = process.env, fetchImpl = fetch, now = Da
       const offers = filters ? publicCandidates.filter(candidate => candidate.matches).map(({offer}) => ({...offer,
         language: filters.language, grader: filters.grader, grade: filters.grade})) : publicCandidates.map(candidate => candidate.offer);
       Object.assign(diagnostic, { outcome: 'ok', stage: 'done', suppressed: candidates.length - publicCandidates.length, offers: offers.length });
-      return filters ? {offers, coverage: {source: 'ebay_us', checkedListings: publicCandidates.length,
-        maxListings: maxResults, exhaustive: false, ...inventoryPage(offset ?? 0, entries.length, summary.total)}} : {offers};
+      return paged ? {offers, coverage: {source: 'ebay_us', checkedListings: publicCandidates.length,
+        maxListings: maxResults, exhaustive: false, ...inventoryPage(offset ?? 0, entries.length, summary.total, maxResults)}} : {offers};
     } catch (error) {
       if (regular && error?.code === 'beta_usage_limit') { diagnostic.outcome = 'usage_limit'; throw error; }
+      if (regular && error?.code === 'ebay_upstream_usage_limit') { diagnostic.outcome = 'upstream_usage_limit'; throw error; }
       fail(unavailable);
     } finally {
       if (!regular) inFlight = false;
