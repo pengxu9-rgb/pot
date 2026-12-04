@@ -7,6 +7,7 @@ import Link from "next/link";
 import EbayOfferDetails from "./EbayOfferDetails";
 import type {Card} from "@/lib/pokemon/types";
 const { listingPhotoUrl } = require("@/lib/pokemon/listingEvidence.cjs");
+const {printingSearch,matchesPrinting}=require("@/lib/pokemon/ebayPrintingMatch.cjs");
 import styles from "./EbayInvitePanel.module.css";
 import pot from "./MobileAgent.module.css";
 
@@ -64,15 +65,13 @@ function errorMessage(status: number) {
   return "eBay search is temporarily unavailable. Try again in a moment.";
 }
 
-export function PrintingEbayOffers({card,grade=""}:{card:Card;grade?:string}) {
-  const language=card.language==="ja"?"Japanese":card.language==="en"?"English":"";
-  const coordinates=[card.set_code,card.collector_number,language,/^(?:10|[1-9](?:\.5)?)$/.test(grade)?"PSA "+grade:""].filter(Boolean).join(" ");
-  const term=[card.name.trim(),coordinates].join(" ");
-  if (!language || !card.name.trim() || !card.set_code || !card.collector_number || term.length>120) return null;
-  return <EbayInvitePanel key={card.card_id+"|"+term} mode="live" printingQuery={term}/>;
+export function PrintingEbayOffers({card,grade="",standalonePage=false}:{card:Card;grade?:string;standalonePage?:boolean}) {
+  const target=printingSearch(card,grade);
+  if(!target)return null;
+  return <EbayInvitePanel key={card.card_id+"|"+target.query} mode="live" printing={target} standalonePage={standalonePage}/>;
 }
 
-export default function EbayInvitePanel({mode,printingQuery}:{mode:Results["mode"];printingQuery?:string}) {
+export default function EbayInvitePanel({mode,printing,standalonePage=false}:{mode:Results["mode"];printing?:ReturnType<typeof printingSearch>;standalonePage?:boolean}) {
   const [query, setQuery] = useState("");
   const [state, setState] = useState<SearchState>({ status: "ready" });
   const request = useRef<AbortController | null>(null);
@@ -116,7 +115,7 @@ export default function EbayInvitePanel({mode,printingQuery}:{mode:Results["mode
 
   async function search(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const term = printingQuery ?? query.trim();
+    const term = printing?.query ?? query.trim();
     if (!term || request.current) return;
     const controller = new AbortController();
     request.current = controller;
@@ -139,7 +138,10 @@ export default function EbayInvitePanel({mode,printingQuery}:{mode:Results["mode
       }
       const results = parseResults(await response.json());
       if (controller.signal.aborted) return;
-      if (results?.mode === mode) setState({ status: "results", query: term, results });
+      if (results?.mode === mode) {
+        const visible=printing?{...results,offers:results.offers.filter(offer=>matchesPrinting(printing,offer.title))}:results;
+        setState({status:"results",query:term,results:visible});
+      }
       else setState({ status: "failed", message: errorMessage(502) });
     } catch {
       if (!controller.signal.aborted) setState({ status: "failed", message: errorMessage(502) });
@@ -152,15 +154,16 @@ export default function EbayInvitePanel({mode,printingQuery}:{mode:Results["mode
     {searching && <p className={styles.message} role="status">Searching eBay US…</p>}
     {state.status==="failed" && <p className={`${styles.message} ${styles.error}`} role="alert">{state.message}</p>}
     {state.status==="expired" && <p className={styles.message} role="status">Search again for current listings.</p>}
-    {state.status==="results" && <OfferResults query={state.query} results={state.results}/>}
+    {state.status==="results" && <OfferResults query={state.query} results={state.results} printing={!!printing}/>}
   </>;
-  if (printingQuery) return <section className={styles.results} aria-label="eBay US listings for the selected printing">
+  if (printing) return <section className={styles.results} aria-label="eBay US listings for the selected printing">
     <h3>eBay US</h3>
-    <p className={styles.resultMeta}>Find candidate listings on eBay. Check each seller’s description for the printing and grade.</p>
+    <p className={styles.resultMeta}>Pot checks the seller’s title for the card name, set and number. Confirm the finish and condition in the listing.</p>
     <form className={styles.form} method="post" onSubmit={search}>
       <div className={styles.formRow}><button type="submit" disabled={searching}>Check eBay for this printing</button></div>
     </form>
     {responseContent}
+    {state.status==="results" && standalonePage && <a className={styles.back} href="/creator/pokemon-collector/ebay">Search eBay US manually</a>}
   </section>;
   return (
     <main className={styles.page}>
@@ -198,7 +201,7 @@ export default function EbayInvitePanel({mode,printingQuery}:{mode:Results["mode
   );
 }
 
-function OfferResults({ query, results }: { query: string; results: Results }) {
+function OfferResults({ query, results, printing=false }: { query: string; results: Results; printing?:boolean }) {
   const { offers, mode, observedAt } = results;
   const synthetic = mode === "synthetic";
 
@@ -206,7 +209,8 @@ function OfferResults({ query, results }: { query: string; results: Results }) {
     <section className={styles.results} aria-labelledby="ebay-offers-heading">
       <h2 id="ebay-offers-heading">Results for “{query}”</h2>
       <p className={styles.resultMeta} role="status">
-        {offers.length ? `${offers.length} ${offers.length === 1 ? "listing" : "listings"}` : "No listings found. Try adding a set name or collector number."}
+        {offers.length ? `${offers.length} ${printing?"candidate ":""}${offers.length === 1 ? "listing" : "listings"}` :
+          printing?"No seller title in this search matched the selected card’s details.":"No listings found. Try adding a set name or collector number."}
         {!synthetic && offers.length > 0 && <> · Checked <time dateTime={observedAt}>{checkedAt.format(new Date(observedAt))} UTC</time></>}
       </p>
       {offers.length > 0 && <ul className={styles.list}>
