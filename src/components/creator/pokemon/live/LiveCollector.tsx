@@ -218,7 +218,9 @@ function Scan({
     <div className={thumbnail?`${s.scan} ${s.thumbnail}`:s.scan}>
       {state.status !== "recorded" ? (
         <div className={s.noImage}>
-          Image unavailable{!thumbnail&&!compactCaption&&<span>{state.message}</span>}
+          {compactCaption && !thumbnail && state.message
+            ? <details><summary>Image unavailable</summary><span>{state.message}</span></details>
+            : <>Image unavailable{!thumbnail&&<span>{state.message}</span>}</>}
           {!thumbnail&&state.status === "failed" && (
             <button
               type="button"
