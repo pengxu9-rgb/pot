@@ -4,11 +4,13 @@ import { createContext, useEffect, useRef, useState, type ReactNode } from "reac
 import type { Card } from "@/lib/pokemon/types";
 import { pokemonApi as api } from "../../pokemonClient";
 import type { Detail } from "./LiveCollector";
+import type { ReferenceRead } from "./ReferenceArtwork";
 
 type ArtworkRead = { detail: Detail } | { error: string };
 type ArtworkBatch = { schema: string; rows: { card_id: string; detail: Detail | null }[] };
 export const CurrentDetails = createContext<{
   reads: Map<string, ArtworkRead>;
+  referenceReads: Map<string,ReferenceRead>;
   cards: Detail[];
   retry: (id: string, failedImage?: Detail["media_evidence"]) => void;
   requested: Set<string>;
@@ -24,6 +26,7 @@ export function CurrentCards({
 }) {
   const key = JSON.stringify([...new Set(cards.map((c) => c.card_id))]);
   const [state, setState] = useState<{ key: string; reads: Map<string, ArtworkRead> }>({ key: "", reads: new Map() });
+  const [referenceReads] = useState(()=>new Map<string,ReferenceRead>());
   const active = useRef<{ key: string; controller: AbortController; retrying: Set<string> } | null>(null);
   useEffect(() => {
     const controller = new AbortController();
@@ -88,7 +91,7 @@ export function CurrentCards({
   };
   const current = Array.from(reads.values()).flatMap(row => "detail" in row ? [row.detail] : []);
   return (
-    <CurrentDetails.Provider value={{ cards: current, reads, retry, requested: new Set(cards.map(c => c.card_id)) }}>
+    <CurrentDetails.Provider value={{ cards: current, reads, referenceReads, retry, requested: new Set(cards.map(c => c.card_id)) }}>
       {children}
     </CurrentDetails.Provider>
   );

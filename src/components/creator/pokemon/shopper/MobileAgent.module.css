@@ -383,6 +383,17 @@
   height: 52px;
   overflow: hidden;
 }
+/* The compact seller heading retains the source credit for licensed reference artwork. */
+:global([data-pot-shopper]) .compactIdentity .miniArtwork:has([data-reference-artwork] > small) {
+  flex-basis: 98px;
+  width: 98px;
+  height: auto;
+}
+:global([data-pot-shopper]) .compactIdentity .miniArtwork > [data-reference-artwork]:has(> small) {
+  width: 100%;
+  height: auto;
+  grid-template-rows: 52px auto;
+}
 :global([data-pot-shopper]) .compactIdentity h2 { margin: 0 0 2px; }
 :global([data-pot-shopper]) .sheetHeader .compactIdentity { min-width: 0; }
 :global([data-pot-shopper]) .compactIdentity p { display: inline; margin-right: 6px; }

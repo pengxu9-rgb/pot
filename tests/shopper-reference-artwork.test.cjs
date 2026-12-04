@@ -231,3 +231,28 @@ test("ordinary references get one short label and only the first shared printing
   assert.deepEqual(referenceCaption(media, reverse, details), { label: "Shared artwork", message: null });
   assert.equal(referenceCaption({ ...media, current_endpoint: false }, card, details), null);
 });
+
+test("visible copies share a reference per catalog identity and release it with their view",async()=>{
+  const mount=require("./helpers/shopifyBuyingUiHarness.cjs"), calls=[], referenceReads=new Map();
+  const attach=(identity=H)=>mount("../live/ReferenceArtwork.tsx",{id:targetId,identity,name:"Pikachu",referenceReads},{
+    "../../pokemonClient":{pokemonApi:(op,body,signal)=>new Promise((resolve,reject)=>calls.push({resolve,reject,signal}))},
+  });
+  const first=attach(), second=attach(), other=attach("b".repeat(64));
+  assert.equal(calls.length,2);
+  first.dispose();
+  assert.equal(calls[0].signal.aborted,false);
+  const response={schema:"pokemon.private-reference-thumbnail.v1",card_id:targetId,identity_sha256:H,
+    reference:{provider:"Pokémon TCG data",native_id:"example-1",thumbnail:"dGlsZQ=="}};
+  calls[0].resolve(response);
+  await new Promise(setImmediate);second.update({});
+  assert.equal(second.find(e=>e.type==="img").length,1);
+  const third=attach();await new Promise(setImmediate);third.update({});
+  assert.equal(calls.length,2);assert.equal(third.find(e=>e.type==="img").length,1);
+  other.dispose();assert(calls[1].signal.aborted);
+  third.dispose();second.dispose();assert.equal(referenceReads.size,0);
+  const fresh=attach();assert.equal(calls.length,3);
+  calls[2].reject(Error("temporarily unavailable"));await new Promise(setImmediate);fresh.update({});
+  const retry=fresh.find(e=>e.type==="button")[0];
+  retry.props.onClick({preventDefault(){},stopPropagation(){}});fresh.update({});
+  assert.equal(calls.length,4);fresh.dispose();assert(calls[3].signal.aborted);
+});

@@ -952,6 +952,10 @@
   border-radius: 0;
 }
 .scan.thumbnail img { object-fit: contain; }
+.thumbnailReference:has(> small) { display: grid; grid-template-rows: minmax(0, 1fr) auto; }
+.thumbnailReference:has(> small) .scan { min-height: 0; }
+.thumbnailReference > small { padding-inline: 2px; }
+
 
 .root [role="note"],
 .root aside {

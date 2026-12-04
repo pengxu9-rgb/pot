@@ -306,7 +306,7 @@ function TitleReviewNote({ card }: { card: Card }) {
   );
 }
 // The mobile surface uses the same admitted image evidence and delivery path.
-export function CatalogArtwork({ card, lookupReference = false, thumbnail = false, compactCaption = false }: { card: Card; lookupReference?: boolean; thumbnail?: boolean; compactCaption?: boolean }) {
+export function CatalogArtwork({ card, lookupReference = true, thumbnail = false, compactCaption = false }: { card: Card; lookupReference?: boolean; thumbnail?: boolean; compactCaption?: boolean }) {
   const state = useContext(CurrentDetails);
   const read = state?.reads.get(card.card_id);
   if (!state?.requested.has(card.card_id)) return <div>Image unavailable</div>;
@@ -316,7 +316,7 @@ export function CatalogArtwork({ card, lookupReference = false, thumbnail = fals
   if (lookupReference && detail.reference_lookup_available && detail.primary_image?.status === "missing" &&
       !detail.media_evidence && !detail.source_scan_hold && !detail.card.variant_dimension_hold)
     return <ReferenceArtwork key={card.card_id+detail.primary_image.identity_sha256} id={card.card_id}
-      identity={detail.primary_image.identity_sha256} name={detail.card.name} thumbnail={thumbnail} compactCaption={compactCaption}/>;
+      identity={detail.primary_image.identity_sha256} name={detail.card.name} referenceReads={state.referenceReads} thumbnail={thumbnail} compactCaption={compactCaption}/>;
   return <Scan card={detail.card} media={detail.media_evidence} numberHeld={detail.source_scan_hold || !!detail.card.variant_dimension_hold}
     peerDetails={state.cards} thumbnail={thumbnail} compactCaption={compactCaption} />;
 }
