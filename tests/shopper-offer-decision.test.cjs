@@ -76,3 +76,14 @@ test("including the purchase fee shows the estimate and removes the misleading i
 test("unsupported seller grades never earn an inspection recommendation", () => {
   assert.equal(decide([cases.find(row=>row.id==="unsupported-grade-value").offer]),null);
 });
+test("last-seen Shopify ask stays visible next to current platforms without joining the price comparison", () => {
+  const old=item("shopify","999",1,{fresh_until:new Date(clock).toISOString()});
+  const result=decide([old,mercari,snkr]);
+  assert.equal(result.recommendedOfferId,snkr.offer_id);
+  assert.match(result.reason,/Mercari/);
+  assert.match(result.rows.at(-1).label,/Last seen/);
+  assert.equal(result.rows.at(-1).price,"¥1");
+  assert.equal(decide([old]).recommendedOfferId,undefined);
+  assert.equal(decide([old]).title,"Last seen on Shopify");
+  assert.equal(decide([old],{requestedPsaGrade:"8"}),null);
+});

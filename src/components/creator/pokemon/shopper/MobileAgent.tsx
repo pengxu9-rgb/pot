@@ -106,7 +106,7 @@ export default function MobileAgent({Workspace,listingFilters,browsingBeta=false
       if(a.shopify.pending)return {text:"Checking…"};
       if(liveShopify)return {
         text:count(returnedShopifyCount)+(visibleShopifyCount===returnedShopifyCount?"":` · ${visibleShopifyCount} shown`),
-        detail:`${returnedShopifyStores} ${returnedShopifyStores===1?"store":"stores"} reported${seconds}. Prices are current for 60 seconds. Listings stay on screen for 10 minutes; recheck a price before buying.`,
+        detail:`${returnedShopifyStores} ${returnedShopifyStores===1?"store":"stores"} reported${seconds}. Recheck the price before buying.`,
         tone:"ok",
       };
       if(a.shopify.error)return {text:"Couldn’t load listings",detail:a.shopify.error,tone:"warn"};

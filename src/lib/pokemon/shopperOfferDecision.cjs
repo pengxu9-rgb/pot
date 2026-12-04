@@ -5,6 +5,7 @@ const {offerEvidence, groupComparableOffers, listingKey} = require("./offerEvide
 const {wordingCautions} = require("./likelyMatch.cjs");
 const {money} = require("./mobileAgent.cjs");
 const {snkrdunkReferenceEstimate} = require("./shopperOfferFilters.cjs");
+const {relativeTime} = require("./displayTime.cjs");
 const {sourceReadAllowed} = require("./sourceReadiness.cjs");
 
 const markets = new Map([["mercari", "Mercari"], ["snkrdunk", "SNKRDUNK"], ["shopify", "Shopify stores"]]);
@@ -31,9 +32,7 @@ function inspectEvidence(offer, e, exact, cardId) {
   return {strength: 0, label: "Printing unconfirmed"};
 }
 
-function shopperOfferDecision({offers, research, cardId, cardName, requestedPsaGrade = "", showSnkrdunkFeeEstimate = false, clock = Date.now(), certificateResults = {}} = {}) {
-  if (!cardId || (research?.card_id && research.card_id !== cardId)) return null;
-  const observations = comparisonQuality(offers, cardId, clock, certificateResults, requestedPsaGrade).rows;
+function currentDecision({observations, research, cardId, cardName, requestedPsaGrade, showSnkrdunkFeeEstimate, clock}) {
   const byOffer = new Map();
   for (const {offer, section, reasons} of observations) {
     if (!markets.has(offer.source) || !listingKey(offer) || !offer.offer_id || offer.card_id !== cardId ||
@@ -95,6 +94,28 @@ function shopperOfferDecision({offers, research, cardId, cardName, requestedPsaG
   return {kind: rows.length === 1 ? "single" : "comparison", title: rows.length === 1 ? source + " item price" : "Compare item prices",
     reason: currencies.size > 1 ? "These listings use different currencies. Shipping is extra." : grades.size > 1 ?
       "The sellers report different grades or conditions." : "The listings do not establish the same printing, grade and quantity.", rows};
+}
+
+function shopperOfferDecision({offers, research, cardId, cardName, requestedPsaGrade = "", showSnkrdunkFeeEstimate = false,
+  clock = Date.now(), certificateResults = {}} = {}) {
+  if (!cardId || (research?.card_id && research.card_id !== cardId)) return null;
+  const observations = comparisonQuality(offers, cardId, clock, certificateResults, requestedPsaGrade).rows;
+  const decision = currentDecision({observations, research, cardId, cardName, requestedPsaGrade, showSnkrdunkFeeEstimate, clock});
+  if (decision?.rows.some(row => row.source === markets.get("shopify")) ||
+      (research?.source_readiness !== undefined && !sourceReadAllowed(research, "shopify"))) return decision;
+  for (const {offer, section, reasons} of observations) {
+    if (offer.source !== "shopify" || !offer.offer_id || !listingKey(offer) || section !== "review" || offer.card_id !== cardId ||
+        reasons.some(reason => ["grade_unsupported", "grade_filter_invalid", "target_dimensions_unknown"].includes(reason))) continue;
+    const e = offerEvidence(offer, clock);
+    if (e.freshness !== "expired" || e.reviewRequired || !e.hasPrice || offer.price_minor <= 0 || e.availability !== "available" ||
+        (requestedPsaGrade && (e.gradeCompany !== "PSA" || e.gradeValue !== requestedPsaGrade)) ||
+        wordingCautions(offer.title, cardName).length) continue;
+    const lastSeen = {offerId: offer.offer_id, source: markets.get("shopify"), currency: e.currency,
+      price: money(offer.price_minor, e.currency), label: "Last seen " + relativeTime(offer.observed_at, clock) + " · " + gradeText(e)};
+    if (decision) return {...decision, rows: [...decision.rows, lastSeen]};
+    return {kind: "single", title: "Last seen on Shopify", reason: "Recheck this listing for its current price.", rows: [lastSeen]};
+  }
+  return decision;
 }
 
 module.exports = {shopperOfferDecision};

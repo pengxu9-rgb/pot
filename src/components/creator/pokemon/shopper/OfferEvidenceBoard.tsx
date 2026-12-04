@@ -250,7 +250,7 @@ export default function OfferEvidenceBoard({offers,cardId,cardName,selectedId=""
           {feeEstimate(offer,showSnkrdunkFeeEstimate)}
           <p className={s.cardGrade}>{gradeClaim(e)}{e.gradeKind==="slab"&&` · ${certificateLabel(cert.label)}`}</p>
           <p className={versionConflict||wrongVersion?s.dangerText:s.muted}>{topReason}</p>
-          {status==="sold"?<p className={s.dangerText}>{stockLabel(e)}</p>:e.freshness==="expired"&&<p>Price check expired</p>}
+          {status==="sold"?<p className={s.dangerText}>{stockLabel(e)}</p>:e.freshness==="expired"&&<p title={when(offer.observed_at)}>{offer.source==="shopify"?"Last seen "+relativeTime(offer.observed_at,clock):"Price check expired"}</p>}
           </div>
         </div>
           <div className={s.cardActions}>

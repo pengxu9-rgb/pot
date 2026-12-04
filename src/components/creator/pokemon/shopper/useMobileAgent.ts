@@ -266,7 +266,7 @@ export default function useMobileAgent({selectedMarketSources,customGradeFilter,
     const grade=requestedGrade??(customGradeFilter?"":shared.gradeForResearch({cardId:value.card_id,draft,currentCardId:card?.card_id,researchCardId:flow.research?.card_id,currentGrade:flow.grade,restored:restoredResearchAnchor,preferences:threadRef.current?.workspace?.result?.preferences,typedGrade:typedGrade.current}));
     flow.setGrade(grade);setRestoredResearchAnchor(false);setDraft(null);setCard(value);setCertificate("");setSheet("compare");setError("");
     const query=shared.cardResearchQuery(value,grade?`PSA ${grade}`:"");
-    shopify.reset();
+    if(!checkShopify||card?.card_id!==value.card_id)shopify.reset();
     setRequestedMarkets({cardId:value.card_id,sources:selectedSources});
     if(!primaryMarkets.length)flow.reset();
     if(!selectedSources.length){soldReference.reset();return;}
