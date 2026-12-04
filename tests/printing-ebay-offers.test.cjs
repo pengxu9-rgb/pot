@@ -17,7 +17,10 @@ function panel(fetch){
   if(name==='react/jsx-runtime')return jsx;
   if(name==='react-dom')return {flushSync:fn=>fn()};
   if(name==='@/lib/pokemon/listingEvidence.cjs')return require('../src/lib/pokemon/listingEvidence.cjs');
-  if(name==='next/link'||name==='lucide-react'||name.endsWith('.css')||name==='./EbayOfferDetails')return {};
+  if(name==='@/lib/pokemon/ebayPrintingMatch.cjs')return require('../src/lib/pokemon/ebayPrintingMatch.cjs');
+  if(name==='next/link'||name==='./EbayOfferDetails')return ()=>null;
+  if(name==='lucide-react')return {ArrowLeft:()=>null,Search:()=>null};
+  if(name.endsWith('.css'))return {};
   throw Error(name);
  }});
  return {printing:m.exports.PrintingEbayOffers,hide:()=>listeners.get('pagehide')(),render(props){
@@ -35,15 +38,34 @@ test('an explicit printing check sends only catalog search terms to the existing
  let release;const calls=[],h=panel(async(url,init)=>{calls.push({url,init});return await new Promise(resolve=>{release=resolve;});});
  const child=h.printing({card,grade:'10'}),view=h.render(child.props),submit=find(view,'form').props.onSubmit;
  assert.ok(child.key.includes(card.card_id));assert.equal(h.printing({card:{...card,language:'fr'}}),null);
- assert.equal(child.props.printingQuery,'ピカチュウ SV4A 236/190 Japanese PSA 10');assert.equal(find(view,'input'),null);
+ assert.equal(child.props.printing.query,'Pikachu 236/190 Shiny Treasure ex Japanese PSA 10');assert.equal(find(view,'input'),null);
  assert.equal(calls.length,0);
  const event={preventDefault(){}},first=submit(event);await submit(event);
  assert.equal(calls.length,1);assert.equal(calls[0].url,'/api/creator-agent/pokemon-collector/ebay-invite-offers');
- assert.deepEqual(JSON.parse(calls[0].init.body),{query:child.props.printingQuery});
+ assert.deepEqual(JSON.parse(calls[0].init.body),{query:child.props.printing.query});
  assert.equal(calls[0].init.cache,'no-store');assert.equal(calls[0].init.credentials,'same-origin');
  h.hide();assert.ok(calls[0].init.signal.aborted);
  release(Response.json({mode:'live',offers:[],observedAt:new Date().toISOString()}));await first;
  assert.equal(calls.length,1);assert.equal(find(h.render(child.props),'form').props.children.props.children.props.disabled,false);
  const other=h.printing({card:{...card,card_id:card.card_id+'-holo'},grade:'10'});
  assert.notEqual(other.key,child.key);
+});
+test('printing panel keeps only corroborating titles before rendering; manual search keeps its original independent results',async()=>{
+ const offers=['Pikachu M6a 036/103 Japanese','Japanese Pikachu S SV4a 236/190','Pikachu Japanese PSA 10'].map((title,i)=>({title,priceMinor:100+i,url:'https://www.ebay.com/itm/'+String(123456789001+i)}));
+ const endpoint=async()=>Response.json({mode:'live',offers,observedAt:new Date().toISOString()});
+ for(const standalonePage of [true,false]){
+  const h=panel(endpoint),child=h.printing({card,standalonePage});
+  await find(h.render(child.props),'form').props.onSubmit({preventDefault(){}});
+  const view=h.render(child.props);
+  const section=view.props.children.flat(Infinity).find(n=>n?.type===jsx.Fragment);
+  const results=section.props.children.find(n=>typeof n?.type==='function').props.results;
+  assert.deepEqual(Array.from(results.offers,o=>o.title),[offers[1].title]);
+  assert.equal(!!find(view,'a'),standalonePage);
+ }
+ const h=panel(endpoint),props={mode:'live'};
+ find(h.render(props),'input').props.onChange({target:{value:'Pikachu'}});
+ await find(h.render(props),'form').props.onSubmit({preventDefault(){}});
+ const section=find(h.render(props),'section'),status=section.props.children.flat(Infinity).find(n=>n?.type===jsx.Fragment);
+ const results=status.props.children.find(n=>typeof n?.type==='function').props.results;
+ assert.equal(results.offers.length,3);
 });

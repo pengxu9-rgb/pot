@@ -36,7 +36,7 @@ test('one bounded live-catalog search enforces reported language, grade, single-
   };
   const result = await queryGraded(payload,{fetchImpl,clock:()=>now});
   assert.equal(reads,1);assert.equal(result.checkedVariants,15);
-  assert.deepEqual(result.offers.map(o=>[o.priceMinor,o.printingHint]),[[29999,'SV4A 236/190'],[29999,'Pikachu']]);
+  assert.deepEqual(result.offers.map(o=>[o.priceMinor,o.printingHint]),[[29999,'Pikachu SV4A 236/190'],[29999,'Pikachu']]);
   assert.equal(Date.parse(result.expiresAt)-now,60000);
   assert.equal('checkout_url' in result.offers[0],false);
 });

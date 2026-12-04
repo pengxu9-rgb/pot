@@ -5,7 +5,7 @@ import {pokemonApi} from "../../pokemonClient";
 import styles from "./PrivateWorkspace.module.css";
 const {variantLabel}=require("@/lib/pokemon/variantLabel.cjs");
 const {catalogLanguageQuery}=require("@/lib/pokemon/commerceChat.cjs");
-type Page={cards:Card[];total:number;offset:number};
+type Page={cards:Card[];total:number;offset:number;needs_set_code?:boolean};
 export default function SellerPrintingPicker({language,sources,ready,onChoose,activeCard,seed}:{
   language?:"ja"|"en";sources:string[];ready:boolean;onChoose:(card:Card)=>void;activeCard?:Card|null;seed?:{query:string};
 }) {
@@ -18,10 +18,10 @@ export default function SellerPrintingPicker({language,sources,ready,onChoose,ac
     running.current?.abort();
     const stop=new AbortController();running.current=stop;
     const term=catalogLanguageQuery(value.trim());
-    const query=[language,term].filter(Boolean).join(" ");
+    const query=language && !term.toLowerCase().startsWith(language+" ") ? language+" "+term : term;
     lastQuery.current=value.trim();setPending(true);setPage(null);setError("");
     try {
-      const result=await pokemonApi<Page>("catalog/search",{q:query,offset},stop.signal);
+      const result=await pokemonApi<Page>("catalog/search",{q:query,offset,printing_lookup:true},stop.signal);
       if (!stop.signal.aborted) setPage({...result,cards:result.cards.filter(c=>!language||c.language===language)});
     } catch {
       if (!stop.signal.aborted) setError("Couldn’t load the card catalog. Try your search again.");
@@ -51,7 +51,7 @@ export default function SellerPrintingPicker({language,sources,ready,onChoose,ac
     }}>Look up {language==="en"?"Pikachu 025/165":"Pikachu SV4a 236/190"} →</button>}
     {pending&&<small role="status">Finding catalog printings…</small>}
     {error&&<small role="alert">{error}</small>}
-    {page&&!cards.length&&<small role="status">No matching printings. Try a card name or a set and number.</small>}
+    {page&&!cards.length&&<small role="status">{page.needs_set_code?"This name has many printings. Add the set code before the number.":"No matching printings. Try a card name or a set and number."}</small>}
     {cards.length>0&&<ul>{cards.map(card=><li key={card.card_id}>
       <button type="button" disabled={!ready} onClick={()=>onChoose(card)}>
         <strong>{card.name}</strong><span>{card.language.toUpperCase()} · {card.set_code} {card.collector_number} · {variantLabel(card.card_id.split(":").slice(3).join(":"))}</span>

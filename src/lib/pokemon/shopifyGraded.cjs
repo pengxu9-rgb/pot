@@ -1,6 +1,7 @@
 'use strict';
 const {languageNames, validInventoryFilters, conflictingTitle} = require('./ebayInventoryFilters.cjs');
 const {TTL, publicUrl, variantId, productId, merchantId, gradeClaim, claimsFromTitle, nonCardMerchandise} = require('./shopifyCatalog.cjs');
+const {singleTitleSpecies}=require('./shopperCatalogPrinting.cjs');
 const {readCatalog} = require('./shopifyCatalogServer.cjs');
 const {wordingCautions} = require('./likelyMatch.cjs');
 const limit = 20;
@@ -49,7 +50,10 @@ function gradedOffers(catalog, filters, now) {
       if (numbers.length > 1 || (!claims.collector_number && !/\bsingle (?:trading )?card\b/i.test(normalized))) continue;
       if (seen.has(variant.id)) continue;
       seen.add(variant.id);
-      const lookup = [claims.set_code, claims.collector_number].filter(Boolean).join(' ') ||
+      const species=singleTitleSpecies(normalized);
+      const printedNumber=claims.collector_number && (numbers[0] || claims.collector_number);
+      const coordinates=[species?.[1],claims.set_code,printedNumber].filter(Boolean);
+      const lookup = (claims.set_code || species ? coordinates.join(' ') : '') ||
         normalized.replace(/\b(?:PSA\s*(?:10|[1-9])(?:\.5)?|Japanese|English|JPN|ENG|graded|single|trading|card|pok[eé]mon|gem mint)\b/giu, ' ').replace(/\s+/g,' ').trim().slice(0,150);
       if (!/[\p{L}\p{N}]/u.test(lookup)) continue;
       offers.push({variantId:variant.id, title, seller:seller.name, url:variant.url, priceMinor:price.amount, printingHint:lookup});
