@@ -177,12 +177,14 @@ function Scan({
   media,
   numberHeld = false,
   priority = false,
+  thumbnail = false,
   peerDetails,
 }: {
   card: Card & { media_availability?: MediaAvailability };
   media: MediaEvidence | null;
   numberHeld?: boolean;
   priority?: boolean;
+  thumbnail?: boolean;
   peerDetails?: Detail[];
 }) {
   const query = new URLSearchParams({
@@ -211,11 +213,11 @@ function Scan({
   const caption = referenceCaption(media, card, peerDetails ?? currentDetails?.cards ?? []);
   return (
     <>
-    <div className={s.scan}>
+    <div className={thumbnail?`${s.scan} ${s.thumbnail}`:s.scan}>
       {state.status !== "recorded" ? (
         <div className={s.noImage}>
-          Image unavailable<span>{state.message}</span>
-          {state.status === "failed" && (
+          Image unavailable{!thumbnail&&<span>{state.message}</span>}
+          {!thumbnail&&state.status === "failed" && (
             <button
               type="button"
               onClick={(event) => {
@@ -261,10 +263,10 @@ function Scan({
         </>
       )}
     </div>
-    {caption && state.status === "recorded" && (
+    {!thumbnail && caption && state.status === "recorded" && (
       <p className={s.referenceNote}><strong>{caption.label}</strong>{caption.message}</p>
     )}
-    {gif && state.status === "recorded" && (
+    {!thumbnail && gif && state.status === "recorded" && (
       <p className={s.referenceNote}>
         {gif.animated ? "Still preview of an animated source" : "Source image preview"} · {gif.canvas_width} × {gif.canvas_height} pixels.
         {gif.source_low_resolution ? " Low-resolution source image." : ""}
@@ -302,19 +304,19 @@ function TitleReviewNote({ card }: { card: Card }) {
   );
 }
 // The mobile surface uses the same admitted image evidence and delivery path.
-export function CatalogArtwork({ card, lookupReference = false }: { card: Card; lookupReference?: boolean }) {
+export function CatalogArtwork({ card, lookupReference = false, thumbnail = false }: { card: Card; lookupReference?: boolean; thumbnail?: boolean }) {
   const state = useContext(CurrentDetails);
   const read = state?.reads.get(card.card_id);
   if (!state?.requested.has(card.card_id)) return <div>Image unavailable</div>;
   if (!read) return <div role="status">Loading card artwork…</div>;
-  if ("error" in read) return <ArtworkReadFailure retry={() => state.retry(card.card_id)} />;
+  if ("error" in read) return thumbnail ? <div>Image unavailable</div> : <ArtworkReadFailure retry={() => state.retry(card.card_id)} />;
   const detail = read.detail;
   if (lookupReference && detail.reference_lookup_available && detail.primary_image?.status === "missing" &&
       !detail.media_evidence && !detail.source_scan_hold && !detail.card.variant_dimension_hold)
     return <ReferenceArtwork key={card.card_id+detail.primary_image.identity_sha256} id={card.card_id}
-      identity={detail.primary_image.identity_sha256} name={detail.card.name}/>;
+      identity={detail.primary_image.identity_sha256} name={detail.card.name} thumbnail={thumbnail}/>;
   return <Scan card={detail.card} media={detail.media_evidence} numberHeld={detail.source_scan_hold || !!detail.card.variant_dimension_hold}
-    peerDetails={state.cards} />;
+    peerDetails={state.cards} thumbnail={thumbnail} />;
 }
 function Tile({
   card,

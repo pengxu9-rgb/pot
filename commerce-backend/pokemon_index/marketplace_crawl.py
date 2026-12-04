@@ -224,11 +224,22 @@ def _meta_one(page, key):
     return next(iter(values)) if len(values) == 1 else None
 
 
+_PROMO_SERIES = r"(?:SV-P|SM-?P|XY-?P|BW-?P|DP-?P|S-P)"
 _COLLECTOR_REF = re.compile(
-    r"(?<![A-Za-z0-9])([A-Za-z]{0,4}[0-9]{1,4})\s*/\s*([A-Za-z]{0,4}[0-9]{1,4})(?![A-Za-z0-9])")
+    r"(?<![A-Z0-9/-])([A-Z]{0,4}[0-9]{1,4})\s*/\s*"
+    r"([A-Z]{0,4}[0-9]{1,4}|" + _PROMO_SERIES + r")(?![A-Z0-9/-])")
 _SET_REF = re.compile(
-    r"(?<![A-Za-z0-9])((?:SWSH|HGSS|BASE|PROMO|PCG|ADV|SVP|SMP|BWP|DPP|HSP|XYP|"
-    r"SV|SM|XY|BW|DP|PT|CP|GYM|EX|POP|PL|COL|MEW|CEL|MC|S)[0-9]+[A-Za-z0-9.-]*)(?![A-Za-z0-9])")
+    r"(?<![A-Z0-9-])(" + _PROMO_SERIES + r"|(?:SWSH|HGSS|BASE|PROMO|PCG|ADV|SVP|SMP|BWP|DPP|HSP|XYP|"
+    r"SV|SM|XY|BW|DP|PT|CP|GYM|EX|POP|PL|COL|MEW|CEL|MC|ME|M|S)[0-9]+[A-Z0-9.-]*)(?![A-Z0-9-])")
+_PROMO_ALIASES = {"SMP": "SM-P", "XYP": "XY-P", "BWP": "BW-P", "DPP": "DP-P"}
+
+
+def _printed_number_part(part):
+    match = re.fullmatch(r"([A-Z]*)([0-9]+)", part)
+    if match is None:
+        return _PROMO_ALIASES.get(part, part)
+    return match[1] + str(int(match[2]))
+
 
 # A bounded contradiction guard, not a catalog translation/equivalence service.
 # The full reviewed bilingual resolver needs a catalog DB, which this transport
@@ -283,15 +294,15 @@ def _query_context(text):
     original, text = text, unicodedata.normalize("NFKC", text).upper()
     numbers = set()
     for match in _COLLECTOR_REF.finditer(text):
-        def number(part):
-            prefix, digits = re.fullmatch(r"([A-Z]*)([0-9]+)", part).groups()
-            return prefix + str(int(digits))
-        numbers.add(number(match[1]) + "/" + number(match[2]))
+        numbers.add(_printed_number_part(match[1]) + "/" + _printed_number_part(match[2]))
     # Grade and coded collector numbers must not masquerade as set context.
     stripped = _COLLECTOR_REF.sub(" ", text)
     stripped = core.GRADE_RE.sub(" ", stripped)
-    sets = {match[1] for match in _SET_REF.finditer(stripped)
-            if not re.match(r"^(?:PSA|BGS|CGC|ARS|PGC)[0-9]", match[1])}
+    sets = {_PROMO_ALIASES.get(match[1], match[1]) for match in _SET_REF.finditer(stripped)}
+    # A printed promo denominator names its release even when the seller omits
+    # a separate set code. Keep any other title set codes available for review.
+    sets.update(number.split("/")[1] for number in numbers
+                if re.fullmatch(_PROMO_SERIES, number.split("/")[1]))
     bare = set(re.findall(r"(?<![A-Z0-9])[0-9]{1,4}(?![A-Z0-9])", _SET_REF.sub(" ", stripped)))
     return {"numbers": numbers, "sets": sets, "bare_numbers": {str(int(n)) for n in bare},
             "characters": _named_characters(original)}

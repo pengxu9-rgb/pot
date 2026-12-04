@@ -420,6 +420,26 @@ class PublicMarketplaceCrawlTests(unittest.TestCase):
         # Outside a set bracket MEW is still read as a name: a seller's "MEW 151/165" is not rewritten.
         self.assertEqual(_named_characters("MEW 151/165"), {"mew"})
 
+    def test_search_discovery_preserves_newer_sets_and_printed_promo_denominators(self):
+        from pokemon_index.marketplace_crawl import _query_context, _query_matches
+
+        # The private shopper's documented Dreepy lookup and the SNKRDUNK
+        # benchmark's 261/SV-P coordinate exercise the two release families.
+        cases = [
+            ("ドラメシヤ M2A 211/193", "ドラメシヤ [M2a 211/193]", True),
+            ("ドラメシヤ M2A 211/193", "ドラメシヤ [M3a 211/193]", False),
+            ("ドラメシヤ M2A 211/193", "ドラメシヤ 211/193", False),
+            ("ピカチュウ SV-P 261/SV-P", "ピカチュウ [0261/SV-P]", True),
+            ("ピカチュウ SV-P 261/SV-P", "ピカチュウ [261/S-P]", False),
+            ("ピカチュウ SV-P 261/SV-P", "ピカチュウ [SV-P 261]", False),
+            ("ピカチュウ SV-P 261/SV-P", "ピカチュウ [260/SV-P]", False),
+            ("SM-P 286/SMP", "Pokémon 0286/SM-P", True),
+            ("XY-P 247/XY-P", "Pokémon 247/XYP", True),
+        ]
+        for query, title, expected in cases:
+            with self.subTest(query=query, title=title):
+                self.assertEqual(_query_matches(_query_context(query), title), expected)
+
     def test_snkr_verified_public_search_discovers_without_any_configured_seed(self):
         search = "https://snkrdunk.com/search?keywords=Pikachu+173%2F165"
         wrong = "https://snkrdunk.com/apparels/845611/used/99999999"

@@ -699,8 +699,8 @@ function createLiveCatalog({
         const {printingSearch,matchedPage}=require("./shopperCatalogPrinting.cjs");
         const plan=payload.printing_lookup===true?printingSearch(query):null;
         const wireQuery=plan?.query||query;
-        const numberWithoutSet=plan && !plan.set;
-        const limit=numberWithoutSet?36:12,offset=numberWithoutSet?0:payload.offset;
+        const filterPage=plan && (!plan.set||plan.filterPage);
+        const limit=filterPage?36:12,offset=filterPage?0:payload.offset;
         const value = await read(
           "/catalog-search?q=" +
             encodeURIComponent(wireQuery) +

@@ -1,6 +1,7 @@
 "use strict";
 const {shopifyRequest,normalizeCatalog}=require('./shopifyCatalog.cjs');
 const {speciesNames}=require('./shopperCatalogPrinting.cjs');
+const {cardResearchQuery,englishMarketCoordinates}=require('./commerceChat.cjs');
 const ENDPOINT="https://catalog.shopify.com/api/ucp/mcp",PROFILE="https://ucp.pivota.cc/.well-known/ucp-agent";
 const fail=(code,extra={})=>{throw Object.assign(Error(code),{code,...extra});};
 // Only an entire catalog species name (with its original mechanic) may be
@@ -65,7 +66,9 @@ async function query(p,{card,signal,fetchImpl=fetch,now=Date.now(),clock=Date.no
  shopifyRequest(p);
  if(card?.card_id!==p.card_id)fail('catalog_record_unavailable');
  const detail=p.shopify_request||null,product=p.shopify_product_request||null,grade=p.query.match(/\bPSA\s*(10|[1-9](?:\.5)?)\b/i)?.[1]||'';
- const catalog=detail?{id:detail.variant_id}:product?{id:product.product_id}:{query:require('./commerceChat.cjs').cardResearchQuery(card,grade?`PSA ${grade}`:''),pagination:{limit:20}};
+ const english=card.language==='en'?englishMarketCoordinates(card):null;
+ const query=english?[card.name,english.release,english.number,grade&&`PSA ${grade}`].filter(Boolean).join(' ').slice(0,240):cardResearchQuery(card,grade?`PSA ${grade}`:'');
+ const catalog=detail?{id:detail.variant_id}:product?{id:product.product_id}:{query,pagination:{limit:20}};
  const sc=await readCatalog(catalog,{signal,fetchImpl,clock});
  const value=normalizeCatalog(sc,card,{now,detail,product,cardNames:shopifyCardNames(card.name)});
  require('./commerceContract.cjs').validateCommerceResponse('research',value);

@@ -36,12 +36,19 @@ function singleTitleSpecies(title){
  const found=new Set(Array.from(title.normalize('NFKC').matchAll(pattern),m=>table.get(normalize(m[0]))));
  return found.size===1?[...found][0]:null;
 }
+// Reviewed catalog name/code pair for the English vintage title family.
+const englishNamedRelease=/^(.+?) (?:team rocket|base5)$/iu;
 // Accept a whole language + species + optional release code + full printed number.
 // Other names, finish qualifiers and unsupported grammar keep the catalog's original search.
 function printingSearch(query){
  const parts=query.trim().normalize('NFKC').split(/\s+/),lang=parts.shift()?.toLowerCase(),number=parts.pop();
  if(!['ja','en'].includes(lang) || !number || !numberPattern.test(number))return null;
  if(parts[0]?.toLowerCase()===lang)parts.shift();
+ const namedRelease=lang==='en'?englishNamedRelease.exec(parts.join(' ')):null;
+ if(namedRelease){
+  const name=namedRelease[1];
+  return {lang,name,number,set:'BASE5',query:`en ${name}`,filterPage:true};
+ }
  const species=names();
  let native=species.get(normalize(parts.join(' '))),set=null;
  if(!native && parts.length>1 && /^[A-Za-z][A-Za-z0-9.-]{0,14}$/.test(parts.at(-1))){
@@ -57,7 +64,7 @@ function matchedPage(value,plan,query,offset,limit){
  if(!plan)return value;
  const matches=c=>c.language===plan.lang && normalize(c.name)===normalize(plan.name) &&
    numberKey(c.collector_number)===numberKey(plan.number) && (!plan.set || normalize(c.set_code)===normalize(plan.set));
- if(plan.set){
+ if(plan.set&&!plan.filterPage){
   if(!value.cards.every(matches))throw Object.assign(Error('invalid_live_catalog_response'),{code:'invalid_live_catalog_response'});
   return {...value,query};
  }

@@ -73,10 +73,11 @@ function InlineListingPhoto({src,alt}:{src:string;alt:string}) {
     <img src={src} alt={alt} loading="lazy" referrerPolicy="no-referrer"/>
   </button>;
 }
-export default function OfferEvidenceBoard({offers,cardId,cardName,selectedId="",busy=false,clock=Date.now(),onSelect,onCertificate,onReadCertificate,onMercariReview,onSandboxQuote,onShopifyDetail,onShopifyProduct,onShopifyChoose,certificateResults={},research,mode,photoDisplayUrl=(url:string)=>url,controls,about,shopifyFirst=false,shopifyReleased=null,shopifyPending=false,onShopifyReadAgain,shopifyBlockHeight,onShopifyVisibleCountChange,shopifyReturnedCount,onShopifyReveal,requestedPsaGrade="",initialSection="all",filteredMarkets=false,showSnkrdunkFeeEstimate=false}:{offers:Offer[];cardId:string;cardName?:string;selectedId?:string;busy?:boolean;clock?:number;onSelect?:(offerId:string)=>void;onCertificate?:(offer:Offer)=>void;onReadCertificate?:(offer:Offer)=>void;onShopifyDetail?:(offer:Offer)=>void;onShopifyProduct?:(offer:Offer)=>void;onShopifyChoose?:(offer:Offer)=>void;onMercariReview?:(offerId:string)=>void;onSandboxQuote?:(offerId:string)=>void;certificateResults?:Record<string,PsaVerification>;research?:Research;mode?:string;photoDisplayUrl?:(url:string)=>string;controls?:React.ReactNode;about?:React.ReactNode;shopifyFirst?:boolean;shopifyReleased?:ShopifyRelease|null;shopifyPending?:boolean;onShopifyReadAgain?:()=>void;shopifyBlockHeight?:{current:number};onShopifyVisibleCountChange?:(count:number)=>void;shopifyReturnedCount?:number;onShopifyReveal?:()=>void;requestedPsaGrade?:string;initialSection?:Section;filteredMarkets?:boolean;showSnkrdunkFeeEstimate?:boolean}){
+export default function OfferEvidenceBoard({offers,cardId,cardName,selectedId="",busy=false,clock=Date.now(),onSelect,onCertificate,onReadCertificate,onMercariReview,onSandboxQuote,onShopifyDetail,onShopifyProduct,onShopifyChoose,certificateResults={},research,mode,photoDisplayUrl=(url:string)=>url,controls,about,shopifyFirst=false,shopifyReleased=null,shopifyPending=false,onShopifyReadAgain,shopifyBlockHeight,onShopifyVisibleCountChange,shopifyReturnedCount,onShopifyReveal,requestedPsaGrade="",initialSection="all",filteredMarkets=false,showSnkrdunkFeeEstimate=false,cardLayout=false,referenceArtwork}:{offers:Offer[];cardId:string;cardName?:string;selectedId?:string;busy?:boolean;clock?:number;onSelect?:(offerId:string)=>void;onCertificate?:(offer:Offer)=>void;onReadCertificate?:(offer:Offer)=>void;onShopifyDetail?:(offer:Offer)=>void;onShopifyProduct?:(offer:Offer)=>void;onShopifyChoose?:(offer:Offer)=>void;onMercariReview?:(offerId:string)=>void;onSandboxQuote?:(offerId:string)=>void;certificateResults?:Record<string,PsaVerification>;research?:Research;mode?:string;photoDisplayUrl?:(url:string)=>string;controls?:React.ReactNode;about?:React.ReactNode;shopifyFirst?:boolean;shopifyReleased?:ShopifyRelease|null;shopifyPending?:boolean;onShopifyReadAgain?:()=>void;shopifyBlockHeight?:{current:number};onShopifyVisibleCountChange?:(count:number)=>void;shopifyReturnedCount?:number;onShopifyReveal?:()=>void;requestedPsaGrade?:string;initialSection?:Section;filteredMarkets?:boolean;showSnkrdunkFeeEstimate?:boolean;cardLayout?:boolean;referenceArtwork?:React.ReactNode}){
   const [section,setSection]=useState<Section>(initialSection),[localSource,setSource]=useState("all"),[sort,setSort]=useState("source"),[pins,setPins]=useState<string[]>([]),[revealRequest,setRevealRequest]=useState(0);
   const source=filteredMarkets?"all":localSource;
   const [expandedPhotos,setExpandedPhotos]=useState<Set<string>>(()=>new Set());
+  const [failedThumbnails,setFailedThumbnails]=useState<Set<string>>(()=>new Set());
   function setPhotoPanel(key:string,open:boolean) {
     setExpandedPhotos(previous=>{
       if(previous.has(key)===open)return previous;
@@ -99,6 +100,10 @@ export default function OfferEvidenceBoard({offers,cardId,cardName,selectedId=""
       const retained=new Set([...previous].filter(key=>present.has(key)));
       return retained.size===previous.size ? previous : retained;
     });
+    setFailedThumbnails(previous=>{
+      const retained=new Set([...previous].filter(key=>present.has(key)));
+      return retained.size===previous.size ? previous : retained;
+    });
   },[visiblePhotoPanels]);
   const sectionOrder=["available","review","excluded","sold"] as const;
   const sortedGroups=sectionOrder.flatMap(status=>isolatedGroups(visible.filter(o=>statusOf(o)===status),cardId,clock,{sort:status==="available"?sort:"source"})) as Group[];
@@ -108,7 +113,7 @@ export default function OfferEvidenceBoard({offers,cardId,cardName,selectedId=""
   // Only listings whose seller states no grade at all: a title Pot read a grade from but could not trust ("PSA 10 or
   // PSA 9"), or one with grading words the parser does not read ("PSA GEM MT 10", "SGC 10"), is a claim to check and
   // stays with the claims.
-  const gradeAsked=!!requestedPsaGrade,statesNoGrade=(o:Offer)=>{if(statusOf(o)==="excluded")return false;const e=offerEvidence(o,clock);return e.gradeKind==="unknown"&&e.gradeEvidence==="no_grade_claim"&&!GRADING_WORDS.test(String(o.title||"").normalize("NFKC"));};
+  const gradeAsked=!cardLayout&&!!requestedPsaGrade,statesNoGrade=(o:Offer)=>{if(statusOf(o)==="excluded")return false;const e=offerEvidence(o,clock);return e.gradeKind==="unknown"&&e.gradeEvidence==="no_grade_claim"&&!GRADING_WORDS.test(String(o.title||"").normalize("NFKC"));};
   // Split per listing: one "Grade unknown" group can hold both a "PSA GEM MT 10" title and a bare one. An excluded
   // listing (a different printing named in its title, say) stays under Excluded with its reason, not in the fold.
   const split=sortedGroups.map(g=>gradeAsked?{kept:{...g,offers:g.offers.filter(o=>!statesNoGrade(o))},aside:{...g,key:g.key+":no-grade",offers:g.offers.filter(statesNoGrade)}}:{kept:g,aside:{...g,offers:[]}});
@@ -161,14 +166,15 @@ export default function OfferEvidenceBoard({offers,cardId,cardName,selectedId=""
   function action(offer:Offer){const e=offerEvidence(offer,clock),canSelect=statusOf(offer)!=="excluded"&&sourceReadAllowed(research,offer.source)&&canSelectForTarget(offer,cardId,clock,certificateResults[offer.offer_id]),label=selectedId===offer.offer_id?"Selected":e.availability==="sold_out"?"Sold":!canSelect?"Unavailable for selection":e.priceComparable?"Select listing":"Select for review";return onSelect&&<button type="button" className={s.choose} disabled={busy||!canSelect} aria-label={`${label}: ${sourceName(offer.source)} listing ${offer.native_id}, ${e.seller.label}`} aria-pressed={selectedId===offer.offer_id} onClick={()=>{if(!busy&&canSelect)onSelect(offer.offer_id);}}>{label}</button>;}
   // A buying-path review records user intent; it never grants legacy selection
   // authority or changes an offer's printing, certificate or comparison status.
-  function shopifyChoice(offer:Offer){
+  function shopifyChoice(offer:Offer,label="Buying options",direct=false){
     if(offer.source!=="shopify"||!onShopifyChoose)return null;
     const e=offerEvidence(offer,clock),section=statusOf(offer),allowed=offer.card_id===cardId&&!!offer.shopify_catalog&&e.freshness==="current"&&offer.availability==="available"&&section!=="excluded"&&section!=="sold"&&sourceReadAllowed(research,"shopify");
     // A listing older than the 60-second price window stays readable. Its next step is a
     // live re-read of that one variant, after which buying options open as usual.
     const stale=e.freshness==="expired"&&!!onShopifyDetail&&offer.card_id===cardId&&!!offer.shopify_catalog&&section!=="excluded"&&section!=="sold"&&sourceReadAllowed(research,"shopify");
+    if(direct&&(!allowed||!offer.shopify_catalog?.checkout_url))return null;
     if(stale)return <button type="button" disabled={busy} onClick={()=>{if(!busy)onShopifyDetail!(offer);}} className={s.choose}>Recheck price</button>;
-    return <button type="button" disabled={busy||!allowed} onClick={()=>{if(!busy&&allowed)onShopifyChoose(offer);}} className={s.choose}>Buying options</button>;
+    return <button type="button" disabled={busy||!allowed} onClick={()=>{if(!busy&&allowed)onShopifyChoose(offer);}} className={s.choose}>{label}</button>;
   }
   function listingActions(offer:Offer) {
     const record=certificateResults[offer.offer_id],status=statusOf(offer);
@@ -185,25 +191,52 @@ export default function OfferEvidenceBoard({offers,cardId,cardName,selectedId=""
     const status=statusOf(firstOffer);
     const stats=ebay||status!=="available"?null:comparableAskStats(group,clock,certificateResults);
     const positions=stats&&stats.listingCount>1?askPositions(group,{clock,certificateResults}):null;
-    return <section className={s.group} key={group.key} aria-label={(ebay?"eBay listings · ":channelClass(firstOffer)==="shopify"?"Shopify stores listings · ":"Other marketplace listings · ")+group.label}>
-      <header className={s.groupHeader}>
+    return <section className={cardLayout?s.gridGroup:s.group} key={group.key} aria-label={(ebay?"eBay listings · ":channelClass(firstOffer)==="shopify"?"Shopify stores listings · ":"Other marketplace listings · ")+group.label}>
+      {!cardLayout&&<header className={s.groupHeader}>
         <h4>{gradeClaim(first)}</h4>
         <span>{first.currency||"Currency unknown"} · {first.lotQuantity===null?"Quantity unknown":first.lotLabel}</span>
-      </header>
-      {stats&&stats.listingCount>1&&<p className={s.stats}>Price range <strong>{money(stats.minimum_minor,stats.currency)}–{money(stats.maximum_minor,stats.currency)}</strong> · median {Number.isInteger(stats.median_minor)?money(stats.median_minor,stats.currency):`about ${money(Math.round(stats.median_minor),stats.currency)}`} · {stats.listingCount} listings / {stats.sellerCount} reported sellers · asking prices, not sales</p>}
-      <div className={s.columnLabels} aria-hidden="true"><span>Seller</span><span>Item price</span><span>Card details</span><span>Stock</span><span>Next step</span></div>
+      </header>}
+      {!cardLayout&&stats&&stats.listingCount>1&&<p className={s.stats}>Price range <strong>{money(stats.minimum_minor,stats.currency)}–{money(stats.maximum_minor,stats.currency)}</strong> · median {Number.isInteger(stats.median_minor)?money(stats.median_minor,stats.currency):`about ${money(Math.round(stats.median_minor),stats.currency)}`} · {stats.listingCount} listings / {stats.sellerCount} reported sellers · asking prices, not sales</p>}
+      {!cardLayout&&<div className={s.columnLabels} aria-hidden="true"><span>Seller</span><span>Item price</span><span>Card details</span><span>Stock</span><span>Next step</span></div>}
       {group.offers.map(offer=>{
         const e=offerEvidence(offer,clock),record=certificateResults[offer.offer_id],cert=certState(offer,record,clock);
         const summary=sellerSummaryView(offer),photoAccess=photosAllowed(research,offer.source);
         const photos=offer.synthetic||mode==="synthetic_fixture"||!photoAccess?[]:e.listingPhotos||[];
         const photoPanelKey=JSON.stringify([cardId,offer.offer_id,offer.observed_at]);
         const photosExpanded=expandedPhotos.has(photoPanelKey);
+        const thumbnail=!failedThumbnails.has(photoPanelKey)?photos[0]:null;
         const isPinned=pinned.some(o=>o.offer_id===offer.offer_id),identity=(offer as any).identity_evidence;
         const purchase=purchaseDestination(offer),qualification=comparisonAssessment(offer,cardId,clock,record,requestedPsaGrade);
         const versionConflict=qualification.reasons.includes("identity_conflict")||qualification.reasons.includes("title_names_other_printing");
         const wrongVersion=qualification.reasons.includes("target_mismatch");
         const cardMatch=versionConflict?"Card details conflict":wrongVersion?"Different card version":e.identityStatus==="exact_match"?"Catalog details match":"Card version needs checking";
-        return <article key={offer.offer_id} className={s.offer+(selectedId===offer.offer_id?" "+s.selected:"")} aria-label={`${sourceName(offer.source)} listing ${offer.native_id}, ${e.seller.label}`}>
+        const topReason=versionConflict||wrongVersion?cardMatch:e.identityStatus==="exact_match"?"Catalog printing matches":
+          e.catalogCoordinates?.status==="coordinates_match" || identity?.matched_fields?.includes("set_code")&&identity?.matched_fields?.includes("collector_number")?"Set and number match · printing unconfirmed":cardMatch;
+        const sandbox=!!onSandboxQuote&&sourceReadAllowed(research,offer.source)&&status!=="excluded"&&bnsSandboxListingAllowed(offer,cardId,clock,record);
+        const canQuote=sandbox&&bnsSandboxQuotable(offer,cardId,clock,record);
+        const originalUrl=purchase?.url||offer.url;
+        const canOpen=!offer.synthetic&&mode!=="synthetic_fixture"&&offer.scope==="listing";
+        return <article key={offer.offer_id} className={(cardLayout?s.offerCard:s.offer)+(selectedId===offer.offer_id?" "+s.selected:"")} aria-label={`${sourceName(offer.source)} listing ${offer.native_id}, ${e.seller.label}`}>
+        {cardLayout?<div className={s.cardContent}>
+          <div className={s.offerImage}>
+            {thumbnail?<button type="button" aria-label={`Review ${sourceName(offer.source)} listing ${offer.native_id}`} aria-expanded={photosExpanded} onClick={()=>setPhotoPanel(photoPanelKey,!photosExpanded)}>
+              <img src={offer.source==="shopify"?thumbnail.url:photoDisplayUrl(thumbnail.url)} alt="" loading="lazy" referrerPolicy="no-referrer"
+                onError={()=>setFailedThumbnails(previous=>new Set([...previous,photoPanelKey]))}/>
+            </button>:referenceArtwork?<div className={s.referenceFrame}>{referenceArtwork}</div>:<span>Image unavailable</span>}
+            <span className={s.imageLabel}>{sourceName(offer.source)}{thumbnail?(offer.source==="shopify"?" · Merchant image":" · Listing photo"):referenceArtwork?" · Card reference":""}</span>
+          </div>
+          <button type="button" className={s.listingTitleButton} aria-expanded={photosExpanded} onClick={()=>setPhotoPanel(photoPanelKey,!photosExpanded)}>{offer.title}</button>
+          <p className={s.cardPrice}>{e.hasPrice?<><strong>{money(offer.price_minor,offer.currency)}</strong> <small>{offer.currency}</small></>:"Price unavailable"}</p>
+          {feeEstimate(offer,showSnkrdunkFeeEstimate)}
+          <p className={s.cardGrade}>{gradeClaim(e)}{e.gradeKind==="slab"&&` · ${certificateLabel(cert.label)}`}</p>
+          <p className={versionConflict||wrongVersion?s.dangerText:s.muted}>{topReason}</p>
+          {status==="sold"?<p className={s.dangerText}>{stockLabel(e)}</p>:e.freshness==="expired"&&<p>Price check expired</p>}
+          <div className={s.cardActions}>
+            {canQuote?<button type="button" disabled={busy} className={s.choose} aria-label={`Buy here · Get a Buy&Ship test quote for ${sourceName(offer.source)} listing ${offer.native_id}`} onClick={()=>{if(!busy)onSandboxQuote?.(offer.offer_id);}}>Buy here <small>Test quote</small></button>:
+              shopifyChoice(offer,"Buy here",true)||(canOpen&&<a href={originalUrl} target="_blank" rel={purchase?.affiliate?"sponsored noopener noreferrer":"noopener noreferrer"}>View listing ↗</a>)}
+            {purchase?.disclosure&&<small className={s.affiliateDisclosure}>{purchase.disclosure}</small>}
+          </div>
+        </div>:<>
         <div className={s.sellerCell}>
           <div className={s.photoThumb}>
             {photos.length?<span>{photos.length} {photos.length===1?"photo":"photos"}</span>:<span>No photo<br/>shown</span>}
@@ -236,14 +269,16 @@ export default function OfferEvidenceBoard({offers,cardId,cardName,selectedId=""
           {listingActions(offer)}
         </div>
         <ul className={s.why} role="list" aria-label="Why this price">{priceTags(offer,{clock,certificate:cert,photos:{shown:photos.length,hidden:!photoAccess&&!!e.listingPhotos?.length},targetCardId:cardId,reasons:qualification.reasons}).map((t:{kind:string;tone:string;text:string})=><li key={t.kind} className={t.tone==="good"?s.matched:t.tone==="danger"?s.danger:t.tone==="warning"?s.warning:undefined}>{t.text}</li>)}</ul>
+        </>}
         <details key={photoPanelKey} open={photosExpanded} className={s.details} onToggle={event=>{
           if(event.target===event.currentTarget)setPhotoPanel(photoPanelKey,event.currentTarget.open);
         }}><summary>Listing details &amp; photos{photos.length?` · ${photos.length} ${photos.length===1?"photo":"photos"}`:""}</summary>
         <div className={s.detailsBody}>
-          <p className={s.listingTitle}>{offer.title}</p>
+          {!cardLayout&&<p className={s.listingTitle}>{offer.title}</p>}
+          {cardLayout&&<><p><strong>{e.seller.label}</strong>{listingRef(offer)&&` · ${listingRef(offer)}`}</p><p>{stockLabel(e)} · {e.lotQuantity===null?"Quantity unknown":e.lotLabel}</p></>}
           <p className={s.reputation}>{summary?.lines.length&&summary.completedTransactions!==null?`${summary.completedTransactions} completed transactions reported by the platform`:e.seller.reputationLabel}</p>
           {printingLabel(e)&&<p>Catalog version {printingLabel(e)}</p>}
-          {qualification.labels.length>0&&<div className={s.qualification}><strong>{likely.byId.get(offer.offer_id)?.rank!=null?"Why this listing is only a likely match":"Why this price is not ranked"}</strong><ul>{qualification.labels.map((label:string)=><li key={label}>{label}</li>)}</ul><p>{group.comparisonNote}</p></div>}
+          {qualification.labels.length>0&&<div className={s.qualification}><strong>{!cardLayout&&likely.byId.get(offer.offer_id)?.rank!=null?"Why this listing is only a likely match":"Why this price is not ranked"}</strong><ul>{qualification.labels.map((label:string)=><li key={label}>{label}</li>)}</ul><p>{group.comparisonNote}</p></div>}
           {offer.source==="shopify"&&(onShopifyProduct||onShopifyDetail)&&<div className={s.detailActions}>
             {onShopifyDetail&&<button type="button" disabled={busy||e.freshness!=="current"&&e.freshness!=="expired"} onClick={()=>onShopifyDetail(offer)}>{e.freshness==="expired"?"Recheck price & photos":"Check listing & photos"}</button>}
             {onShopifyProduct&&<button type="button" disabled={busy||e.freshness!=="current"} onClick={()=>onShopifyProduct(offer)}>Find other stores</button>}
@@ -253,6 +288,10 @@ export default function OfferEvidenceBoard({offers,cardId,cardName,selectedId=""
           <dl className={s.facts}><div><dt>Stock at last check</dt><dd>{e.availabilityLabel}</dd></div>{platformProductLabel(e)&&<div><dt>Platform product reference</dt><dd>{platformProductLabel(e)}. Product-page fields are discovery evidence. Language, finish, edition and the physical copy still need checking.</dd></div>}{e.catalogCoordinates&&<div><dt>Card details compared</dt><dd>{coordinateLabel(e)}. Not established by this platform product reference: {e.catalogCoordinates.missing_fields.join(", ").replaceAll("_"," ")}. This does not verify the listing printing, grade or physical copy.</dd></div>}{summary&&<div><dt>Seller information from SNKRDUNK</dt><dd>{summary.lines.join(" · ")||"Seller statistics could not be read"}. {!e.seller.identityKey&&"The platform did not share a seller ID. Multiple listings may be from the same seller. "}Reporting period and denominator are not supplied. Platform account checks do not establish card authenticity or identify the seller to Pot. Observed {when(summary.observedAt)} · {summary.evidenceRef}</dd></div>}<div><dt>Grade claim</dt><dd>{evidenceName[e.gradeEvidence]||e.gradeEvidence}{e.sellerCondition?` · ${e.sellerCondition}`:""}</dd></div><div><dt>Card match</dt><dd>{e.identityLabel}{identity?.matched_fields?.length?` · ${identity.matched_fields.join(", ").replaceAll("_"," ")}`:""}{identity?.missing_fields?.length?` · missing: ${identity.missing_fields.join(", ").replaceAll("_"," ")}`:""}{identity?.conflicting_fields?.length?` · conflicts: ${identity.conflicting_fields.join(", ").replaceAll("_"," ")}`:""}</dd></div><div><dt>Certificate</dt><dd>{cert.label}{record?.certificate_number?` · checked #${record.certificate_number}`:e.certificateNumberClaim?` · claimed #${e.certificateNumberClaim}`:""}</dd></div><div><dt>Physical copy</dt><dd>Authenticity not verified. Record matching and photos do not authenticate the card or slab.</dd></div><div><dt>Protection / returns</dt><dd>Not established by this research. Check the listing and the buying service’s terms.</dd></div></dl>
           {e.reviewRequired&&<p className={s.alert}>{e.reviewReasons.map((reason:string)=>reason.replaceAll("_"," ")).join("; ")||e.reviewLabel}</p>}
           <div className={s.detailActions}>{offer.synthetic?<span>Synthetic example · external links and certificate lookup disabled</span>:<>{purchase ?<><a href={purchase.url} target="_blank" rel={purchase.affiliate?"sponsored noopener noreferrer":"noopener noreferrer"}>View on eBay ↗</a>{purchase.disclosure&&<small className={s.affiliateDisclosure}>{purchase.disclosure}</small>}</> : null}{(!purchase || purchase.url!==offer.url)&&<a href={offer.url} target="_blank" rel="noopener noreferrer">Open original listing ↗</a>}{e.seller.profileUrl&&<a href={e.seller.profileUrl} target="_blank" rel="noopener noreferrer">Seller profile ↗</a>}{onReadCertificate&&offer.source!=="shopify"&&offer.grade.company==="PSA"&&<button type="button" disabled={busy||e.freshness!=="current"} onClick={()=>onReadCertificate(offer)}>Read number from listing photos</button>}{onCertificate&&offer.source!=="shopify"&&offer.grade.company==="PSA"&&<button type="button" disabled={busy} onClick={()=>onCertificate(offer)}>Check certificate record</button>}</>}</div>
+          {cardLayout&&<div className={s.detailActions}>
+            {!canQuote&&listingActions(offer)}
+            {canCompareDetails(offer)&&<button type="button" aria-pressed={isPinned} disabled={!isPinned&&!mayPin(offer)} onClick={()=>togglePin(offer.offer_id)}>{isPinned?"Remove from comparison":"Compare details"}</button>}
+          </div>}
           {record&&<p>{record.message} Checked {when(record.checked_at)}{record.cached?" · cached":""}. {!e.certificateNumberClaim?"Number entered manually; its connection to this listing is unconfirmed.":""}</p>}
           <details className={s.provenance}><summary>Source and metric details</summary><p>Listing observed {when(offer.observed_at)} · {offer.evidence_ref||"Source reference unavailable"}{e.sourceStatusText?` · source status: ${e.sourceStatusText}`:""}</p>{e.seller.reported&&<p>Seller {offer.seller?.id||e.seller.label} reported {when(e.seller.observedAt)} · {e.seller.evidenceRef}</p>}{e.seller.reputationObservedAt&&<p>Seller metrics reported {when(e.seller.reputationObservedAt)} · {e.seller.reputationEvidenceRef}. Different platform scales are not a shared trust score. Metric period and denominator are not established unless reported by the source.</p>}{identity&&<p>Identity evidence: {identity.evidence_ref} · {identity.basis}. Matches describe reported catalog fields, not physical authentication.</p>}{photos.map((photo:any)=><p key={photo.url}>Photo source: {photo.evidence_ref} · {photo.listing_url}</p>)}</details>
         </div></details>
@@ -265,7 +304,7 @@ export default function OfferEvidenceBoard({offers,cardId,cardName,selectedId=""
   const showOtherListings=restGroups.length>0&&<button type="button" onClick={()=>{const target=otherListings.current;if(target){target.scrollIntoView({block:"start",behavior:"auto"});target.focus({preventScroll:true});}}}>Show other listings</button>;
   const shopifySection=(shopGroups.length>0||asideShopRows>0||holding)&&<section ref={shopBlock} tabIndex={-1} className={s.section+" "+s.channelBlock+(holding&&shopHeight.current>0?" "+s.held:"")} aria-label="Shopify stores listings" aria-busy={shopifyPending||undefined} style={holding&&shopHeight.current?{minHeight:shopHeight.current}:undefined}>
     <h3 className={s.sectionTitle}>Shopify stores {shopRows>0&&<span>{shopRows} {shopRows===1?"listing":"listings"}{shopCoverage.reportedStores>0&&` · ${shopCoverage.reportedStores} ${shopCoverage.reportedStores===1?"store":"stores"}`}</span>}</h3>
-    {asideShopRows>0&&<p className={s.scopeNote}>{asideShopRows} {asideShopRows===1?"listing states":"listings state"} no grade and {asideShopRows===1?"is":"are"} under Grade not stated below.</p>}{sectionOrder.map(status=>{const inSection=shopGroups.filter(g=>statusOf(g.offers[0])===status);return inSection.length>0&&<section className={s.section} key={status} aria-label={`Shopify stores · ${sectionName[status]}`}><h4>{sectionName[status]} · {inSection.reduce((n,g)=>n+g.offers.length,0)}</h4>{inSection.map(renderGroup)}</section>;})}
+    {asideShopRows>0&&<p className={s.scopeNote}>{asideShopRows} {asideShopRows===1?"listing states":"listings state"} no grade and {asideShopRows===1?"is":"are"} under Grade not stated below.</p>}{sectionOrder.map(status=>{const inSection=shopGroups.filter(g=>statusOf(g.offers[0])===status);return inSection.length>0&&<section className={cardLayout?s.offerCardSection:s.section} key={status} aria-label={`Shopify stores · ${sectionName[status]}`}><h4>{sectionName[status]} · {inSection.reduce((n,g)=>n+g.offers.length,0)}</h4>{inSection.map(renderGroup)}</section>;})}
     {shopRows>0&&<details className={s.coverage}><summary>What Shopify shared</summary><p>{shopCoverage.listings} listings · {shopCoverage.reportedStores} reported stores · {shopCoverage.currentAvailable} available when checked.</p><p>{shopCoverage.variantImages} with variant images · {shopCoverage.sharedImagesOnly} with shared reference images only · {shopCoverage.missingImages} without images.</p><p>{shopCoverage.gradeClaims} with slab grade claims · {shopCoverage.certificateNumberClaims} with certificate number claims · {shopCoverage.quantityClaims} with explicit quantity claims.</p><p>{shopCoverage.identityConflicts} with identity conflicts · {shopCoverage.needsReview} need evidence review · {shopCoverage.coordinateClaims} with matching title coordinates · {shopCoverage.exactPrinting} exact printings verified · {shopCoverage.multiStoreCandidateGroups} candidate groups with multiple stores.</p><p>Matching title coordinates are language, set and card number only. Finish, edition and the physical copy remain unverified. Store counts are not trust scores; candidate groups are not best-price recommendations.</p></details>}
     {!released&&shopifyPending&&!shopRows&&<div className={s.released} role="status"><p>Checking Shopify listings…</p>{showOtherListings}</div>}
     {released&&<div className={s.released} role="status">
@@ -276,7 +315,7 @@ export default function OfferEvidenceBoard({offers,cardId,cardName,selectedId=""
   </section>;
   return <section className={s.board} aria-label="Seller offer comparison">
     <div className={s.toolbar}><strong>Item prices</strong><span>{showSnkrdunkFeeEstimate?"SNKRDUNK estimates include a 3.5% fee. Shipping and taxes are separate.":"Shipping, taxes and fees are separate."}</span></div>
-    {returnedShopify>0&&<div className={s.sourceShortcut}>
+    {returnedShopify>0&&(!cardLayout||hiddenShopify>0)&&<div className={s.sourceShortcut}>
       <section aria-label="Shopify listing visibility" role="status">
         <strong>{returnedShopify} Shopify {returnedShopify===1?"listing":"listings"}</strong>
         {hiddenShopify>0&&<p>{shopRows} shown · {hiddenShopify} hidden by filters</p>}
@@ -285,11 +324,11 @@ export default function OfferEvidenceBoard({offers,cardId,cardName,selectedId=""
     </div>}
     <section className={s.qualitySummary} aria-label="Comparison quality">
       <p><strong>{counts.available? `${counts.available} comparable`:"No comparable prices yet"}</strong>{counts.review>0&&` · ${counts.review} to check`}{counts.excluded>0&&` · ${counts.excluded} excluded`}{counts.sold>0&&` · ${counts.sold} sold or unavailable`}</p>
-      {likely.groups.filter(g=>!(gradeAsked&&g.gradeLabel==="No grade stated")).map(g=><div key={g.key} className={s.likelySummary}>
+      {!cardLayout&&likely.groups.filter(g=>!(gradeAsked&&g.gradeLabel==="No grade stated")).map(g=><div key={g.key} className={s.likelySummary}>
         <p><strong>Likely the same card, not verified:</strong> {g.count} listings ({g.gradeLabel}) from {money(g.minimum_minor,g.currency)} to {money(g.maximum_minor,g.currency)}.{g.cautioned>0&&` ${g.cautioned} left out with a warning.`} They match this card’s number; language, finish and edition are not confirmed.</p>
         <ol aria-label={`Likely matches by price, ${g.gradeLabel}, ${g.currency}`}>{g.offer_ids.map(id=>{const o=likelyRow(id);return o?<li key={id}><strong>{money(o.price_minor,o.currency)}</strong> · {offerEvidence(o,clock).seller.label}{listingRef(o)?<> <span className={s.muted}>{listingRef(o)}</span></>:null}</li>:null;})}</ol>
       </div>)}
-      {counts.review>0&&<p>{likely.groups.length?"Prices for likely matches are ranked within their own group. Check the card details before comparing them.":"Listings that need checking are shown without a price rank."}</p>}
+      {counts.review>0&&<p>{!cardLayout&&likely.groups.length?"Prices for likely matches are ranked within their own group. Check the card details before comparing them.":"Listings that need checking are shown without a price rank."}</p>}
       {requestedPsaGrade&&<p>Looking for PSA {requestedPsaGrade} · seller claims shown separately</p>}
       {section==="available"&&counts.review>0&&<button type="button" onClick={()=>setSection("review")}>Show listings that need checking</button>}
       {section==="available"&&counts.excluded>0&&<button type="button" onClick={()=>setSection("excluded")}>Show excluded listings</button>}
@@ -310,7 +349,7 @@ export default function OfferEvidenceBoard({offers,cardId,cardName,selectedId=""
       ["Checked",(o:Offer)=>when(o.observed_at)],
     ].map(([label,value])=><tr key={String(label)}><th scope="row">{String(label)}</th>{pinned.map(o=><td key={o.offer_id}>{(value as (o:Offer)=>string)(o)}</td>)}</tr>)}<tr><th scope="row">Quote choice</th>{pinned.map(o=><td key={o.offer_id}>{listingActions(o)}</td>)}</tr></tbody></table></div></>}</section>}
     {shopifyFirst&&shopifySection}
-    {sectionOrder.map(status=>{const inSection=restGroups.filter(g=>statusOf(g.offers[0])===status);return inSection.length>0&&<section ref={status===firstOtherSection?otherListings:undefined} tabIndex={status===firstOtherSection?-1:undefined} className={s.section} key={status} aria-label={sectionName[status]}><h3 className={s.sectionTitle}>{sectionName[status]} <span>{inSection.reduce((n,g)=>n+g.offers.length,0)}</span></h3>{inSection.map(renderGroup)}</section>;})}
+    {sectionOrder.map(status=>{const inSection=restGroups.filter(g=>statusOf(g.offers[0])===status);return inSection.length>0&&<section ref={status===firstOtherSection?otherListings:undefined} tabIndex={status===firstOtherSection?-1:undefined} className={cardLayout?s.offerCardSection:s.section} key={status} aria-label={sectionName[status]}><h3 className={s.sectionTitle}>{sectionName[status]} <span>{inSection.reduce((n,g)=>n+g.offers.length,0)}</span></h3>{inSection.map(renderGroup)}</section>;})}
     {!shopifyFirst&&shopifySection}
     {groups.length>0&&asideRows>0&&!groups.some(g=>g.offers.some(o=>statusOf(o)!=="excluded"))&&<p className={s.empty}>No PSA {requestedPsaGrade} claims in this view.</p>}
     {!groups.length&&!released&&<p className={s.empty}>{asideRows?`No PSA ${requestedPsaGrade} claims in this view.`:all.length||returnedShopify?"No listings match these filters. Change your filters to see more listings.":"No listings to show yet. Check the sources above for updates."}</p>}

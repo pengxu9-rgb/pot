@@ -13,7 +13,7 @@ function validProvider(reference:NonNullable<Result["reference"]>) {
   }
   return ["TCGdex","Pokémon TCG data"].includes(reference.provider) && reference.source_url === undefined;
 }
-export default function ReferenceArtwork({id,identity,name}:{id:string;identity:string;name:string}) {
+export default function ReferenceArtwork({id,identity,name,thumbnail=false}:{id:string;identity:string;name:string;thumbnail?:boolean}) {
   const tile=useRef<HTMLDivElement>(null);
   const [attempt,setAttempt]=useState(0);
   const [result,setResult]=useState<Result["reference"]|undefined>(undefined);
@@ -44,13 +44,13 @@ export default function ReferenceArtwork({id,identity,name}:{id:string;identity:
     }
     return ()=>stop.abort();
   },[id,identity,attempt]);
-  return <div ref={tile} data-reference-artwork>
-    <div className={s.scan}>{result && !failed ? <img src={"data:image/webp;base64,"+result.thumbnail}
+  return <div ref={tile} data-reference-artwork className={thumbnail?s.thumbnailReference:undefined}>
+    <div className={thumbnail?`${s.scan} ${s.thumbnail}`:s.scan}>{result && !failed ? <img src={"data:image/webp;base64,"+result.thumbnail}
       alt={name+" · source-card artwork reference"} onError={()=>setFailed(true)} /> :
       <div className={s.noImage} role="status">{failed ? <>Reference could not load
         <button type="button" onClick={e=>{e.stopPropagation();e.preventDefault();setFailed(false);setResult(undefined);setAttempt(n=>n+1);}}>Retry artwork</button></>
         : result===null ? "No source artwork available" : "Looking up card artwork…"}</div>}</div>
-    {result && !failed && <p className={s.referenceNote}><strong>{result.provider==="Scrydex" ?
+    {!thumbnail && result && !failed && <p className={s.referenceNote}><strong>{result.provider==="Scrydex" ?
       <a href={result.source_url} target="_blank" rel="noopener noreferrer">Scrydex reference</a> :
       result.provider+" reference"}</strong>Finish and edition unverified.{result.provider==="Scrydex" && " Card artwork © Pokémon."}</p>}
   </div>;

@@ -1,0 +1,74 @@
+{
+  "schema": "pot.signed-in-marketplace-check.v1",
+  "run_date": "2026-12-04",
+  "origin": "https://pot.pivota.cc/creator/pokemon-collector/shopper",
+  "method": "Regular invited shopper in Chrome. Direct observation of card-explorer and seller panels. All marketplaces and all grades selected. Only redacted per-card findings retained. No listings selected for purchase, no quotes requested, no orders or payments.",
+  "provider_reported_time_precision": "minute",
+  "searches": [
+    {
+      "query": "Japanese Pikachu SV2a 025/165",
+      "catalog_count": 3,
+      "cards": [
+        "ja:SV2A:025/165:normal",
+        "ja:SV2A:025/165:reverse_masterball",
+        "ja:SV2A:025/165:reverse_pokeball"
+      ]
+    },
+    {
+      "query": "English Dark Charizard Team Rocket 021/082",
+      "catalog_count": 0
+    },
+    {
+      "query": "Dark Charizard",
+      "catalog_count": 6,
+      "examples": [
+        "en:BASE5:004/082:holo",
+        "en:BASE5:004/082:holo_1st_edition",
+        "en:BASE5:021/082:normal",
+        "en:BASE5:021/082:normal_1st_edition"
+      ]
+    }
+  ],
+  "panels": [
+    {
+      "card_id": "ja:SV2A:025/165:reverse_masterball",
+      "batch": "20261204-sv2a-masterball",
+      "ebay_checked_minute_utc": "03:44",
+      "ebay_visible_candidates": 5,
+      "ebay_number_match": 5,
+      "ebay_explicit_masterball_title": 0,
+      "ebay_generic_reverse_holo_titles": 3,
+      "ebay_number_only_omitting_finish": 2,
+      "snkrdunk_returned": 3,
+      "snkrdunk_same_number_explicit_pokeball_excluded": 3,
+      "mercari_returned": 1,
+      "mercari_same_number_japanese_pokeball_mirror_shorthand_excluded": 1,
+      "mercari_quantity_unknown": 1,
+      "shopify_returned": 20
+    },
+    {
+      "card_id": "ja:SV2A:025/165:reverse_pokeball",
+      "batch": "20261204-sv2a-pokeball",
+      "snkrdunk": "Didn’t respond",
+      "mercari": "Didn’t respond",
+      "ebay": "Not attempted (UI action did not dispatch)",
+      "shopify_returned": 20
+    },
+    {
+      "card_id": "en:BASE5:021/082:normal",
+      "batch": "20261204-base5-normal",
+      "snkrdunk": "Didn’t respond",
+      "mercari": "Didn’t respond",
+      "shopify_returned": 2,
+      "shopify_distinct_stores": 2,
+      "shopify_needs_checking": 2,
+      "ebay_first": "Temporarily unavailable",
+      "ebay_retry_checked_minute_utc": "03:48",
+      "ebay_retry_visible_candidates": 1,
+      "ebay_equivalent_number_match": 1,
+      "ebay_explicit_nonholo_title": 0,
+      "ebay_explicit_unlimited_title": 0,
+      "ebay_explicit_first_edition_title": 0
+    }
+  ]
+}

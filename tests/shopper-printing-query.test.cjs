@@ -57,3 +57,18 @@ test('other catalog callers keep the original query, page and request bounds; ex
  }
  await assert.rejects(plain.client.search({q:'ja Dreepy 211/193',offset:0,printing_lookup:false}),{code:'invalid_catalog_request'});
 });
+
+test('the English Team Rocket name and full displayed number select both 21/82 editions and never the 4/82 holo', async () => {
+ const base=row('en','BASE5','021/082','normal','Dark Charizard');
+ const first=row('en','BASE5','021/082','normal_1st_edition','Dark Charizard');
+ const holo=row('en','BASE5','004/082','holo','Dark Charizard');
+ const otherSet=row('en','BASE6','021/082','normal','Dark Charizard');
+ const otherName=row('en','BASE5','021/082','unverified','Charizard');
+ for (const q of ['en Dark Charizard Team Rocket 021/082','en Dark Charizard BASE5 21/82']) {
+  const {client,calls}=reader(p=>page(p.get('q'),[base,first,holo,otherSet,otherName]));
+  const result=await client.search({q,offset:0,printing_lookup:true});
+  assert.deepEqual(calls,[['en Dark Charizard',36,0]]);
+  assert.deepEqual(result.cards,[base,first]);
+  assert.equal(result.total,2);
+ }
+});

@@ -2,6 +2,7 @@
 const {ja: japaneseSpecies, dex: englishSpecies}=require('./pokeinvestNames.cjs');
 const {japaneseName,SET_NAMES}=require('./pokeinvestMatch.cjs');
 const {wordingCautions}=require('./likelyMatch.cjs');
+const {englishMarketCoordinates}=require('./commerceChat.cjs');
 const {gradeClaim,nonCardMerchandise}=require('./shopifyCatalog.cjs');
 
 // This rendering is checked against the catalog's reviewed release-name record in tests.
@@ -23,7 +24,7 @@ const languages={
 };
 const disallowed=new Set(['not the card itself','not an original card','more than one card or a choice of cards']);
 const finishes=[
- [/master\s*ball|マスターボール/iu,'masterball'],[/pok[ée]\s*ball|モンスターボール/iu,'pokeball'],
+ [/master[\s-]*ball|マスターボール|マスボ(?=ミラー|柄)/iu,'masterball'],[/pok[ée][\s-]*ball|モンスターボール|モンボ(?=ミラー|柄)/iu,'pokeball'],
  [/\breverse(?:[ -]+(?:holo|foil))?\b|リバースホロ|ミラー/iu,'reverse'],
  [/\b(?:non[ -]?holo(?:graphic)?|non[ -]?foil)\b|ノンホロ/iu,'normal'],
  [/\b(?:(?:1st|first)[ -]edition|1ed)\b|初版/iu,'1st_edition'],[/\bunlimited\b/iu,'unlimited'],
@@ -45,10 +46,14 @@ function printingSearch(card,grade=''){
  const alias=normalized(releaseNames[card.language+':'+code.toUpperCase()]).replace(/^Japanese\s+/i,'');
  const language=card.language==='ja'?'Japanese':'English';
  const wantedGrade=/^(?:10|[1-9](?:\.5)?)$/.test(grade)?grade:'';
- const query=[translation||name,number,alias||code,language,wantedGrade&&'PSA '+wantedGrade].filter(Boolean).join(' ');
+ const finish=normalized(card.card_id).split(':')[3]||'';
+ const english=card.language==='en'?englishMarketCoordinates(card):null;
+ const edition=finish.endsWith('_1st_edition')?'1st Edition':finish.endsWith('_unlimited')?'Unlimited':'';
+ const mirror=finish==='reverse_masterball'?'Master Ball Mirror':finish==='reverse_pokeball'?'Poké Ball Mirror':'';
+ const query=[translation||name,english?.number||number,alias||english?.release||code,edition,mirror,language,wantedGrade&&'PSA '+wantedGrade].filter(Boolean).join(' ');
  if(query.length>120)return null;
  return {query,names:[...new Set([name,translation].filter(Boolean))],language:card.language,number:numberKey(number),code:setKey(code),
-  setNames:[...new Set([normalized(card.set_name),alias].filter(Boolean))],finish:normalized(card.card_id).split(':')[3]||'',
+  setNames:[...new Set([normalized(card.set_name),alias].filter(Boolean))],finish,
   rarity:normalized(card.rarity).toUpperCase(),grade:wantedGrade};
 }
 function matchesPrinting(target,title){
@@ -87,7 +92,15 @@ function matchesPrinting(target,title){
  const mechanic=/\b(?:ex|gx|vmax|vstar|v)\s*$/iu;
  if(!target.names.some(name=>mechanic.test(name)) && target.names.some(name=>
   new RegExp(escape(name)+'[ -]*(?:ex|gx|vmax|vstar|v)(?![a-z])','iu').test(text)))return false;
- for(const [pattern,finish] of finishes)if(pattern.test(text)&&!target.finish.includes(finish))return false;
+ // Team Rocket's plain catalog entry has no edition claim. Retain a seller's
+ // explicit edition as a candidate here; an explicit target edition still rejects the other edition.
+ const unspecifiedEdition=target.language==='en'&&target.code==='BASE5'&&['normal','holo'].includes(target.finish);
+ const editionClaims=finishes.slice(4,6).filter(([pattern])=>pattern.test(text));
+ if(editionClaims.length>1)return false;
+ for(const [pattern,finish] of finishes){
+  if(unspecifiedEdition&&['1st_edition','unlimited'].includes(finish))continue;
+  if(pattern.test(text)&&!target.finish.includes(finish))return false;
+ }
  if(target.finish.startsWith('normal')&&/\b(?:holo(?:graphic)?|foil)\b/iu.test(text)&&!finishes[3][0].test(text))return false;
  if(target.language==='ja'&&/^(?:S|AR|SAR|SR|RR|RRR|HR|UR|SSR)$/.test(target.rarity)){
   const rarities=[...text.matchAll(/\b(AR|SAR|SR|RR|RRR|HR|UR|SSR)\b/g)].map(hit=>hit[1]);
