@@ -387,3 +387,41 @@ test("the real hook shows each card only its own answer, and an error only under
   const off = harness("shopper/useSoldReference.ts", {props: {enabled: false, transport: async () => { throw Error("must not call"); }}});
   await off.settle(); await off.value.load("ja:SV2A:025/165:normal"); await off.settle(); assert.equal(off.value.forCard("ja:SV2A:025/165:normal").pending, false);
 });
+
+test("edition selection and historical chart render exact dated points, a readable table and useful empty states", () => {
+  const props={pending:false,error:"",standalone:true,onRead(){}};
+  const reference={...base,card_id:"en:BASE5:021/082:normal",edition_choices:["first","unlimited"]};
+  const choice=panel({...props,reference:{...reference,status:"no_match",reason:"edition_not_stated"}});
+  assert.match(choice,/Edition for sales history/);
+  assert.match(choice,/1st Edition/);assert.match(choice,/Unlimited/);assert.doesNotMatch(choice,/<svg/);
+  const matched={...reference,status:"matched",edition:"first",history:{grade:"PSA 9",points:[]}};
+  const empty=panel({...props,reference:matched});
+  assert.match(empty,/No dated PSA 9/);assert.doesNotMatch(empty,/<svg/);
+  const sample={date:"2026-10-08",price_minor:24500,sales:7,window_days:90};
+  const one=panel({...props,reference:{...matched,history:{grade:"PSA 9",points:[sample]}}});
+  assert.match(one,/One reported date/);assert.match(one,/2026-10-08/);assert.doesNotMatch(one,/<svg/);
+  const chart=panel({...props,reference:{...matched,history:{grade:"PSA 9",points:[sample,{...sample,date:"2026-10-29",price_minor:25350}]}}});
+  assert.match(chart,/PSA 9.*historical weekly medians/);assert.match(chart,/<table/);
+  assert.match(chart,/2026-10-29/);assert.match(chart,/\$253\.50/);assert.match(chart,/Prices by PokeInvest/);
+  assert.equal((chart.match(/<circle/g)||[]).length,2);
+});
+
+test("history controls send the explicit edition and reject a mismatched provider grade response",async()=>{
+  const harness=require("./helpers/shopifyHookHarness.cjs");
+  const cid="en:BASE5:021/082:normal";
+  const calls=[];
+  let wrong=false;
+  const h=harness("shopper/useSoldReference.ts",{props:{enabled:true,transport:async(op,payload)=>{
+    calls.push([op,payload]);
+    return {...base,card_id:cid,status:"matched",edition:payload.edition,
+      history:{grade:wrong?"PSA 8":payload.history_grade,points:[]}};
+  }}});
+  await h.settle();
+  await h.value.forCard(cid).onRead({edition:"first",history_grade:"PSA 9"});await h.settle();
+  assert.deepEqual(JSON.parse(JSON.stringify(calls[0])),["commerce/reference",{card_id:cid,edition:"first",history_grade:"PSA 9"}]);
+  assert.equal(h.value.forCard(cid).reference.history.grade,"PSA 9");
+  wrong=true;
+  await h.value.forCard(cid).onRead({edition:"unlimited",history_grade:"PSA 10"});await h.settle();
+  assert.ok(h.value.forCard(cid).error);
+  assert.equal(h.value.forCard(cid).reference.edition,"first");
+});

@@ -1,6 +1,6 @@
 "use client";
 import React from "react";
-import type {SoldReference,SoldValue} from "./useSoldReference";
+import type {SoldReference,SoldValue,SaleRead,PricePoint} from "./useSoldReference";
 import s from "./SoldReferencePanel.module.css";
 const usd=(minor:number)=>"$"+(minor/100).toLocaleString("en-US",{minimumFractionDigits:minor%100?2:0,maximumFractionDigits:2});
 const label=(v:SoldValue)=>v.kind==="raw"?"Ungraded":`${v.company} ${v.grade}`;
@@ -11,20 +11,55 @@ function pick(values:SoldValue[],requestedPsaGrade?:string){
  const want=[["raw",null],["slab","PSA:10"],["slab","PSA:9"],...(requestedPsaGrade&&!["9","10"].includes(requestedPsaGrade)?[["slab","PSA:"+requestedPsaGrade]]:[])];
  return want.map(([kind,key])=>values.find(v=>v.kind===kind&&(kind==="raw"||`${v.company}:${v.grade}`===key))).filter(Boolean) as SoldValue[];
 }
-export default function SoldReferencePanel({reference,pending,error,requestedPsaGrade,standalone=false}:{reference:SoldReference|null;pending:boolean;error:string;requestedPsaGrade?:string;standalone?:boolean}){
+const editionName=(edition:string)=>edition==="first"?"1st Edition":"Unlimited";
+
+function PriceHistory({points,grade}:{points:PricePoint[];grade:string}) {
+ if(!points.length)return <p className={s.muted} role="status">No dated {grade} medians met the minimum of 5 sales in a window of 90 days or less. Try another grade.</p>;
+ const first=points[0],last=points[points.length-1];
+ const values=points.map(p=>p.price_minor),low=Math.min(...values),high=Math.max(...values);
+ const dateSpan=Date.parse(last.date)-Date.parse(first.date);
+ return <figure className={s.chart}>
+   <figcaption>{grade} · historical weekly medians (USD)</figcaption>
+   {points.length>1 && <svg viewBox="0 0 360 100" role="img" aria-label={`${grade} sold-price medians, ${first.date} to ${last.date}, ${usd(low)} to ${usd(high)}`}>
+     <text x="1" y={high===low?53:12}>{usd(high)}</text>
+     {high!==low&&<text x="1" y="93">{usd(low)}</text>}
+     <path d="M 57 94 H 354" fill="none" stroke="currentColor" opacity=".3"/>
+     {points.map(p=><circle key={p.date} cx={60+290*(Date.parse(p.date)-Date.parse(first.date))/dateSpan}
+       cy={high===low?50:92-84*(p.price_minor-low)/(high-low)} r="2.8"><title>{p.date} · {usd(p.price_minor)} · {p.sales} sales</title></circle>)}
+   </svg>}
+   <p className={s.chartRange}><span>{first.date} · {usd(first.price_minor)}</span>{points.length>1&&<span>{last.date} · {usd(last.price_minor)}</span>}</p>
+   {points.length===1&&<p className={s.muted}>One reported date. A trend needs at least two dates.</p>}
+   <details><summary>View {points.length} dated {points.length===1?"median":"medians"}</summary>
+     <div className={s.chartTable}><table><thead><tr><th>Date</th><th>Median USD</th><th>Sales</th><th>Window</th></tr></thead>
+     <tbody>{[...points].reverse().map(p=><tr key={p.date}><td>{p.date}</td><td>{usd(p.price_minor)}</td><td>{p.sales}</td><td>{p.window_days} days</td></tr>)}</tbody></table></div>
+   </details>
+ </figure>;
+}
+export default function SoldReferencePanel({reference,pending,error,requestedPsaGrade,standalone=false,onRead}:{reference:SoldReference|null;pending:boolean;error:string;requestedPsaGrade?:string;standalone?:boolean;onRead?:(options:SaleRead)=>unknown}){
  if(pending&&!reference)return <section className={s.panel} aria-busy="true"><h4>Recent sales</h4><p className={s.muted} role="status">Checking sold prices…</p></section>;
- if(error)return <section className={s.panel}><h4>Recent sales</h4><p className={s.muted} role="status">{error}</p></section>;
+ if(error&&!reference)return <section className={s.panel}><h4>Recent sales</h4><p className={s.muted} role="status">{error}</p></section>;
  if(!reference)return null;
  const credit=<a className={s.credit} href={reference.source.url} target="_blank" rel="noopener noreferrer">{reference.source.attribution}<span className={s.hidden}> (opens in a new tab)</span></a>;
- if(reference.status!=="matched")return <section className={s.panel}><h4>Recent sales</h4><p className={s.muted}>{REASON[reference.reason||""]||"No sold prices for this exact printing."}</p>{credit}</section>;
+ const choices=reference.edition_choices||[];
+ const selectedGrade=reference.history?.grade || (/^(10|[1-9](?:\.5)?)$/.test(requestedPsaGrade||"")?`PSA ${requestedPsaGrade}`:"Ungraded");
+ const selector=onRead&&choices.length>0&&<fieldset className={s.controls} disabled={pending}>
+   <legend>Edition for sales history</legend>{choices.map(ed=><button key={ed} type="button" aria-pressed={reference.edition===ed} onClick={()=>onRead({edition:ed,history_grade:selectedGrade})}>{editionName(ed)}</button>)}
+ </fieldset>;
+ const feedback=(pending||error)&&<p className={s.muted} role="status">{pending?"Checking your selection…":error}</p>;
+ if(reference.status!=="matched")return <section className={s.panel}><h4>Recent sales</h4><p className={s.muted}>{REASON[reference.reason||""]||"No sold prices for this exact printing."}</p>{selector}{feedback}{credit}</section>;
  const rows=pick(reference.values||[],requestedPsaGrade);
  return <section className={s.panel} aria-label="Recent sales for this printing">
-  <h4>Recent sales <span>this exact printing · USD</span></h4>
+  <h4>Recent sales <span>{reference.edition?editionName(reference.edition):"this exact printing"} · USD</span></h4>
+  {selector}{feedback}
   {rows.length?<dl className={s.values}>{rows.map(v=>{const asked=!!requestedPsaGrade&&v.kind==="slab"&&v.company==="PSA"&&v.grade===requestedPsaGrade;return <div key={label(v)} className={asked?s.asked:undefined}>
    <dt>{label(v)}{asked&&<span className={s.askedLabel}> · your grade</span>}</dt>
    <dd>{v.enough&&v.median_minor!==null?<><strong>{usd(v.median_minor)}</strong><small>median of {v.sales} sales · {windowText(v.window_days)}</small></>:<small>{v.sales===null?"Sales records disagree, so no price is shown":v.window_days!==null&&v.window_days>90?`Not enough sales in the last 90 days (${v.sales} in the last ${v.window_days>=365&&v.window_days<730?"year":windowText(v.window_days)})`:`Not enough recent sales (${v.sales} in ${windowText(v.window_days)})`}</small>}</dd>
-  </div>;})}</dl>:<p className={s.muted}>No recent sales for this printing.</p>}
-  <p className={s.muted}>Completed sales collected by PokeInvest. {standalone?"These are summaries for the reported sales windows. A dated price trend is unavailable.":"Seller asks below are not sales. Grade claims in listings aren’t checked."}</p>
+  </div>;})}</dl>:reference.values?<p className={s.muted}>No recent sales for this printing.</p>:onRead&&<button type="button" disabled={pending} onClick={()=>onRead(reference.edition?{edition:reference.edition}:{})}>Check current sales medians</button>}
+  {onRead&&<fieldset className={s.controls} disabled={pending}><legend>View price history by grade</legend>
+    {[...new Set(["Ungraded","PSA 9","PSA 10",selectedGrade])].map(grade=><button type="button" key={grade} aria-pressed={reference.history?.grade===grade} onClick={()=>onRead({...(reference.edition?{edition:reference.edition}:{}),history_grade:grade})}>{grade}</button>)}
+  </fieldset>}
+  {reference.history&&<PriceHistory {...reference.history}/>}
+  <p className={s.muted}>Completed sales collected by PokeInvest. {standalone?"Weekly history uses the reported sales windows for the selected grade.":"Seller asks below are not sales. Grade claims in listings aren’t checked."}</p>
   <p className={s.footer}>{credit}{reference.pokeinvest?.page_url&&<a href={reference.pokeinvest.page_url} target="_blank" rel="noopener noreferrer">See the sales<span className={s.hidden}> (opens in a new tab)</span></a>}</p>
  </section>;
 }

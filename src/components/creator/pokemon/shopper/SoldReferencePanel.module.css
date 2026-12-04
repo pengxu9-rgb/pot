@@ -21,3 +21,17 @@
 :global([data-pot-shopper]) .panel :is(.footer a,.askedLabel) {color:var(--pot-mint)}
 :global([data-pot-shopper]) .panel h4 {color:var(--pot-text)}
 :global([data-pot-shopper]) .panel h4 span {color:var(--pot-muted)}
+
+.controls { display:flex; flex-wrap:wrap; gap:6px; margin:5px 0; padding:0; border:0; }
+.controls legend, .chart figcaption { font-weight:600; font-size:12px; margin-bottom:5px; }
+.controls button { border:1px solid var(--pot-line,#b9c7ac); border-radius:5px; padding:5px 10px; color:inherit; background:var(--pot-panel,#fff); cursor:pointer; }
+.controls button[aria-pressed="true"] { outline:2px solid var(--pot-mint,#578158); outline-offset:-2px; }
+.chart { margin:4px 0; color:var(--pot-text,#33402a); }
+.chart svg { width:100%; max-height:145px; }
+.chart svg text { fill:currentColor; font-size:9px; }
+.chart circle { fill:var(--pot-mint,#37734e); }
+.chartRange { display:flex; justify-content:space-between; font-size:11px; margin:3px 0 7px; }
+.chart summary { cursor:pointer; font-size:12px; }
+.chartTable { overflow:auto; max-height:220px; }
+.chart table { width:100%; border-collapse:collapse; font-size:12px; }
+.chart th, .chart td { padding:4px; text-align:left; }
