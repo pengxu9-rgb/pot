@@ -63,6 +63,13 @@ const NON_CARD_TITLE=/\b(?:sneakers?|shoes?|footwear|sandals?|sliders|jeans|jogg
 const POKEMON_CARD_TITLE=/\bpokemon\s+(?:(?:trading\s+)?cards?|tcg)\b|ポケモンカード|ポケカ|宝可梦卡|寶可夢卡/iu;
 const CARD_TITLE=/\b(?:trading cards?|single cards?)\b/i;
 const relevanceText=value=>typeof value==="string"?value.normalize("NFKC").toLowerCase().replace(/é/g,"e").replace(/[^\p{L}\p{N}♀♂]+/gu," ").trim():"";
+function nonCardMerchandise(title,cardName){
+ if(typeof title!=="string")return false;
+ const normalized=relevanceText(title);
+ return NON_CARD_TITLE.test(normalized)||
+  /\b(?:(?:replacement|reproduction|replica|custom) (?:slab |grading )?labels?|grading services?|(?:enamel |lapel )?pins?|badges?|acrylic stands?|card not included|no (?:physical )?cards? included)\b|ピンバッジ|アクリルスタンド/u.test(normalized)||
+  require("./likelyMatch.cjs").wordingCautions(title,cardName).includes("not the card itself");
+}
 const OPTION_WORDS=new Set('default title near mint excellent lightly moderately heavily played damaged condition nm lp mp hp psa bgs cgc ars grade raw not or candidate ungraded potential single card cards lot pack packs of x'.split(' '));
 function isVariantOption(title){
  const normalized=relevanceText(title);
@@ -73,7 +80,7 @@ function isVariantOption(title){
 }
 function relevantCardVariant(productTitle,variantTitle,names){
  const parent=clean(productTitle,2000)||"";
- if([parent,variantTitle].some(title=>NON_CARD_TITLE.test(relevanceText(title))))return false;
+ if([parent,variantTitle].some(title=>nonCardMerchandise(title,names[0])))return false;
  function matches(title){
   const normalized=relevanceText(title),claims=claimsFromTitle(title),pokemonCard=POKEMON_CARD_TITLE.test(normalized);
   const nameContext=normalized.replace(POKEMON_CARD_TITLE," ");
@@ -145,4 +152,4 @@ function mergeResearch(base,shopify,cardId,{requestedSources=[],primaryPending=f
  return result;
 }
 const currencyForView=(value,currencies)=>value==='all'||currencies.includes(value)?value:'all';
-module.exports={SOURCE,TTL,DISPLAY_TTL,MAX_OFFERS,publicUrl,merchantCheckoutUrl,variantId,productId,merchantId,shopifyRequest,normalizeCatalog,validateShopifyEvidence,mergeResearch,claimsFromTitle,gradeClaim,currencyForView};
+module.exports={SOURCE,TTL,DISPLAY_TTL,MAX_OFFERS,publicUrl,merchantCheckoutUrl,variantId,productId,merchantId,shopifyRequest,normalizeCatalog,validateShopifyEvidence,mergeResearch,claimsFromTitle,gradeClaim,currencyForView,nonCardMerchandise};

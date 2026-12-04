@@ -1,6 +1,6 @@
 'use strict';
 const {languageNames, validInventoryFilters, conflictingTitle} = require('./ebayInventoryFilters.cjs');
-const {TTL, publicUrl, variantId, productId, merchantId, gradeClaim, claimsFromTitle} = require('./shopifyCatalog.cjs');
+const {TTL, publicUrl, variantId, productId, merchantId, gradeClaim, claimsFromTitle, nonCardMerchandise} = require('./shopifyCatalog.cjs');
 const {readCatalog} = require('./shopifyCatalogServer.cjs');
 const {wordingCautions} = require('./likelyMatch.cjs');
 const limit = 20;
@@ -38,7 +38,7 @@ function gradedOffers(catalog, filters, now) {
       if (new URL(variant.url).hostname.replace(/^www\./, '') !== shopHost) continue;
       const normalized = title.normalize('NFKC');
       const combined = (product.title + ' ' + normalized).normalize('NFKC');
-      if (merchandise.test(combined) || multipleUnits.test(combined) ||
+      if (nonCardMerchandise(combined) || merchandise.test(combined) || multipleUnits.test(combined) ||
           wordingCautions(combined).some(reason=>disqualifyingCautions.has(reason)) || conflictingTitle(combined, filters) ||
           !/(?:\bpok[eé]mon\b|ポケモンカード|ポケカ)/iu.test(normalized)) continue;
       const grade = gradeClaim(normalized), claims = claimsFromTitle(normalized);

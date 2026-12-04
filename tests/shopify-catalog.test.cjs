@@ -7,6 +7,17 @@ const {comparisonChannels}=require('../src/lib/pokemon/comparisonChannels.cjs');
 const {card,now,product,response}=require('./shopifyCatalogSamples.cjs');
 const normalize=ps=>s.normalizeCatalog({products:ps},card,{now});
 const request=()=>({card_id:card.card_id,query:'Charizard PSA 10',platforms:['shopify']});
+test('matching card coordinates cannot turn an accessory into a selected-printing offer',()=>{
+ for(const description of ['replacement slab label','empty grading slab','no card included','enamel pin','アクリルスタンド']){
+  for(const field of ['product','variant']){
+   const p=product();
+   if(field==='product')p.title+=' '+description;else p.variants[0].title+=' '+description;
+   assert.deepEqual(normalize([p]).offers,[],description);
+  }
+ }
+ const p=product();p.title=p.variants[0].title='Charizard ex SV4a 349/190';
+ assert.equal(normalize([p]).offers[0].identity_evidence.claims.language,null);
+});
 test('selected Japanese printing needs an independently named card, including a reviewed translation',async()=>{
  const pikachu={card_id:'ja:SV4A:236/190:unknown',name:'ピカチュウ',language:'ja',set_code:'SV4A',collector_number:'236/190'};
  const p=product({number:'236/190'});p.title='Japanese Pikachu SV4a 236/190';
