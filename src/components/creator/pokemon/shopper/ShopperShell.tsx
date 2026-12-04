@@ -7,13 +7,14 @@ import {
 } from "lucide-react";
 import styles from "./ShopperShell.module.css";
 
-export type ShopperView = "chat" | "explorer" | "compare" | "orders";
+export type ShopperView = "chat" | "explorer" | "compare" | "offers" | "orders";
 export { styles as shopperStyles };
 
 const destinations = [
   { key: "chat", name: "Ask Pot", icon: MessageCircle },
   { key: "explorer", name: "Card explorer", icon: GalleryVerticalEnd },
   { key: "compare", name: "Compare cards", icon: ChartNoAxesCombined },
+  { key: "offers", name: "Seller offers", icon: Tag },
   { key: "orders", name: "Orders", icon: ReceiptText },
 ] as const;
 

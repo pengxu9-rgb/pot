@@ -94,3 +94,10 @@
 :global([data-pot-shopper]) .board :is(.stats,.gallery img) {background:var(--pot-hover)}
 :global([data-pot-shopper]) .board :is(.offer.selected,button[aria-pressed=true]) {background:var(--pot-selected);color:var(--pot-text);border-color:var(--pot-mint)}
 :global([data-pot-shopper]) .board button:disabled {background:var(--pot-hover);color:var(--pot-muted);border-color:var(--pot-line)}
+
+.board .listingTitleButton{display:block;text-align:left;border:0;padding:0;background:transparent;font-weight:650;font-size:14px;color:inherit;cursor:pointer}
+.board .listingTitleButton:hover{text-decoration:underline}
+.board .inlinePhoto{display:block;padding:0;border:0;background:transparent;cursor:zoom-in}
+.board .inlinePhoto[aria-pressed=true]{cursor:zoom-out}
+.board .inlinePhoto[aria-pressed=true] img{width:min(440px,70vw);height:auto;max-height:70vh;object-fit:contain}
+.gallery figure:has(.inlinePhoto[aria-pressed=true]){max-width:100%;grid-column:1/-1}

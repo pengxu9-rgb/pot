@@ -28,7 +28,7 @@ function comparisonChannels(research){
    const requested=!!p,success=requested&&['ok','success','researched','no_results','synthetic_fixture'].includes(p.status);
    const method=p?.method&&['api','crawl','none'].includes(p.method)?p.method:null;
    return {source,label:label(source),requested,listings,method:method==='api'?'API':method==='crawl'?'Public crawl':method==='none'?'No request sent':'Method not reported',
-    state:!requested?'Not requested':p.status==='pending'?'Check in progress':p.status==='unavailable'?'Check unavailable':emptyOutcome(p)?emptyOutcome(p):success?(listings?'Results returned':'No listing evidence'):p.status==='partial'?'Partial result':ready?.listing_read_enabled?'Check unavailable':'Not connected / blocked',
+    state:!requested?'Not requested':p.status==='not_started'?'Check not started':p.status==='pending'?'Check in progress':p.status==='unavailable'?'Check unavailable':emptyOutcome(p)?emptyOutcome(p):success?(listings?'Results returned':'No listing evidence'):p.status==='partial'?'Partial result':ready?.listing_read_enabled?'Check unavailable':'Not connected / blocked',
     success,partial:p?.status==='partial',reason_code:typeof p?.reason_code==='string'?p.reason_code:null,message:p?.message||'This channel was not requested in this check.',
     duration_ms:Number.isInteger(p?.duration_ms)&&p.duration_ms>=0&&p.duration_ms<=60000?p.duration_ms:null};
   });

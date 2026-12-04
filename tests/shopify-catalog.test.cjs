@@ -7,6 +7,43 @@ const {comparisonChannels}=require('../src/lib/pokemon/comparisonChannels.cjs');
 const {card,now,product,response}=require('./shopifyCatalogSamples.cjs');
 const normalize=ps=>s.normalizeCatalog({products:ps},card,{now});
 const request=()=>({card_id:card.card_id,query:'Charizard PSA 10',platforms:['shopify']});
+test('matching card coordinates cannot turn an accessory into a selected-printing offer',()=>{
+ for(const description of ['replacement slab label','empty grading slab','no card included','enamel pin','アクリルスタンド']){
+  for(const field of ['product','variant']){
+   const p=product();
+   if(field==='product')p.title+=' '+description;else p.variants[0].title+=' '+description;
+   assert.deepEqual(normalize([p]).offers,[],description);
+  }
+ }
+ const p=product();p.title=p.variants[0].title='Charizard ex SV4a 349/190';
+ assert.equal(normalize([p]).offers[0].identity_evidence.claims.language,null);
+});
+test('selected Japanese printing needs an independently named card, including a reviewed translation',async()=>{
+ const pikachu={card_id:'ja:SV4A:236/190:unknown',name:'ピカチュウ',language:'ja',set_code:'SV4A',collector_number:'236/190'};
+ const p=product({number:'236/190'});p.title='Japanese Pikachu SV4a 236/190';
+ p.variants=['Japanese Pikachu SV4a 236/190 PSA 10','ピカチュウ SV4a 236/190 PSA 9',
+  'Japanese Charizard SV4a 236/190 PSA 10','SV4a 236/190 PSA 10','Charizard','Near Mint'].map((title,i)=>{
+   const v=product({id:String(i+1)}).variants[0];return {...v,title};
+ });
+ const r=await server.query({card_id:pikachu.card_id,platforms:['shopify'],query:'PSA 10'},
+  {card:pikachu,now,fetchImpl:async()=>new Response(JSON.stringify(response([p])))});
+ assert.deepEqual(r.offers.map(o=>o.native_id),['1','2','6']);
+ assert.ok(r.offers.every(o=>o.identity_status==='unverified_candidate'));
+ assert.equal(r.offers[2].identity_evidence.claims.collector_number,null);
+});
+test('a translated card name keeps its mechanic and cannot select a different species or owner',async()=>{
+ for(const [anchor,shopperTitles,ids] of [
+  ['ミュウ',['Mew SV4A 236/190','Mewtwo SV4A 236/190'],['1']],
+  ['リザードンex',['Charizard ex SV4A 236/190','Charizard SV4A 236/190'],['1']],
+  ['わるいリザードン',['Charizard SV4A 236/190','わるいリザードン SV4A 236/190'],['2']],
+  ['Calyrex',['バドレックス SV4A 236/190','Mew SV4A 236/190'],['1']],
+  ['ニドラン♀',['Nidoran♀ SV4A 236/190','Nidoran♂ SV4A 236/190'],['1']],
+ ]){
+  const selected={...card,name:anchor},products=shopperTitles.map((title,i)=>{const p=product({id:String(i+1)});p.title=p.variants[0].title=title;return p;});
+  const r=await server.query(request(),{card:selected,now,fetchImpl:async()=>new Response(JSON.stringify(response(products)))});
+  assert.deepEqual(r.offers.map(o=>o.native_id),ids,anchor);
+ }
+});
 test('merchant IDs and distinct variants survive, including multiple copies at the same merchant',()=>{
  const r=normalize([product(),product({id:'2'}),product({id:'3',shop:'2'})]);validateCommerceResponse('research',r);
  assert.deepEqual(r.offers.map(o=>o.native_id),['1','2','3']);assert.equal(listingCoverage(r.offers).reportedSellerIdentities,2);
@@ -27,7 +64,7 @@ test('different language, card number, grade and currency do not share a claimed
 test('grade, review ratings and secondhand condition are distinct; conflicting title graders need review',()=>{
  const p=product();p.variants[0].title+=' BGS 9.5';p.variants[0].rating={value:5};p.variants[0].condition=['secondhand'];
  const o=normalize([p]).offers[0];assert.equal(o.grade.company,null);assert.equal(o.grade.review_required,true);assert.equal(o.seller.reputation,null);
- const plain=product();plain.variants[0].title='Synthetic Japanese Charizard SV4a 349/190';assert.equal(normalize([plain]).offers[0].grade.value,null);
+ const plain=product();plain.variants[0].title='Synthetic Japanese Charizard ex SV4a 349/190';assert.equal(normalize([plain]).offers[0].grade.value,null);
 });
 test('negative and prospective grade text cannot become an unqualified PSA10 slab',()=>{
  for(const title of ['Not PSA 10','PSA 10 candidate ungraded','Raw card PSA10 potential','PSA10ではありません','未鑑定 PSA 10','PSA10/9','PSA 10 or 9','PSA 9–10']){const p=product();p.variants[0].title=title;const r=normalize([p]);validateCommerceResponse('research',r);assert.equal(r.offers[0].grade.kind,'unknown');assert.equal(r.offers[0].grade.review_required,true);}

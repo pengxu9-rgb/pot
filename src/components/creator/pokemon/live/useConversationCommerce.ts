@@ -3,13 +3,14 @@ import {useCallback,useRef} from "react";
 import {pokemonApi as api} from "../../pokemonClient";
 import type {Conversation} from "@/lib/pokemon/types";
 import type {CommerceTransport} from "@/lib/pokemon/commerceTypes";
-export default function useConversationCommerce(thread:Conversation|null,onConversation:(value:Conversation)=>void,onUnavailable:()=>void,onBusyChange?:(busy:boolean)=>void) {
+export default function useConversationCommerce(thread:Conversation|null,onConversation:(value:Conversation)=>void,onUnavailable:()=>void,onBusyChange?:(busy:boolean)=>void,allowTemporaryComparison=false) {
   const latest=useRef(thread),renderedId=useRef(thread?.id),generation=useRef(0);
   const queue=useRef<Promise<void>>(Promise.resolve()),needsSync=useRef<string|null>(null);
-  const busyCount=useRef(0);
+  const busyCount=useRef(0),temporaryComparison=useRef(false);
+  const temporaryAllowed=useRef(allowTemporaryComparison);temporaryAllowed.current=allowTemporaryComparison;
   const callbacks=useRef({onConversation,onUnavailable,onBusyChange});callbacks.current={onConversation,onUnavailable,onBusyChange};
   if(renderedId.current!==thread?.id){
-    renderedId.current=thread?.id;
+    renderedId.current=thread?.id;temporaryComparison.current=false;
     if(latest.current?.id!==thread?.id){generation.current++;latest.current=thread;}
   }
   if(thread&&latest.current?.id===thread.id&&thread.version>=latest.current.version)latest.current=thread;
@@ -18,7 +19,7 @@ export default function useConversationCommerce(thread:Conversation|null,onConve
     busyCount.current++;callbacks.current.onBusyChange?.(true);
     let release!:()=>void;queue.current=new Promise<void>(resolve=>{release=resolve;});
     await previous;
-    let id:string|undefined,dispatched=false,reconciled=false,returned=false,value!:T;
+    let id:string|undefined,temporaryDispatched=false,dispatched=false,reconciled=false,returned=false,value!:T;
     const current=()=>generation.current===mine&&latest.current?.id===id;
     // Recovery outlives a closed panel's signal. Reading state never cancels
     // another turn; subsequent admissions wait for this bounded recovery.
@@ -37,7 +38,28 @@ export default function useConversationCommerce(thread:Conversation|null,onConve
       if(signal?.aborted)throw Error("The check was stopped.");
       if(generation.current!==mine||latest.current?.id!==requestedId)throw Error("The conversation changed. Refresh its current check.");
       let active=latest.current;
-      if(!active){active=await api<Conversation>("chat-create",{},signal);if(generation.current!==mine||latest.current?.id!==requestedId)throw Error("The conversation changed. Refresh its current check.");latest.current=active;callbacks.current.onConversation(active);}
+      if(!active){
+        const comparison=temporaryAllowed.current && ["commerce/research","commerce/select","commerce/handoff"].includes(operation);
+        if (!temporaryComparison.current || !comparison) {
+          try { active=await api<Conversation>("chat-create",{},signal); }
+          catch (cause) {
+            if (!comparison || operation!=="commerce/research" || (cause as {code?:string})?.code!=="workspace_retention_limit") throw cause;
+            if (generation.current!==mine || latest.current?.id!==requestedId || signal?.aborted) throw Error("The check was stopped.");
+            temporaryComparison.current=true;
+          }
+          if(generation.current!==mine||latest.current?.id!==requestedId)throw Error("The conversation changed. Refresh its current check.");
+          if(active){temporaryComparison.current=false;latest.current=active;callbacks.current.onConversation(active);}
+        }
+        if(!active && comparison && temporaryComparison.current){
+          // The chat was never created. Make a single independent comparison action.
+          // A provider failure cannot trigger a second dispatch or a saved order.
+          temporaryDispatched=true;
+          const result=await api<T>(operation,{...(payload as Record<string,unknown>),comparison_action:crypto.randomUUID()},signal);
+          if(generation.current!==mine||latest.current!==null||signal?.aborted)throw Error("The check was stopped.");
+          return result;
+        }
+        if(!active)throw Error("Reopen the comparison before continuing.");
+      }
       id=active.id;
       if(active.busy||needsSync.current===id){await reconcile();active=latest.current!;}
       if(signal?.aborted||!current())throw Error("The check was stopped.");
@@ -48,6 +70,8 @@ export default function useConversationCommerce(thread:Conversation|null,onConve
       if(signal?.aborted)throw new Error("The check was stopped.");
       return value;
     }catch(error){
+      if(operation==="commerce/research" && !dispatched && !temporaryDispatched && error && typeof error==="object")
+        Object.assign(error,{sellerResearchNotStarted:true});
       if(dispatched&&!reconciled&&current()){
         try{await reconcile();}catch{if(current())callbacks.current.onUnavailable();}
         // The server recorded this check and only its first read-back failed. When the retry above read the chat,
@@ -61,8 +85,8 @@ export default function useConversationCommerce(thread:Conversation|null,onConve
       throw error;
     }finally{release();if(--busyCount.current===0)callbacks.current.onBusyChange?.(false);}
   },[]);
-  return Object.assign(transport,{invalidate:()=>{
-    generation.current++;needsSync.current=latest.current?.id??null;
+  return Object.assign(transport,{isTemporaryComparison:()=>temporaryAllowed.current && temporaryComparison.current,invalidate:()=>{
+    generation.current++;temporaryComparison.current=false;needsSync.current=latest.current?.id??null;
   },cancel:()=>{
     const active=latest.current;if(!active)return Promise.resolve();
     const mine=++generation.current,id=active.id;needsSync.current=id;

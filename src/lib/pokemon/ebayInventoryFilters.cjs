@@ -100,4 +100,4 @@ function matchesInventory(item, priceMinor, filters) {
   return hasSellerClaims(item, filters) && !conflictingTitle(item.title, filters);
 }
 
-module.exports = { languageNames, validInventoryFilters, validPageOffset, inventoryPage, providerPriceFilter, matchesInventory };
+module.exports = { languageNames, validInventoryFilters, validPageOffset, inventoryPage, providerPriceFilter, conflictingTitle, matchesInventory };
