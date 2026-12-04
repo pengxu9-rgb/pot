@@ -11,7 +11,7 @@ const { failProxyResponse } = require("./proxy-response.cjs");
 const { apiPattern, quotaExempt } = require("./api-path.cjs");
 const { pagePathAllowed } = require("./page-path.cjs");
 const {
-  APP_HOST: startupCandidateHost, UAT_APP_HOST, candidateBodyLimit, gradedCandidateEnabled, candidateWindow, candidateRequest, candidateBody, candidatePrincipal,
+  APP_HOST: startupCandidateHost, UAT_APP_HOST, candidateBodyLimit, marketCandidateEnabled, gradedCandidateEnabled, candidateWindow, candidateRequest, candidateBody, candidatePrincipal,
 } = require("./shopper-candidate.cjs");
 const { INVITE_OFFERS_API, INVITE_OFFERS_PAGE, inviteOffersPageMode } = require("../creator/src/lib/pokemon/ebayInviteAccess.cjs");
 const { createInviteOffersHandler } = require("../creator/src/lib/pokemon/ebayInviteRoute.cjs");
@@ -32,6 +32,7 @@ const candidateHost = orderUat ? UAT_APP_HOST : startupCandidateHost;
 if (candidateUntil !== null && !beta) throw new Error("shopper_candidate_requires_private_beta");
 const verifyBeta = beta ? require("./beta-entry/access.cjs").createBetaVerifier() : null;
 const ebayPolicy = beta ? regularEbaySearchPolicy(env) : null;
+const marketCandidate = marketCandidateEnabled(env);
 const gradedCandidate = gradedCandidateEnabled(env);
 if (gradedCandidate && (candidateUntil === null || !ebayPolicy)) throw new Error("graded_candidate_requires_approved_search");
 const betaQuota = beta ? require("../creator/src/lib/pokemon/betaQuota.cjs").createBetaQuota({
@@ -124,7 +125,7 @@ for (const key of Object.keys(sidecarEnv))
   if (key.startsWith("POT_EBAY_INVITE_OFFERS_") || key.startsWith("POT_EBAY_SEARCH_")) delete sidecarEnv[key];
 // Only Next reads PokeInvest; the Python sidecar never receives its key.
 delete sidecarEnv.POKEINVEST_API_KEY;
-const commerce = candidateUntil === null || orderUat ? require("./commerce-sidecar.cjs").start(root, sidecarEnv) : null;
+const commerce = candidateUntil === null || orderUat || marketCandidate ? require("./commerce-sidecar.cjs").start(root, sidecarEnv) : null;
 if (commerce) Object.assign(nextEnv, commerce.env);
 else if (candidateUntil === null && beta?.readOnlyEbay) {
   nextEnv.POKEMON_COMMERCE_EBAY_BROWSE_ENABLED = "false";
@@ -321,7 +322,7 @@ async function serveCandidate(req, res) {
     if (!req.complete) req.resume();
     if (!res.destroyed) { res.writeHead(status, { "Cache-Control": "private, no-store" }); res.end(); }
   };
-  if (!candidateRequest(req, candidateHost, candidateUntil, Date.now(), gradedCandidate)) return deny(404);
+  if (!candidateRequest(req, candidateHost, candidateUntil, Date.now(), gradedCandidate, marketCandidate)) return deny(404);
   // The loopback server trusts only these gateway-created headers. In particular,
   // inbound identity, cookies and Next routing headers never reach the application.
   const headers = { host: origin.host, "accept-encoding": "identity" };
@@ -338,7 +339,7 @@ async function serveCandidate(req, res) {
     if (req.headers.origin !== origin.origin || req.headers["x-collector-intent"] !== "decision" ||
         !/^application\/json(?:;|$)/i.test(req.headers["content-type"] || "")) return deny(403);
     const chunks = [];
-    const limit = candidateBodyLimit(req.method, req.url, orderUat, gradedCandidate);
+    const limit = candidateBodyLimit(req.method, req.url, orderUat, gradedCandidate, marketCandidate);
     let bytes = 0;
     try {
       for await (const chunk of req.iterator({ destroyOnReturn: false })) {
@@ -348,7 +349,7 @@ async function serveCandidate(req, res) {
       }
     } catch { return deny(400); }
     const received = Buffer.concat(chunks);
-    if (!candidateBody(received, req.url, orderUat, gradedCandidate)) return deny(400);
+    if (!candidateBody(received, req.url, orderUat, gradedCandidate, marketCandidate)) return deny(400);
     body = (orderUat || gradedCandidate) ? received : Buffer.from("{}");
     if ((orderUat || gradedCandidate && !search) && !quotaExempt(req.method, req.url) &&
         !await admitBetaQuota(req, res, gradedCandidate ? verified : headers["x-pot-beta-principal"])) return;
@@ -357,7 +358,7 @@ async function serveCandidate(req, res) {
       "content-type": "application/json", "content-length": String(body.length),
     });
   }
-  if (!candidateRequest(req, candidateHost, candidateUntil, Date.now(), gradedCandidate)) return deny(404);
+  if (!candidateRequest(req, candidateHost, candidateUntil, Date.now(), gradedCandidate, marketCandidate)) return deny(404);
   const path = req.url === "/" ? "/creator/pokemon-collector/shopper" : req.url;
   if (search) {
     // The approved provider reserves against the signed-in account across all revisions.

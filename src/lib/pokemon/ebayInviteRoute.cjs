@@ -63,7 +63,7 @@ function createInviteOffersHandler({ env = process.env, now = Date.now, search }
     const pageSize = env.POT_EBAY_SEARCH_ENABLED === "true" ? searchPageSize(env) : LISTINGS_PER_SEARCH;
     if (pageSize === null) return error(503, "ebay_invite_offers_unavailable");
     const input = await readQuery(request, pageSize);
-    if (!input || (env.POT_SHOPPER_CANDIDATE_GRADED_SEARCH_ENABLED === "true" && !input.filters)) return error(400, "ebay_invite_offers_invalid_query");
+    if (!input || (env.POT_SHOPPER_CANDIDATE_GRADED_SEARCH_ENABLED === "true" && env.POT_SHOPPER_CANDIDATE_MARKET_READS !== "true" && !input.filters)) return error(400, "ebay_invite_offers_invalid_query");
     if (request.signal.aborted) return error(503, "ebay_invite_offers_unavailable");
     const {query, filters, offset} = input;
     if (mode === "synthetic") {
