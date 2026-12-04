@@ -4,6 +4,7 @@ const {comparisonQuality, titleNamesOtherMirror} = require("./comparisonQuality.
 const {offerEvidence, groupComparableOffers, listingKey} = require("./offerEvidence.cjs");
 const {wordingCautions} = require("./likelyMatch.cjs");
 const {money} = require("./mobileAgent.cjs");
+const {snkrdunkReferenceEstimate} = require("./shopperOfferFilters.cjs");
 const {sourceReadAllowed} = require("./sourceReadiness.cjs");
 
 const markets = new Map([["mercari", "Mercari"], ["snkrdunk", "SNKRDUNK"], ["shopify", "Shopify stores"]]);
@@ -30,7 +31,7 @@ function inspectEvidence(offer, e, exact, cardId) {
   return {strength: 0, label: "Printing unconfirmed"};
 }
 
-function shopperOfferDecision({offers, research, cardId, cardName, requestedPsaGrade = "", clock = Date.now(), certificateResults = {}} = {}) {
+function shopperOfferDecision({offers, research, cardId, cardName, requestedPsaGrade = "", showSnkrdunkFeeEstimate = false, clock = Date.now(), certificateResults = {}} = {}) {
   if (!cardId || (research?.card_id && research.card_id !== cardId)) return null;
   const observations = comparisonQuality(offers, cardId, clock, certificateResults, requestedPsaGrade).rows;
   const byOffer = new Map();
@@ -41,7 +42,7 @@ function shopperOfferDecision({offers, research, cardId, cardName, requestedPsaG
     const e = offerEvidence(offer, clock);
     if (!e.hasPrice || offer.price_minor <= 0 || e.availability !== "available" || e.freshness !== "current" ||
         e.reviewRequired || (requestedPsaGrade && (e.gradeCompany !== "PSA" || e.gradeValue !== requestedPsaGrade)) ||
-        reasons.includes("target_dimensions_unknown") || reasons.includes("grade_filter_invalid") ||
+        ["target_dimensions_unknown", "grade_filter_invalid", "grade_unsupported"].some(reason => reasons.includes(reason)) ||
         wordingCautions(offer.title, cardName).length) continue;
     const proof = inspectEvidence(offer, e, section === "available", cardId);
     byOffer.set(offer, {offer, e, proof, exact: section === "available"});
@@ -66,10 +67,15 @@ function shopperOfferDecision({offers, research, cardId, cardName, requestedPsaG
   for (const row of [...entries].sort((a, b) => b.proof.strength - a.proof.strength)) {
     if (!selected.has(row.offer.source)) selected.set(row.offer.source, row);
   }
-  const rows = [...selected.values()].map(({offer, e, proof}) => ({
-    offerId: offer.offer_id, source: markets.get(offer.source), price: money(offer.price_minor, e.currency), currency: e.currency,
-    label: gradeText(e) + " · " + proof.label,
-  }));
+  const rows = [...selected.values()].map(({offer, e, proof}) => {
+    const estimate = snkrdunkReferenceEstimate(offer, showSnkrdunkFeeEstimate);
+    const fee = estimate ? " · " + money(estimate.originalMinor, e.currency) + " + est. " + money(estimate.feeMinor, e.currency) + " fee" : "";
+    return {offerId: offer.offer_id, source: markets.get(offer.source), currency: e.currency,
+      price: money(estimate?.estimatedMinor ?? offer.price_minor, e.currency), label: gradeText(e) + " · " + proof.label + fee};
+  });
+  if (showSnkrdunkFeeEstimate && selected.has("snkrdunk")) return {kind: rows.length > 1 ? "comparison" : "single",
+    title: "Item price and fees", reason: rows.length > 1 ? "SNKRDUNK includes its estimated fee. Other sellers show item prices." :
+      "SNKRDUNK includes its estimated purchase fee, before shipping.", rows};
   if (comparable.length) {
     const [first, next] = comparable, a = first.offer, b = next.offer;
     const match = gradeText(first.e), source = markets.get(a.source), other = markets.get(b.source);

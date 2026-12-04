@@ -64,3 +64,15 @@ test("the independent eBay panel owns its prices and candidate labels", () => {
   assert.equal(decide([item("ebay_us","333",50)]),null);
   assert.equal(decide([snkr,item("ebay","444",25)]).rows.length,1);
 });
+test("including the purchase fee shows the estimate and removes the misleading item-only winner", () => {
+  const result=decide([mercari,{...snkr,price_minor:9900}],{showSnkrdunkFeeEstimate:true});
+  assert.equal(result.kind,"comparison");
+  assert.equal(result.recommendedOfferId,undefined);
+  const row=result.rows.find(r=>r.source==="SNKRDUNK");
+  assert.equal(row.price,"¥10,247");
+  assert.match(row.label,/¥9,900 \+ est\. ¥347 fee/);
+  assert.match(result.reason,/Other sellers show item prices/);
+});
+test("unsupported seller grades never earn an inspection recommendation", () => {
+  assert.equal(decide([cases.find(row=>row.id==="unsupported-grade-value").offer]),null);
+});
