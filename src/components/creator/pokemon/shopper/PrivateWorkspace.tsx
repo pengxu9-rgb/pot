@@ -16,7 +16,7 @@ import s from "./PrivateWorkspace.module.css";
 
 type Agent=ReturnType<typeof useMobileAgent>;
 export type ListingFilters={
-  marketSources?:string[];allowsGrade?:(grade:string)=>boolean;controls:ReactNode; matches:(offer:Offer)=>boolean; customized:boolean; customGrade:boolean; selectPsaGrade:(grade:string)=>boolean; showFee:boolean; showShopify:boolean; allowsEbayGrade?:(grade:string)=>boolean;
+  marketSources?:string[];printingEbayOffers?:(card:Card,grade:string)=>ReactNode;allowsGrade?:(grade:string)=>boolean;controls:ReactNode; matches:(offer:Offer)=>boolean; customized:boolean; customGrade:boolean; selectPsaGrade:(grade:string)=>boolean; showFee:boolean; showShopify:boolean; allowsEbayGrade?:(grade:string)=>boolean;
 };
 export type WorkspaceProps={
   onMarketResearch:(card:Card,intent?:GradedIntent)=>void;listingFilters?:ListingFilters; offerCount?:number;
@@ -37,7 +37,19 @@ export default function PrivateWorkspace({onMarketResearch,listingFilters,offerC
   const [printingSeed,setPrintingSeed]=useState<{query:string;scope:string}|null>(null);
   const textarea=useRef<HTMLTextAreaElement>(null);
   const {turn,submit:submitGraded,clear:clearGraded,readPage,needsContext} = useGradedListingSearch(ebaySearch,listingFilters?.allowsEbayGrade);
-  useEffect(() => { clearGraded(); },[a.thread?.id,view,ebaySearch,clearGraded]);
+  const previousThread=useRef(a.thread?.id);
+  const acquiringComparisonChat=useRef<GradedIntent|null>(null);
+  useEffect(() => { acquiringComparisonChat.current=null;clearGraded(); },[view,ebaySearch,clearGraded]);
+  useEffect(() => {
+    if(previousThread.current===a.thread?.id)return;
+    // The first offer check can create the shopper’s first saved chat. Keep the
+    // graded search beneath that comparison, but clear it when changing chats.
+    const ownComparison=!previousThread.current && !!a.thread?.id && a.sheet==="compare" &&
+      !!turn && acquiringComparisonChat.current===turn.intent && a.gradedOfferSearch?.intent===turn.intent;
+    previousThread.current=a.thread?.id;
+    acquiringComparisonChat.current=null;
+    if(!ownComparison)clearGraded();
+  },[a.thread?.id,a.sheet,a.gradedOfferSearch,turn,clearGraded]);
   useEffect(() => {
     if (a.sheet && a.sheet!=="compare" && a.sheet!=="handoff") clearGraded();
   },[a.sheet,clearGraded]);
@@ -72,9 +84,12 @@ export default function PrivateWorkspace({onMarketResearch,listingFilters,offerC
     void a.searchCatalog(query);
   }
   const broadScope=turn ? JSON.stringify([turn.intent.language,turn.intent.grader,turn.intent.grade,turn.intent.currency,turn.intent.priceMinor,turn.intent.comparison]) : "";
-  const marketPicker=(intent?:GradedIntent)=>canFindSellers && markets.length>0 && (!intent || listingFilters?.allowsGrade?.(intent.grade)!==false) &&
-    <SellerPrintingPicker key={intent?.language||"all"} language={intent?.language} seed={intent && printingSeed?.scope===broadScope?printingSeed:undefined} sources={markets} ready={canAct} activeCard={a.card}
-      onChoose={card=>onMarketResearch(card,intent)}/>;
+  const marketPicker=(intent?:GradedIntent)=>{
+    const sources=!intent && listingFilters?.printingEbayOffers ? [...markets,"eBay US (on request)"] : markets;
+    return canFindSellers && sources.length>0 && (!intent || listingFilters?.allowsGrade?.(intent.grade)!==false) &&
+    <SellerPrintingPicker key={intent?.language||"all"} language={intent?.language} seed={intent && printingSeed?.scope===broadScope?printingSeed:undefined} sources={sources} ready={canAct} activeCard={a.card}
+      onChoose={card=>{acquiringComparisonChat.current=intent||null;onMarketResearch(card,intent);}}/>;
+  };
   const composer=<form className={s.composer} onSubmit={event=>{event.preventDefault();if(!canAct||!input.trim())return;
     if(/^(?:(?:please )?(?:show|view|track|open|check)(?: me)? (?:my |the )?orders?(?: status)?|my orders|order status)[.!?]?$/i.test(input.trim())){
       onInput("");navigate("orders");return;

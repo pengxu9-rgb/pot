@@ -129,3 +129,34 @@ test("a failed chat admission is distinguished from an unanswered marketplace",(
     assert.equal(row.state,"Check not started");assert.equal(row.method,"No request sent");
   }
 });
+
+test("private side-by-side inspection keeps different currencies and uncertain Shopify printing evidence visible separately",t=>{
+  const board=require("./helpers/comparisonBoardHarness.cjs");
+  const {clock,listing}=require("./comparisonQualitySamples.cjs");
+  const {card:target,product}=require("./shopifyCatalogSamples.cjs");
+  const shop=require("../src/lib/pokemon/shopifyCatalog.cjs").normalizeCatalog({products:[product()]},target,{now:clock}).offers[0];
+  const local=listing("local"),wrong=listing("wrong",{listing_quantity:3});
+  const h=board({offers:[shop,local,wrong],cardId:target.card_id,clock,requestedPsaGrade:"10",filteredMarkets:true});
+  t.after(()=>h.dispose());
+  assert.equal(h.find(el=>el.type==="button"&&el.props.children==="Compare details").length,2);
+  h.click("Compare details");h.click("Compare details");
+  const table=h.html.match(/aria-label="Pinned offer comparison"[\s\S]*?<\/table>/)[0];
+  assert.match(table,/Compare 2\/2 offers/);assert.match(table,/JPY/);assert.match(table,/USD/);assert.match(table,/Shopify stores/);
+  assert.match(table,/Seller did not specify/);assert.doesNotMatch(table,/Lowest|Convert|Get a Buy&amp;Ship sandbox quote/);
+  h.update({offers:[local,wrong]});assert.doesNotMatch(h.html,/Compare 2\/2 offers|Shopify stores · #/);
+});
+
+test("the separate printing eBay check follows the live access flag, marketplace choice and a representable grade",t=>{
+  const Empty=()=>null,mod={__esModule:true,default:Empty},PrintingEbayOffers=()=>null;
+  const view=mount("PrivateShopper.tsx",{browsingBeta:true,readOnlyOffers:true,readOnlySources:["snkrdunk","mercari"],shopifyEnabled:true,ebayInviteOffersAvailable:true},{
+    "./MobileAgent":mod,"./ShopperOfferFilters":mod,"./PrivateWorkspace":mod,"./PartnerHandoff":{},"./EbayInvitePanel":{PrintingEbayOffers}});
+  t.after(()=>view.dispose());
+  const filters=()=>view.tree.props.listingFilters;
+  const choices=(markets,grades)=>{filters().controls.props.onChange({markets,grades,estimateSnkrdunkFee:false});view.update({});};
+  choices(["ebay_us"],null);assert.deepEqual([...filters().marketSources],[]);assert.equal(filters().printingEbayOffers(card,"9").props.grade,"9");
+  choices(["ebay_us"],["PSA:10"]);assert.equal(filters().printingEbayOffers(card,"9").props.grade,"10");
+  for(const [markets,grades] of [[["mercari"],null],[["ebay_us"],["BGS:10"]],[["ebay_us"],["PSA:9","PSA:10"]],[[],null]]){
+    choices(markets,grades);assert.equal(filters().printingEbayOffers,undefined);
+  }
+  choices(null,null);view.update({ebayInviteOffersAvailable:false});assert.equal(filters().printingEbayOffers,undefined);
+});

@@ -4,6 +4,8 @@ import type {Offer} from "@/lib/pokemon/commerceTypes";
 import ShopperOfferFilters,{type ShopperOfferFilterValue} from "./ShopperOfferFilters";
 const {defaultOfferFilters,matchesOfferFilters,gradeChoices}=require("@/lib/pokemon/shopperOfferFilters.cjs");
 import MobileAgent from "./MobileAgent";
+import {PrintingEbayOffers} from "./EbayInvitePanel";
+import type {Card} from "@/lib/pokemon/types";
 import PrivateWorkspace from "./PrivateWorkspace";
 import {PartnerHandoffProvider} from "./PartnerHandoff";
 
@@ -16,6 +18,8 @@ export default function PrivateShopper({partnerOrigin,...props}:Props) {
   const enabled=[...new Set([...sources,...(props.shopifyEnabled?["shopify"]:[])])];
   const crossCardEbayOnly=!!props.ebayInviteOffersAvailable && !enabled.some(id=>id==="ebay_us" || id==="ebay");
   const marketChoices=crossCardEbayOnly ? [...enabled,"ebay_us"] : enabled;
+  const independentGrade=choices.grades===null?"":choices.grades.length===1 && choices.grades[0].startsWith("PSA:") ? choices.grades[0].slice(4) : null;
+  const independentEbay=crossCardEbayOnly && (choices.markets===null || choices.markets.includes("ebay_us")) && independentGrade!==null;
   const listingFilters={
     marketSources:enabled.filter(id=>choices.markets===null || choices.markets.includes(id==="ebay"?"ebay_us":id)),
     allowsGrade:(grade:string)=>choices.grades===null || choices.grades.includes("PSA:"+grade),
@@ -29,6 +33,7 @@ export default function PrivateShopper({partnerOrigin,...props}:Props) {
       setChoices(current=>({...current,grades:[id]}));
       return true;
     },
+    printingEbayOffers:independentEbay?(card:Card,grade:string)=><PrintingEbayOffers card={card} grade={independentGrade||grade}/>:undefined,
     allowsEbayGrade:(grade:string)=>(choices.markets===null || choices.markets.includes("ebay_us")) && (choices.grades===null || choices.grades.includes("PSA:"+grade)),
     showFee:choices.estimateSnkrdunkFee,
     showShopify:choices.markets===null||choices.markets.includes("shopify"),

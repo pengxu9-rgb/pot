@@ -83,7 +83,7 @@ export default function ShopperOfferFilters({value,sources,crossCardEbayOnly=fal
               return <div key={market.id}>
                 <label className={s.choice}>
                   <input type="checkbox" checked={activeMarkets.includes(market.id)} disabled={disabled} onChange={()=>tick("markets",market.id)}/>
-                  {market.label}{market.id==="ebay_us" && crossCardEbayOnly && <small className={s.unavailable}>Cross-card search</small>}{disabled&&<small className={s.unavailable}>Unavailable</small>}
+                  {market.label}{market.id==="ebay_us" && crossCardEbayOnly && <small className={s.unavailable}>Separate eBay search</small>}{disabled&&<small className={s.unavailable}>Unavailable</small>}
                 </label>
                 {market.id==="snkrdunk" && <label className={s.fee}>
                   <input type="checkbox" checked={canEstimate&&value.estimateSnkrdunkFee} disabled={!canEstimate}
