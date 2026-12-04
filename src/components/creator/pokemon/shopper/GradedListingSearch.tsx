@@ -48,9 +48,9 @@ function parseResult(payload:unknown, filters:Filters,offset:number):Result|null
 export function useGradedListingSearch(available:boolean, filterAllows?:(grade:string)=>boolean) {
   const [turn,setTurn] = useState<Turn|null>(null);
   const [needsContext,setNeedsContext] = useState(false);
-  const active = useRef<AbortController|null>(null);
+  const active = useRef<{controller:AbortController; key:string}|null>(null);
   const clear = useCallback(() => {
-    active.current?.abort();
+    active.current?.controller.abort();
     active.current = null;
     setTurn(null);
     setNeedsContext(false);
@@ -61,7 +61,7 @@ export function useGradedListingSearch(available:boolean, filterAllows?:(grade:s
     window.addEventListener("pagehide",hide);
     window.addEventListener("pageshow",restore);
     return () => {
-      active.current?.abort();
+      active.current?.controller.abort();
       window.removeEventListener("pagehide",hide);
       window.removeEventListener("pageshow",restore);
     };
@@ -77,16 +77,20 @@ export function useGradedListingSearch(available:boolean, filterAllows?:(grade:s
   },[turn]);
 
   async function search(question:string,intent:GradedIntent,offset=0,ebayOnly=false) {
+    const gradeAllowed = !filterAllows || filterAllows(intent.grade);
+    const key = JSON.stringify([intent.language, intent.grader, intent.grade, intent.currency,
+      intent.priceMinor, intent.comparison, offset, ebayOnly]);
+    if (available && gradeAllowed && active.current?.key === key && !active.current.controller.signal.aborted) return;
     clear();
     const base = {question,intent,offset,ebayOnly};
     const error = (message:string,retry=false) => setTurn({...base,status:"error",message,retry});
     if (!available) return setTurn({...base,status:"skipped",message:"eBay US inventory search is unavailable in this workspace."});
-    if (filterAllows && !filterAllows(intent.grade)) return setTurn({...base,status:"skipped",message:"eBay US was skipped for the current marketplace and grade choices."});
+    if (!gradeAllowed) return setTurn({...base,status:"skipped",message:"eBay US was skipped for the current marketplace and grade choices."});
     const {grader,grade,currency} = intent;
     const filters = {language:intent.language,grader,grade,currency,maxPriceExclusiveMinor:intent.priceMinor + (intent.comparison === "lte" ? 1 : 0)};
     if (filters.maxPriceExclusiveMinor > 100_000_000_000) return error("This price exceeds the supported search range. Enter a lower USD amount.");
     const controller = new AbortController();
-    active.current = controller;
+    active.current = {controller,key};
     setTurn({...base,status:"searching"});
     try {
       const response = await fetch("/api/creator-agent/pokemon-collector/ebay-invite-offers",{
@@ -110,7 +114,7 @@ export function useGradedListingSearch(available:boolean, filterAllows?:(grade:s
     } catch {
       if (!controller.signal.aborted) error("Pot couldn’t check current eBay US listings. Try again.",true);
     } finally {
-      if (active.current === controller) active.current = null;
+      if (active.current?.controller === controller) active.current = null;
     }
   }
   function submit(question:string) {

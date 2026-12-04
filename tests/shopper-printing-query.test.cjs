@@ -76,6 +76,7 @@ test('the English Team Rocket name and full displayed number select both 21/82 e
 test('Ask Pot resolves the same Team Rocket printing choices as Explorer', async () => {
   const {catalogSearchCommand} = require('../src/lib/pokemon/mobileAgent.cjs');
   const {query} = catalogSearchCommand('English Dark Charizard Team Rocket 021/082');
+  assert.equal(catalogSearchCommand('Find English Dark Charizard Team Rocket 021/082').query, query);
   const target = row('en','BASE5','021/082','normal','Dark Charizard');
   const edition = row('en','BASE5','021/082','normal_1st_edition','Dark Charizard');
   const other = row('en','BASE5','004/082','holo','Dark Charizard');
