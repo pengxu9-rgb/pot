@@ -9,10 +9,13 @@ test('actual Shopify hook uses the nonpersistent request without a conversation 
  const calls=[],h=harness('shopper/useShopifyCatalog.ts',{props:{enabled:true,transport:async(op,p)=>{calls.push({op,p});return fresh();}}});t.after(()=>h.dispose());await h.settle();await h.value.check(card.card_id,'Charizard PSA 10');await h.settle();
  assert.equal(h.value.research.offers.length,1);assert.equal(calls.length,1);assert.equal(calls[0].op,'commerce/research');assert.deepEqual(Array.from(calls[0].p.platforms),['shopify']);assert.equal(calls[0].p.conversation,undefined);
 });
-test('expiry purges prices and images; backgrounding keeps the completed list; neither makes a network request',async t=>{
- for(const mode of ['expire','hide']){let calls=0;const h=harness('shopper/useShopifyCatalog.ts',{props:{enabled:true,transport:async()=>{calls++;return fresh();}}});t.after(()=>h.dispose());await h.settle();await h.value.check(card.card_id,'PSA 10');await h.settle();assert.ok(h.value.research);const rows=h.value.research;h[mode]();await h.settle();
-  if(mode==='expire')assert.equal(h.value.research,null);else{assert.equal(h.value.research,rows,'a tab switch keeps the list the shopper was reading');assert.equal(h.value.hidden,true);h.show();await h.settle();assert.equal(h.value.research,rows);}
-  assert.equal(calls,1);}
+test('an open view keeps a completed list across tab switches and timer ticks without reading again',async t=>{
+ let calls=0;const h=harness('shopper/useShopifyCatalog.ts',{props:{enabled:true,transport:async()=>{calls++;return fresh();}}});
+ t.after(()=>h.dispose());await h.settle();await h.value.check(card.card_id,'PSA 10');await h.settle();
+ const shown=h.value.research;assert.equal(shown.offers.length,1);
+ h.hide();await h.settle();h.expire();await h.settle();
+ assert.equal(h.value.research,shown);assert.equal(h.value.hidden,true);
+ h.show();await h.settle();assert.equal(h.value.research,shown);assert.equal(calls,1);
 });
 test('reset or hiding aborts old IO and refuses a late result from another printing',async t=>{
  for(const mode of ['reset','hide']){const old=deferred();let signal;const h=harness('shopper/useShopifyCatalog.ts',{props:{enabled:true,transport:async(_op,_p,s)=>{signal=s;return old.promise;}}});t.after(()=>h.dispose());await h.settle();const pending=h.value.check(card.card_id,'PSA 10');await h.settle();if(mode==='reset')h.value.reset();else h.hide();assert.equal(signal.aborted,true);old.resolve(fresh());await pending;await h.settle();assert.equal(h.value.research,null);assert.equal(h.value.pending,false);}
@@ -44,14 +47,12 @@ test('the actual mobile journey starts both primary channels before either finis
  const pending=h.value.researchCard(card,[],'10');await h.settle();assert.deepEqual(calls.map(r=>r.channel),['crawl','shopify']);assert.equal(calls[1].p.conversation,undefined);assert.equal(calls[1].p.card_id,card.card_id);
  h.value.setSheet(null);await h.settle();shop.resolve(fresh());crawl.resolve();await pending;await h.settle();assert.equal(h.value.shopify.research,null);
 });
-test('the display window is ten minutes, the buying window stays sixty seconds, and the board is re-rendered when a row goes stale',async t=>{
- const catalog=require('../src/lib/pokemon/shopifyCatalog.cjs');assert.equal(catalog.TTL,60000);assert.equal(catalog.DISPLAY_TTL,600000);
+test('the buying window stays sixty seconds and the board updates the age without purging prices',async t=>{
+ const catalog=require('../src/lib/pokemon/shopifyCatalog.cjs');assert.equal(catalog.TTL,60000);
  let calls=0;const h=harness('shopper/useShopifyCatalog.ts',{props:{enabled:true,transport:async()=>{calls++;return fresh();}}});t.after(()=>h.dispose());await h.settle();
  await h.value.check(card.card_id,'PSA 10');await h.settle();
- // Two timers run: the list release near ten minutes, and a re-render when the first row leaves its price window.
- const delays=h.timerDelays().sort((a,b)=>a-b);assert.equal(delays.length,2);
+ const delays=h.timerDelays();assert.equal(delays.length,1);
  assert.ok(delays[0]>55000&&delays[0]<=60100,'re-render at the 60-second price window, got '+delays[0]);
- assert.ok(delays[1]>595000&&delays[1]<=600000,'release at the ten-minute display window, got '+delays[1]);
  // Firing only the short timer re-renders the consumer (the board reads the clock on render) and releases nothing.
  const list=h.value.research,before=h.value.tick;h.advance(60100);await h.settle();
  assert.equal(h.value.tick,before+1);assert.equal(h.value.research,list);assert.equal(h.value.released,null);assert.equal(calls,1);
@@ -61,14 +62,19 @@ test('the display window is ten minutes, the buying window stays sixty seconds, 
  const buying=require('../src/lib/pokemon/shopifyBuying.cjs'),old=normalizeCatalog({products:[product()]},card,{now:Date.now()-61000}).offers[0];
  assert.throws(()=>buying.eligibleOffer(old,Date.now()),/shopify_choice_evidence_expired/);assert.doesNotThrow(()=>buying.eligibleOffer(fresh().offers[0],Date.now()));
 });
-test('a list older than ten minutes is released when the tab returns, even if its timer never fired',async t=>{
- // Browsers pause timers in a background or frozen tab. The window is checked again on visibility, focus and pageshow.
- for(const event of ['visibilitychange','focus','pageshow']){
-  let calls=0;const aged=()=>normalizeCatalog({products:[product()]},card,{now:Date.now()-11*60000});
-  const h=harness('shopper/useShopifyCatalog.ts',{props:{enabled:true,transport:async()=>{calls++;return aged();}}});t.after(()=>h.dispose());await h.settle();
-  await h.value.check(card.card_id,'PSA 10');await h.settle();assert.ok(h.value.research,'shown until a timer or a return event');
-  h.hide();await h.settle();assert.ok(h.value.research,'hiding keeps the list');
-  h.show(event);await h.settle();assert.equal(h.value.research,null,event);assert.equal(h.value.released.reason,'expired');assert.equal(calls,1);
+test('last observed prices survive ordinary focus and visibility changes, while page navigation clears them',async t=>{
+ for(const event of ['visibilitychange','focus','pageshow','restore','pagehide','freeze']){
+  let calls=0;
+  const aged=()=>normalizeCatalog({products:[product()]},card,{now:Date.now()-11*60000});
+  const h=harness('shopper/useShopifyCatalog.ts',{props:{enabled:true,transport:async()=>{calls++;return aged();}}});
+  t.after(()=>h.dispose());await h.settle();await h.value.check(card.card_id,'PSA 10');await h.settle();
+  const shown=h.value.research;assert.equal(shown.offers.length,1);
+  if(event==='restore')h.show('pageshow',true);
+  else if(event==='pagehide'||event==='freeze')h.pagehide(event==='freeze');
+  else{h.hide();await h.settle();h.show(event);}
+  await h.settle();
+  assert.equal(h.value.research,['restore','pagehide','freeze'].includes(event)?null:shown,event);
+  assert.equal(calls,1);
  }
 });
 test('a row older than sixty seconds stays on screen and can be re-read as one exact variant',async t=>{
@@ -79,17 +85,16 @@ test('a row older than sixty seconds stays on screen and can be re-read as one e
  h.value.detail(stale);await h.settle();
  assert.equal(calls.length,2);assert.deepEqual(JSON.parse(JSON.stringify(calls[1].shopify_request)),{product_id:stale.shopify_catalog.product_id,variant_id:stale.shopify_catalog.variant_id,merchant_id:stale.shopify_catalog.merchant_id});
  assert.ok(Date.parse(h.value.research.offers[0].fresh_until)>Date.now(),'the re-read row is current again');
- // The ten-minute display window still releases the list without any automatic request.
- h.expire();await h.settle();assert.equal(h.value.research,null);assert.equal(h.value.released.reason,'expired');assert.equal(calls.length,2);
+ const refreshed=h.value.research;h.expire();await h.settle();assert.equal(h.value.research,refreshed);assert.equal(calls.length,2);
 });
 test('a recheck that answers after its list was released cannot bring the list back',async t=>{
  const late=deferred();let n=0;const h=harness('shopper/useShopifyCatalog.ts',{props:{enabled:true,transport:async()=>++n===1?normalizeCatalog({products:[product(),product({id:'2',shop:'2'})]},card):late.promise}});t.after(()=>h.dispose());await h.settle();
  await h.value.check(card.card_id,'PSA 10');await h.settle();const row=h.value.research.offers[0];
  h.value.detail(row);await h.settle();assert.equal(h.value.pending,true);assert.equal(h.value.research.offers.length,2,'the list stays while one row is rechecked');
- // The ten-minute window ends while the recheck is still out.
- h.expire();await h.settle();assert.equal(h.value.research,null);assert.equal(h.value.released.reason,'expired');
+ // Navigating away while the recheck is still out invalidates its response.
+ h.pagehide();await h.settle();assert.equal(h.value.research,null);
  late.resolve(normalizeCatalog({products:[product()]},card));await h.settle();await h.settle();
- assert.equal(h.value.research,null,'the late response is dropped');assert.equal(h.value.released.reason,'expired');assert.equal(h.value.pending,false);assert.equal(n,2);
+ assert.equal(h.value.research,null,'the late response is dropped');assert.equal(h.value.pending,false);assert.equal(n,2);
 });
 test('"find other stores" still needs a current row; only the exact-variant re-read may start from a stale one',async t=>{
  const calls=[],aged=()=>normalizeCatalog({products:[product()]},card,{now:Date.now()-120000});
@@ -104,27 +109,45 @@ test('releasing the list ends a row re-read that is still out, so the panel is n
  for(const outcome of ['resolve','reject']){
   const late=deferred();let n=0,signal;const h=harness('shopper/useShopifyCatalog.ts',{props:{enabled:true,transport:async(_op,_p,s)=>{signal=s;return ++n===1?normalizeCatalog({products:[product(),product({id:'2',shop:'2'})]},card):n===2?late.promise:fresh();}}});t.after(()=>h.dispose());await h.settle();
   await h.value.check(card.card_id,'PSA 10');await h.settle();h.value.detail(h.value.research.offers[0]);await h.settle();assert.equal(h.value.pending,true);
-  h.expire();await h.settle();
-  assert.equal(h.value.research,null);assert.equal(h.value.released.reason,'expired');assert.equal(signal.aborted,true,'the dead request is aborted');
-  assert.equal(h.value.pending,false);assert.equal(h.value.readState,'complete');assert.equal(h.value.notice,'');
+  h.show('pageshow',true);await h.settle();
+  assert.equal(h.value.research,null);assert.equal(signal.aborted,true,'the dead request is aborted');
+  assert.equal(h.value.pending,false);assert.equal(h.value.notice,'');
   // A new read is accepted straight away rather than ignored until the old request settles.
   await h.value.check(card.card_id,'PSA 10');await h.settle();assert.equal(n,3);assert.ok(h.value.research);
   const shown=h.value.research;if(outcome==='resolve')late.resolve(fresh());else late.reject(Error('late failure'));await h.settle();await h.settle();
   assert.equal(h.value.research,shown,'the old answer changes nothing');assert.equal(h.value.notice,'');assert.equal(h.value.readState,'complete');
  }
 });
-test('a recheck cannot extend the ten-minute window, and an over-age list is released instead of re-read',async t=>{
- // A list read five minutes ago: after rechecking a row, the release timer still has about five minutes, not ten.
- let n=0;const at=age=>normalizeCatalog({products:[product(),product({id:'2',shop:'2'})]},card,{now:Date.now()-age});
- const h=harness('shopper/useShopifyCatalog.ts',{props:{enabled:true,transport:async()=>++n===1?at(300000):fresh()}});t.after(()=>h.dispose());await h.settle();
- await h.value.check(card.card_id,'PSA 10');await h.settle();const release=()=>Math.max(...h.timerDelays());
- assert.ok(release()>295000&&release()<=300000,'about five minutes left, got '+release());
- h.value.detail(h.value.research.offers[0]);await h.settle();assert.equal(n,2);
- assert.ok(release()>290000&&release()<=300000,'still about five minutes after a recheck, got '+release());
- // A list already past ten minutes whose timer never fired (suspended tab): a recheck releases it and requests nothing.
- let m=0;const g=harness('shopper/useShopifyCatalog.ts',{props:{enabled:true,transport:async()=>{m++;return at(11*60000);}}});t.after(()=>g.dispose());await g.settle();
- await g.value.check(card.card_id,'PSA 10');await g.settle();const stale=g.value.research.offers[0];
- g.value.detail(stale);await g.settle();assert.equal(m,1);assert.equal(g.value.research,null);assert.equal(g.value.released.reason,'expired');
+test('a row observed more than ten minutes ago can be explicitly refreshed as the same merchant variant',async t=>{
+ let n=0;
+ const old=normalizeCatalog({products:[product(),product({id:'2',shop:'2'})]},card,{now:Date.now()-11*60000});
+ const h=harness('shopper/useShopifyCatalog.ts',{props:{enabled:true,transport:async()=>++n===1?old:fresh(card,product({amount:12500}))}});
+ t.after(()=>h.dispose());await h.settle();await h.value.check(card.card_id,'PSA 10');await h.settle();
+ const [stale,other]=h.value.research.offers;
+ h.value.detail(stale);await h.settle();assert.equal(n,2);
+ assert.equal(h.value.research.offers.find(o=>o.offer_id===stale.offer_id).price_minor,12500);
+ assert.equal(h.value.research.offers.find(o=>o.offer_id===other.offer_id),other);
+});
+test('a same-card list refresh keeps the displayed prices through a failed read and replaces them on success',async t=>{
+ let calls=0;const retry=deferred();
+ const h=harness('shopper/useShopifyCatalog.ts',{props:{enabled:true,transport:async()=>{
+  calls++;if(calls===2)return retry.promise;
+  return fresh(card,product({amount:calls===1?10000:10700}));
+ }}});
+ t.after(()=>h.dispose());await h.settle();await h.value.check(card.card_id,'PSA 10');await h.settle();
+ const shown=h.value.research,stamp=shown.offers[0].observed_at;
+ const refreshing=h.value.check(card.card_id,'PSA 10');await h.settle();assert.equal(h.value.pending,true);assert.equal(h.value.research,shown);
+ retry.reject(Error('merchant unavailable'));await refreshing;await h.settle();
+ assert.equal(h.value.pending,false);assert.equal(h.value.research,shown);assert.equal(h.value.research.offers[0].observed_at,stamp);
+ assert.ok(h.value.error||h.value.notice);
+ await h.value.check(card.card_id,'PSA 10');await h.settle();assert.equal(calls,3);assert.equal(h.value.research.offers[0].price_minor,10700);
+});
+test('starting a check for another printing discards the earlier prices before the new response arrives',async t=>{
+ const next=deferred();let calls=0;const other={...card,card_id:'ja:SV4A:350/190:holo'};
+ const h=harness('shopper/useShopifyCatalog.ts',{props:{enabled:true,transport:async()=>++calls===1?fresh():next.promise}});
+ t.after(()=>h.dispose());await h.settle();await h.value.check(card.card_id,'PSA 10');await h.settle();
+ const reading=h.value.check(other.card_id,'PSA 10');await h.settle();assert.equal(h.value.research,null);
+ next.resolve(fresh(other));await reading;await h.settle();assert.equal(h.value.research.card_id,other.card_id);
 });
 test('a recheck answer that arrives while the tab is hidden is not applied, and "Stop" during a recheck keeps the list',async t=>{
  const late=deferred();let n=0;const h=harness('shopper/useShopifyCatalog.ts',{props:{enabled:true,transport:async()=>++n===1?normalizeCatalog({products:[product(),product({id:'2',shop:'2'})]},card):late.promise}});t.after(()=>h.dispose());await h.settle();
@@ -138,12 +161,12 @@ test('a recheck answer that arrives while the tab is hidden is not applied, and 
  g.value.release('stopped');await g.settle();assert.equal(g.value.research,kept);assert.equal(g.value.released,null);assert.equal(g.value.pending,false);assert.equal(g.value.readState,'interrupted');
  g.value.release('stopped');await g.settle();assert.equal(g.value.research,null);assert.deepEqual({...g.value.released},{count:2,reason:'stopped'});
 });
-test('only "Stop" during a one-row re-read keeps the list; stop during a full read and closing the panel still release',async t=>{
+test('stopping a same-card read keeps last observed prices while product changes and closing clear them',async t=>{
  const two=()=>normalizeCatalog({products:[product(),product({id:'2',shop:'2'})]},card),hold=new Promise(()=>{});
- // Stop during a full read: nothing is kept (there is nothing complete to keep) and the read is interrupted.
+ // Stop during a refresh keeps the completed snapshot.
  {let n=0,signal;const h=harness('shopper/useShopifyCatalog.ts',{props:{enabled:true,transport:async(_op,_p,s)=>{signal=s;return ++n===1?two():hold;}}});t.after(()=>h.dispose());await h.settle();
-  await h.value.check(card.card_id,'PSA 10');await h.settle();void h.value.check(card.card_id,'PSA 10');await h.settle();assert.equal(h.value.pending,true);assert.equal(h.value.research,null,'a full read releases the earlier list before IO');
-  h.value.release('stopped');await h.settle();assert.equal(signal.aborted,true);assert.equal(h.value.research,null);assert.equal(h.value.pending,false);assert.equal(h.value.readState,'interrupted');}
+  await h.value.check(card.card_id,'PSA 10');await h.settle();const shown=h.value.research;void h.value.check(card.card_id,'PSA 10');await h.settle();assert.equal(h.value.pending,true);assert.equal(h.value.research,shown);
+  h.value.release('stopped');await h.settle();assert.equal(signal.aborted,true);assert.equal(h.value.research,shown);assert.equal(h.value.pending,false);assert.equal(h.value.readState,'interrupted');}
  // Stop during a "find other stores" read: its placeholder is re-labelled as stopped, exactly as before this change.
  {let n=0;const h=harness('shopper/useShopifyCatalog.ts',{props:{enabled:true,transport:async()=>++n===1?two():hold}});t.after(()=>h.dispose());await h.settle();
   await h.value.check(card.card_id,'PSA 10');await h.settle();h.value.product(h.value.research.offers[0]);await h.settle();assert.equal(h.value.released.reason,'product');
@@ -152,8 +175,25 @@ test('only "Stop" during a one-row re-read keeps the list; stop during a full re
  {let n=0,signal;const h=harness('shopper/useShopifyCatalog.ts',{props:{enabled:true,transport:async(_op,_p,s)=>{signal=s;return ++n===1?two():hold;}}});t.after(()=>h.dispose());await h.settle();
   await h.value.check(card.card_id,'PSA 10');await h.settle();h.value.detail(h.value.research.offers[0]);await h.settle();assert.equal(h.value.research.offers.length,2);
   h.value.release('closed');await h.settle();assert.equal(signal.aborted,true);assert.equal(h.value.research,null);assert.deepEqual({...h.value.released},{count:2,reason:'closed'});assert.equal(h.value.pending,false);}
- // After Stop during a re-read, the ten-minute release reads as expired prices, not as an interrupted check.
+ // An interrupted recheck cannot survive subsequent navigation.
  {let n=0;const h=harness('shopper/useShopifyCatalog.ts',{props:{enabled:true,transport:async()=>++n===1?two():hold}});t.after(()=>h.dispose());await h.settle();
   await h.value.check(card.card_id,'PSA 10');await h.settle();h.value.detail(h.value.research.offers[0]);await h.settle();h.value.release('stopped');await h.settle();assert.equal(h.value.readState,'interrupted');assert.equal(h.value.research.offers.length,2);
-  h.expire();await h.settle();assert.equal(h.value.research,null);assert.equal(h.value.released.reason,'expired');assert.equal(h.value.readState,'complete');}
+  h.pagehide();await h.settle();assert.equal(h.value.research,null);}
+});
+test('navigation, closing and losing access invalidate a full-list refresh and its late response',async t=>{
+ for(const boundary of ['pagehide','restore','close','disable']){
+  const late=deferred();let calls=0,signal;
+  const props={enabled:true,transport:async(_op,_p,s)=>{signal=s;return ++calls===1?fresh():late.promise;}};
+  const h=harness('shopper/useShopifyCatalog.ts',{props});t.after(()=>h.dispose());
+  await h.settle();await h.value.check(card.card_id,'PSA 10');await h.settle();
+  const old=h.value.research, pending=h.value.check(card.card_id,'PSA 10');await h.settle();
+  assert.equal(h.value.research,old);assert.equal(h.value.pending,true);
+  if(boundary==='pagehide')h.pagehide();
+  else if(boundary==='restore')h.show('pageshow',true);
+  else if(boundary==='close')h.value.release('closed');
+  else{props.enabled=false;h.render();}
+  await h.settle();assert.equal(signal.aborted,true,boundary);assert.equal(h.value.research,null);
+  late.resolve(fresh(card,product({amount:18000})));await pending;await h.settle();
+  assert.equal(h.value.research,null,boundary);assert.equal(h.value.pending,false);assert.equal(calls,2);
+ }
 });
