@@ -221,12 +221,12 @@ test("the eBay offer card exposes live image provenance, seller grade, uncertain
   const React=require("react");
   const offer={title:"Pokémon Dark Charizard 21/82 Team Rocket PSA 9",url:source,priceMinor:8500,
     photoUrls:["https://i.ebayimg.com/images/g/test/s-l500.jpg"]};
-  const h=mount("EbayOfferDetails.tsx",{offer,featured:true,summaryNote:"Finish and edition unverified",
+  const h=mount("EbayOfferDetails.tsx",{offer,featured:true,
     matchReason:"Seller title matches the card name, set and number.",referenceArtwork:React.createElement("img",{src:"/card-reference.png",alt:""})});
   t.after(()=>h.dispose());
   assert.match(h.html,/eBay US · Listing photo/);
   assert.match(h.html,/PSA 9 · seller claim/);
-  assert.match(h.html,/Finish and edition unverified/);
+  assert.doesNotMatch(h.html,/finish and edition unverified|does not verify/i);
   assert.match(h.html,/\$85\.00/);
   assert.equal(h.find(e=>e.type==="a"&&e.props.children==="View listing ↗")[0].props.href,source);
   h.find(e=>e.type==="button"&&e.props["aria-label"]==="Review eBay listing and photos")[0].props.onClick();

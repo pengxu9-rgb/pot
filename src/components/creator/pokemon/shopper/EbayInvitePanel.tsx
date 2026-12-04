@@ -219,7 +219,7 @@ function OfferResults({ query, results, printing=false, referenceArtwork }: { qu
           return (
             <li key={`${index}:${offer.url}`} className={printing&&url?styles.printingCard:styles.offer}>
               <div className={styles.offerDetails}>
-                {url ? <EbayOfferDetails key={observedAt+url} offer={{...offer,url}} description={offer.condition} featured={printing} summaryNote={printing?"Finish and edition unverified":undefined} referenceArtwork={referenceArtwork} matchReason={printing?"The seller title matches the card name, set and number. Finish and edition are unverified.":"Returned by your eBay search. Check the card number and printing."}/> :
+                {url ? <EbayOfferDetails key={observedAt+url} offer={{...offer,url}} description={offer.condition} featured={printing} referenceArtwork={referenceArtwork} matchReason={printing?"The seller title matches the card name, set and number.":"Returned by your eBay search. Check the card number and printing."}/> :
                   <><h3>{offer.title}</h3>{offer.condition&&<p>{offer.condition}</p>}</>}
               </div>
               {(!printing||!url)&&<div className={styles.price}>

@@ -215,7 +215,7 @@ function Scan({
   const caption = referenceCaption(media, card, peerDetails ?? currentDetails?.cards ?? []);
   return (
     <>
-    <div className={thumbnail?`${s.scan} ${s.thumbnail}`:s.scan}>
+    <div className={thumbnail ? `${s.scan} ${s.thumbnail}` : compactCaption ? `${s.scan} ${s.compactScan}` : s.scan}>
       {state.status !== "recorded" ? (
         <div className={s.noImage}>
           {compactCaption && !thumbnail && state.message
@@ -247,14 +247,7 @@ function Scan({
             key={src}
             ref={imageRef}
             src={src}
-            alt={
-              card.name +
-              " · " +
-              card.card_id +
-              (sourceReference
-                ? " · card artwork reference; does not verify variant finish or edition"
-                : " · preview of advisory reviewed source scan")
-            }
+            alt={card.name + " " + card.collector_number + (sourceReference ? " · reference art" : " · reviewed scan")}
             loading={priority ? "eager" : "lazy"}
             style={gif ? { width: "auto", height: "auto", maxWidth: "100%", maxHeight: "100%", objectFit: "scale-down" } : undefined}
             onLoad={event => {
@@ -266,12 +259,10 @@ function Scan({
           />
         </>
       )}
+      {compactCaption && !thumbnail && state.status === "recorded" && <small className={s.imageCredit}>{caption?.label || "Reviewed scan"}</small>}
     </div>
-    {!thumbnail && caption && state.status === "recorded" && (
-      compactCaption
-        ? <details className={s.artworkCredit}><summary>{caption.label}</summary><p>{caption.message}</p></details>
-        : <p className={s.referenceNote}><strong>{caption.label}</strong>{caption.message}</p>
-    )}
+    {!thumbnail && !compactCaption && state.status === "recorded" && <small className={s.imageCredit}>{caption?.label || "Reviewed scan"}</small>}
+    {!thumbnail && state.status === "recorded" && caption?.message && <p className={s.imageIssue}>{caption.message}</p>}
     {!thumbnail && gif && state.status === "recorded" && (
       <p className={s.referenceNote}>
         {gif.animated ? "Still preview of an animated source" : "Source image preview"} · {gif.canvas_width} × {gif.canvas_height} pixels.
@@ -280,6 +271,11 @@ function Scan({
     )}
     </>
   );
+}
+const routineImageWarnings = new Set<MediaWarning>(["finish_edition_unverified", "not_visually_reviewed", "source_animation_frame0_preview", "low_resolution_source"]);
+function ImageIssues({media}: {media: MediaEvidence | null}) {
+  const warnings = media?.warnings.filter(value => !routineImageWarnings.has(value)) || [];
+  return warnings.length ? <p className={s.evidenceWarning}>{warningLabels(warnings).join(" ")}</p> : null;
 }
 function IdentityNote({ card }: { card: CatalogCard }) {
   if (!card.variant_dimension_hold) return null;
@@ -320,7 +316,7 @@ export function CatalogArtwork({ card, lookupReference = false, thumbnail = fals
   if (lookupReference && detail.reference_lookup_available && detail.primary_image?.status === "missing" &&
       !detail.media_evidence && !detail.source_scan_hold && !detail.card.variant_dimension_hold)
     return <ReferenceArtwork key={card.card_id+detail.primary_image.identity_sha256} id={card.card_id}
-      identity={detail.primary_image.identity_sha256} name={detail.card.name} thumbnail={thumbnail}/>;
+      identity={detail.primary_image.identity_sha256} name={detail.card.name} thumbnail={thumbnail} compactCaption={compactCaption}/>;
   return <Scan card={detail.card} media={detail.media_evidence} numberHeld={detail.source_scan_hold || !!detail.card.variant_dimension_hold}
     peerDetails={state.cards} thumbnail={thumbnail} compactCaption={compactCaption} />;
 }
@@ -380,19 +376,7 @@ function Tile({
       </p>
       <p>{row.rarity || "Rarity not recorded"}</p>
       <p className={s.id}>{row.card_id}</p>
-      <p className={s.muted}>
-        {current.media_evidence?.current_endpoint
-          ? current.media_evidence.basis === "catalog_source_reference"
-            ? "Card artwork reference"
-            : "Reviewed scan preview"
-          : "Scan unavailable"}{" "}
-        · Physical copy unverified
-      </p>
-      {current.media_evidence?.warnings.length ? (
-        <p className={s.evidenceWarning}>
-          Image notes: {warningLabels(current.media_evidence.warnings).join(" ")}
-        </p>
-      ) : null}
+      <ImageIssues media={current.media_evidence}/>
       {current.media_evidence?.printed_denominator_observed === false && (
         <p className={s.evidenceWarning}>Printed denominator not observed.</p>
       )}
@@ -821,7 +805,7 @@ export default function LiveCollector({
             <p>
               {d.media_evidence.current_endpoint
                 ? d.media_evidence.basis === "catalog_source_reference"
-                  ? "Current source card reference · finish and edition unverified"
+                  ? "Current catalog artwork"
                   : "Current exact-record scan evidence"
                 : "Scan evidence is stale"}{" "}
               · {d.media_evidence.basis}
@@ -1190,20 +1174,7 @@ export default function LiveCollector({
               numberHeld={detail.source_scan_hold}
               priority
             />
-            <p className={s.muted}>
-              {detail.media_evidence?.current_endpoint
-                ? detail.media_evidence.basis === "catalog_source_reference"
-                  ? "Source card reference"
-                  : "Reviewed scan preview"
-                : "Scan unavailable"}{" "}
-              · Physical copy unverified
-            </p>
-            {detail.media_evidence &&
-              detail.media_evidence.warnings.length > 0 && (
-                <p role="status" className={s.evidenceWarning}>
-                  Image notes: {warningLabels(detail.media_evidence.warnings).join(" ")}
-                </p>
-              )}
+            <ImageIssues media={detail.media_evidence}/>
             {detail.media_evidence?.printed_denominator_observed === false && (
               <p className={s.evidenceWarning}>
                 Printed denominator not observed.
@@ -1266,21 +1237,7 @@ export default function LiveCollector({
                       priority
                       peerDetails={comparing}
                     />
-                    <p className={s.muted}>
-                      {d.media_evidence?.current_endpoint
-                        ? d.media_evidence.basis === "catalog_source_reference"
-                          ? "Source card reference"
-                          : "Reviewed scan preview"
-                        : "Scan unavailable"}{" "}
-                      · Physical copy unverified
-                    </p>
-                    {d.media_evidence &&
-                      d.media_evidence.warnings.length > 0 && (
-                        <p className={s.evidenceWarning}>
-                          Image notes:{" "}
-                          {warningLabels(d.media_evidence.warnings).join(" ")}
-                        </p>
-                      )}
+                    <ImageIssues media={d.media_evidence}/>
                     {d.media_evidence?.printed_denominator_observed ===
                       false && (
                       <p className={s.evidenceWarning}>

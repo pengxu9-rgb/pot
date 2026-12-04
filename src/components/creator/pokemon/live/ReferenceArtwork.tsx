@@ -13,7 +13,7 @@ function validProvider(reference:NonNullable<Result["reference"]>) {
   }
   return ["TCGdex","Pokémon TCG data"].includes(reference.provider) && reference.source_url === undefined;
 }
-export default function ReferenceArtwork({id,identity,name,thumbnail=false}:{id:string;identity:string;name:string;thumbnail?:boolean}) {
+export default function ReferenceArtwork({id,identity,name,thumbnail=false,compactCaption=false}:{id:string;identity:string;name:string;thumbnail?:boolean;compactCaption?:boolean}) {
   const tile=useRef<HTMLDivElement>(null);
   const [attempt,setAttempt]=useState(0);
   const [result,setResult]=useState<Result["reference"]|undefined>(undefined);
@@ -44,14 +44,17 @@ export default function ReferenceArtwork({id,identity,name,thumbnail=false}:{id:
     }
     return ()=>stop.abort();
   },[id,identity,attempt]);
+  const credit = result && !failed && <small className={s.imageCredit}>{result.provider === "Scrydex"
+    ? <><a href={result.source_url} target="_blank" rel="noopener noreferrer">Scrydex reference</a> · Card artwork © Pokémon.</>
+    : result.provider + " reference"}</small>;
   return <div ref={tile} data-reference-artwork className={thumbnail?s.thumbnailReference:undefined}>
-    <div className={thumbnail?`${s.scan} ${s.thumbnail}`:s.scan}>{result && !failed ? <img src={"data:image/webp;base64,"+result.thumbnail}
-      alt={name+" · source-card artwork reference"} onError={()=>setFailed(true)} /> :
+    <div className={thumbnail ? `${s.scan} ${s.thumbnail}` : compactCaption ? `${s.scan} ${s.compactScan}` : s.scan}>{result && !failed ? <img src={"data:image/webp;base64,"+result.thumbnail}
+      alt={name+" · reference art"} onError={()=>setFailed(true)} /> :
       <div className={s.noImage} role="status">{failed ? <>Reference could not load
         <button type="button" onClick={e=>{e.stopPropagation();e.preventDefault();setFailed(false);setResult(undefined);setAttempt(n=>n+1);}}>Retry artwork</button></>
-        : result===null ? "No source artwork available" : "Looking up card artwork…"}</div>}</div>
-    {!thumbnail && result && !failed && <p className={s.referenceNote}><strong>{result.provider==="Scrydex" ?
-      <a href={result.source_url} target="_blank" rel="noopener noreferrer">Scrydex reference</a> :
-      result.provider+" reference"}</strong>Finish and edition unverified.{result.provider==="Scrydex" && " Card artwork © Pokémon."}</p>}
+        : result===null ? "No source artwork available" : "Looking up card artwork…"}</div>}
+      {compactCaption && !thumbnail && credit}
+    </div>
+    {(!compactCaption || thumbnail) && (!thumbnail || result?.provider === "Scrydex") && credit}
   </div>;
 }

@@ -678,14 +678,15 @@ function scanState(media, availability, failed = false, numberHeld = false) {
   return {
     status: "recorded",
     message: media.basis === "catalog_source_reference"
-      ? "Card artwork reference · finish and edition unverified"
-      : "Source scan evidence recorded",
+      ? "Reference art"
+      : "Reviewed scan",
   };
 }
 function referenceCaption(media, card, details = []) {
   if (media?.basis !== "catalog_source_reference" || media.current_endpoint !== true)
     return null;
   const variants = new Set([card.variant]);
+  const matchingIds = [];
   for (const detail of details) {
     const other = detail.card, image = detail.media_evidence;
     if (other && image?.basis === "catalog_source_reference" &&
@@ -693,16 +694,17 @@ function referenceCaption(media, card, details = []) {
       !other.variant_dimension_hold &&
       ["language", "set_code", "collector_number"].every((key) => other[key] === card[key]) &&
       other.card_id !== card.card_id &&
-      image.image_sha256 === media.image_sha256 && image.source_ref === media.source_ref)
+      image.image_sha256 === media.image_sha256 && image.source_ref === media.source_ref) {
       variants.add(other.variant);
+      matchingIds.push(other.card_id);
+    }
   }
   const label = (variant) => variant === "reverse" ? "Reverse holo"
     : variant === "normal" ? "Normal" : variant.replaceAll("_", " ");
-  return variants.size > 1
-    ? { label: "Shared card artwork", message: [...variants].sort().map(label).join(" / ") +
-        " use the same provider image. Their finishes are not verified by this image." }
-    : { label: "Card artwork reference", message: "This image does not verify " +
-        (card.variant === "reverse" ? "the reverse-holo finish or edition." : "finish or edition.") };
+  if (variants.size < 2) return { label: "Reference art", message: null };
+  const first = details.find(detail => detail.card?.card_id === card.card_id || matchingIds.includes(detail.card?.card_id));
+  return { label: "Shared artwork", message: first && first.card.card_id !== card.card_id ? null :
+    [...variants].sort().map(label).join(" / ") + " share this artwork. Check the finish in the seller’s listing." };
 }
 function coverage(value, total) {
   if (value === undefined) return null;

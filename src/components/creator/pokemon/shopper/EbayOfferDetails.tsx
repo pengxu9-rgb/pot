@@ -6,12 +6,11 @@ import styles from "./PrivateWorkspace.module.css";
 const {gradeClaim}=require("@/lib/pokemon/shopifyCatalog.cjs");
 const dollars=new Intl.NumberFormat("en-US",{style:"currency",currency:"USD"});
 
-export default function EbayOfferDetails({offer,description,onFindPrinting,matchReason,summaryNote,referenceArtwork,featured=false}:{
+export default function EbayOfferDetails({offer,description,onFindPrinting,matchReason,referenceArtwork,featured=false}:{
   offer:{title:string;url:string;photoUrls?:string[];priceMinor?:number};
   description?:string;
   onFindPrinting?:()=>void;
   matchReason?:string;
-  summaryNote?:string;
   referenceArtwork?:ReactNode;
   featured?:boolean;
 }) {
@@ -42,7 +41,6 @@ export default function EbayOfferDetails({offer,description,onFindPrinting,match
     </div>
     {details}
     <small>{gradeContext}</small>
-    {summaryNote&&<small>{summaryNote}</small>}
     {offer.priceMinor!==undefined&&<p className={styles.ebayCardPrice}><strong>{dollars.format(offer.priceMinor/100)}</strong> USD</p>}
     {link}
   </div>;

@@ -987,6 +987,9 @@
   }
 }
 
-.artworkCredit {max-width:100%;text-align:left;font-size:.75rem;line-height:1.35;color:var(--pot-muted)}
-.artworkCredit summary {cursor:pointer}
-.artworkCredit p {padding-top:4px}
+.compactScan {display:grid;grid-template-rows:minmax(0,1fr) auto;justify-items:center}
+.compactScan > img {min-height:0;min-width:0}
+.imageCredit {display:block;max-width:100%;color:var(--pot-muted,var(--muted));font-size:.75rem;line-height:1.3;text-align:center}
+.imageCredit a {color:inherit;text-decoration:underline}
+.compactScan .imageCredit {width:100%;padding:2px 3px}
+.imageIssue {color:var(--pot-text,var(--ink));font-size:.8125rem;line-height:1.4}
