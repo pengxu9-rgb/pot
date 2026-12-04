@@ -1,9 +1,14 @@
 "use strict";
-const { commerceIntent, catalogQuery, questionlessQuery, cardResearchQuery, researchGradeFilter, asksPriceHistory, asksCurrentPriceHistory } = require("./commerceChat.cjs");
+const { commerceIntent, catalogLanguageQuery, catalogQuery, questionlessQuery, cardResearchQuery, researchGradeFilter, asksPriceHistory, asksCurrentPriceHistory } = require("./commerceChat.cjs");
 const { catalogChatRequest } = require("./catalogChatRequest.cjs");
 function catalogSearchCommand(value){
   if(typeof value!=="string")return null;
   const text=value.normalize("NFKC").trim();
+  // A fully specified vintage printing may have two editions. Show both choices.
+  // Other questions retain their existing conversational interpretation.
+  if (/^(?:english|en) [\p{L}\p{M}’'‐-]+(?: +[\p{L}\p{M}’'‐-]+){0,5} (?:team rocket|base5) [0-9]{1,3}\/[0-9]{1,3}$/iu.test(text) &&
+      !/\b(?:not|except|without|exclude|avoid|or|and|instead|price|offers?|buy|compare)\b/i.test(text))
+    return {query:catalogLanguageQuery(text)};
   if(!/^search catalog(?:\s|$)/i.test(text))return null;
   const help="Use Search catalog, then the card name, ja or en, set code and catalog number. Example: Search catalog Latias ja CP2 018/027.";
   const query=text.replace(/^search catalog\s*/i,"");

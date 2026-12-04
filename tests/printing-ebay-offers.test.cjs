@@ -17,6 +17,7 @@ function panel(fetch){
   if(name==='react')return hooks;
   if(name==='react/jsx-runtime')return jsx;
   if(name==='react-dom')return {flushSync:fn=>fn(),createPortal:(children,container)=>jsx.jsx('test-portal',{children,container})};
+  if(name==='@/lib/pokemon/ebayRetryNotice.cjs')return require('../src/lib/pokemon/ebayRetryNotice.cjs');
   if(name==='@/lib/pokemon/listingEvidence.cjs')return require('../src/lib/pokemon/listingEvidence.cjs');
   if(name==='@/lib/pokemon/ebayPrintingMatch.cjs')return require('../src/lib/pokemon/ebayPrintingMatch.cjs');
   if(name==='next/link'||name==='./EbayOfferDetails')return ()=>null;
@@ -87,4 +88,32 @@ test('printing panel keeps only corroborating titles before rendering; manual se
  const section=find(h.render(props),'section'),status=section.props.children.flat(Infinity).find(n=>n?.type===jsx.Fragment);
  const results=status.props.children.find(n=>typeof n?.type==='function').props.results;
  assert.equal(results.offers.length,3);
+});
+
+test('a printing search can advance past a page with zero title matches', async () => {
+ const terms=[];
+ const h=panel(async (_url,options)=>{
+  const body=JSON.parse(options.body);
+  terms.push(body);
+  const offset=body.offset||0;
+  return Response.json({mode:'live',offers:[],observedAt:new Date().toISOString(),
+    coverage:{source:'ebay_us',maxListings:3,offset,nextOffset:offset?null:3,pageStatus:offset?'end':'more'}});
+ });
+ const props=h.printing({card,grade:'10'}).props;
+ await find(h.render(props),'form').props.onSubmit({preventDefault(){}});
+ const nav=find(h.render(props),'nav');
+ assert.ok(nav);
+ const next=find(nav,'button');
+ assert.equal(next.props.children,'Check more listings');
+ await next.props.onClick();
+ await new Promise(setImmediate);
+ assert.equal(find(find(h.render(props),'nav'),'button').props.children,'Previous listings');
+ assert.deepEqual(terms,[{query:terms[0].query},{query:terms[0].query,offset:3}]);
+});
+
+test('search-limit notices render the applicable wait for provider and local budgets', async () => {
+ const {ebayRetryNotice}=require('../src/lib/pokemon/ebayRetryNotice.cjs');
+ const reply=(code,wait)=>Response.json({error:code},{status:429,headers:{'retry-after':wait}});
+ assert.equal(await ebayRetryNotice(reply('ebay_upstream_usage_limit','75')),'eBay is limiting requests. Try again in 2 minutes.');
+ assert.equal(await ebayRetryNotice(reply('beta_usage_limit','7200')),'The eBay search limit was reached. Try again in 2 hours.');
 });

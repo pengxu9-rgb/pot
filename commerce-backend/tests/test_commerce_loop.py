@@ -73,6 +73,23 @@ class CommerceLoopTests(unittest.TestCase):
         return self.loop.handoff(owner, {"selection_id": selection["selection_id"],
             "forwarder": "buyship", "destination": {"country": "HK"}} | changes)
 
+    def test_one_busy_source_retains_other_selectable_offers_in_either_order(self):
+        search = self.loop.crawler.search
+        def busy_source(source, *args, **kwargs):
+            if source == "snkrdunk":
+                raise CommerceError("research_busy", "Marketplace check is busy.", 503)
+            return search(source, *args, **kwargs)
+        with patch.object(self.loop.crawler, "search", side_effect=busy_source):
+            for sources in (["mercari", "snkrdunk"], ["snkrdunk", "mercari"]):
+                report = self.research(platforms=sources)
+                failed = next(p for p in report["platforms"] if p["source"] == "snkrdunk")
+                self.assertEqual(failed["reason_code"], "research_busy")
+                offer, = report["offers"]
+                self.assertEqual(self.choose(offer)["offer"]["offer_id"], offer["offer_id"])
+            with self.assertRaises(CommerceError) as denied:
+                self.research(platforms=["snkrdunk"])
+            self.assertEqual(denied.exception.status, 503)
+
     def test_real_research_selection_manual_handoff_rechecks_original_url(self):
         report = self.research()
         offer = report["offers"][0]

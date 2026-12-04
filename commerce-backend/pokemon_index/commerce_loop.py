@@ -43,7 +43,7 @@ RESEARCH_MESSAGES = {
     "public_search_unavailable": "The marketplace search page could not be read, so this card could not be searched there. Retry later.",
     "public_search_has_no_listing_links": "The public search page did not expose listing links. This does not establish that no listings exist.",
     "robots_disallowed": "The public page's robots policy blocks this research route.",
-    "robots_unavailable": "The public page's robots policy could not be checked.",
+    "robots_unavailable": "This marketplace’s access rules could not be read. Its listings could not be checked.",
     "robots_pacing_requires_scheduled_crawl": "This page requires pacing that the on-demand research budget cannot satisfy.",
     "login_required": "This public research route requires login and is unavailable here.",
     "public_page_challenge": "The public page presented an access challenge; research could not continue.",
@@ -54,6 +54,8 @@ RESEARCH_MESSAGES = {
     "public_browse_has_no_matching_listing_links": "The configured public browse pages exposed no matching listing links. This does not establish that no listings exist.",
     "http_403": "The marketplace refused this public page request (HTTP 403). No access challenge was bypassed.",
     "http_429": "The marketplace rate-limited this public page request. Research stopped without retrying.",
+    "redirect_limit": "The public page exceeded the redirect limit and could not be checked.",
+    "shared_dispatch_denied": "The shared request limit or time window was reached. Try again later.",
     "response_too_large": "The public page exceeded the bounded response size and was not used as listing evidence.",
     "public_renderer_failed": "Public browser discovery failed. Paste a supported product URL to check its public page directly.",
     "browser_renderer_dns_unavailable": "Public browser discovery could not establish a safe source DNS address.",
@@ -941,6 +943,7 @@ class CommerceLoop:
         result["marketplace_connections"] = marketplace_connections(self.crawler)
         target = self._target(card_id)
         ebay_unavailable = False
+        capacity_failure = None
         for source in sources:
             channel_started, channel_method = self.monotonic(), None
             if type(self.crawler) is ApprovedSources:
@@ -1007,9 +1010,14 @@ class CommerceLoop:
                         pass
                 result["platforms"].append(platform)
             except CommerceError as exc:
-                if exc.status == 503:
+                if exc.code in {"research_busy", "research_capacity"}:
+                    capacity_failure = exc
+                    result["platforms"].append({"source": source, "status": "unavailable",
+                                                "reason_code": exc.code, "message": exc.message})
+                elif exc.status == 503:
                     raise
-                result["platforms"].append({"source": source, "status": "unavailable", "message": "The research route returned unsupported listing evidence."})
+                else:
+                    result["platforms"].append({"source": source, "status": "unavailable", "message": "The research route returned unsupported listing evidence."})
             except EbayDeletionUnavailable:
                 ebay_unavailable = True
                 result['platforms'].append({'source': source, 'status': 'unavailable',
@@ -1030,6 +1038,8 @@ class CommerceLoop:
             if channel_method is not None:
                 result["platforms"][-1].update(method=channel_method,
                     duration_ms=min(60000, max(0, int((self.monotonic()-channel_started)*1000))))
+        if capacity_failure and not result["offers"]:
+            raise capacity_failure
         return self._publish(result, ebay_unavailable=ebay_unavailable, search_used=any(
             not any(src == source for src, _ in validated) for source in sources))
 

@@ -199,6 +199,15 @@ function Scan({
   const src = "/api/creator-agent/pokemon-collector/media?" + query.toString();
   const [image, setImage] = useState<{ src: string; status: "loaded" | "failed" } | null>(null);
   const imageNode = useRef<HTMLImageElement | null>(null);
+  const retried = useRef<string | null>(null);
+  useEffect(() => {
+    if (image?.src !== src || image.status !== "failed" || retried.current === src) return;
+    const timer = window.setTimeout(() => {
+      retried.current = src;
+      setImage(previous => previous?.src === src && previous.status === "failed" ? null : previous);
+    }, 1000);
+    return () => window.clearTimeout(timer);
+  }, [src, image]);
   const loaded = image?.src === src && image.status === "loaded";
   const state = scanState(media, card.media_availability, image?.src === src && image.status === "failed", numberHeld);
   const imageRef = useCallback((node: HTMLImageElement | null) => {

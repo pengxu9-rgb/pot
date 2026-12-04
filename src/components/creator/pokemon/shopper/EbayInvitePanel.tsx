@@ -11,6 +11,7 @@ const {printingSearch,matchesPrinting}=require("@/lib/pokemon/ebayPrintingMatch.
 import styles from "./EbayInvitePanel.module.css";
 import pot from "./MobileAgent.module.css";
 
+const {ebayRetryNotice} = require("@/lib/pokemon/ebayRetryNotice.cjs");
 const endpoint = "/api/creator-agent/pokemon-collector/ebay-invite-offers";
 const freshnessMs = 5 * 60 * 1000;
 const usd = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
@@ -21,7 +22,7 @@ const checkedAt = new Intl.DateTimeFormat("en-US", {
 });
 
 type Offer = { title: string; priceMinor: number; url: string; condition?: string; photoUrls?: string[] };
-type Results = { mode: "synthetic" | "live"; offers: Offer[]; observedAt: string };
+type Results = { mode: "synthetic" | "live"; offers: Offer[]; observedAt: string; page?: {size:number; offset:number; next:number|null} };
 type SearchState =
   | { status: "ready" }
   | { status: "searching" }
@@ -49,19 +50,25 @@ function isOffer(value: unknown): value is Offer {
       row.photoUrls.every(url => listingPhotoUrl(url, "ebay_us")));
 }
 
-function parseResults(value: unknown): Results | null {
+function parseResults(value: unknown, offset:number): Results | null {
   if (!value || typeof value !== "object") return null;
-  const result = value as Partial<Results>;
+  const result = value as Partial<Results> & {coverage?:{source:string; maxListings:number; offset:number; nextOffset:number|null; pageStatus:string}};
   if ((result.mode !== "synthetic" && result.mode !== "live") || !Array.isArray(result.offers) ||
       !result.offers.every(isOffer) || typeof result.observedAt !== "string" ||
       !Number.isFinite(Date.parse(result.observedAt))) return null;
-  return { mode: result.mode, offers: result.offers, observedAt: result.observedAt };
+  const coverage = result.coverage;
+  if (!coverage) return offset === 0 ? {mode:result.mode, offers:result.offers, observedAt:result.observedAt} : null;
+  const {maxListings:size, nextOffset:next} = coverage;
+  if (coverage.source !== "ebay_us" || !Number.isInteger(size) || size < 1 || size > 10 ||
+      coverage.offset !== offset || offset % size !== 0 || offset + size > 10000 ||
+      !["more","end","unknown","limit"].includes(coverage.pageStatus) ||
+      (coverage.pageStatus === "more" ? next !== offset + size || next + size > 10000 : next !== null)) return null;
+  return {mode:result.mode, offers:result.offers, observedAt:result.observedAt, page:{size,offset,next}};
 }
 
 function errorMessage(status: number) {
   if (status === 400) return "Enter a Pokémon card name or collector number and try again.";
   if (status === 401 || status === 403 || status === 404) return "This eBay search is unavailable for your account.";
-  if (status === 429) return "Too many searches. Wait a moment and try again.";
   return "eBay search is temporarily unavailable. Try again in a moment.";
 }
 
@@ -116,7 +123,10 @@ export default function EbayInvitePanel({mode,printing,standalonePage=false,refe
 
   async function search(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const term = printing?.query ?? query.trim();
+    await readPage(printing?.query ?? query.trim(), 0);
+  }
+
+  async function readPage(term:string, offset:number) {
     if (!term || request.current) return;
     const controller = new AbortController();
     request.current = controller;
@@ -126,7 +136,7 @@ export default function EbayInvitePanel({mode,printing,standalonePage=false,refe
       const response = await fetch(endpoint, {
         method: "POST",
         headers: { "Content-Type": "application/json", "X-Collector-Intent": "decision" },
-        body: JSON.stringify({ query: term }),
+        body: JSON.stringify({ query: term, ...(offset ? {offset} : {}) }),
         credentials: "same-origin",
         cache: "no-store",
         redirect: "error",
@@ -134,10 +144,11 @@ export default function EbayInvitePanel({mode,printing,standalonePage=false,refe
       });
       if (controller.signal.aborted) return;
       if (!response.ok) {
-        setState({ status: "failed", message: errorMessage(response.status) });
+        const message = response.status === 429 ? await ebayRetryNotice(response) : errorMessage(response.status);
+        if (!controller.signal.aborted) setState({status:"failed", message});
         return;
       }
-      const results = parseResults(await response.json());
+      const results = parseResults(await response.json(),offset);
       if (controller.signal.aborted) return;
       if (results?.mode === mode) {
         if (Date.parse(results.observedAt) + freshnessMs <= Date.now()) {
@@ -160,6 +171,10 @@ export default function EbayInvitePanel({mode,printing,standalonePage=false,refe
     {state.status==="failed" && <p className={`${styles.message} ${styles.error}`} role="alert">{state.message}</p>}
     {state.status==="expired" && <p className={styles.message} role="status">Search again for current listings.</p>}
     {state.status==="results" && <OfferResults query={state.query} results={state.results} printing={!!printing} referenceArtwork={referenceArtwork}/>}
+    {state.status === "results" && state.results.page && <nav aria-label="eBay result pages">
+      {state.results.page.offset > 0 && <button type="button" onClick={() => void readPage(state.query, state.results.page!.offset - state.results.page!.size)}>Previous listings</button>}
+      {state.results.page.next !== null && <button type="button" onClick={() => void readPage(state.query, state.results.page!.next!)}>Check more listings</button>}
+    </nav>}
   </>;
   if (printing) return <section ref={panel} tabIndex={-1} className={`${styles.results} ${styles.printingResults}`} aria-label="eBay US listings for the selected printing">
     {comparisonSlot && mode==="live" && state.status==="results" && createPortal(

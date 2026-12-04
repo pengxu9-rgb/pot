@@ -119,6 +119,11 @@ export default function MobileAgent({Workspace,listingFilters,browsingBeta=false
     }
     if(!row?.requested)return a.flow.pending?{text:"Checking…"}:a.flow.error?{text:a.flow.researchNotStarted?"Check not started":"Check unavailable",detail:a.flow.error,tone:"warn"}:{text:"Not checked yet"};
     if(row.state==="Check in progress")return {text:"Checking…"};
+    if(!row.success && !row.listings){
+      if(row.reason_code==="robots_unavailable")return {text:"Couldn’t check this marketplace",detail:row.message,tone:"warn"};
+      if(row.reason_code==="http_429")return {text:"Marketplace request limit reached",detail:row.message,tone:"warn"};
+      if(row.reason_code==="http_403")return {text:"Marketplace declined this check",detail:row.message,tone:"warn"};
+    }
     if(row.state==="Results returned")return {text:count(row.listings),detail:row.message,tone:"ok"};
     if(row.state==="Partial result")return {text:`${count(row.listings)} · incomplete check`,detail:row.message,tone:"warn"};
     if(row.state==="No listing evidence")return {text:"No listings found in this check"};

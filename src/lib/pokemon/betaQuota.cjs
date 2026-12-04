@@ -4,18 +4,20 @@ const {createStateRequestAdmission}=require("./stateRequestAdmission.cjs");
 const {createGoogleObjectBackend}=require("./googleObjectBackend.cjs");
 const fail=(code,retryAfter,reason)=>{throw Object.assign(Error(code),{code,retryAfter,reason});};
 const POLICIES=Object.freeze([{name:"account",minute:30,day:300},{name:"global",minute:60,day:600}]);
-const {PROVIDER_CALLS_PER_SEARCH:EBAY_REQUESTS_PER_SEARCH}=require("./ebaySearchConfig.cjs");
+const {LISTINGS_PER_SEARCH,callsPerPage}=require("./ebaySearchConfig.cjs");
 function createBetaQuota({config,backend,now=Date.now,onFailure=()=>{},ebayPolicy}={}){
   if(config?.scope!=="beta"||!config.bucket||config.namespace!=="beta-v1")throw Error("invalid_beta_configuration");
-  let ebayPolicies;
+  let ebayPolicies, reservation;
   if(ebayPolicy!==undefined){
-    const {minute,day}=ebayPolicy??{};
-    if(![minute,day].every(limit=>Number.isSafeInteger(limit)&&limit>=EBAY_REQUESTS_PER_SEARCH))
+    const {minute,day,pageSize=LISTINGS_PER_SEARCH}=ebayPolicy??{};
+    if (!Number.isInteger(pageSize) || pageSize < 1 || pageSize > LISTINGS_PER_SEARCH) throw Error("invalid_ebay_quota_policy");
+    reservation=callsPerPage(pageSize);
+    if(![minute,day].every(limit=>Number.isSafeInteger(limit)&&limit>=reservation))
       throw Error("invalid_ebay_quota_policy");
     const account=POLICIES[0];
     ebayPolicies=[
-      {name:"ebay-account",minute:Math.min(minute,account.minute*EBAY_REQUESTS_PER_SEARCH),
-        day:Math.min(day,account.day*EBAY_REQUESTS_PER_SEARCH)},
+      {name:"ebay-account",minute:Math.min(minute,account.minute*reservation),
+        day:Math.min(day,account.day*reservation)},
       {name:"ebay-browse",minute,day},
     ];
   }
@@ -84,7 +86,7 @@ function createBetaQuota({config,backend,now=Date.now,onFailure=()=>{},ebayPolic
       // activity. A partial, cancelled or unknown write is never refunded.
       for(policy of ebayPolicies){
         const key=config.namespace+"/rate/"+(policy.name==="ebay-account"?policy.name+"-"+principal:policy.name)+".json";
-        await admission.run(owner(key),()=>reserve(key,policy,deadline,EBAY_REQUESTS_PER_SEARCH,assertActive),signal,deadline);
+        await admission.run(owner(key),()=>reserve(key,policy,deadline,reservation,assertActive),signal,deadline);
       }
     }catch(error){
       reportReservationFailure(policy,error,started);

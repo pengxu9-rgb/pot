@@ -230,11 +230,11 @@ export default function useMobileAgent({selectedMarketSources,customGradeFilter,
     const grade=typedGrade.current??shared.nativePsaGrade(threadRef.current?.workspace?.result?.preferences);flow.setGrade(grade);
     let agent=false;
     await task("catalog",async(signal,current)=>{
-      let result=await api<{cards:Card[]}>("catalog/search",{q,offset:0},signal),relaxed="";
+      let result=await api<{cards:Card[]}>("catalog/search",{q,offset:0,printing_lookup:true},signal),relaxed="";
       // Nothing matched every word: try once more without the question's own words, and say so beside the choices.
       // Without a URL, that second try is used only when it still names a printing by its number.
       if(!result.cards.length&&current()){const q2=shared.questionlessQuery(text.normalize("NFKC"));
-        if(q2&&q2!==q&&(!toAgent||shared.relaxedNamesPrinting(q2))){const second=await api<{cards:Card[]}>("catalog/search",{q:q2,offset:0},signal);if(second.cards.length){result=second;relaxed=q2;}}}
+        if(q2&&q2!==q&&(!toAgent||shared.relaxedNamesPrinting(q2))){const second=await api<{cards:Card[]}>("catalog/search",{q:q2,offset:0,printing_lookup:true},signal);if(second.cards.length){result=second;relaxed=q2;}}}
       if(!current())return;
       if(!result.cards.length&&toAgent){agent=true;return;}
       setDraft({text,cards:result.cards.slice(0,12),product_urls:urls,grade,...(relaxed?{relaxed}:{})});
@@ -252,7 +252,7 @@ export default function useMobileAgent({selectedMarketSources,customGradeFilter,
   }
   async function searchCatalog(query:string){
     clearCurrent();
-    await task("catalog",async(signal,current)=>{const result=await api<{cards:Card[];total:number}>("catalog/search",{q:query,offset:0},signal);if(current())setDraft({text:query,cards:result.cards.slice(0,12),product_urls:[],grade:"",catalogOnly:true,total:result.total});});
+    await task("catalog",async(signal,current)=>{const result=await api<{cards:Card[];total:number}>("catalog/search",{q:query,offset:0,printing_lookup:true},signal);if(current())setDraft({text:query,cards:result.cards.slice(0,12),product_urls:[],grade:"",catalogOnly:true,total:result.total});});
   }
   // turn: the shopper's line and Pot's answer that led to this check, shown beside it; any earlier pair goes.
   async function researchCard(value:Card,urls?:string[],requestedGrade?:string,turn?:{asked:string;answer:string;lang:string},intent?:GradedIntent){

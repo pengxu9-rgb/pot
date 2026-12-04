@@ -204,3 +204,21 @@ test('a completed write after the deadline stays charged and the request is deni
   assert.equal(s.rows.get(ebayAccountKey).value.dayCount, N);
   assert.equal(s.rows.has(ebayKey), false);
 });
+
+test('three-listing pages reserve five calls across shoppers and never overspend the shared minute', async () => {
+  const {regularEbaySearchPolicy} = require('../src/lib/pokemon/ebaySearchConfig.cjs');
+  const {permanentSearchEnv} = require('./helpers/ebay-permanent-search.cjs');
+  const env = {...permanentSearchEnv(), POT_EBAY_SEARCH_API_LIMIT_PER_MINUTE:'60',
+    POT_EBAY_SEARCH_API_LIMIT_PER_DAY:'1200', POT_EBAY_SEARCH_LISTINGS_PER_SEARCH:'3'};
+  const policy = regularEbaySearchPolicy(env);
+  assert.deepEqual(policy, {minute:60, day:1200, pageSize:3});
+  for (const invalid of ['0','11','03','',' 3','1.5'])
+    assert.equal(regularEbaySearchPolicy({...env,POT_EBAY_SEARCH_LISTINGS_PER_SEARCH:invalid}), null);
+  const s = storage();
+  const q = quota(s.backend, {ebayPolicy:policy});
+  const buyers = Array.from({length:12}, (_, i) => i.toString(16).repeat(64));
+  await Promise.all(buyers.slice(0,5).map(principal => q.admitEbay({principal})));
+  for (const principal of buyers.slice(5)) await q.admitEbay({principal});
+  assert.equal(s.rows.get(ebayKey).value.minuteCount, 60);
+  await assert.rejects(q.admitEbay({principal}), code('beta_usage_limit'));
+});
