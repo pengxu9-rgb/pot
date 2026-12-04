@@ -48,7 +48,8 @@ test("history binds the selected edition, collector number, provider ID, date an
   for(const [edition,id,grade] of [["first","pi_48961","PSA 9"],["unlimited","pi_48959","PSA 9"],["unlimited","pi_48959","Ungraded"]]){
     const r=await h.request({edition,historyGrade:grade});assert.equal(r.edition,edition);assert.equal(r.pokeinvest.id,id);
     assert.ok(r.pokeinvest.page_url);assert.equal(r.history.grade,grade);assert.equal(r.history.points[1].price_minor,2200);
-    assert.equal(h.calls.at(-1),`/api/price-history/${id}?grade=${encodeURIComponent(grade).replace("%20","+")}`);
+    const expectedGrade = grade === "Ungraded" ? "RAW" : grade;
+    assert.equal(h.calls.at(-1),`/api/price-history/${id}?grade=${encodeURIComponent(expectedGrade).replace("%20","+")}`);
   }
   const length=h.calls.length;await h.request({edition:"first",historyGrade:"PSA 9"});assert.equal(h.calls.length,length);
   _reset();const wrong=session({mutate:d=>({...d,name:"Dark Charizard [1st Edition] #4"})});
@@ -56,6 +57,17 @@ test("history binds the selected edition, collector number, provider ID, date an
   _reset();const changed=session({candidates:[{...source[0],id:"pi_12345"}]});
   assert.equal((await changed.request({edition:"unlimited",historyGrade:"Ungraded"})).status,"no_match");
   assert.ok(changed.calls.every(path=>path.startsWith("/api/search")));
+});
+
+test("the default Ungraded chart accepts only the provider RAW group for each edition",async()=>{
+  _reset();
+  const h=session({mutate:d=>({...d,grades:{RAW:[point("2026-10-01",18)],"PSA 10":[point("2026-10-01",99)]}})});
+  for(const edition of ["unlimited","first"]){
+    const result=await h.request({edition,historyGrade:"Ungraded"});
+    assert.match(h.calls.at(-1),/\?grade=RAW$/);
+    assert.equal(result.history.grade,"Ungraded");
+    assert.deepEqual(result.history.points.map(p=>p.price_minor),[1800]);
+  }
 });
 
 test("only actual supported grade/date medians are charted; conflicting same-day records and estimates are withheld",()=>{

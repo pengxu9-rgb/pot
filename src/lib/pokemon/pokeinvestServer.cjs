@@ -107,12 +107,14 @@ async function read(card, {setName = null, detail = null, fetchImpl = fetch, env
   // The keyed read is paid for once started: it runs to its own time limit even if the shopper leaves, and its
   // answer is kept for the next ten minutes.
   let prices;
-  const path = historyGrade ? `/api/price-history/${pick.id}?${new URLSearchParams({grade: historyGrade})}` : `/api/prices/${pick.id}`;
+  // PokeInvest uses RAW in both the query and the returned grade groups.
+  const providerGrade = historyGrade === "Ungraded" ? "RAW" : historyGrade;
+  const path = providerGrade ? `/api/price-history/${pick.id}?${new URLSearchParams({grade: providerGrade})}` : `/api/prices/${pick.id}`;
   try { prices = await get(path, {call: historyGrade ? "price-history" : "prices", key: env.POKEINVEST_API_KEY, fetchImpl, clock}); }
   catch (e) { if (e?.code === "pokeinvest_key_rejected") { keyRejectedDay = today; fail("pokeinvest_unavailable"); } throw e; }
   if (!prices || prices.pokeinvest_id !== pick.id || !sameCard(plan, prices)) return remember(result(card, "no_match", {...fields,reason: "not_found"}, now));
   if (historyGrade) {
-    const points = weeklyMedians(prices, historyGrade, now);
+    const points = weeklyMedians(prices, providerGrade, now);
     if (!points) fail("pokeinvest_unavailable");
     return remember(result(card, "matched", {...fields, pokeinvest: {id: pick.id, name: prices.name, set: plan.set, page_url: listingPage},
       history: {grade: historyGrade, points}}, now));

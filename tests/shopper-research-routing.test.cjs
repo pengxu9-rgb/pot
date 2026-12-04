@@ -179,6 +179,18 @@ test('a buying word that names a card to find is still a search',async()=>{
   for(const text of ['I want to buy a PSA 10 Pikachu','where can I buy Charizard ex SV3 223/197'])assert.equal(shared.unsupportedAsk(text),null,text);
   assert.equal(shared.unsupportedAsk('Treasure Tracker SV8.5 131/131'),null,'a card name is not a tracking request');
 });
+test('Ask Pot directs buyers to in-app test quotes only for selected supported marketplaces',async()=>{
+  for(const [markets,available] of [[['mercari'],true],[['snkrdunk'],true],[['ebay_us'],false]]){
+    const h=harness({},{bnsSandboxPreview:true,soldReferenceEnabled:true,selectedMarketSources:markets});
+    await h.settle();
+    await h.value.send('帮我买这张');await h.settle();
+    assert.equal(h.value.localTurn.answer.includes('Buy&Ship 测试报价'),available);
+    assert.deepEqual(h.checks(),[]);assert.deepEqual(h.agent(),[]);
+  }
+  const note=shared.localize(shared.priceHistoryNote(),'zh-Hans');
+  assert.match(note,/版别.*评级.*PokeInvest/);
+  assert.doesNotMatch(shared.priceHistoryNote({sold:false}),/PokeInvest/);
+});
 test('"has it gone up lately?" about the card on screen gets the price-history note and no new check',async()=>{
   const h=harness({});await h.settle();await onScreen(h);
   await h.value.send('has it gone up lately?');await h.settle();

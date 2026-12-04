@@ -51,5 +51,5 @@ test('price history questions are recognised by explicit phrases only',()=>{
   assert.equal(asksPriceHistory(text),true,text);
  for(const text of ['price for pikachu SV2A 173/165','which listing is the best deal?','recently listed pikachu','sold recently','find PSA 10 listings'])
   assert.equal(asksPriceHistory(text),false,text);
- assert.match(PRICE_HISTORY_NOTE,/doesn't keep its own price history/);assert.match(PRICE_HISTORY_NOTE,/Recent sales/);
+ assert.match(PRICE_HISTORY_NOTE,/Recent sales/);assert.match(PRICE_HISTORY_NOTE,/grade.*PokeInvest/);
 });

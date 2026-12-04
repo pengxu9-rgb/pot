@@ -44,7 +44,8 @@ export default function useMobileAgent({selectedMarketSources,customGradeFilter,
   // Seller listings are off when only the catalog can be browsed: answers must not point at them.
   const listings=!(browsingBeta&&!readOnlyOffers);
   // What the answers may point at: Recent sales and Buying options show only where they are enabled.
-  const answerFlags={listings,sold:soldReferenceEnabled,buyingOptions:shopifyBuyingEnabled&&shopifyEnabled};
+  const answerFlags={listings,sold:soldReferenceEnabled,buyingOptions:shopifyBuyingEnabled&&shopifyEnabled,
+    testQuotes:bnsSandboxPreview&&readOnlyOffers&&primaryMarkets.some(id=>id==="snkrdunk"||id==="mercari")};
   const flow=useCommerceFlow({transport:ebayBrowseOnly?api:transport,canStart:()=>canAct(),manualMercariHandoff,bnsSandboxPreview});
   const shopify=useShopifyCatalog({enabled:shopifyEnabled});
   const soldReference=useSoldReference({enabled:soldReferenceEnabled});
@@ -299,10 +300,10 @@ export default function useMobileAgent({selectedMarketSources,customGradeFilter,
     const value=text.trim();if(!value||!canAct())return;lastLanguage.current=languageOf(value);setNotice("");setLocalTurn(null);
     const lookup=browsingBeta?shared.catalogSearchCommand(value):null;
     if(lookup){if(lookup.error){setError(lookup.error);return;}await searchCatalog(lookup.query);return;}
-    // Price alerts, tracking and buying for the shopper are not available: say so plainly, and keep what is on screen.
+    // Show the buying steps that are available in this preview. Checkout starts on a chosen offer.
     const unsupported=shared.unsupportedAsk(value);
     if(unsupported){setError("");setLocalTurn(said(value,shared.unsupportedAnswer(unsupported,answerFlags)));return;}
-    // "Has it gone up lately?" about the card on screen: Pot has no price history; the listings already shown stay.
+    // A history question keeps the card and seller comparison on screen.
     if(card&&shared.asksCurrentPriceHistory(value)){setError("");setLocalTurn(said(value,shared.priceHistoryNote(answerFlags)));return;}
     if(card&&shared.currentPrintingReminder(value)){
       const finish=card.card_id.split(":").slice(3).join(":");
