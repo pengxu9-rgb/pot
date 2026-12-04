@@ -18,7 +18,8 @@ test('catalog aliases build a single US marketplace query and do not weaken the 
   'Charizard SV4a 236/190','Pikachu and Charizard SV4a 236/190','Pikachu VMAX SV4a 236/190','Surfing Pikachu SV4a 236/190',
   "Ash’s Pikachu SV4a 236/190",'Mewtwo SV4a 236/190','Pikachu SV4a 236/190 Master Ball mirror','Pikachu Sv4a 236/190 Non-Holo',
   'Pikachu SV4a 236/190 1st Edition','Pikachu SV4a 236/190 SAR','Not the 236/190 Pikachu from Shiny Treasure ex Japanese',
-  'Pikachu Shiny Treasure ex 236/190 Japanese NOT 236/190','Pikachu 236/190 not Shiny Treasure ex Japanese'])assert.equal(matchesPrinting(target,title),false,title);
+  'Pikachu Shiny Treasure ex 236/190 Japanese NOT 236/190','Pikachu 236/190 not Shiny Treasure ex Japanese',
+  'ピカチュウ SV4a 236/190 ではありません 日本語'])assert.equal(matchesPrinting(target,title),false,title);
 });
 test('requested grade, editions, species prefixes and numbers without denominators need their own evidence',()=>{
  const grade=printingSearch(card,'10');
@@ -28,4 +29,13 @@ test('requested grade, editions, species prefixes and numbers without denominato
  const mew=printingSearch({...card,name:'ミュウ',collector_number:'P001',card_id:'ja:SV4A:P001:normal'});
  assert.ok(matchesPrinting(mew,'Japanese Mew SV4a #P001'));
  for(const title of ['Mewtwo SV4a #P001','Mew SV4a P001','Mew SV4a #P001/2','Mew SV4a #P001 #P002','Mew SV4a #P001 holo'])assert.equal(matchesPrinting(mew,title),false,title);
+});
+test('printed promo numbers preserve their alphabetic series denominators',()=>{
+ for(const [language,set,number] of [['ja','S-P','001/S-P'],['ja','SV-P','024/SV-P'],['en','MEP','001/mep'],
+  ['en','TEST','CC001/00025'],['en','TEST','XY150A/000211'],['en','TEST','DAR/103']]){
+  const promo=printingSearch({name:language==='ja'?'ピカチュウ':'Pikachu',language,set_code:set,collector_number:number,card_id:[language,set,number,'normal'].join(':')});
+  const title='Pikachu '+set+' '+number+' '+(language==='ja'?'Japanese':'English');
+  assert.ok(matchesPrinting(promo,title),title);
+  for(const other of ['036/103','001/XYZ','001/S-PX','002/'+set])assert.equal(matchesPrinting(promo,title+' '+other),false,other);
+ }
 });
