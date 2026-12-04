@@ -1,5 +1,5 @@
 "use client";
-import {useState} from "react";
+import {useEffect, useRef, useState} from "react";
 import type {Handoff,Offer} from "@/lib/pokemon/commerceTypes";
 import s from "./BnsReview.module.css";
 const {handoffView}=require("@/lib/pokemon/bnsChatState.cjs");
@@ -12,6 +12,11 @@ const fees:Record<string,string>={items:"Item",supplier_fee:"Supplier fee",local
 const deliveryFees=new Set(["international_shipping","duties"]);
 export default function BnsReview({receipt,selectedOffer,selectionExpiresAt,clock=Date.now(),variantKey="",variantExpired=false,onChooseVariant,onContinue,onRefresh,onFinalCheck,pending=false,allowManual=false,country="HK",region="",manualMercariHandoff=false,bnsSandboxPreview=false,sandboxOrderAvailable=false}:{receipt:Handoff;selectedOffer?:Offer;selectionExpiresAt?:string;clock?:number;variantKey?:string;variantExpired?:boolean;onChooseVariant?:(index:number)=>void;onContinue?:()=>void;onRefresh?:()=>void;onFinalCheck?:()=>void;pending?:boolean;allowManual?:boolean;country?:string;region?:string;manualMercariHandoff?:boolean;bnsSandboxPreview?:boolean;sandboxOrderAvailable?:boolean}){
   const [copied,setCopied]=useState(false),view=handoffView(receipt,clock,selectionExpiresAt),provider=receipt.provider_result,quote=receipt.quote;
+  const totalRef=useRef<HTMLElementTagNameMap["dd"]>(null);
+  const displayedQuote=bnsSandboxPreview&&view.kind==="quote"?quote?.buyship.quote_id:null;
+  useEffect(()=>{
+    if(displayedQuote) totalRef.current?.focus();
+  },[displayedQuote]);
   const selectedEvidence=selectedOffer?offerEvidence(selectedOffer,clock):null;
   const mercariManual=manualMercariHandoff&&view.kind==="manual";
   const selectedGrade=selectedEvidence?.gradeKind==="slab"?`${selectedEvidence.gradeCompany} ${selectedEvidence.gradeValue}${selectedEvidence.specialLabel?` · ${selectedEvidence.specialLabel.replaceAll("_"," ")}`:""} · seller claim`:selectedEvidence?.gradeKind==="raw"?`Raw · ${selectedEvidence.sellerCondition||"condition not reported"}`:"Grade unknown";
@@ -36,7 +41,7 @@ export default function BnsReview({receipt,selectedOffer,selectionExpiresAt,cloc
       {view.canRetry&&<button type="button" disabled={pending} onClick={onContinue}>Retry quote check</button>}
     </div>}
     {view.kind==="quote"&&quote&&<div className={s.quote}>
-      <dl><div className={s.total}><dt>{Object.hasOwn(quote.buyship.components,"supplier_fee")?"Quoted delivered total":"Quote total"}</dt><dd>{amount(quote.buyship.grand_total)}</dd></div></dl>
+      <dl><div className={s.total}><dt>{Object.hasOwn(quote.buyship.components,"supplier_fee")?"Quoted delivered total":"Quote total"}</dt><dd ref={totalRef} tabIndex={-1} aria-label={`${Object.hasOwn(quote.buyship.components,"supplier_fee")?"Quoted delivered total":"Quote total"} ${amount(quote.buyship.grand_total)}`}>{amount(quote.buyship.grand_total)}</dd></div></dl>
       {quote.buyship.destination&&<p>Destination: {quote.buyship.destination.country}{quote.buyship.destination.state?` · ${quote.buyship.destination.state}`:""} · quantity one</p>}
       {!!Object.keys(quote.buyship.variant_options||{}).length&&<p>Quoted option: {Object.entries(quote.buyship.variant_options||{}).map(([k,v])=>`${k}: ${v}`).join(" · ")}</p>}
       <p>Expires {when(quote.buyship.expires_at)}{selectionExpiresAt&&Date.parse(selectionExpiresAt)<Date.parse(quote.buyship.expires_at)?<><br/>Recheck selection by {when(selectionExpiresAt)}</>:null}</p>
