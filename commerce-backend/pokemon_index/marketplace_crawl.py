@@ -1034,7 +1034,7 @@ class Crawler:
             result["status"], result["message"] = "blocked", "public_search_unavailable"
         # A search page that could not be read is not an empty search. Without this,
         # an HTTP 403 or a challenge page ended as "no matching listing".
-        if (result.get("discovery_error") and result["status"] == "blocked"
+        if ("discovery_error" in result and result["status"] == "blocked"
                 and result["message"] == "query_mapping_required"):
             result["message"] = "public_search_unavailable"
         return result

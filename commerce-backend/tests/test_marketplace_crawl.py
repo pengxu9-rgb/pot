@@ -132,15 +132,16 @@ class PublicMarketplaceCrawlTests(unittest.TestCase):
         result = crawler.search("mercari", "Charizard")
         self.assertEqual((result["status"], result["message"]), ("blocked", "public_search_has_no_listing_links"))
 
-    def test_mercari_search_connection_failure_reports_an_unreadable_source(self):
+    def test_search_connection_failure_reports_an_unreadable_source(self):
         from pokemon_index.commerce_loop import CommerceLoop
-        for error in (TimeoutError("timed out"), ConnectionResetError("connection reset")):
-            with self.subTest(kind=type(error).__name__):
+        for source, error in (("mercari", TimeoutError("timed out")), ("mercari", ConnectionResetError("connection reset")),
+                              ("snkrdunk", TimeoutError())):
+            with self.subTest(source=source, kind=type(error).__name__):
                 crawler, _ = self.crawler()
                 with patch.object(crawler, "_page", side_effect=error) as read:
                     report = CommerceLoop(crawler, now=lambda: STAMP.isoformat()).research("owner", {
                         "card_id": "en:BASE5:021/082:normal", "query": "Dark Charizard BASE5 021/082",
-                        "platforms": ["mercari"]})
+                        "platforms": [source]})
                 platform, = report["platforms"]
                 self.assertEqual((platform["status"], platform.get("reason_code")),
                                  ("blocked", "public_search_unavailable"))
