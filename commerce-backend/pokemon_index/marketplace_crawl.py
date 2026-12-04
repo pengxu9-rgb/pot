@@ -29,7 +29,8 @@ from .ebay_discovery import browse_urls as validate_ebay_browse_urls, listing_an
 from .mercari_discovery import preload_product_urls
 from .public_robots import RobotsPolicy
 from .seller_evidence import extracted_seller, seller_identity, snkr_seller_summary
-from .listing_evidence import MIRROR_TERMS, conflicting_ball_mirror, extracted_listing_evidence, platform_product_reference
+from .listing_evidence import extracted_listing_evidence, platform_product_reference
+from .marketplace_query import MIRROR_TERMS, conflicting_ball_mirror
 
 USER_AGENT = "PokemonPublicResearch/1.0"
 HOSTS = {"mercari": {"jp.mercari.com"}, "ebay_us": {"www.ebay.com", "ebay.com"},

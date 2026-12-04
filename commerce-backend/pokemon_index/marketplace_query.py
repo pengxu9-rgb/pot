@@ -24,7 +24,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import core
-from .listing_evidence import MIRROR_TERMS
+from .claim_text import negated_cue
 
 JAPANESE_MARKETPLACES = ("mercari", "snkrdunk")
 _SUFFIX = re.compile(r"(?:[\s-]+(ex|EX|GX|V|VMAX|VSTAR))?")
@@ -34,6 +34,23 @@ _OTHER_LANGUAGES = tuple(pattern for language, pattern in core.LANGUAGE_RE.items
 # SNKRDUNK's own product names mark an English printing only inside the set bracket: "[MEW EN 199/165]".
 _ENGLISH = re.compile(core.LANGUAGE_RE["en"].pattern + r"|英語"
                       r"|\[[a-z0-9.-]+ en [a-z]{0,4}[0-9]{1,4}/[a-z]{0,4}[0-9]{1,4}\]", re.I)
+
+
+MIRROR_TERMS = {"reverse_masterball": "マスターボールミラー", "reverse_pokeball": "モンスターボールミラー"}
+_BALL_MIRROR_TITLE = re.compile(
+    r"(?P<master>(?:マスターボール|マスボ)(?:ミラー|柄)|\bmaster[ -]*ball[ -]+(?:mirror|holo)\b)"
+    r"|(?P<poke>(?:モンスターボール|モンボ)(?:ミラー|柄)|\b(?:pok[eé]|monster)[ -]*ball[ -]+(?:mirror|holo)\b)", re.I)
+
+
+def conflicting_ball_mirror(title, requested):
+    """Only a positive claim of the other mirror excludes a discovery candidate."""
+    # A bare "Master Ball" can be the trainer card's name. Require a finish marker.
+    text = unicodedata.normalize("NFKC", title)
+    mentions = list(_BALL_MIRROR_TITLE.finditer(text))
+    if not mentions or any(negated_cue(text, *match.span()) for match in mentions):
+        return False
+    finishes = {"reverse_masterball" if match.lastgroup == "master" else "reverse_pokeball" for match in mentions}
+    return requested not in finishes
 
 
 def _nfkc(text):
