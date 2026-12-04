@@ -57,9 +57,9 @@ test('product action replaces the prior view without history and a single-varian
 });
 
 test('released, hidden and late product callbacks cannot revive a merchant response or start stale reads',async t=>{
- for(const reason of ['expire','hide']){let calls=0;const h=harness('shopper/useShopifyCatalog.ts',{props:{enabled:true,transport:async()=>{calls++;return normalize([single()]);}}});t.after(()=>h.dispose());await h.settle();await h.value.check(card.card_id,'PSA 10');await h.settle();const old=h.value.research.offers[0],stale=h.value.product;h[reason]();await h.settle();stale(old);await h.settle();assert.equal(calls,1);
-  // An expired list is gone. A hidden tab keeps its completed list but a stale product callback still starts nothing.
-  if(reason==='expire')assert.equal(h.value.research,null);else assert.equal(h.value.research.offers[0],old);}
+ for(const reason of ['pagehide','hide']){let calls=0;const h=harness('shopper/useShopifyCatalog.ts',{props:{enabled:true,transport:async()=>{calls++;return normalize([single()]);}}});t.after(()=>h.dispose());await h.settle();await h.value.check(card.card_id,'PSA 10');await h.settle();const old=h.value.research.offers[0],stale=h.value.product;h[reason]();await h.settle();stale(old);await h.settle();assert.equal(calls,1);
+  // Navigating away clears the list. A background tab keeps its completed list but a stale product callback still starts nothing.
+  if(reason==='pagehide')assert.equal(h.value.research,null);else assert.equal(h.value.research.offers[0],old);}
  let resolve,n=0;const pending=new Promise(r=>resolve=r),h=harness('shopper/useShopifyCatalog.ts',{props:{enabled:true,transport:async()=>++n===1?normalize([single()]):pending}});t.after(()=>h.dispose());await h.settle();await h.value.check(card.card_id,'PSA 10');await h.settle();h.value.product(h.value.research.offers[0]);await h.settle();assert.equal(h.value.research,null);assert.equal(h.value.released.reason,'product');h.hide();resolve(normalize([single()]));await h.settle();assert.equal(h.value.research,null);assert.equal(h.value.released.reason,'hidden');
 });
 
