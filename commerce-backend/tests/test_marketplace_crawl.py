@@ -4,6 +4,7 @@ import json
 import socket
 import unittest
 from unittest.mock import patch
+from urllib.parse import urlencode
 
 from pokemon_index.marketplace_crawl import (
     Crawler, CrawlBlocked, PublicHTMLFetch, canonical_product_url, _PinnedHTTPS,
@@ -480,6 +481,33 @@ class PublicMarketplaceCrawlTests(unittest.TestCase):
         result = crawler.search("mercari", "Pikachu 173/165")
         self.assertEqual(result["listings"], [])
         self.assertEqual(result["candidates"], [])
+
+    def test_wrong_mirrors_do_not_consume_the_matching_listing_limit(self):
+        query = "ピカチュウ SV2A 025/165 マスターボールミラー"
+        searches = {
+            "snkrdunk": ("https://snkrdunk.com/search?", "keywords", SNKR + "/used/"),
+            "mercari": ("https://jp.mercari.com/search?", "keyword", "https://jp.mercari.com/item/m"),
+        }
+        # A source can still return the more common finish first, even with a precise query.
+        finishes = ["モンスターボールミラー", "モンボミラー", "Monster Ball Mirror", "マスターボールミラー", "ミラー"]
+        for source, (search, field, listing_prefix) in searches.items():
+            with self.subTest(source=source):
+                urls = [listing_prefix + str(30335980 + n) for n in range(len(finishes))]
+                pages = {search + urlencode({field: query}): "".join(f'<a href="{url}">Item</a>' for url in urls)}
+                pages.update({url: product_html(title=f"ピカチュウ {finish} [SV2a 025/165]")
+                              for url, finish in zip(urls, finishes)})
+                crawler, fetch = self.crawler(pages)
+                result = crawler.search(source, query, limit=2)
+                self.assertEqual([item["url"] for item in result["listings"]], urls[3:])
+                self.assertLessEqual(len(fetch.calls), 8)
+
+    def test_ambiguous_mirror_title_is_not_excluded_at_discovery(self):
+        from pokemon_index.listing_evidence import conflicting_ball_mirror
+        for title in ("Master Ball [SV2a 153/165]", "Pikachu reverse holo", "モンボミラーではありません",
+                      "ピカチュウ モンスターボールミラー / マスターボールミラー"):
+            with self.subTest(title=title):
+                self.assertFalse(conflicting_ball_mirror(title, "reverse_masterball"))
+        self.assertTrue(conflicting_ball_mirror("ピカチュウ マスボ柄", "reverse_pokeball"))
 
     def test_rsc_javascript_is_not_evaluated_and_conflicting_item_records_fail_closed(self):
         crawler, _ = self.crawler({SNKR_USED: snkr_flight_html() + snkr_flight_html(price=99999)})

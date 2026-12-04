@@ -21,6 +21,10 @@ from .claim_text import negated_cue
 
 FIELDS = ("language", "set_code", "collector_number", "finish", "edition")
 FINISHES = {"normal", "holo", "reverse", "reverse_masterball", "reverse_pokeball", "cosmos_holo", "alternate_holo"}
+MIRROR_TERMS = {"reverse_masterball": "マスターボールミラー", "reverse_pokeball": "モンスターボールミラー"}
+_BALL_MIRROR_TITLE = re.compile(
+    r"(?P<master>(?:マスターボール|マスボ)(?:ミラー|柄)|\bmaster[ -]*ball[ -]+(?:mirror|holo)\b)"
+    r"|(?P<poke>(?:モンスターボール|モンボ)(?:ミラー|柄)|\b(?:pok[eé]|monster)[ -]*ball[ -]+(?:mirror|holo)\b)", re.I)
 EDITIONS = {"first_edition", "unlimited", "shadowless", "standard", "not_applicable"}
 ISO = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,6})?(?:Z|[+-][0-9]{2}:[0-9]{2})\Z")
 
@@ -271,6 +275,17 @@ def _finish_mentions(title):
             # after a complete compound (such as non-holo) has been consumed.
             title = re.sub(pattern, lambda match: " " * len(match[0]), title, flags=re.I)
     return found, negated
+
+
+def conflicting_ball_mirror(title, requested):
+    """Only a positive claim of the other mirror excludes a discovery candidate."""
+    # A bare "Master Ball" can be the trainer card's name. Require a finish marker.
+    text = unicodedata.normalize("NFKC", title)
+    mentions = list(_BALL_MIRROR_TITLE.finditer(text))
+    if not mentions or any(negated_cue(text, *match.span()) for match in mentions):
+        return False
+    finishes = {"reverse_masterball" if match.lastgroup == "master" else "reverse_pokeball" for match in mentions}
+    return requested not in finishes
 
 
 def _title_conflicts(title, claims):

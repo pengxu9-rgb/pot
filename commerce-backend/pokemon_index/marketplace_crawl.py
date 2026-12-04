@@ -29,7 +29,7 @@ from .ebay_discovery import browse_urls as validate_ebay_browse_urls, listing_an
 from .mercari_discovery import preload_product_urls
 from .public_robots import RobotsPolicy
 from .seller_evidence import extracted_seller, seller_identity, snkr_seller_summary
-from .listing_evidence import extracted_listing_evidence, platform_product_reference
+from .listing_evidence import MIRROR_TERMS, conflicting_ball_mirror, extracted_listing_evidence, platform_product_reference
 
 USER_AGENT = "PokemonPublicResearch/1.0"
 HOSTS = {"mercari": {"jp.mercari.com"}, "ebay_us": {"www.ebay.com", "ebay.com"},
@@ -311,6 +311,7 @@ def _query_context(text):
 def _query_matches(query_context, title):
     candidate = _query_context(title)
     return (len(query_context["numbers"]) <= 1
+            and (not query_context.get("mirror") or not conflicting_ball_mirror(title, query_context["mirror"]))
             and (not query_context["characters"] or not candidate["characters"]
                  or query_context["characters"] == candidate["characters"])
             and (not query_context["numbers"] or candidate["numbers"] == query_context["numbers"])
@@ -832,6 +833,13 @@ class Crawler:
         result = {"source": source, "status": "ok", "message": "public_html_research",
                   "candidates": [], "listings": [], "errors": [], "product_summaries": []}
         query_context = _query_context(query)
+        name_query = query
+        if source in {"snkrdunk", "mercari"} and query_context["numbers"]:
+            base, _, suffix = query.strip().rpartition(" ")
+            for finish, term in MIRROR_TERMS.items():
+                if suffix == term and not _seed_name_grounded(base, ""):
+                    query_context["mirror"], name_query = finish, base
+                    break
         seed_fallback = False
         mercari_preload = False
         try:
@@ -866,7 +874,7 @@ class Crawler:
                         if page.login:
                             raise CrawlBlocked("login_required")
                         if (not _query_matches(query_context, _primary_title(page))
-                                or not _seed_name_grounded(query, _primary_title(page))):
+                                or not _seed_name_grounded(name_query, _primary_title(page))):
                             continue
                         parent = urlsplit(seed_url).path.split("/used/", 1)[0] + "/used/"
                         links.extend(urljoin(seed_url, href) for href in page.links
@@ -981,11 +989,11 @@ class Crawler:
                     row = self._detail(url)
                     if not _query_matches(query_context, row["title"]):
                         continue
-                    if source == "snkrdunk" and seed_fallback and not _seed_name_grounded(query, row["title"]):
+                    if source == "snkrdunk" and seed_fallback and not _seed_name_grounded(name_query, row["title"]):
                         continue
                     if source == "ebay_us" and self.ebay_browse_urls and not _seed_name_grounded(query, row["title"]):
                         continue
-                    if source == "mercari" and mercari_preload and not _seed_name_grounded(query, row["title"]):
+                    if source == "mercari" and mercari_preload and not _seed_name_grounded(name_query, row["title"]):
                         continue
                     if source == "snkrdunk" and row["scope"] == "product_summary":
                         page = _Page(self._html_cache[url][1])

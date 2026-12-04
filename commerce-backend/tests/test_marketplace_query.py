@@ -1,4 +1,4 @@
-"""English cards on Mercari and SNKRDUNK: search wording and the title rule. Offline fixtures only."""
+"""Card printing search wording and English title checks for Mercari and SNKRDUNK. Offline fixtures."""
 import copy
 from datetime import datetime, timezone
 import unittest
@@ -106,9 +106,11 @@ def row(native, title):
 class Producer:
     def __init__(self, clock, rows, status="ok"):
         self.clock, self.rows, self.status, self.calls = clock, rows, status, []
+        self.limits = []
 
     def search(self, source, query, limit=5):
         self.calls.append((source, query))
+        self.limits.append(limit)
         rows = [copy.deepcopy(r) | {"source": source, "observed_at": self.clock()} for r in self.rows]
         return {"status": self.status, "message": "public_html_research", "listings": rows[:limit]}
 
@@ -145,6 +147,31 @@ class ResearchTests(unittest.TestCase):
         # A partial read keeps its own status: some pages could not be read, so "no match" is not established.
         _, partial = self.research([row("m2", "リザードンex SAR 199/165")], status="partial")
         self.assertEqual(partial["platforms"][0]["status"], "partial")
+
+    def test_japanese_mirror_variants_reach_each_source_before_its_listing_limit(self):
+        platforms = ("snkrdunk", "mercari")
+        query = "ピカチュウ SV2A 025/165 PSA 10"
+        for variant, suffix in (("normal", ""), ("reverse_masterball", " マスターボールミラー"),
+                                ("reverse_pokeball", " モンスターボールミラー")):
+            with self.subTest(variant=variant):
+                producer, _ = self.research([], card=f"ja:SV2A:025/165:{variant}", query=query, platforms=platforms)
+                self.assertEqual(producer.calls, [(source, query + suffix) for source in platforms])
+                self.assertEqual(producer.limits, [3, 3])
+        different = "ピカチュウ SV2A 173/165"
+        producer, _ = self.research([], card="ja:SV2A:025/165:reverse_masterball", query=different, platforms=platforms)
+        self.assertEqual(producer.calls, [(source, different) for source in platforms])
+
+    def test_team_rocket_dark_charizard_keeps_english_and_japanese_copies_separate(self):
+        rows = [row("m1", "わるいリザードン(英語版) 21/82 PSA9"),
+                row("m2", "わるいリザードン 21/82 日本語版"), row("m3", "リザードン 英語版 21/82")]
+        producer, report = self.research(rows, card="en:BASE5:021/082:normal", query="Dark Charizard BASE5 021/082")
+        self.assertEqual(producer.calls, [("mercari", "わるいリザードン 21/82 英語版")])
+        self.assertEqual([offer["native_id"] for offer in report["offers"]], ["m1"])
+        producer, _ = self.research([], card="en:BASE5:021/082:normal", query="Dark Charizard BASE5 021/082",
+                                    platforms=("snkrdunk",))
+        self.assertEqual(producer.calls, [("snkrdunk", "わるいリザードン 21/82")])
+        plan = english_card_search("mercari", "en:BASE5:004/082:holo", "Dark Charizard BASE5 004/082")
+        self.assertEqual(plan.query, "わるいリザードン 4/82 英語版")
 
     def test_a_japanese_card_and_shopify_are_unchanged(self):
         producer, report = self.research([row("m2", "リザードンex SAR 201/165")], card="ja:SV2A:201/165:holo",
