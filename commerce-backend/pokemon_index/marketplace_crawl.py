@@ -822,7 +822,7 @@ class Crawler:
         return self._detail(url)
 
     @_discard_page_cache
-    def search(self, source, query, limit=5):
+    def search(self, source, query, limit=5, *, title_rule=None):
         """Discover public URLs and inspect a bounded number of their detail pages."""
         source = _source(source)
         if not isinstance(query, str) or not query.strip() or len(query) > 512 or re.search(r"[\x00-\x1f]|://", query):
@@ -842,6 +842,7 @@ class Crawler:
                     break
         seed_fallback = False
         mercari_preload = False
+        rejected_title = False
         try:
             if source not in self.authorized_sources:
                 raise CrawlBlocked("source_access_not_authorized")
@@ -1004,6 +1005,11 @@ class Crawler:
                             result["product_summaries"].append(row)
                             queue = children[:20] + queue
                             continue
+                    # Product pages may link to individual copies in other languages.
+                    # Filter the listing before counting it toward the result limit.
+                    if title_rule is not None and not title_rule.matches(row["title"]):
+                        rejected_title = True
+                        continue
                     row["query_match_basis"] = ("collector_context" if query_context["numbers"] or query_context["sets"]
                                                 else "public_search_query_identity_unverified")
                     row["name_match_status"] = ("recognized_character_context" if query_context["characters"]
@@ -1019,11 +1025,13 @@ class Crawler:
                 result["status"], result["message"] = "partial", "some_public_pages_unavailable"
             elif not result["candidates"]:
                 result["status"], result["message"] = "blocked", (
-                    "query_mapping_required" if source == "snkrdunk" else
+                    "query_mapping_required" if source == "snkrdunk" or rejected_title else
                     "public_browse_has_no_matching_listing_links" if source == "ebay_us" and self.ebay_browse_urls
                     else "public_search_has_no_listing_links")
-        except (CrawlBlocked, OSError, TimeoutError) as exc:
+        except CrawlBlocked as exc:
             result["status"], result["message"] = "blocked", str(exc)[:160]
+        except OSError:  # includes connection resets and read timeouts
+            result["status"], result["message"] = "blocked", "public_search_unavailable"
         # A search page that could not be read is not an empty search. Without this,
         # an HTTP 403 or a challenge page ended as "no matching listing".
         if (result.get("discovery_error") and result["status"] == "blocked"

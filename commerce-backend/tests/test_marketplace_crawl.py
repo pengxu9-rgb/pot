@@ -4,7 +4,7 @@ import json
 import socket
 import unittest
 from unittest.mock import patch
-from urllib.parse import urlencode
+from urllib.parse import quote_plus, urlencode
 
 from pokemon_index.marketplace_crawl import (
     Crawler, CrawlBlocked, PublicHTMLFetch, canonical_product_url, _PinnedHTTPS,
@@ -131,6 +131,21 @@ class PublicMarketplaceCrawlTests(unittest.TestCase):
         crawler, _ = self.crawler({search: "<html><div id='app'></div><script src='/app.js'></script></html>"})
         result = crawler.search("mercari", "Charizard")
         self.assertEqual((result["status"], result["message"]), ("blocked", "public_search_has_no_listing_links"))
+
+    def test_mercari_search_connection_failure_reports_an_unreadable_source(self):
+        from pokemon_index.commerce_loop import CommerceLoop
+        for error in (TimeoutError("timed out"), ConnectionResetError("connection reset")):
+            with self.subTest(kind=type(error).__name__):
+                crawler, _ = self.crawler()
+                with patch.object(crawler, "_page", side_effect=error) as read:
+                    report = CommerceLoop(crawler, now=lambda: STAMP.isoformat()).research("owner", {
+                        "card_id": "en:BASE5:021/082:normal", "query": "Dark Charizard BASE5 021/082",
+                        "platforms": ["mercari"]})
+                platform, = report["platforms"]
+                self.assertEqual((platform["status"], platform.get("reason_code")),
+                                 ("blocked", "public_search_unavailable"))
+                self.assertIn("Retry", platform["message"])
+                self.assertEqual(read.call_count, 1)
 
     def test_renderer_fallback_uses_public_search_url_and_validates_anchors(self):
         search = "https://jp.mercari.com/search?keyword=Charizard"
@@ -508,6 +523,36 @@ class PublicMarketplaceCrawlTests(unittest.TestCase):
             with self.subTest(title=title):
                 self.assertFalse(conflicting_ball_mirror(title, "reverse_masterball"))
         self.assertTrue(conflicting_ball_mirror("ピカチュウ マスボ柄", "reverse_pokeball"))
+
+    def test_english_dark_charizard_after_three_other_listings_still_reaches_the_shopper(self):
+        from pokemon_index.approved_sources import ApprovedSources
+        from pokemon_index.commerce_loop import CommerceLoop
+        from pokemon_index.dispatch_budget import DispatchBudget
+        for source, prefix, query, search in (
+                ("snkrdunk", SNKR + "/used/", "わるいリザードン 21/82", "https://snkrdunk.com/search?keywords="),
+                ("mercari", "https://jp.mercari.com/item/m", "わるいリザードン 21/82 英語版", "https://jp.mercari.com/search?keyword=")):
+            with self.subTest(source=source):
+                urls = [prefix + str(30335980 + n) for n in range(4)]
+                titles = ["わるいリザードン 21/82 日本語版", "リザードン 21/82 英語版",
+                          "わるいリザードン 21/82", "Dark Charizard English 21/82"]
+                search_url = search + quote_plus(query)
+                pages = {search_url: "".join(f'<a href="{url}">Item</a>' for url in urls)}
+                pages.update({url: product_html(title=title) for url, title in zip(urls, titles)})
+                budget = DispatchBudget(max_requests=6, seconds=60)
+                crawler = Crawler(PublicHTMLFetch(enabled=True), authorized_sources=[source], dispatch_budget=budget,
+                                  now=lambda: STAMP)
+                policy = dict(mode="crawl_only", api_approved=False, crawl_approved=True, access_approval="offline",
+                              photo_display_approved=False, partner_handoff_allowed=False)
+                approved = ApprovedSources(policies={source: policy}, crawler=crawler, budget=budget, enabled=True)
+                loop = CommerceLoop(approved, now=lambda: STAMP.isoformat())
+                fetch = FixtureFetch(pages)
+                with patch.object(PublicHTMLFetch, "__call__", side_effect=fetch):
+                    report = loop.research("owner", {"card_id": "en:BASE5:021/082:normal",
+                        "query": "Dark Charizard BASE5 021/082", "platforms": [source]})
+                self.assertEqual([row["url"] for row in report["offers"]], urls[3:])
+                self.assertEqual(fetch.calls.count(search_url), 1)
+                self.assertEqual(len(fetch.calls), 6)  # robots, search, four item pages
+                self.assertEqual(budget.remaining, 0)
 
     def test_rsc_javascript_is_not_evaluated_and_conflicting_item_records_fail_closed(self):
         crawler, _ = self.crawler({SNKR_USED: snkr_flight_html() + snkr_flight_html(price=99999)})
