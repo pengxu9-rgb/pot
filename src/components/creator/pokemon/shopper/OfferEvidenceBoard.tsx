@@ -85,7 +85,7 @@ export default function OfferEvidenceBoard({offers,cardId,cardName,selectedId=""
   const [section,setSection]=useState<Section>(initialSection),[localSource,setSource]=useState("all"),[sort,setSort]=useState("source"),[pins,setPins]=useState<string[]>([]),[revealRequest,setRevealRequest]=useState(0);
   const source=filteredMarkets?"all":localSource;
   const [expandedPhotos,setExpandedPhotos]=useState<Set<string>>(()=>new Set());
-  const [failedThumbnails,setFailedThumbnails]=useState<Set<string>>(()=>new Set());
+  const [thumbnailIndexes,setThumbnailIndexes]=useState<Map<string,number>>(()=>new Map());
   function setPhotoPanel(key:string,open:boolean) {
     setExpandedPhotos(previous=>{
       if(previous.has(key)===open)return previous;
@@ -115,8 +115,8 @@ export default function OfferEvidenceBoard({offers,cardId,cardName,selectedId=""
       const retained=new Set([...previous].filter(key=>present.has(key)));
       return retained.size===previous.size ? previous : retained;
     });
-    setFailedThumbnails(previous=>{
-      const retained=new Set([...previous].filter(key=>present.has(key)));
+    setThumbnailIndexes(previous=>{
+      const retained=new Map([...previous].filter(([key])=>present.has(key)));
       return retained.size===previous.size ? previous : retained;
     });
   },[visiblePhotoPanels]);
@@ -219,7 +219,8 @@ export default function OfferEvidenceBoard({offers,cardId,cardName,selectedId=""
         const photos=offer.synthetic||mode==="synthetic_fixture"||!photoAccess?[]:e.listingPhotos||[];
         const photoPanelKey=JSON.stringify([cardId,offer.offer_id,offer.observed_at]);
         const photosExpanded=expandedPhotos.has(photoPanelKey);
-        const thumbnail=!failedThumbnails.has(photoPanelKey)?photos[0]:null;
+        const thumbnailIndex=thumbnailIndexes.get(photoPanelKey)??0;
+        const thumbnail=photos[thumbnailIndex];
         const isPinned=pinned.some(o=>o.offer_id===offer.offer_id),identity=(offer as any).identity_evidence;
         const purchase=purchaseDestination(offer),qualification=comparisonAssessment(offer,cardId,clock,record,requestedPsaGrade);
         const versionConflict=qualification.reasons.includes("identity_conflict")||qualification.reasons.includes("title_names_other_printing");
@@ -239,7 +240,8 @@ export default function OfferEvidenceBoard({offers,cardId,cardName,selectedId=""
           <div className={s.offerImage}>
             {thumbnail?<button type="button" aria-label={`Review ${sourceName(offer.source)} listing ${offer.native_id}`} aria-expanded={photosExpanded} onClick={()=>setPhotoPanel(photoPanelKey,!photosExpanded)}>
               <img src={offer.source==="shopify"?thumbnail.url:photoDisplayUrl(thumbnail.url)} alt="" loading="lazy" referrerPolicy="no-referrer"
-                onError={()=>setFailedThumbnails(previous=>new Set([...previous,photoPanelKey]))}/>
+                onError={()=>setThumbnailIndexes(previous=>(previous.get(photoPanelKey)??0)===thumbnailIndex ?
+                  new Map(previous).set(photoPanelKey,thumbnailIndex+1) : previous)}/>
             </button>:referenceArtwork?<div className={s.referenceFrame}>{referenceArtwork}</div>:<span>Image unavailable</span>}
 
           </div>

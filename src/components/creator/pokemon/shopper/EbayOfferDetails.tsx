@@ -15,9 +15,8 @@ export default function EbayOfferDetails({offer,description,onFindPrinting,match
   featured?:boolean;
 }) {
   const [open,setOpen]=useState(false);
-  const [failedPhoto,setFailedPhoto]=useState("");
-  const image=offer.photoUrls?.[0];
-  const photo=image&&image!==failedPhoto?image:null;
+  const [photoIndex,setPhotoIndex]=useState(0);
+  const photo=offer.photoUrls?.[photoIndex];
   const grade=gradeClaim(offer.title.replace(/\b(PSA|BGS|CGC|ARS)[ -]+(?:graded[ -]+)?(?:gem[ -]?(?:mint|mt)|mint)[ -]+/giu,"$1 "));
   const gradeContext=grade.kind==="slab"?`${grade.company} ${grade.value} · seller claim`:grade.review_required?"Grade claim needs checking":"Grade not confirmed";
   const link=<a href={offer.url} target="_blank" rel="noopener noreferrer">{featured?"View listing ↗":"Original eBay listing ↗"}</a>;
@@ -35,7 +34,7 @@ export default function EbayOfferDetails({offer,description,onFindPrinting,match
   return <div className={styles.ebayCard}>
     <div className={styles.ebayCardImage}>
       {photo?<button type="button" aria-label="Review eBay listing and photos" aria-expanded={open} onClick={()=>setOpen(current=>!current)}>
-        <img src={photo} alt="" loading="lazy" referrerPolicy="no-referrer" onError={()=>setFailedPhoto(photo)}/>
+        <img src={photo} alt="" loading="lazy" referrerPolicy="no-referrer" onError={()=>setPhotoIndex(current=>current===photoIndex?current+1:current)}/>
       </button>:referenceArtwork?<div className={styles.ebayReferenceFrame}>{referenceArtwork}</div>:<span>Image unavailable</span>}
       <span className={styles.ebayCardSource}>eBay US{photo?" · Listing photo":referenceArtwork?" · Card reference":""}</span>
     </div>

@@ -402,6 +402,8 @@ export default function useMobileAgent({selectedMarketSources,customGradeFilter,
   function toggleCompare(id:string){if(!canAct())return;setCompareIds(prev=>prev.includes(id)?prev.filter(v=>v!==id):prev.length<2?[...prev,id]:[prev[1],id]);}
   const messages=thread?.messages||[],cards=[...new Map([...messages.flatMap(m=>m.cards||[]),...(draft?.cards||[]),...bookmarks.map(b=>b.card),...(card?[card]:[])].map(c=>[c.card_id,c])).values()].slice(0,100),
     latestCatalogMessage=[...messages].reverse().find(m=>m.role==="assistant"&&!m.commerce&&m.status==="accepted"),feedback=thread?.workspace?.collecting_feedback||{};
+  // A full history or shortlist must leave room for the printing currently open in seller comparison.
+  if (card && cards.length===100 && !cards.some(item=>item.card_id===card.card_id)) cards[cards.length-1]=card;
   const restoringConversation=!ready&&!!desired&&!thread;
   const gradeBrief=typedGradeShown===null?(thread?.workspace?gradePreference||"Any grade":"Your brief")
     : typedGradeShown?`PSA ${typedGradeShown} · this chat`:"Any grade · this chat";

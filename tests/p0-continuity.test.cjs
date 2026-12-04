@@ -128,8 +128,23 @@ test('a single-variant recheck replaces that one row and keeps the others on scr
  h.expire();await h.settle();assert.equal(h.value.released,null);assert.equal(h.value.research.offers.length,3);
 });
 
-function bootHarness(api,shopify=require('./helpers/disabledShopifyHook.cjs')){const flow={running:{current:false},grade:'',country:'HK',region:'',research:null,bindingKey:'',error:'',pending:'',rows:[],reset(){},setError(){},setGrade(v){this.grade=v;},setCountry(){},setRegion(){},clearStoppedError(){}};
+function bootHarness(api,shopify=require('./helpers/disabledShopifyHook.cjs')){const flow={running:{current:false},grade:'',country:'HK',region:'',research:null,bindingKey:'',error:'',pending:'',rows:[],async researchOffers(){},reset(){},setError(){},setGrade(v){this.grade=v;},setCountry(){},setRegion(){},clearStoppedError(){}};
  return harness('shopper/useMobileAgent.ts',{props:{},api,dependencies:{'../live/useCommerceFlow':{__esModule:true,default:()=>flow},'../live/useConversationCommerce':{__esModule:true,default:()=>()=>{throw Error('commerce must not run');}},'./useShopifyCatalog':shopify}});}
+test('the selected printing keeps its artwork slot when the shortlist already contains one hundred other cards',async t=>{
+ const bookmarks=Array.from({length:100},(_,i)=>({card:{...card,card_id:`ja:SYN:${i+1}/100:holo`}}));
+ const h=bootHarness(async op=>{
+  if(op==='bootstrap')return {synthetic_demo:false};
+  if(op==='bookmark-list')return bookmarks;
+  if(op==='chat-list')return [];
+  throw Error('Unexpected ' + op);
+ });
+ t.after(()=>h.dispose());await h.settle();assert.equal(h.value.cards.length,100);
+ await h.value.researchCard(card,[]);await h.settle();
+ assert.equal(h.value.card.card_id,card.card_id);
+ assert.equal(h.value.cards.length,100);
+ assert.ok(h.value.cards.some(row=>row.card_id===card.card_id));
+ assert.deepEqual(Array.from(h.value.cards.slice(0,99),row=>row.card_id),bookmarks.slice(0,99).map(b=>b.card.card_id));
+});
 const limited=()=>Object.assign(Error('The beta could not check its usage limit. Please try again shortly.'),{code:'beta_limit_unavailable'});
 
 test('page load retries a usage-limit race once with the same reads and never shows the error',async t=>{
