@@ -367,3 +367,43 @@
     padding: 14px 16px;
   }
 }
+
+:global([data-pot-shopper]) .comparisonSheet .compactIdentity {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  margin: 0;
+}
+:global([data-pot-shopper]) .compactIdentity .miniArtwork {
+  flex: 0 0 40px;
+  width: 40px;
+  height: 52px;
+  overflow: hidden;
+}
+:global([data-pot-shopper]) .compactIdentity h2 { margin: 0 0 2px; }
+:global([data-pot-shopper]) .sheetHeader .compactIdentity { min-width: 0; }
+:global([data-pot-shopper]) .compactIdentity p { display: inline; margin-right: 6px; }
+:global([data-pot-shopper]) .offerTools {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0 12px;
+}
+:global([data-pot-shopper]) .offerTools > button,
+:global([data-pot-shopper]) .offerTools summary,
+:global([data-pot-shopper]) .marketDisclosure > summary {
+  min-height: 40px;
+  padding: 9px 0;
+  border: 0;
+  background: transparent;
+  color: var(--pot-text, #f2f4f6);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+:global([data-pot-shopper]) .offerTools > details[open] { flex-basis: 100%; min-width: 0; }
+:global([data-pot-shopper]) .offerTools > details[open] > section { margin-bottom: 8px; }
+:global([data-pot-shopper]) .marketDisclosure { border-top: 1px solid var(--pot-line, #373d47); }

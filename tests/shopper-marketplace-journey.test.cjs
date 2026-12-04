@@ -205,6 +205,16 @@ test("the private Dark Charizard comparison displays both available Shopify card
   assert.match(h.html,/Grade unknown/);
   assert.equal(h.find(e=>e.type==="a"&&e.props.children==="View listing ↗").length,2);
   assert.doesNotMatch(h.html,/Show Shopify listings|Lowest of|Buy here/);
+  const firstCard=h.html.match(/<article\b[^>]*>[\s\S]*?<\/article>/)?.[0]||"";
+  const details=firstCard.indexOf("<details");
+  assert.ok(details>0);
+  for(const label of ["View listing", "Grade unknown"]){
+    assert.ok(firstCard.indexOf(label)>=0 && firstCard.indexOf(label)<details,label+" is visible before listing details");
+  }
+  assert.match(firstCard.slice(0,details),/printing unconfirmed|Card version needs checking/);
+  assert.match(firstCard.slice(details),/Compare details/);
+  assert.ok(h.html.indexOf("Offer sort order")>h.html.lastIndexOf("</article>"));
+
 });
 
 test("the eBay offer card exposes live image provenance, seller grade, uncertainty, and the original listing",t=>{
