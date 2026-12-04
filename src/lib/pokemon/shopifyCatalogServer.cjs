@@ -1,20 +1,6 @@
 "use strict";
 const {shopifyRequest,normalizeCatalog}=require('./shopifyCatalog.cjs');
-const fs=require('node:fs'),path=require('node:path');
-let species;
-function speciesNames(){
- if(species)return species;
- const relative='commerce-backend/pokemon_index/pokemon-species-names-en-ja-v1.json';
- // The source checkout contains both services. The composed private image
- // installs this reviewed commerce asset alongside the Next application.
- for(const root of [process.cwd(),path.dirname(process.cwd()),path.resolve(__dirname,'../../..')]){
-  try{
-   const data=JSON.parse(fs.readFileSync(path.join(root,relative),'utf8'));
-   if(data.schema==='pot.pokemon-species-names.en-ja.v1'&&data.records?.length===1025){species=data.records;return species;}
-  }catch(error){if(error.code!=='ENOENT')throw error;}
- }
- return [];
-}
+const {speciesNames}=require('./shopperCatalogPrinting.cjs');
 const ENDPOINT="https://catalog.shopify.com/api/ucp/mcp",PROFILE="https://ucp.pivota.cc/.well-known/ucp-agent";
 const fail=(code,extra={})=>{throw Object.assign(Error(code),{code,...extra});};
 // Only an entire catalog species name (with its original mechanic) may be

@@ -681,8 +681,9 @@ function createLiveCatalog({
       if (
         !payload ||
         Object.keys(payload).some(
-          (k) => !["q", "offset", "with_source_scans"].includes(k),
+          (k) => !["q", "offset", "with_source_scans", "printing_lookup"].includes(k),
         ) ||
+        (payload.printing_lookup !== undefined && (payload.printing_lookup!==true || payload.with_source_scans!==undefined)) ||
         (payload.with_source_scans !== undefined &&
           typeof payload.with_source_scans !== "boolean") ||
         typeof payload.q !== "string" ||
@@ -694,11 +695,16 @@ function createLiveCatalog({
       )
         fail("invalid_catalog_request");
       return bounded(async (s) => {
+        const query=payload.q.trim().normalize("NFKC");
+        const {printingSearch,matchedPage}=require("./shopperCatalogPrinting.cjs");
+        const plan=payload.printing_lookup===true?printingSearch(query):null;
+        const wireQuery=plan?.query||query;
+        const numberWithoutSet=plan && !plan.set;
+        const limit=numberWithoutSet?36:12,offset=numberWithoutSet?0:payload.offset;
         const value = await read(
           "/catalog-search?q=" +
-            encodeURIComponent(payload.q.trim().normalize("NFKC")) +
-            "&limit=12&offset=" +
-            payload.offset +
+            encodeURIComponent(wireQuery) +
+            "&limit=" + limit + "&offset=" + offset +
             (payload.with_source_scans !== undefined
               ? "&with_source_scans=" + payload.with_source_scans
               : ""),
@@ -706,11 +712,11 @@ function createLiveCatalog({
         );
         if (
           !Array.isArray(value?.cards) ||
-          value.cards.length > 12 ||
+          value.cards.length > limit ||
           !Number.isInteger(value.total) ||
           value.total < 0 ||
-          value.offset !== payload.offset ||
-          value.query !== payload.q.trim().normalize("NFKC")
+          value.offset !== offset ||
+          value.query !== wireQuery
         )
           fail("invalid_live_catalog_response");
         value.cards.forEach((c) => card(c));
@@ -740,7 +746,7 @@ function createLiveCatalog({
         )
           fail("invalid_live_catalog_response");
         return {
-          ...value,
+          ...matchedPage(value,plan,query,payload.offset,limit),
           backend: config.baseUrl,
           data_source: "live_catalog",
         };

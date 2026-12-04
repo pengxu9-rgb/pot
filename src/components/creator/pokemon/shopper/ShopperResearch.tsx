@@ -10,7 +10,7 @@ import s from "./ShopperResearch.module.css";
 
 const {catalogLanguageQuery} = require("@/lib/pokemon/commerceChat.cjs");
 const {variantLabel} = require("@/lib/pokemon/variantLabel.cjs");
-type Page = {cards: Card[]; total: number; offset: number; query: string};
+type Page = {cards: Card[]; total: number; offset: number; query: string;needs_set_code?:boolean};
 type Props = {
   filterControls?:ReactNode; filtersActive?:boolean; previousOffers?:{card:Card;count:number;open:()=>void};
   compare: boolean; ready: boolean; cards: Card[]; soldEnabled: boolean; grade: string;
@@ -50,7 +50,7 @@ export default function ShopperResearch({filterControls,filtersActive,previousOf
     flight.current=controller;
     setSubmitted(q);setError("");setResult(null);setInspected(null);setPending(true);
     try {
-      const page=await pokemonApi<Page>("catalog/search",{q:catalogLanguageQuery(q),offset},controller.signal);
+      const page=await pokemonApi<Page>("catalog/search",{q:catalogLanguageQuery(q),offset,printing_lookup:true},controller.signal);
       if(!controller.signal.aborted)setResult(page);
     } catch(e) {
       if(!controller.signal.aborted)setError(e instanceof Error?e.message:"The card search could not be completed.");
@@ -83,7 +83,7 @@ export default function ShopperResearch({filterControls,filtersActive,previousOf
       </button> : filtersActive && <p className={s.help}>Choose a printing to check seller listings against these filters.</p>}
       {pending&&<p className={s.help} role="status">Searching the catalog…</p>}
       {error&&<p className={s.help} role="alert">{error} <button onClick={()=>void search(submitted)}>Retry search</button></p>}
-      {result&&<p className={s.help} role="status">{result.total?result.total.toLocaleString()+" matching printings":"No matching printings"} for “{submitted}”. {!result.total && /^\d+\/\d+$/.test(submitted) && "Add the set code before the collector number."}</p>}
+      {result&&<p className={s.help} role="status">{result.needs_set_code ? "This name has many printings. Add the set code before the number." : <>{result.total?result.total.toLocaleString()+" matching printings":"No matching printings"} for “{submitted}”. {!result.total && /^\d+\/\d+$/.test(submitted) && "Add the set code before the collector number."}</>}</p>}
       {!submitted&&!cards.length&&<p className={s.help}>Search by card name or by set and collector number, such as SV4a 236/190. Cards from this chat and your shortlist also appear here.</p>}
       <CurrentCards cards={artworkCards}><div className={s.grid}>{visible.map(card=>{
         const selected=chosen.some(c=>c.card_id===card.card_id);

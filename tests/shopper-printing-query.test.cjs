@@ -1,0 +1,59 @@
+"use strict";
+const test=require('node:test'),assert=require('node:assert/strict');
+const {createLiveCatalog}=require('../src/lib/pokemon/liveCatalog.cjs');
+const {queryGraded}=require('../src/lib/pokemon/shopifyGraded.cjs');
+const {singleTitleSpecies,printingSearch}=require('../src/lib/pokemon/shopperCatalogPrinting.cjs');
+const {product,response}=require('./shopifyCatalogSamples.cjs');
+
+const filters={language:'ja',grader:'PSA',grade:'10',currency:'USD',maxPriceExclusiveMinor:30000};
+const row=(language,set_code,collector_number,variant,name)=>({card_id:[language,set_code,collector_number,variant].join(':'),
+  language,set_code,collector_number,variant,name,provenance:'offline-catalog-regression',rights_reference:'test',match_eligible:variant!=='unverified'?1:0,display_allowed:0});
+const dreepy=row('ja','M2A','211/193','holo','ドラメシヤ'),pikachu=row('ja','S10B','027/071','unverified','ピカチュウ');
+const page=(q,cards,total=cards.length,offset=0)=>({query:q,cards,total,offset});
+const market=async(title)=>{
+ const p=product({amount:23000});p.title=p.variants[0].title=title;
+ return (await queryGraded({platforms:['shopify'],shopify_graded_search:filters},{fetchImpl:async()=>Response.json(response([p]))})).offers[0];
+};
+function reader(output){
+ const calls=[];
+ const client=createLiveCatalog({baseUrl:'https://pokemon-commerce-index-test.us-west1.run.app',getIdToken:async()=>'test',
+   fetchImpl:async url=>{const request=new URL(url);assert.equal(request.pathname,'/catalog-search');
+     const params=request.searchParams;calls.push([params.get('q'),Number(params.get('limit')),Number(params.get('offset'))]);return Response.json(output(params));}});
+ return {client,calls};
+}
+
+test('merchant Dreepy without a named set and the equivalent explorer query return the exact catalog listing choices',async()=>{
+ const merchant=await market('Japanese Pokémon Dreepy 211/193 PSA 10');
+ assert.equal(merchant.printingHint,'Dreepy 211/193');
+ const dye=row('ja','M2A','132/193','normal','ドラメシヤ'),wrongName=row('ja','OTHER','211/193','normal','ライチュウ'),otherLanguage=row('en','SV02','211/193','holo','Raichu');
+ const {client,calls}=reader(params=>page(params.get('q'),[dye,dreepy,wrongName,otherLanguage]));
+ const q='ja '+merchant.printingHint,result=await client.search({q,offset:0,printing_lookup:true});
+ assert.deepEqual(calls,[['ja ドラメシヤ',36,0]]);assert.equal(result.query,q);assert.equal(result.total,1);assert.deepEqual(result.cards,[dreepy]);
+});
+test('both marketplace and typed searches preserve the native Pikachu name, complete number and unresolved printing',async()=>{
+ const merchant=await market('Pokémon Japanese Pikachu S10b 027/071 PSA 10');assert.equal(merchant.printingHint,'Pikachu S10B 027/071');
+ for(const q of ['ja '+merchant.printingHint,'ja Pikachu S10b 27/71']){
+  const {client,calls}=reader(params=>page(params.get('q'),[pikachu]));
+  const result=await client.search({q,offset:0,printing_lookup:true});assert.deepEqual(result.cards,[pikachu]);assert.equal(result.cards[0].match_eligible,0);
+  assert.match(calls[0][0],/^ja ピカチュウ S10B?\s(?:027\/071|27\/71)$/i);assert.equal(calls[0][1],12);
+ }
+});
+test('uncertain species, bare numbers and oversized candidate sets never choose a printing',async()=>{
+ assert.equal(singleTitleSpecies('Dreepy and Pikachu 211/193'),null);
+ for(const q of ['ja 211/193','211/193','ja Dreepy Pikachu 211/193','ja not Pikachu S10B 027/071'])assert.equal(printingSearch(q),null);
+ const {client,calls}=reader(params=>page(params.get('q'),[pikachu],385));
+ const result=await client.search({q:'ja Pikachu 027/071',offset:0,printing_lookup:true});assert.equal(result.needs_set_code,true);assert.equal(result.total,0);assert.deepEqual(result.cards,[]);assert.equal(calls.length,1);
+ const ambiguous=row('ja','BSET','211/193','unverified','ドラメシヤ');
+ const same=reader(params=>page(params.get('q'),[dreepy,ambiguous]));
+ const all=await same.client.search({q:'ja Dreepy 211/193',offset:0,printing_lookup:true});assert.equal(all.total,2);assert.deepEqual(all.cards,[dreepy,ambiguous]);
+});
+test('other catalog callers keep the original query, page and request bounds; explicit coordinates reject mismatched rows',async()=>{
+ const plain=reader(params=>page(params.get('q'),[],0));
+ await plain.client.search({q:'ja Dreepy 211/193',offset:0});
+ assert.deepEqual(plain.calls,[['ja Dreepy 211/193',12,0]]);
+ for(const c of [dreepy,{...pikachu,name:'ライチュウ'},row('ja','OTHER','027/071','normal','ピカチュウ')]){
+  const mismatch=reader(params=>page(params.get('q'),[c]));
+  await assert.rejects(mismatch.client.search({q:'ja Pikachu S10b 027/071',offset:0,printing_lookup:true}),{code:'invalid_live_catalog_response'});
+ }
+ await assert.rejects(plain.client.search({q:'ja Dreepy 211/193',offset:0,printing_lookup:false}),{code:'invalid_catalog_request'});
+});
