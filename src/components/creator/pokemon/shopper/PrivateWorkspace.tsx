@@ -1,6 +1,6 @@
 "use client";
 import {useEffect,useRef,useState,type ReactNode} from "react";
-import {ArrowUp, Bookmark, Columns2, Square} from "lucide-react";
+import {ArrowUp, Columns2, Square} from "lucide-react";
 import ShopperShell,{ShopperWelcome,shopperStyles,type ShopperView} from "./ShopperShell";
 import {GradedListingTurn,useGradedListingSearch} from "./GradedListingSearch";
 import ShopperResearch from "./ShopperResearch";
@@ -13,6 +13,8 @@ import {PartnerRequestBanner} from "./PartnerHandoff";
 import type {Offer} from "@/lib/pokemon/commerceTypes";
 import type useMobileAgent from "./useMobileAgent";
 import s from "./PrivateWorkspace.module.css";
+
+const { catalogLanguageQuery } = require("@/lib/pokemon/commerceChat.cjs");
 
 type Agent=ReturnType<typeof useMobileAgent>;
 export type ListingFilters={
@@ -90,39 +92,54 @@ export default function PrivateWorkspace({onMarketResearch,listingFilters,offerC
     <SellerPrintingPicker key={intent?.language||"all"} language={intent?.language} seed={intent && printingSeed?.scope===broadScope?printingSeed:undefined} sources={sources} ready={canAct} activeCard={a.card}
       onChoose={card=>{acquiringComparisonChat.current=intent||null;onMarketResearch(card,intent);}}/>;
   };
-  const composer=<form className={s.composer} onSubmit={event=>{event.preventDefault();if(!canAct||!input.trim())return;
-    if(/^(?:(?:please )?(?:show|view|track|open|check)(?: me)? (?:my |the )?orders?(?: status)?|my orders|order status)[.!?]?$/i.test(input.trim())){
-      onInput("");navigate("orders");return;
+  function sendMessage(text: string) {
+    const question = text.trim();
+    if (!canAct || !question) return;
+    if (/^(?:(?:please )?(?:show|view|track|open|check)(?: me)? (?:my |the )?orders?(?: status)?|my orders|order status)[.!?]?$/i.test(question)) {
+      onInput("");
+      navigate("orders");
+      return;
     }
-    if(submitGraded(input.trim())){onInput("");return;}
-    onSubmit(input);}}>
-    <textarea aria-label="Message Pot" ref={textarea} rows={1} placeholder="Ask about a card, a seller, or an order…" value={input} maxLength={2000} disabled={!canAct}
-      onChange={event=>onInput(event.target.value)} onKeyDown={event=>{if(event.key==="Enter"&&!event.shiftKey&&!event.nativeEvent.isComposing){event.preventDefault();event.currentTarget.form?.requestSubmit();}}}/>
-    <div><span>{!turn && a.card ? [a.card.name,a.card.set_code,a.card.collector_number].filter(Boolean).join(" · ") : "Pokémon cards"}</span>
-      <button aria-label="Send message" disabled={!canAct||!input.trim()}><ArrowUp size={19}/></button></div>
+    if (submitGraded(question)) {
+      onInput("");
+      return;
+    }
+    onSubmit(question);
+  }
+  const composer = <form className={s.composer} onSubmit={event => { event.preventDefault(); sendMessage(input); }}>
+    <textarea aria-label="Message Pot" ref={textarea} rows={1} placeholder={welcome ? "Search cards, grades, or sellers…" : "Message Pot…"} value={input} maxLength={2000} disabled={!canAct}
+      onChange={event => onInput(event.target.value)} onKeyDown={event => {
+        if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+          event.preventDefault();
+          event.currentTarget.form?.requestSubmit();
+        }
+      }}/>
+    <button type="submit" aria-label="Send message" disabled={!canAct || !input.trim()}><ArrowUp size={19}/></button>
   </form>;
   return <ShopperShell view={view} busy={busy} onNavigate={navigate} onNewChat={()=>{if(a.newChat()){clearGraded();onInput("");setVisitedResearch(false);navigate("chat");}}}
-    onHistory={()=>{navigate("chat");a.setSheet("history");}} onPreferences={()=>a.setSheet("preferences")}>
+    onShortlist={()=>a.setSheet("saved")} onHistory={()=>{navigate("chat");a.setSheet("history");}} onPreferences={()=>a.setSheet("preferences")}>
     <PartnerRequestBanner disabled={!canAct} onSearch={searchPartner}/>
     {view==="chat"&&<section className={shopperStyles.chat} aria-label="Chat with Pot">
       {!turn && resume}
-      {welcome?<div className={s.welcome}><ShopperWelcome disabled={!canAct} prompts={[
-        {kind:"find",label:"Find a card",detail:"Japanese shiny Pikachu",onSelect:()=>onSubmit("Find Japanese shiny Pikachu SV4a 236/190")},
-        {kind:"compare",label:"Compare cards",detail:"Choose two printings",onSelect:()=>navigate("compare")},
-        ...(canFindSellers?[{kind:"sellers" as const,label:"Compare seller offers",detail:"Choose a card and marketplace",onSelect:()=>navigate("offers")}]:[]),
-      ]}>{composer}</ShopperWelcome></div>:<>{turn ? <GradedListingTurn onFindPrinting={markets.length && listingFilters?.allowsGrade?.(turn.intent.grade)!==false ? ()=>setPrintingSeed({query:"",scope:broadScope}) : undefined} broadMarketResults={listingFilters?.marketSources?.includes("shopify") && listingFilters?.allowsGrade?.(turn.intent.grade)!==false ?
+      {welcome?<ShopperWelcome
+        examples={[
+          { label: "Japanese shiny Pikachu", run: () => { onInput(""); void a.searchCatalog(catalogLanguageQuery("Japanese shiny Pikachu")); } },
+          { label: "Japanese PSA 10s under $300", run: () => sendMessage("Japanese PSA 10s under $300") },
+        ]} disabled={!canAct}>
+        {composer}
+      </ShopperWelcome>:<>{turn ? <GradedListingTurn onFindPrinting={markets.length && listingFilters?.allowsGrade?.(turn.intent.grade)!==false ? ()=>setPrintingSeed({query:"",scope:broadScope}) : undefined} broadMarketResults={listingFilters?.marketSources?.includes("shopify") && listingFilters?.allowsGrade?.(turn.intent.grade)!==false ?
           <ShopifyGradedListings key={broadScope} intent={turn.intent} onFindPrinting={query=>setPrintingSeed({query,scope:broadScope})}/> : undefined}
           marketplacePicker={marketPicker(turn.intent)} turn={turn} needsContext={needsContext} onPage={readPage} onClose={clearGraded}/> : conversation}<footer className={s.dock}>
         {busy&&a.pending!=="history"&&<button type="button" className={s.tool} onClick={onStop}><Square size={13}/> Stop this check</button>}
+        {!turn && a.card && <p className={s.context}>{[a.card.name, a.card.set_code, a.card.collector_number].filter(Boolean).join(" · ")}</p>}
         {composer}
       </footer></>}
-      <div className={s.tools}>
-        <button disabled={busy} onClick={()=>a.setSheet("saved")}><Bookmark size={15}/> Shortlist{a.bookmarks.length?" · "+a.bookmarks.length:""}</button>
+      {!welcome && <div className={s.tools}>
         {!turn&&canFindSellers&&<button disabled={busy} onClick={()=>a.card?a.setSheet("compare"):navigate("offers")}><Columns2 size={15}/> Compare seller offers</button>}
         {/* The protected eBay page expects document navigation. */}
         {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
         {ebaySearch&&ebayStandalonePage&&<a href="/creator/pokemon-collector/ebay">Search eBay US ↗</a>}
-      </div>
+      </div>}
     </section>}
     {visitedResearch&&<div hidden={view!=="explorer"&&view!=="compare"} key={a.thread?.id||"new"}>
       <ShopperResearch compare={view==="compare"} ready={canAct} cards={a.cards} soldEnabled={soldEnabled} grade={a.flow.grade}

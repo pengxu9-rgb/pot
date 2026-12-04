@@ -2,8 +2,8 @@
 
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import {
-  ArrowUpRight, ChartNoAxesCombined, GalleryVerticalEnd, History, Menu,
-  MessageCircle, Plus, ReceiptText, Search, Settings2, SquarePen, Tag, X,
+  Bookmark, ChartNoAxesCombined, GalleryVerticalEnd, History, Menu,
+  MessageCircle, Plus, ReceiptText, Settings2, SquarePen, Tag, X,
 } from "lucide-react";
 import styles from "./ShopperShell.module.css";
 
@@ -23,13 +23,14 @@ type ShellProps = {
   onNavigate: (view: ShopperView) => void;
   onNewChat: () => void;
   onHistory: () => void;
+  onShortlist: () => void;
   onPreferences: () => void;
   busy?: boolean;
   children: ReactNode;
 };
 
 export default function ShopperShell({
-  view, onNavigate, onNewChat, onHistory, onPreferences, busy = false, children,
+  view, onNavigate, onNewChat, onHistory, onShortlist, onPreferences, busy = false, children,
 }: ShellProps) {
   const drawer = useRef<HTMLDialogElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -94,13 +95,15 @@ export default function ShopperShell({
       <div className={styles.drawerBody}>{navigation(true)}</div>
     </dialog>
     <div className={styles.stage}>
-      <header className={styles.top}>
+      <header className={styles.top} data-chat={view === "chat"}>
         <button type="button" className={styles.mobileTool} aria-label="Open navigation" aria-controls={drawerId} aria-expanded={menuOpen}
           onClick={() => {drawer.current?.showModal(); setMenuOpen(true);}}>
           <Menu size={20}/>
         </button>
-        <h1 ref={heading} tabIndex={-1}>{active.name}</h1>
-        <span className={styles.private}>Private shopper</span>
+        <h1 ref={heading} tabIndex={-1} className={view === "chat" ? undefined : styles.srOnly}>{active.name}</h1>
+        {view === "chat" && <button type="button" className={styles.shortlist} aria-label="Shortlist" title="Shortlist" onClick={onShortlist} disabled={busy}>
+          <Bookmark size={17} aria-hidden="true"/>
+        </button>}
         <button type="button" className={styles.mobileTool} aria-label="Start a new chat" disabled={busy} onClick={onNewChat}><SquarePen size={18}/></button>
       </header>
       <main className={styles.main} data-view={view} aria-label={active.name}>{children}</main>
@@ -108,31 +111,22 @@ export default function ShopperShell({
   </div>;
 }
 
-type Prompt = {
-  kind: "find" | "compare" | "sellers";
-  label: string;
-  detail: string;
-  onSelect: () => void;
-};
-const promptIcons = { find: Search, compare: ChartNoAxesCombined, sellers: Tag };
-
-export function ShopperWelcome({ prompts, disabled = false, children }: {
-  prompts: Prompt[]; disabled?: boolean; children?: ReactNode;
+export function ShopperWelcome({ examples, disabled, children }: {
+  examples: { label: string; run: () => void }[];
+  disabled: boolean;
+  children: ReactNode;
 }) {
-  return <section className={styles.welcome} aria-label="Get started with Ask Pot">
-    <div className={styles.cardFan} aria-hidden="true">
-      <i/><i/><i><span>p.</span></i>
+  return <section className={styles.welcome} aria-labelledby="pot-welcome-title">
+    <h2 id="pot-welcome-title">What’s on your wantlist?</h2>
+    <div className={styles.prompts}>
+      {children}
+      <div className={styles.examples} role="group" aria-label="Example searches">
+        {examples.map(example => (
+          <button type="button" key={example.label} disabled={disabled} onClick={example.run}>
+            {example.label}
+          </button>
+        ))}
+      </div>
     </div>
-    <h2>What’s on your wantlist?</h2>
-    {children}
-    {prompts.length > 0 && <div className={styles.prompts} aria-label="Suggested requests">
-      {prompts.map(({kind,label,detail,onSelect}) => {
-        const Icon = promptIcons[kind];
-        return <button type="button" key={kind} disabled={disabled} onClick={onSelect}>
-          <Icon size={17}/><ArrowUpRight className={styles.arrow} size={15}/>
-          <span><strong>{label}</strong><small>{detail}</small></span>
-        </button>;
-      })}
-    </div>}
   </section>;
 }

@@ -1,17 +1,8 @@
-.welcome{flex:1;display:grid;align-content:center;justify-items:center;min-height:0;overflow:auto;padding:32px 18px}
-.composer{display:grid;gap:8px;width:min(100%,710px);padding:14px 16px 11px;margin:0 auto;border-radius:12px;background:var(--pot-panel);border:1px solid var(--pot-outline);text-align:left}
-.composer:focus-within{border-color:var(--pot-mint)}
-.composer textarea{resize:none;width:100%;min-height:28px;max-height:140px;color:var(--pot-text);border:0;background:transparent;box-shadow:none;font:inherit;font-size:16px;line-height:1.5;padding:0}
-.composer textarea:focus-visible{outline:0}
-.composer>div{display:flex;justify-content:space-between;align-items:center;gap:10px}
-.composer span,.tools{color:var(--pot-muted);font-size:12px}
-.composer button{display:grid;place-items:center;width:36px;height:36px;border-radius:50%;background:var(--pot-mint);color:var(--pot-ink)}
-.composer button:disabled{background:var(--pot-hover);color:var(--pot-muted)}
 .dock{flex:none;padding:10px 18px 0;background:var(--pot-canvas)}
 .tools{display:flex;flex:none;justify-content:center;flex-wrap:wrap;gap:0 15px;padding:3px 12px max(7px,env(safe-area-inset-bottom))}
 .tools button,.tools a,.tool{display:inline-flex;align-items:center;gap:4px;min-height:34px;color:var(--pot-muted);font-size:12px}
 .tools button:hover,.tools a:hover,.tool:hover{color:var(--pot-mint)}
-@media(max-width:550px){.welcome{align-content:start;padding:clamp(22px,5vh,44px) 16px 14px}.dock{padding-inline:12px}}
+@media(max-width:550px){.dock{padding-inline:12px}}
 .inventory{flex:1;min-height:0;overflow:auto;padding:24px 18px}
 .inventoryInner{max-width:710px;margin:0 auto;line-height:1.55}
 .inventoryInner h2{margin:22px 0 6px;font-family:var(--pot-serif);font-size:clamp(21px,3.8vw,28px)}
@@ -70,56 +61,76 @@
 @media (min-width: 1100px) { .inventory .gradedOfferGrid { grid-template-columns: repeat(5, minmax(0,1fr)); } }
 
 .composer {
-  width: 100%;
-  max-width: 760px;
-  margin: 0 auto;
-  background-color: #181c23;
-  border: 1px solid rgba(165, 175, 191, 0.28);
-  border-radius: 14px;
-  padding: 14px 16px;
-  color: #f2f4f6;
-  transition: border-color 160ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 160ms cubic-bezier(0.22, 1, 0.36, 1);
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.75rem 0.75rem 0.75rem 1rem;
+  background: var(--pot-panel);
+  border: 1px solid var(--pot-outline);
+  border-radius: 0.875rem;
+  transition: border-color 160ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .composer:focus-within {
-  border-color: #ffd071;
-  box-shadow: 0 0 0 1px #ffd071;
+  border-color: var(--pot-mint);
 }
 
-.composer textarea, .composer input {
-  width: 100%;
-  min-width: 0;
-  background-color: transparent;
-  color: #f2f4f6;
+.composer textarea {
+  flex: 1;
+  min-height: 1.5rem;
+  max-height: 9rem;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--pot-text);
+  font: inherit;
   font-size: 1rem;
   line-height: 1.5;
-  border: 0;
+  resize: none;
+}
+
+.composer textarea::placeholder {
+  color: var(--pot-muted);
+}
+
+.composer textarea:focus {
   outline: none;
 }
 
-.composer textarea::placeholder, .composer input::placeholder {
-  color: #a5afbf;
+.composer button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.75rem;
+  height: 2.75rem;
+  flex-shrink: 0;
+  border: 0;
+  border-radius: 0.5rem;
+  background: var(--pot-mint);
+  color: var(--pot-ink);
+  font-size: 1rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: opacity 160ms cubic-bezier(0.22, 1, 0.36, 1), transform 160ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-.composer button[type="submit"] {
-  background-color: #65e8ba;
-  color: #0c291f;
-  font-weight: 600;
-  border-radius: 999px;
-  min-width: 36px;
-  min-height: 36px;
-  border: 1px solid transparent;
-  transition: transform 150ms cubic-bezier(0.22, 1, 0.36, 1), opacity 150ms cubic-bezier(0.22, 1, 0.36, 1);
+.composer button:hover:not(:disabled) {
+  opacity: 0.9;
 }
 
 .composer button:disabled {
-  background-color: rgba(165, 175, 191, 0.16);
-  color: #a5afbf;
+  background: var(--pot-outline);
+  color: var(--pot-muted);
   cursor: not-allowed;
+  opacity: 0.65;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .composer, .composer button[type="submit"] {
-    transition: none;
-  }
+.composer button:focus-visible {
+  outline: 2px solid var(--pot-focus);
+  outline-offset: 2px;
 }
+@media (prefers-reduced-motion: reduce) {
+  .composer, .composer button { transition: none; }
+}
+.dock .composer, .context { width: min(100%, 710px); margin-inline: auto; }
+.context { color: var(--pot-muted); font-size: 12px; margin-block: 0 4px; }
