@@ -154,16 +154,6 @@
 }
 .offerImage img { width: 100%; height: 100%; max-height: 100%; object-fit: contain; }
 .offerImage .referenceFrame { position: absolute; inset: 7px 7px 28px; display: grid; place-items: center; overflow: hidden; }
-.offerImage .imageLabel {
-  position: absolute;
-  inset: auto 0 0;
-  padding: 5px;
-  background: var(--pot-hover, #eaf0e6);
-  color: var(--ink);
-  font-size: 11px;
-  line-height: 1.25;
-  pointer-events: none;
-}
 .cardActions { display: grid; gap: 4px; }
 .cardActions > a,
 .cardActions > button {
@@ -187,3 +177,280 @@
 @container (min-width: 920px) {
   .offerCardSection { grid-template-columns: repeat(5, minmax(0, 1fr)); }
 }
+
+:global([data-pot-shopper]) .offerCardSection {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(216px, 1fr));
+  gap: 14px;
+  align-items: stretch;
+  width: 100%;
+  min-width: 0;
+}
+
+@media (max-width: 640px) {
+  :global([data-pot-shopper]) .offerCardSection {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+}
+
+:global([data-pot-shopper]) .offerCard {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+  padding: 12px;
+  background-color: #181c23;
+  color: #f2f4f6;
+  border: 1px solid #262c36;
+  border-radius: 10px;
+  transition: border-color 160ms cubic-bezier(0.22, 1, 0.36, 1), transform 160ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+:global([data-pot-shopper]) .offerCard:hover {
+  border-color: #3b4554;
+}
+
+:global([data-pot-shopper]) .offerCard:focus-within {
+  border-color: #ffd071;
+}
+
+@media (max-width: 640px) {
+  :global([data-pot-shopper]) .offerCard {
+    padding: 12px;
+    gap: 10px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :global([data-pot-shopper]) .offerCard {
+    transition: none;
+  }
+}
+
+:global([data-pot-shopper]) .offerImage {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  aspect-ratio: 3 / 4;
+  background-color: #111419;
+  border: 1px solid #232832;
+  border-radius: 8px;
+  overflow: hidden;
+  padding: 6px;
+}
+
+:global([data-pot-shopper]) .offerImage img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}
+
+@media (max-width: 640px) {
+  :global([data-pot-shopper]) .offerImage {
+    max-height: 280px;
+  }
+}
+
+
+:global([data-pot-shopper]) .cardContent .listingTitleButton {
+  color: #f2f4f6;
+  font-size: 0.9375rem;
+  font-weight: 600;
+  line-height: 1.35;
+  letter-spacing: -0.01em;
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: break-word;
+}
+
+:global([data-pot-shopper]) .cardContent .listingTitleButton a {
+  color: inherit;
+  text-decoration: none;
+}
+
+:global([data-pot-shopper]) .cardContent .listingTitleButton a:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+:global([data-pot-shopper]) .cardContent .listingTitleButton a:focus-visible {
+  outline: 2px solid #ffd071;
+  outline-offset: 2px;
+  border-radius: 3px;
+}
+
+:global([data-pot-shopper]) .cardContent .cardPrice {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  color: #f2f4f6;
+  font-size: 1.25rem;
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+  min-width: 0;
+}
+
+:global([data-pot-shopper]) .cardContent .cardPrice small, :global([data-pot-shopper]) .cardContent .cardPrice span {
+  font-size: 0.8125rem;
+  font-weight: 500;
+  color: #a5afbf;
+}
+
+:global([data-pot-shopper]) .cardGrade {
+  display: block;
+  min-width: 0;
+  padding-top: 6px;
+  border-top: 1px solid #242a34;
+  color: #f2f4f6;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  line-height: 1.45;
+  overflow-wrap: break-word;
+}
+
+:global([data-pot-shopper]) .cardGrade span, :global([data-pot-shopper]) .cardGrade small {
+  color: #a5afbf;
+  font-weight: 400;
+}
+
+:global([data-pot-shopper]) .cardActions {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  margin-top: auto;
+  padding-top: 4px;
+}
+
+:global([data-pot-shopper]) .cardActions .choose {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  padding: 8px 14px;
+  background-color: #65e8ba;
+  color: #0c291f;
+  border: 1px solid #65e8ba;
+  border-radius: 8px;
+  font-size: 0.875rem;
+  font-weight: 600;
+  line-height: 1.25;
+  text-align: center;
+  cursor: pointer;
+  transition: background-color 150ms cubic-bezier(0.22, 1, 0.36, 1), opacity 150ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+:global([data-pot-shopper]) .cardActions .choose:hover:not(:disabled) {
+  background-color: #7ef0c8;
+  border-color: #7ef0c8;
+}
+
+:global([data-pot-shopper]) .cardActions .choose:focus-visible {
+  outline: 2px solid #ffd071;
+  outline-offset: 2px;
+}
+
+:global([data-pot-shopper]) .cardActions .choose:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :global([data-pot-shopper]) .cardActions .choose {
+    transition: none;
+  }
+}
+
+:global([data-pot-shopper]) .cardBoard { gap: 10px; }
+:global([data-pot-shopper]) .cardBoard .qualitySummary { padding: 0; border: 0; background: transparent; }
+:global([data-pot-shopper]) .cardBoard .sectionTitle { margin: 0; font-size: 14px; }
+:global([data-pot-shopper]) .cardBoard .offerCard {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  align-content: start;
+  gap: 8px;
+}
+:global([data-pot-shopper]) .offerCard .cardContent { grid-column: 1 / -1; padding: 0; gap: 8px; }
+:global([data-pot-shopper]) .offerCard .offerImage {
+  width: 100%;
+  height: 150px;
+  aspect-ratio: auto;
+  min-height: 0;
+}
+:global([data-pot-shopper]) .offerCard .offerImage > button { padding: 4px; }
+:global([data-pot-shopper]) .offerCard .referenceFrame { inset: 4px; }
+:global([data-pot-shopper]) .cardCopy { display: grid; gap: 4px; min-width: 0; align-content: start; }
+:global([data-pot-shopper]) .cardCopy p { margin: 0; }
+:global([data-pot-shopper]) .cardCopy .cardGrade { padding: 0; border: 0; }
+:global([data-pot-shopper]) .imageSource {
+  font-size: 12px;
+  color: var(--pot-muted, #a5afbf);
+}
+:global([data-pot-shopper]) .offerCard .cardActions { flex-flow: row wrap; align-items: center; }
+:global([data-pot-shopper]) .offerCard .cardActions > a,
+:global([data-pot-shopper]) .offerCard .cardActions > button { flex: 1 1 auto; width: auto; }
+:global([data-pot-shopper]) .offerCard > .details { grid-column: 2; align-self: start; margin: 0; }
+:global([data-pot-shopper]) .offerCard .details > summary { min-height: 44px; }
+:global([data-pot-shopper]) .offerCard > .details[open] { grid-column: 1 / -1; }
+:global([data-pot-shopper]) .offerCard .cardActions { margin: 0; padding: 0; }
+@media (max-width: 640px) {
+  :global([data-pot-shopper]) .offerCard .cardContent {
+    display: grid;
+    grid-template-columns: 82px minmax(0, 1fr);
+    align-items: start;
+    column-gap: 12px;
+  }
+  :global([data-pot-shopper]) .offerCard .offerImage { height: 108px; }
+
+}
+
+.cardBoard .decision { display: grid; gap: 4px; min-width: 0; }
+.cardBoard .decision h3 { font-size: 16px; line-height: 1.3; }
+.cardBoard .decision > p { font-size: 13px; line-height: 1.45; }
+.cardBoard .decisionRows {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
+  gap: 4px 8px;
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.cardBoard .decisionRows > li { min-width: 0; }
+.cardBoard .decisionRows .marketRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 44px;
+  padding: 6px 10px;
+  background: var(--pot-inset, #111419);
+  color: var(--pot-text, #f2f4f6);
+  border: 1px solid var(--pot-line, #394451);
+  border-radius: 8px;
+  text-align: left;
+}
+.marketSource { font-weight: 650; overflow-wrap: anywhere; }
+.marketSource small { display: block; color: var(--pot-muted, #a5afbf); font-weight: 400; }
+.marketRow > strong { font-variant-numeric: tabular-nums; }
+.cardBoard .decisionRows .marketRow[data-featured],
+:global([data-pot-shopper]) .cardBoard .offerCard[data-featured] { border-color: var(--pot-mint, #65e8ba); }
+.cardBoard .recommendedTag { color: var(--pot-mint, #65e8ba); }
+.cardBoard .marketRow:focus-visible,
+:global([data-pot-shopper]) .cardBoard .offerCard:focus-visible { outline: 2px solid var(--pot-focus, #ffd071); outline-offset: 2px; }
+.cardBoard .priceScope { font-size: 12px; color: var(--pot-muted, #a5afbf); }
+.independentComparison:empty { display: none; }
+.srOnly { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+.cardBoard .priceCode { font-weight: 400; color: var(--pot-muted, #a5afbf); }

@@ -1,6 +1,6 @@
 "use client";
 import {useEffect, useRef, useState, type ReactNode} from "react";
-import {Columns2, Search, X} from "lucide-react";
+import {Check, Columns2, Search, X} from "lucide-react";
 import {pokemonApi} from "../../pokemonClient";
 import type {Card} from "@/lib/pokemon/types";
 import {CatalogArtwork, CurrentCards} from "../live/LiveCollector";
@@ -65,38 +65,54 @@ export default function ShopperResearch({filterControls,filtersActive,previousOf
   return <section className={s.workspace} aria-label={compare?"Compare catalog printings":"Explore the card catalog"}>
     <h2>{compare?"Compare cards":"Card explorer"}</h2>
     {compare ? <>
-      {chosen.length<2 && <p className={s.help}>Choose {chosen.length?"one more printing":"two printings"} in Card explorer to compare their identity and recent sales. <button onClick={onExplore}>Find a printing →</button></p>}
+      {chosen.length<2 && <p className={s.help}>{chosen.length?"Add a second printing.":"Choose two printings to compare."} <button onClick={onExplore}>Find a printing →</button></p>}
       <CurrentCards cards={artworkCards}><div className={s.pair}>{chosen.map(card=><article key={card.card_id} className={s.detail}>
-        <div className={s.heading}><span>{card.set_name||card.set_code}</span><button aria-label={"Remove "+card.name+" "+card.collector_number+" from comparison"} onClick={()=>toggle(card)}><X size={16}/></button></div>
-        <div className={s.identity}><div className={s.art}><CatalogArtwork card={card} lookupReference/></div><div><h3>{card.name}</h3><p>{identity(card)}</p>{card.rarity&&<small>{card.rarity}</small>}</div></div>
+        <div className={s.compareArt}>
+          <div className={s.art}><CatalogArtwork card={card} lookupReference compactCaption/></div>
+          <button className={s.remove} aria-label={"Remove "+card.name+" "+card.collector_number+" from comparison"} onClick={()=>toggle(card)}><X size={16}/></button>
+        </div>
+        <div className={s.printing}><h3>{card.name}</h3><p>{identity(card)}</p>
+          {card.set_name&&<small>{card.set_name}</small>}{card.rarity&&<small>{card.rarity}</small>}
+        </div>
+        <button className={s.sellers} disabled={!ready} onClick={()=>onSellers(card)}>Find seller listings</button>
         <Sales card={card} enabled={soldEnabled&&ready} grade={grade}/>
-        <button className={s.secondary} disabled={!ready} onClick={()=>onSellers(card)}>Find seller listings</button>
       </article>)}</div></CurrentCards>
     </> : <>
       <form className={s.search} onSubmit={event=>{event.preventDefault();void search(query);}}>
-        <Search size={18} aria-hidden="true"/><input aria-label="Search the card catalog" type="search" placeholder="Card name or set and collector number" value={query} maxLength={200} onChange={event=>setQuery(event.target.value)}/>
+        <Search size={18} aria-hidden="true"/><input aria-label="Search the card catalog" type="search" placeholder="Card name or set + number" value={query} maxLength={200} onChange={event=>setQuery(event.target.value)}/>
         <button disabled={!ready||!query.trim()} type="submit">Search</button>
       </form>
       {filterControls && <div className={s.filters}>{filterControls}</div>}
       {previousOffers ? <button className={s.matchCount} onClick={previousOffers.open}>
-        {previousOffers.count} matching seller {previousOffers.count===1?"listing":"listings"} for {previousOffers.card.name} {previousOffers.card.collector_number} →
-      </button> : filtersActive && <p className={s.help}>Choose a printing to check seller listings against these filters.</p>}
-      {pending&&<p className={s.help} role="status">Searching the catalog…</p>}
+        {previousOffers.card.name} {previousOffers.card.collector_number} · {previousOffers.count} matching {previousOffers.count===1?"offer":"offers"} →
+      </button> : filtersActive && <p className={s.help}>Filters apply to seller listings.</p>}
+      {pending&&<p className={s.help} role="status">Searching…</p>}
       {error&&<p className={s.help} role="alert">{error} <button onClick={()=>void search(submitted)}>Retry search</button></p>}
-      {result&&<p className={s.help} role="status">{result.needs_set_code ? "This name has many printings. Add the set code before the number." : <>{result.total?result.total.toLocaleString()+" matching printings":"No matching printings"} for “{submitted}”. {!result.total && /^\d+\/\d+$/.test(submitted) && "Add the set code before the collector number."}</>}</p>}
-      {!submitted&&!cards.length&&<p className={s.help}>Search by card name or by set and collector number, such as SV4a 236/190. Cards from this chat and your shortlist also appear here.</p>}
+      {result&&<p className={s.resultCount} role="status">{result.needs_set_code ? "Add the set code before the number." :
+        result.total ? <>{result.total.toLocaleString()} {result.total===1?"printing":"printings"}</> :
+        <>No printings found for “{submitted}”. {/^\d+\/\d+$/.test(submitted)&&"Add a set code."}</>}</p>}
       <CurrentCards cards={artworkCards}><div className={s.grid}>{visible.map(card=>{
         const selected=chosen.some(c=>c.card_id===card.card_id);
-        return <article className={s.tile} key={card.card_id}><div className={s.identity}><div className={s.art}><CatalogArtwork card={card} lookupReference/></div><button aria-expanded={inspected?.card_id===card.card_id} onClick={()=>setInspected(inspected?.card_id===card.card_id?null:card)}><strong>{card.name}</strong><small>{identity(card)}</small></button></div>
-        <div className={s.row}><button className={s.secondary} disabled={!ready} onClick={()=>onSellers(card)}>Find sellers</button>
-        <button aria-pressed={selected} disabled={!selected&&chosen.length===2} onClick={()=>toggle(card)}><Columns2 size={15}/>{selected?"Added":"Compare"}</button></div>
-        {inspected?.card_id===card.card_id&&<div className={s.inspect}><h3>{card.set_name||card.set_code}</h3>{card.rarity&&<small>{card.rarity}</small>}<Sales card={card} enabled={soldEnabled&&ready} grade={grade}/></div>}</article>;
+        const expanded=inspected?.card_id===card.card_id;
+        return <article className={s.tile} key={card.card_id} aria-label={card.name+" "+card.collector_number}>
+          <div className={s.art}><CatalogArtwork card={card} lookupReference compactCaption/></div>
+          <button className={s.info} aria-expanded={expanded} onClick={()=>setInspected(expanded?null:card)}>
+            <strong>{card.name}</strong><small>{identity(card)}</small>
+          </button>
+          <div className={s.actions}>
+            <button className={s.sellers} disabled={!ready} onClick={()=>onSellers(card)}>Find sellers</button>
+            <button className={s.select} aria-pressed={selected} disabled={!selected&&chosen.length===2} onClick={()=>toggle(card)}>
+              {selected?<Check size={15}/>:<Columns2 size={15}/>} {selected?"Added":"Compare"}
+            </button>
+          </div>
+          {expanded&&<div className={s.inspect}><h3>{card.set_name||card.set_code}</h3>{card.rarity&&<small>{card.rarity}</small>}<Sales card={card} enabled={soldEnabled&&ready} grade={grade}/></div>}
+        </article>;
       })}</div></CurrentCards>
-      {result&&(result.offset>0||result.total>result.cards.length)&&<nav className={s.row} aria-label="Catalog result pages">
+      {result&&(result.offset>0||result.total>result.cards.length)&&<nav className={s.pagination} aria-label="Catalog result pages">
         {!!result.offset&&<button onClick={()=>void search(submitted,Math.max(0,result.offset-12))}>Previous</button>}
         {result.offset+result.cards.length<result.total&&result.cards.length>0&&<button onClick={()=>void search(submitted,result.offset+result.cards.length)}>Next</button>}
       </nav>}
-      {chosen.length>0&&<button className={s.primary} onClick={onCompare}>Compare selected printings ({chosen.length}/2)</button>}
+      {chosen.length>0&&<button className={s.compareSelected} onClick={onCompare}>Compare selected printings ({chosen.length}/2)</button>}
     </>}
   </section>;
 }

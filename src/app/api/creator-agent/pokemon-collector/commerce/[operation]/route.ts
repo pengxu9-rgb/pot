@@ -44,7 +44,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ ope
     const comparisonAction = comparison ? payload.comparison_action : undefined;
     if (comparison) {
       const principal = req.headers.get("x-pot-beta-principal");
-      if (!beta?.bnsSandboxPreview || transientEbay || !principal || !/^[a-f0-9]{64}$/.test(principal) ||
+      const previewRead = operation === "research" && beta?.marketReadPreview === true;
+      if ((!beta?.bnsSandboxPreview && !previewRead) || transientEbay || !principal || !/^[a-f0-9]{64}$/.test(principal) ||
           principalSession(principal) !== session) return json(403, {error:"collector_caller_denied"});
       if (!["research", "select", "handoff"].includes(operation)) return json(403, {error:"read_only_scope"});
       if (typeof comparisonAction !== "string" || !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(comparisonAction) ||

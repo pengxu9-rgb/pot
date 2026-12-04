@@ -38,17 +38,17 @@ export default function SellerPrintingPicker({language,sources,ready,onChoose,ac
   const current=activeCard && (!language || activeCard.language===language) ? activeCard : null;
   const cards=page?.cards ?? (!pending&&!error&&current?[current]:[]);
   return <section ref={region} className={styles.printingPicker} aria-label="Compare marketplace offers">
-    <h3>Compare marketplace offers</h3>
-    <p>{sources.join(" · ")}. Choose a printing to check current seller listings.</p>
+    <h3>Find a printing</h3>
+    <p>{sources.join(" · ")}</p>
     <form onSubmit={event=>{event.preventDefault();void search(text);}}>
-      <label>Card name or set and number<input ref={field} type="search" value={text} maxLength={180} placeholder="Pikachu or SV4a 236/190"
+      <label><input aria-label="Card name or set and number" ref={field} type="search" value={text} maxLength={180} placeholder="Pikachu or SV4a 236/190"
         onChange={event=>setText(event.target.value)}/></label>
       <button type="submit" disabled={!ready || !text.trim()}>Find printings</button>
     </form>
     {!page && !pending && !error && !current && <button type="button" disabled={!ready} onClick={()=>{
       const example=language==="en"?"Pikachu 025/165":"Pikachu SV4a 236/190";
       setText(example);void search(example);
-    }}>Look up {language==="en"?"Pikachu 025/165":"Pikachu SV4a 236/190"} →</button>}
+    }}>Try {language==="en"?"Pikachu 025/165":"Pikachu SV4a 236/190"} →</button>}
     {pending&&<small role="status">Finding catalog printings…</small>}
     {error&&<small role="alert">{error}</small>}
     {page&&!cards.length&&<small role="status">{page.needs_set_code?"This name has many printings. Add the set code before the number.":"No matching printings. Try a card name or a set and number."}</small>}

@@ -89,7 +89,7 @@ test("an eligible tile requests only its card ID, displays a bound thumbnail and
     reference:{provider:"Pokémon TCG data",native_id:"test-6",thumbnail:"dGlsZQ=="}};
   calls[0].resolve(result);await new Promise(setImmediate);ui.update({});
   assert.equal(ui.find(e=>e.type==="img")[0].props.src,"data:image/webp;base64,dGlsZQ==");
-  assert.match(ui.html,/Pokémon TCG data reference/);assert.match(ui.html,/Finish and edition unverified/);
+  assert.match(ui.html,/Pokémon TCG data reference/);assert.doesNotMatch(ui.html,/finish and edition unverified|does not verify/i);
   const wrong=mount("../live/ReferenceArtwork.tsx",{id:targetId,identity:H,name:"Pikachu"},{
     "../../pokemonClient":{pokemonApi:async()=>({...result,card_id:peerId})},
   });
@@ -214,7 +214,45 @@ test("the private source thumbnail links to the documented card and identifies i
     assert.equal(ui.find(e=>e.type==="img").length,valid?1:0);
     if (valid) {
       assert.equal(ui.find(e=>e.type==="a")[0].props.href,reference.source_url);
-      assert.match(ui.html,/Scrydex reference/);assert.match(ui.html,/Finish and edition unverified/);
+      assert.match(ui.html,/Scrydex reference/);assert.match(ui.html,/Card artwork © Pokémon/);
+      assert.doesNotMatch(ui.html,/finish and edition unverified|does not verify/i);
     }
   }
+});
+
+test("ordinary references get one short label and only the first shared printing explains the finish check", () => {
+  const { referenceCaption } = require("../src/lib/pokemon/catalogMedia.cjs");
+  const card = { language: "en", set_code: "T16", collector_number: "006/012", variant: "normal", card_id: "en:T16:006/012:normal" };
+  const reverse = { ...card, variant: "reverse", card_id: "en:T16:006/012:reverse" };
+  const media = { basis: "catalog_source_reference", current_endpoint: true, image_sha256: H, source_ref: "example" };
+  const details = [card, reverse].map(card => ({ card, media_evidence: media }));
+  assert.deepEqual(referenceCaption(media, card), { label: "Reference art", message: null });
+  assert.match(referenceCaption(media, card, details).message, /Normal \/ Reverse holo share this artwork/);
+  assert.deepEqual(referenceCaption(media, reverse, details), { label: "Shared artwork", message: null });
+  assert.equal(referenceCaption({ ...media, current_endpoint: false }, card, details), null);
+});
+
+test("visible copies share a reference per catalog identity and release it with their view",async()=>{
+  const mount=require("./helpers/shopifyBuyingUiHarness.cjs"), calls=[], referenceReads=new Map();
+  const attach=(identity=H)=>mount("../live/ReferenceArtwork.tsx",{id:targetId,identity,name:"Pikachu",referenceReads},{
+    "../../pokemonClient":{pokemonApi:(op,body,signal)=>new Promise((resolve,reject)=>calls.push({resolve,reject,signal}))},
+  });
+  const first=attach(), second=attach(), other=attach("b".repeat(64));
+  assert.equal(calls.length,2);
+  first.dispose();
+  assert.equal(calls[0].signal.aborted,false);
+  const response={schema:"pokemon.private-reference-thumbnail.v1",card_id:targetId,identity_sha256:H,
+    reference:{provider:"Pokémon TCG data",native_id:"example-1",thumbnail:"dGlsZQ=="}};
+  calls[0].resolve(response);
+  await new Promise(setImmediate);second.update({});
+  assert.equal(second.find(e=>e.type==="img").length,1);
+  const third=attach();await new Promise(setImmediate);third.update({});
+  assert.equal(calls.length,2);assert.equal(third.find(e=>e.type==="img").length,1);
+  other.dispose();assert(calls[1].signal.aborted);
+  third.dispose();second.dispose();assert.equal(referenceReads.size,0);
+  const fresh=attach();assert.equal(calls.length,3);
+  calls[2].reject(Error("temporarily unavailable"));await new Promise(setImmediate);fresh.update({});
+  const retry=fresh.find(e=>e.type==="button")[0];
+  retry.props.onClick({preventDefault(){},stopPropagation(){}});fresh.update({});
+  assert.equal(calls.length,4);fresh.dispose();assert(calls[3].signal.aborted);
 });

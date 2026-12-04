@@ -31,3 +31,87 @@
 .summaryCopy {display:grid;gap:2px;min-width:0;flex:1;overflow-wrap:anywhere}
 .saved dl {font-size:13px}
 @media(max-width:480px) {.review button:is(:enabled,:disabled),.review p a {display:flex;width:100%;margin-right:0}.saved summary {flex-wrap:wrap}}
+
+.amount {
+  color: #f2f4f6;
+  font-size: 1.5rem;
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+
+.saved {
+  background-color: #181c23;
+  border: 1px solid rgba(165, 175, 191, 0.24);
+  border-radius: 12px;
+  padding: 20px;
+  color: #f2f4f6;
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.saved dt, .saved label, .saved small {
+  color: #a5afbf;
+  font-size: 0.875rem;
+  line-height: 1.45;
+}
+
+.saved dd, .saved strong {
+  color: #f2f4f6;
+  font-size: 0.9375rem;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.saved button {
+  background-color: #65e8ba;
+  color: #0c291f;
+  font-weight: 600;
+  border-radius: 8px;
+  padding: 10px 16px;
+  border: 1px solid #65e8ba;
+}
+
+.saved button:disabled {
+  background-color: rgba(165, 175, 191, 0.16);
+  color: #a5afbf;
+  border-color: transparent;
+}
+
+@media (max-width: 640px) {
+  .saved {
+    padding: 16px;
+  }
+}
+
+.review .total {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 12px 0;
+  margin: 6px 0;
+  border-top: 1px solid #2e3644;
+  border-bottom: 1px solid #2e3644;
+  color: #f2f4f6;
+  font-size: 1.0625rem;
+  font-weight: 700;
+  line-height: 1.3;
+  font-variant-numeric: tabular-nums;
+  min-width: 0;
+}
+
+.review .total strong, .review .total span:last-child {
+  color: #65e8ba;
+  font-size: 1.1875rem;
+  white-space: nowrap;
+}
+
+.workspace .saved {margin:0;padding:0;background:transparent;border:0;border-bottom:1px solid var(--pot-line);border-radius:0}
+.workspace .saved summary {min-height:64px}
+.workspace .saved .amount {font-size:1.125rem}
+.blank {padding:20px 0;border:0;border-top:1px solid var(--pot-line);border-radius:0;background:transparent}

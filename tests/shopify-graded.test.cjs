@@ -63,3 +63,43 @@ test('bulk offers, grading accessories and replacement labels are excluded wheth
     assert.deepEqual(result.offers,[],level);
   }
 });
+
+test('graded Shopify results keep the timestamped observation across expiry and manual refresh, and discard it on navigation',async t=>{
+  const mount=require('./helpers/shopifyBuyingUiHarness.cjs');
+  const start=Date.parse('2026-12-04T01:00:00Z');
+  t.mock.timers.enable({apis:['Date'],now:start});
+  const events=new EventTarget(),document=new EventTarget(),timers=new Map(),requests=[];
+  let nextTimer=0;
+  events.document=document;
+  events.setTimeout=(fn,ms)=>{const id=++nextTimer;timers.set(id,{fn,ms});return id;};
+  events.clearTimeout=id=>timers.delete(id);
+  const intent={language:'ja',grader:'PSA',grade:'10',currency:'USD',priceMinor:30000,comparison:'lt',priceBasis:'item_ask'};
+  const pending=(route,body,signal)=>new Promise((resolve,reject)=>requests.push({resolve,reject,signal,body}));
+  const result=(amount,when=Date.now())=>({checkedProducts:3,checkedVariants:3,observedAt:new Date(when).toISOString(),expiresAt:new Date(when+60000).toISOString(),
+    offers:[{variantId:'123',title:'Sample graded card',priceMinor:amount,seller:'Sample shop',url:'https://example.com/products/test',printingHint:'Pikachu'}]});
+  const ui=mount('ShopifyGradedListings.tsx',{intent,onFindPrinting(){}},{'../../pokemonClient':{pokemonApi:pending},'react-dom':{flushSync:fn=>fn()}},{window:events});
+  t.after(()=>ui.dispose());
+  const tick=async()=>{await new Promise(setImmediate);ui.update({});};
+  assert.equal(requests.length,1);
+  requests[0].resolve(result(28000));await tick();
+  assert.match(ui.html,/Checked <time/);assert.match(ui.html,/\$280\.00/);
+  assert.ok([...timers.values()].some(({ms})=>ms===60000));
+  t.mock.timers.tick(60001);
+  for (const {fn} of timers.values()) fn();
+  ui.update({});
+  assert.match(ui.html,/Last seen <time/);assert.match(ui.html,/Prices and stock may have changed/);
+  assert.match(ui.html,/\$280\.00/);assert.equal(requests.length,1);
+  ui.click('Refresh Shopify prices');assert.match(ui.html,/Refreshing Shopify prices/);assert.match(ui.html,/\$280\.00/);
+  requests[1].reject(Error('temporary'));await tick();
+  assert.match(ui.html,/Refresh failed/);assert.match(ui.html,/\$280\.00/);
+  ui.click('Refresh Shopify prices');requests[2].resolve(result(25000));await tick();
+  assert.match(ui.html,/Checked <time/);assert.match(ui.html,/\$250\.00/);assert.doesNotMatch(ui.html,/\$280\.00|Last seen/);
+  ui.click('Refresh Shopify prices');events.dispatchEvent(new Event('pagehide'));ui.update({});
+  assert.ok(requests[3].signal.aborted);assert.doesNotMatch(ui.html,/Sample graded card|\$250\.00/);
+  const restore=new Event('pageshow');Object.defineProperty(restore,'persisted',{value:true});events.dispatchEvent(restore);
+  requests[3].resolve(result(10000));await tick();assert.doesNotMatch(ui.html,/\$100\.00/);assert.equal(requests.length,4);
+  ui.click('Refresh Shopify prices');ui.update({intent:{...intent,grade:'9'}});
+  assert.ok(requests[4].signal.aborted);assert.equal(requests[5].body.shopify_graded_search.grade,'9');
+  requests[4].resolve(result(5000));await tick();assert.doesNotMatch(ui.html,/\$50\.00/);
+  requests[5].resolve(result(13000,Date.now()-61000));await tick();assert.match(ui.html,/Last seen <time/);assert.match(ui.html,/\$130\.00/);
+});

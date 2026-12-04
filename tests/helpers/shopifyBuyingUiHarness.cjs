@@ -4,7 +4,7 @@ const {renderToStaticMarkup}=require('react-dom/server');
 function walk(node,predicate,result=[]){if(Array.isArray(node))node.forEach(n=>walk(n,predicate,result));else if(React.isValidElement(node)){if(predicate(node))result.push(node);walk(node.props.children,predicate,result);}return result;}
 module.exports=function componentHarness(name,initial,dependencies={},environment={}){
  const cells=[],effects=[];let cursor=0,dirty=false,tree,props=initial;
- const hooks={...React,useState(v){const i=cursor++;if(!(i in cells))cells[i]={value:typeof v==='function'?v():v};return[cells[i].value,n=>{const next=typeof n==='function'?n(cells[i].value):n;if(!Object.is(next,cells[i].value)){cells[i].value=next;dirty=true;}}];},useCallback(fn,deps){
+ const hooks={...React,useContext(context){return environment.contextValue?.(context) ?? null;},useState(v){const i=cursor++;if(!(i in cells))cells[i]={value:typeof v==='function'?v():v};return[cells[i].value,n=>{const next=typeof n==='function'?n(cells[i].value):n;if(!Object.is(next,cells[i].value)){cells[i].value=next;dirty=true;}}];},useCallback(fn,deps){
     const i=cursor++,old=cells[i];
     if(!old||deps.some((v,j)=>!Object.is(v,old.deps[j])))cells[i]={deps,value:fn};
     return cells[i].value;

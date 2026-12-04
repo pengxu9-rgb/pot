@@ -205,24 +205,60 @@ test("the private Dark Charizard comparison displays both available Shopify card
   assert.match(h.html,/Grade unknown/);
   assert.equal(h.find(e=>e.type==="a"&&e.props.children==="View listing ↗").length,2);
   assert.doesNotMatch(h.html,/Show Shopify listings|Lowest of|Buy here/);
+  const firstCard=h.html.match(/<article\b[^>]*>[\s\S]*?<\/article>/)?.[0]||"";
+  const details=firstCard.indexOf("<details");
+  assert.ok(details>0);
+  for(const label of ["View listing", "Grade unknown"]){
+    assert.ok(firstCard.indexOf(label)>=0 && firstCard.indexOf(label)<details,label+" is visible before listing details");
+  }
+  assert.match(firstCard.slice(0,details),/printing unconfirmed|Card version needs checking/);
+  assert.match(firstCard.slice(details),/Compare details/);
+  assert.ok(h.html.indexOf("Offer sort order")>h.html.lastIndexOf("</article>"));
+
+});
+
+test("merchant thumbnail failure tries each image of the same observation before its catalog reference",t=>{
+  const board=require("./helpers/comparisonBoardHarness.cjs");
+  const {card,product}=require("./shopifyCatalogSamples.cjs");
+  const {normalizeCatalog}=require("../src/lib/pokemon/shopifyCatalog.cjs");
+  const React=require("react"), merchant=product();
+  const media=merchant.variants[0].media, first=media[0].url;
+  const second=first.replace("front","back");
+  media.push({...media[0],url:second});
+  const now=Date.now(), research=normalizeCatalog({products:[merchant]},card,{now});
+  assert.equal(research.offers[0].listing_photos.length,2);
+  const h=board({offers:research.offers,research,cardId:card.card_id,cardLayout:true,clock:now,
+    referenceArtwork:React.createElement("img",{src:"/card-reference.png",alt:""})});
+  t.after(()=>h.dispose());
+  const image=url=>h.find(node=>node.type==="img"&&node.props.src===url)[0];
+  const failure=image(first).props.onError;failure();h.update({});
+  assert.ok(image(second));assert.match(h.html,/Shopify stores · Merchant image/);
+  failure();h.update({});assert.ok(image(second),"a repeated error for the first image cannot skip the second");
+  image(second).props.onError();h.update({});assert.ok(image("/card-reference.png"));
+  assert.match(h.html,/Shopify stores · Card reference/);
+  const next=normalizeCatalog({products:[merchant]},card,{now:now+1000});
+  h.update({offers:next.offers,research:next,clock:now+1000});assert.ok(image(first));
 });
 
 test("the eBay offer card exposes live image provenance, seller grade, uncertainty, and the original listing",t=>{
   const React=require("react");
   const offer={title:"Pokémon Dark Charizard 21/82 Team Rocket PSA 9",url:source,priceMinor:8500,
-    photoUrls:["https://i.ebayimg.com/images/g/test/s-l500.jpg"]};
-  const h=mount("EbayOfferDetails.tsx",{offer,featured:true,summaryNote:"Finish and edition unverified",
+    photoUrls:["https://i.ebayimg.com/images/g/test/front.jpg","https://i.ebayimg.com/images/g/test/back.jpg"]};
+  const h=mount("EbayOfferDetails.tsx",{offer,featured:true,
     matchReason:"Seller title matches the card name, set and number.",referenceArtwork:React.createElement("img",{src:"/card-reference.png",alt:""})});
   t.after(()=>h.dispose());
   assert.match(h.html,/eBay US · Listing photo/);
   assert.match(h.html,/PSA 9 · seller claim/);
-  assert.match(h.html,/Finish and edition unverified/);
+  assert.doesNotMatch(h.html,/finish and edition unverified|does not verify/i);
   assert.match(h.html,/\$85\.00/);
   assert.equal(h.find(e=>e.type==="a"&&e.props.children==="View listing ↗")[0].props.href,source);
   h.find(e=>e.type==="button"&&e.props["aria-label"]==="Review eBay listing and photos")[0].props.onClick();
   h.update({});
   assert.equal(h.find(e=>e.type==="details")[0].props.open,true);
-  h.find(e=>e.type==="img"&&e.props.src===offer.photoUrls[0])[0].props.onError();
+  const failFirst=h.find(e=>e.type==="img"&&e.props.src===offer.photoUrls[0])[0].props.onError;
+  failFirst();h.update({});failFirst();h.update({});
+  assert.match(h.html,/eBay US · Listing photo/);
+  h.find(e=>e.type==="img"&&e.props.src===offer.photoUrls[1])[0].props.onError();
   h.update({});
   assert.match(h.html,/eBay US · Card reference/);
 });

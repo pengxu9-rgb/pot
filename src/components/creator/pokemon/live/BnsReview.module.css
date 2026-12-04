@@ -17,3 +17,10 @@
 :global([data-pot-shopper]) .review button:is(:enabled,:disabled),
 :global([data-pot-shopper]) .review>a,
 :global([data-pot-shopper]) .review a.manualEntry {color:var(--pot-ink);background:var(--pot-mint);border-color:var(--pot-mint)}
+
+.screenReader {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.testLabel {font-size:.8125rem;font-weight:600}
+.breakdown {border-block:1px solid var(--pot-line,currentColor);margin:12px 0}
+.breakdown>summary {cursor:pointer;padding:10px 0;font-weight:600}
+:global([data-pot-shopper]) .review .testLabel {color:var(--pot-mint)}
+:global([data-pot-shopper]) .review .total dd {font-size:1.5rem;line-height:1.2;font-variant-numeric:tabular-nums}

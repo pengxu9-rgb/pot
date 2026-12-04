@@ -22,7 +22,7 @@ const BOOT_RETRY="beta_limit_unavailable",BOOT_ATTEMPTS=2,BOOT_BACKOFF_MS=1500;
 import type {GradedIntent} from "./GradedListingSearch";
 type Sheet="offers"|"compare"|"preferences"|"saved"|"history"|"handoff"|"psa"|"certificate-evidence"|null;
 export type CatalogDraft={text:string;cards:Card[];product_urls:string[];grade:string;catalogOnly?:boolean;total?:number;relaxed?:string};
-export default function useMobileAgent({selectedMarketSources,customGradeFilter,browsingBeta=false,readOnlyOffers=false,readOnlySources=["snkrdunk"],shopifyEnabled=false,shopifyBuyingEnabled=false,soldReferenceEnabled=false,manualMercariHandoff=false,bnsSandboxPreview=false}:{selectedMarketSources?:string[];customGradeFilter?:{selectPsaGrade:(grade:string)=>boolean};browsingBeta?:boolean;readOnlyOffers?:boolean;readOnlySources?:string[];shopifyEnabled?:boolean;shopifyBuyingEnabled?:boolean;soldReferenceEnabled?:boolean;manualMercariHandoff?:boolean;bnsSandboxPreview?:boolean}={}){
+export default function useMobileAgent({selectedMarketSources,customGradeFilter,marketReadPreview=false,browsingBeta=false,readOnlyOffers=false,readOnlySources=["snkrdunk"],shopifyEnabled=false,shopifyBuyingEnabled=false,soldReferenceEnabled=false,manualMercariHandoff=false,bnsSandboxPreview=false}:{selectedMarketSources?:string[];customGradeFilter?:{selectPsaGrade:(grade:string)=>boolean};marketReadPreview?:boolean;browsingBeta?:boolean;readOnlyOffers?:boolean;readOnlySources?:string[];shopifyEnabled?:boolean;shopifyBuyingEnabled?:boolean;soldReferenceEnabled?:boolean;manualMercariHandoff?:boolean;bnsSandboxPreview?:boolean}={}){
   const router=useRouter(),params=useSearchParams(),desired=params.get("conversation");
   const [transportPending,setTransportPending]=useState(false),[psaPending,setPsaPending]=useState(false),[ready,setReady]=useState(false),[error,setError]=useState(""),[pending,setPending]=useState(""),[thread,setThread]=useState<Conversation|null>(null),
     [history,setHistory]=useState<ConversationSummary[]>([]),[bookmarks,setBookmarks]=useState<Bookmark[]>([]),[bookmarkUnverified,setBookmarkUnverified]=useState(false),
@@ -32,7 +32,7 @@ export default function useMobileAgent({selectedMarketSources,customGradeFilter,
     [localTurn,setLocalTurn]=useState<{asked:string;answer:string;lang:string}|null>(null);
   const generation=useRef(0),refreshRead=useRef(0),flight=useRef<AbortController|null>(null),running=useRef(false),nativeGrade=useRef(""),typedGrade=useRef<string|null>(null),lastLanguage=useRef("unknown"),researchUrlContext=useRef<{cardId:string;urls:string[]}|null>(null),threadRef=useRef(thread);threadRef.current=thread;
   const transportRunning=useRef(false);
-  const transport=useConversationCommerce(thread,adopt,()=>setReady(false),busy=>{transportRunning.current=busy;setTransportPending(busy);},readOnlyOffers&&bnsSandboxPreview);
+  const transport=useConversationCommerce(thread,adopt,()=>setReady(false),busy=>{transportRunning.current=busy;setTransportPending(busy);},readOnlyOffers&&bnsSandboxPreview,marketReadPreview);
   const [gradedOfferSearch,setGradedOfferSearch]=useState<{cardId:string;intent:GradedIntent}|null>(null);
   const [requestedMarkets,setRequestedMarkets]=useState<{cardId:string;sources:string[]}|null>(null);
   const enabledPrimary=readOnlyOffers?readOnlySources:["mercari","snkrdunk","ebay"];
@@ -230,11 +230,11 @@ export default function useMobileAgent({selectedMarketSources,customGradeFilter,
     const grade=typedGrade.current??shared.nativePsaGrade(threadRef.current?.workspace?.result?.preferences);flow.setGrade(grade);
     let agent=false;
     await task("catalog",async(signal,current)=>{
-      let result=await api<{cards:Card[]}>("catalog/search",{q,offset:0},signal),relaxed="";
+      let result=await api<{cards:Card[]}>("catalog/search",{q,offset:0,printing_lookup:true},signal),relaxed="";
       // Nothing matched every word: try once more without the question's own words, and say so beside the choices.
       // Without a URL, that second try is used only when it still names a printing by its number.
       if(!result.cards.length&&current()){const q2=shared.questionlessQuery(text.normalize("NFKC"));
-        if(q2&&q2!==q&&(!toAgent||shared.relaxedNamesPrinting(q2))){const second=await api<{cards:Card[]}>("catalog/search",{q:q2,offset:0},signal);if(second.cards.length){result=second;relaxed=q2;}}}
+        if(q2&&q2!==q&&(!toAgent||shared.relaxedNamesPrinting(q2))){const second=await api<{cards:Card[]}>("catalog/search",{q:q2,offset:0,printing_lookup:true},signal);if(second.cards.length){result=second;relaxed=q2;}}}
       if(!current())return;
       if(!result.cards.length&&toAgent){agent=true;return;}
       setDraft({text,cards:result.cards.slice(0,12),product_urls:urls,grade,...(relaxed?{relaxed}:{})});
@@ -252,7 +252,7 @@ export default function useMobileAgent({selectedMarketSources,customGradeFilter,
   }
   async function searchCatalog(query:string){
     clearCurrent();
-    await task("catalog",async(signal,current)=>{const result=await api<{cards:Card[];total:number}>("catalog/search",{q:query,offset:0},signal);if(current())setDraft({text:query,cards:result.cards.slice(0,12),product_urls:[],grade:"",catalogOnly:true,total:result.total});});
+    await task("catalog",async(signal,current)=>{const result=await api<{cards:Card[];total:number}>("catalog/search",{q:query,offset:0,printing_lookup:true},signal);if(current())setDraft({text:query,cards:result.cards.slice(0,12),product_urls:[],grade:"",catalogOnly:true,total:result.total});});
   }
   // turn: the shopper's line and Pot's answer that led to this check, shown beside it; any earlier pair goes.
   async function researchCard(value:Card,urls?:string[],requestedGrade?:string,turn?:{asked:string;answer:string;lang:string},intent?:GradedIntent){
@@ -266,7 +266,7 @@ export default function useMobileAgent({selectedMarketSources,customGradeFilter,
     const grade=requestedGrade??(customGradeFilter?"":shared.gradeForResearch({cardId:value.card_id,draft,currentCardId:card?.card_id,researchCardId:flow.research?.card_id,currentGrade:flow.grade,restored:restoredResearchAnchor,preferences:threadRef.current?.workspace?.result?.preferences,typedGrade:typedGrade.current}));
     flow.setGrade(grade);setRestoredResearchAnchor(false);setDraft(null);setCard(value);setCertificate("");setSheet("compare");setError("");
     const query=shared.cardResearchQuery(value,grade?`PSA ${grade}`:"");
-    shopify.reset();
+    if(!checkShopify||card?.card_id!==value.card_id)shopify.reset();
     setRequestedMarkets({cardId:value.card_id,sources:selectedSources});
     if(!primaryMarkets.length)flow.reset();
     if(!selectedSources.length){soldReference.reset();return;}
@@ -402,6 +402,8 @@ export default function useMobileAgent({selectedMarketSources,customGradeFilter,
   function toggleCompare(id:string){if(!canAct())return;setCompareIds(prev=>prev.includes(id)?prev.filter(v=>v!==id):prev.length<2?[...prev,id]:[prev[1],id]);}
   const messages=thread?.messages||[],cards=[...new Map([...messages.flatMap(m=>m.cards||[]),...(draft?.cards||[]),...bookmarks.map(b=>b.card),...(card?[card]:[])].map(c=>[c.card_id,c])).values()].slice(0,100),
     latestCatalogMessage=[...messages].reverse().find(m=>m.role==="assistant"&&!m.commerce&&m.status==="accepted"),feedback=thread?.workspace?.collecting_feedback||{};
+  // A full history or shortlist must leave room for the printing currently open in seller comparison.
+  if (card && cards.length===100 && !cards.some(item=>item.card_id===card.card_id)) cards[cards.length-1]=card;
   const restoringConversation=!ready&&!!desired&&!thread;
   const gradeBrief=typedGradeShown===null?(thread?.workspace?gradePreference||"Any grade":"Your brief")
     : typedGradeShown?`PSA ${typedGradeShown} · this chat`:"Any grade · this chat";

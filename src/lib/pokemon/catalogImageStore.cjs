@@ -6,6 +6,9 @@ const { cloudTestScope, TEST_BUCKET } = require("./cloudTestScope.cjs");
 const { metadataToken } = require("./googleObjectBackend.cjs");
 const { betaScope, IMAGE_BUCKET } = require("./betaScope.cjs");
 const ORIGIN = "https://storage.googleapis.com";
+// A cold image body can spend longer than 8 seconds in transit. The caller
+// also enforces the full catalog request deadline and cancellation signal.
+const IMAGE_READ_MS = 16000;
 const MAX_IMAGE = 8 * 1024 * 1024;
 const fail = (code) => { throw Object.assign(new Error(code), { code }); };
 const sha = (value) => typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
@@ -78,9 +81,9 @@ async function bytes(response, limit, signal) {
 }
 
 function createCatalogImageStore({ config, fetchImpl = fetch,
-  getAccessToken = metadataToken(fetchImpl), now = Date.now, ioMs = 8000 } = {}) {
+  getAccessToken = metadataToken(fetchImpl), now = Date.now, ioMs = IMAGE_READ_MS, onTimeout = event => console.warn(JSON.stringify(event)) } = {}) {
   validateConfiguration(config, now());
-  if (!Number.isInteger(ioMs) || ioMs < 1 || ioMs > 8000)
+  if (!Number.isInteger(ioMs) || ioMs < 1 || ioMs > IMAGE_READ_MS)
     fail("invalid_catalog_image_store_configuration");
   const fixed = Object.freeze({ ...config });
   const alive = () => {
@@ -100,6 +103,7 @@ function createCatalogImageStore({ config, fetchImpl = fetch,
       if (signal?.aborted) abort();
       signal?.addEventListener("abort", abort, { once: true });
       const remaining = Math.min(ioMs, fixed.expiresAt - now());
+      let stage = "token";
       const timer = setTimeout(() => controller.abort(), remaining);
       try {
         controller.signal.throwIfAborted();
@@ -120,6 +124,7 @@ function createCatalogImageStore({ config, fetchImpl = fetch,
           }
           return response;
         };
+        stage = "metadata";
         const response = await get(path + "?fields=name,bucket,generation,size");
         if (!(response.headers.get("content-type") || "").toLowerCase().startsWith("application/json"))
           fail("catalog_image_store_unavailable");
@@ -132,6 +137,7 @@ function createCatalogImageStore({ config, fetchImpl = fetch,
           typeof metadata.generation !== "string" || typeof metadata.size !== "string" ||
           !/^[1-9][0-9]{0,7}$/.test(metadata.size) || Number(metadata.size) > MAX_IMAGE)
           fail("catalog_image_store_unavailable");
+        stage = "media";
         const image = await get(path + "?alt=media&generation=" + metadata.generation);
         const body = await bytes(image, MAX_IMAGE, controller.signal);
         alive();
@@ -140,7 +146,12 @@ function createCatalogImageStore({ config, fetchImpl = fetch,
           fail("catalog_media_hash_changed");
         return { body, object_key: key, generation: metadata.generation, driver: "gcs" };
       } catch (error) {
-        if (controller.signal.aborted) fail("catalog_image_store_timeout");
+        if (controller.signal.aborted) {
+          if (!signal?.aborted) {
+            try { onTimeout({kind:"catalog_image_read_timeout", stage}); } catch { /* Diagnostics are optional. */ }
+          }
+          fail("catalog_image_store_timeout");
+        }
         if (/^(?:catalog_image_store_|catalog_media_hash_changed|invalid_catalog_media_evidence)/.test(error?.code || "")) throw error;
         fail("catalog_image_store_unavailable");
       } finally {

@@ -111,7 +111,7 @@ test('a response settling before the hidden event cannot display results or reta
 });
 
 test('hidden entry gates start no request and keep the completed list, including for stale UI callbacks',async t=>{
- // 2026-11-12: a completed list is kept through a tab switch (released only by the ten-minute display window). The guards
+ // A completed list stays through a tab switch. The guards
  // that remain: nothing is requested from a hidden tab, a read in flight is aborted, and returning does not retry.
  for(const entry of ['consumer','detail','product']){
   let calls=0;const h=harness('shopper/useShopifyCatalog.ts',{props:{enabled:true,transport:async()=>{calls++;return fresh();}}});
@@ -123,8 +123,8 @@ test('hidden entry gates start no request and keep the completed list, including
   assert.equal(h.value.readState,'complete');assert.equal(h.value.released,null);assert.equal(h.value.research.offers.length,1);assert.equal(h.value.research.offers[0],offer,'the same row object stays; nothing was re-read');
   const ui=render(snapshot(h.value));assert.match(ui.html,/Return to this tab to check Shopify/);assert.equal(ui.readAgain,undefined,'no refresh control is offered from a hidden tab that still shows its list');
   h.show();await h.settle();assert.equal(calls,1,'returning visible does not retry');assert.equal(h.value.research.offers.length,1);
-  // The ten-minute display window still releases the kept list, hidden or not, with no request.
-  h.hide();await h.settle();h.expire();await h.settle();assertDataFree(h.value);assert.equal(h.value.released.reason,'expired');assert.equal(calls,1);
+  // Real navigation clears the hidden document without another read.
+  h.hide();await h.settle();h.pagehide();await h.settle();assertDataFree(h.value);assert.equal(calls,1);
  }
 });
 

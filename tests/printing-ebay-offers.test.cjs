@@ -11,11 +11,13 @@ function panel(fetch){
   useEffect(effect,deps){const i=index++,old=cells[i];
    if(!old||old.deps.some((value,j)=>value!==deps[j])){old?.stop?.();effects.push(()=>{cells[i]={deps,stop:effect()};});}}
  };
- const window={addEventListener:(name,fn)=>listeners.set(name,fn),removeEventListener:name=>listeners.delete(name),setTimeout:()=>1,clearTimeout(){}};
+ let expire;
+ const window={addEventListener:(name,fn)=>listeners.set(name,fn),removeEventListener:name=>listeners.delete(name),setTimeout:fn=>{expire=fn;return 1;},clearTimeout(){}};
  vm.runInNewContext(compiled,{module:m,exports:m.exports,fetch,window,document:window,Date,Intl,URL,AbortController,require(name){
   if(name==='react')return hooks;
   if(name==='react/jsx-runtime')return jsx;
-  if(name==='react-dom')return {flushSync:fn=>fn()};
+  if(name==='react-dom')return {flushSync:fn=>fn(),createPortal:(children,container)=>jsx.jsx('test-portal',{children,container})};
+  if(name==='@/lib/pokemon/ebayRetryNotice.cjs')return require('../src/lib/pokemon/ebayRetryNotice.cjs');
   if(name==='@/lib/pokemon/listingEvidence.cjs')return require('../src/lib/pokemon/listingEvidence.cjs');
   if(name==='@/lib/pokemon/ebayPrintingMatch.cjs')return require('../src/lib/pokemon/ebayPrintingMatch.cjs');
   if(name==='next/link'||name==='./EbayOfferDetails')return ()=>null;
@@ -23,7 +25,7 @@ function panel(fetch){
   if(name.endsWith('.css'))return {};
   throw Error(name);
  }});
- return {printing:m.exports.PrintingEbayOffers,hide:()=>listeners.get('pagehide')(),render(props){
+ return {printing:m.exports.PrintingEbayOffers,hide:()=>listeners.get('pagehide')(),expire:()=>expire(),render(props){
   index=0;const result=m.exports.default(props);while(effects.length)effects.shift()();return result;
  }};
 }
@@ -34,6 +36,24 @@ function find(node,type){
  return null;
 }
 const card={name:'ピカチュウ',language:'ja',set_code:'SV4A',collector_number:'236/190',card_id:'ja:SV4A:236/190:unknown'};
+test('the in-app comparison reuses only the fresh, title-matched eBay asks and clears with the source panel',async()=>{
+ const {renderToStaticMarkup}=require('react-dom/server'),slot={};let reads=0;
+ const offers=['Japanese Pikachu S SV4a 236/190 PSA 10','Japanese Pikachu S SV4a 236/190 PSA 10',
+   'Japanese Pikachu S SV4a 236/190 PSA 9','Japanese Pikachu SV2a 025/165 PSA 10'].map((title,i)=>({
+   title,priceMinor:[3000,8000,100,50][i],url:'https://www.ebay.com/itm/'+String(123456789010+i)}));
+ const h=panel(async()=>{reads++;return Response.json({mode:'live',offers,observedAt:new Date().toISOString()});});
+ const props=h.printing({card,grade:'10',comparisonSlot:slot}).props,render=()=>h.render(props);
+ assert.equal(find(render(),'test-portal'),null);
+ await find(render(),'form').props.onSubmit({preventDefault(){}});
+ let portal=find(render(),'test-portal');
+ assert.equal(portal.props.container,slot);const markup=renderToStaticMarkup(portal.props.children);
+ assert.match(markup,/eBay US/);assert.match(markup,/2 title matches/);assert.match(markup,/\$30\.00–\$80\.00 USD/);
+ assert.match(markup,/unverified/);assert.doesNotMatch(markup,/1234567890|Japanese Pikachu|Buy here/);
+ assert.equal(find(h.render({...props,comparisonSlot:null}),'test-portal'),null);assert.equal(reads,1);
+ h.expire();assert.equal(find(render(),'test-portal'),null);
+ await find(render(),'form').props.onSubmit({preventDefault(){}});assert.ok(find(render(),'test-portal'));
+ h.hide();assert.equal(find(render(),'test-portal'),null);assert.equal(reads,2);
+});
 test('an explicit printing check sends only catalog search terms to the existing private eBay endpoint',async()=>{
  let release;const calls=[],h=panel(async(url,init)=>{calls.push({url,init});return await new Promise(resolve=>{release=resolve;});});
  const child=h.printing({card,grade:'10'}),view=h.render(child.props),submit=find(view,'form').props.onSubmit;
@@ -68,4 +88,32 @@ test('printing panel keeps only corroborating titles before rendering; manual se
  const section=find(h.render(props),'section'),status=section.props.children.flat(Infinity).find(n=>n?.type===jsx.Fragment);
  const results=status.props.children.find(n=>typeof n?.type==='function').props.results;
  assert.equal(results.offers.length,3);
+});
+
+test('a printing search can advance past a page with zero title matches', async () => {
+ const terms=[];
+ const h=panel(async (_url,options)=>{
+  const body=JSON.parse(options.body);
+  terms.push(body);
+  const offset=body.offset||0;
+  return Response.json({mode:'live',offers:[],observedAt:new Date().toISOString(),
+    coverage:{source:'ebay_us',maxListings:3,offset,nextOffset:offset?null:3,pageStatus:offset?'end':'more'}});
+ });
+ const props=h.printing({card,grade:'10'}).props;
+ await find(h.render(props),'form').props.onSubmit({preventDefault(){}});
+ const nav=find(h.render(props),'nav');
+ assert.ok(nav);
+ const next=find(nav,'button');
+ assert.equal(next.props.children,'Check more listings');
+ await next.props.onClick();
+ await new Promise(setImmediate);
+ assert.equal(find(find(h.render(props),'nav'),'button').props.children,'Previous listings');
+ assert.deepEqual(terms,[{query:terms[0].query},{query:terms[0].query,offset:3}]);
+});
+
+test('search-limit notices render the applicable wait for provider and local budgets', async () => {
+ const {ebayRetryNotice}=require('../src/lib/pokemon/ebayRetryNotice.cjs');
+ const reply=(code,wait)=>Response.json({error:code},{status:429,headers:{'retry-after':wait}});
+ assert.equal(await ebayRetryNotice(reply('ebay_upstream_usage_limit','75')),'eBay is limiting requests. Try again in 2 minutes.');
+ assert.equal(await ebayRetryNotice(reply('beta_usage_limit','7200')),'The eBay search limit was reached. Try again in 2 hours.');
 });

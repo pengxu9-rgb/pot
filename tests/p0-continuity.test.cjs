@@ -105,12 +105,11 @@ test('a later channel is appended below rows already on screen',()=>{
  assert.equal(order(true),true);assert.equal(order(false),false);
 });
 
-test('expiry and closing release rows to a count, hiding keeps them; a fresh search clears a placeholder',async t=>{
+test('hiding keeps rows, navigation clears the view and a fresh search clears the closed placeholder',async t=>{
  {const h=harness('shopper/useShopifyCatalog.ts',{props:{enabled:true,transport:async()=>three()}});t.after(()=>h.dispose());await h.settle();await h.value.check(card.card_id,'PSA 10');await h.settle();
   h.hide();await h.settle();assert.equal(h.value.research.offers.length,3,'a tab switch keeps a completed list');assert.equal(h.value.released,null);}
- for(const [act,reason] of [['expire','expired']]){const h=harness('shopper/useShopifyCatalog.ts',{props:{enabled:true,transport:async()=>three()}});t.after(()=>h.dispose());await h.settle();await h.value.check(card.card_id,'PSA 10');await h.settle();assert.equal(h.value.research.offers.length,3);
-  h[act]();await h.settle();assert.equal(h.value.research,null);assert.deepEqual({...h.value.released},{count:3,reason});assert.equal(h.value.error,'');
-  h.value.reset();await h.settle();assert.equal(h.value.released,null);}
+ {const h=harness('shopper/useShopifyCatalog.ts',{props:{enabled:true,transport:async()=>three()}});t.after(()=>h.dispose());await h.settle();await h.value.check(card.card_id,'PSA 10');await h.settle();
+  h.pagehide();await h.settle();assert.equal(h.value.research,null);assert.equal(h.value.released,null);assert.equal(h.value.error,'');}
  const h=harness('shopper/useShopifyCatalog.ts',{props:{enabled:true,transport:async()=>three()}});t.after(()=>h.dispose());await h.settle();await h.value.check(card.card_id,'PSA 10');await h.settle();
  h.value.release('closed');await h.settle();assert.deepEqual({...h.value.released},{count:3,reason:'closed'});
  await h.value.check(card.card_id,'PSA 10');await h.settle();assert.equal(h.value.released,null,'a successful full read replaces the placeholder');
@@ -125,12 +124,27 @@ test('a single-variant recheck replaces that one row and keeps the others on scr
  assert.equal(h.value.research.offers.length,3);assert.equal(h.value.released,null);assert.equal(n,2);
  assert.equal(h.value.research.offers[0],others[0]);assert.equal(h.value.research.offers[2],others[1]);
  assert.equal(h.value.research.offers[1].offer_id,target.offer_id);assert.notEqual(h.value.research.offers[1],target,'the rechecked row is the fresh response');
- assert.equal(h.value.research.checked_at,before.checked_at,'a recheck does not restart the ten-minute display window');
- h.expire();await h.settle();assert.deepEqual({...h.value.released},{count:3,reason:'expired'},'expiry releases the whole list');assert.equal(h.value.research,null);
+ assert.equal(h.value.research.checked_at,before.checked_at,'a one-row recheck preserves the other listings’ observation time');
+ h.expire();await h.settle();assert.equal(h.value.released,null);assert.equal(h.value.research.offers.length,3);
 });
 
-function bootHarness(api,shopify=require('./helpers/disabledShopifyHook.cjs')){const flow={running:{current:false},grade:'',country:'HK',region:'',research:null,bindingKey:'',error:'',pending:'',rows:[],reset(){},setError(){},setGrade(v){this.grade=v;},setCountry(){},setRegion(){},clearStoppedError(){}};
+function bootHarness(api,shopify=require('./helpers/disabledShopifyHook.cjs')){const flow={running:{current:false},grade:'',country:'HK',region:'',research:null,bindingKey:'',error:'',pending:'',rows:[],async researchOffers(){},reset(){},setError(){},setGrade(v){this.grade=v;},setCountry(){},setRegion(){},clearStoppedError(){}};
  return harness('shopper/useMobileAgent.ts',{props:{},api,dependencies:{'../live/useCommerceFlow':{__esModule:true,default:()=>flow},'../live/useConversationCommerce':{__esModule:true,default:()=>()=>{throw Error('commerce must not run');}},'./useShopifyCatalog':shopify}});}
+test('the selected printing keeps its artwork slot when the shortlist already contains one hundred other cards',async t=>{
+ const bookmarks=Array.from({length:100},(_,i)=>({card:{...card,card_id:`ja:SYN:${i+1}/100:holo`}}));
+ const h=bootHarness(async op=>{
+  if(op==='bootstrap')return {synthetic_demo:false};
+  if(op==='bookmark-list')return bookmarks;
+  if(op==='chat-list')return [];
+  throw Error('Unexpected ' + op);
+ });
+ t.after(()=>h.dispose());await h.settle();assert.equal(h.value.cards.length,100);
+ await h.value.researchCard(card,[]);await h.settle();
+ assert.equal(h.value.card.card_id,card.card_id);
+ assert.equal(h.value.cards.length,100);
+ assert.ok(h.value.cards.some(row=>row.card_id===card.card_id));
+ assert.deepEqual(Array.from(h.value.cards.slice(0,99),row=>row.card_id),bookmarks.slice(0,99).map(b=>b.card.card_id));
+});
 const limited=()=>Object.assign(Error('The beta could not check its usage limit. Please try again shortly.'),{code:'beta_limit_unavailable'});
 
 test('page load retries a usage-limit race once with the same reads and never shows the error',async t=>{

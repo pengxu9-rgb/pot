@@ -10,8 +10,8 @@ export default function ManualResearch() {
       .catch((e) => { if (!c.signal.aborted) setError(e.message); });
     return () => c.abort();
   }, []);
-  return <main style={{ maxWidth: 640, margin: "0 auto", padding: "24px 16px", color: "#252031" }}>
-    <h1 style={{fontSize:28,fontWeight:700,letterSpacing:-1}}>Pot <small style={{fontSize:14,fontWeight:400,letterSpacing:0}}> / card evidence</small></h1>
+  return <main className={s.researchPage} style={{ maxWidth: 720, margin: "0 auto", padding: "24px 16px 56px", color: "#f2f4f6", background: "#111419", minHeight: "100dvh", fontFamily: "system-ui, -apple-system, sans-serif" }}>
+    <h1 style={{fontSize:28,fontWeight:700,letterSpacing:-1}}>Pot <small style={{fontSize:14,fontWeight:400,letterSpacing:0,color:"#a5afbf"}}> / card evidence</small></h1>
     <p className={s.demo} role="status"><strong>Local read-only listing check.</strong> Real source observations, grouped by seller-claimed grade. Confirm the exact printing independently. Certificate checks remain separate from physical authenticity. Orders and payments disabled.</p>
     {error && <p role="alert" className={s.error}>{error}</p>}
     {!ready && !error && <p role="status">Starting your private research session…</p>}

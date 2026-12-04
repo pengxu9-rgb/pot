@@ -392,7 +392,14 @@ test("edition selection and historical chart render exact dated points, a readab
   const props={pending:false,error:"",standalone:true,onRead(){}};
   const reference={...base,card_id:"en:BASE5:021/082:normal",edition_choices:["first","unlimited"]};
   const choice=panel({...props,reference:{...reference,status:"no_match",reason:"edition_not_stated"}});
-  assert.match(choice,/Edition for sales history/);
+  assert.match(choice,/Edition for sales history/);assert.match(choice,/Choose an edition/);
+  for(const unavailable of [
+    panel({...props,reference:{...reference,status:"no_match",reason:"edition_not_stated",edition_choices:[]}}),
+    panel({...props,onRead:undefined,reference:{...reference,status:"no_match",reason:"edition_not_stated"}})
+  ]){
+    assert.doesNotMatch(unavailable,/Choose an edition|Edition for sales history/);
+    assert.match(unavailable,/doesn’t identify an edition/);
+  }
   assert.match(choice,/1st Edition/);assert.match(choice,/Unlimited/);assert.doesNotMatch(choice,/<svg/);
   const matched={...reference,status:"matched",edition:"first",history:{grade:"PSA 9",points:[]}};
   const empty=panel({...props,reference:matched});

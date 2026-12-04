@@ -1,5 +1,5 @@
 "use client";
-import {useState} from "react";
+import {useEffect, useRef, useState} from "react";
 import type {Handoff,Offer} from "@/lib/pokemon/commerceTypes";
 import s from "./BnsReview.module.css";
 const {handoffView}=require("@/lib/pokemon/bnsChatState.cjs");
@@ -12,13 +12,20 @@ const fees:Record<string,string>={items:"Item",supplier_fee:"Supplier fee",local
 const deliveryFees=new Set(["international_shipping","duties"]);
 export default function BnsReview({receipt,selectedOffer,selectionExpiresAt,clock=Date.now(),variantKey="",variantExpired=false,onChooseVariant,onContinue,onRefresh,onFinalCheck,pending=false,allowManual=false,country="HK",region="",manualMercariHandoff=false,bnsSandboxPreview=false,sandboxOrderAvailable=false}:{receipt:Handoff;selectedOffer?:Offer;selectionExpiresAt?:string;clock?:number;variantKey?:string;variantExpired?:boolean;onChooseVariant?:(index:number)=>void;onContinue?:()=>void;onRefresh?:()=>void;onFinalCheck?:()=>void;pending?:boolean;allowManual?:boolean;country?:string;region?:string;manualMercariHandoff?:boolean;bnsSandboxPreview?:boolean;sandboxOrderAvailable?:boolean}){
   const [copied,setCopied]=useState(false),view=handoffView(receipt,clock,selectionExpiresAt),provider=receipt.provider_result,quote=receipt.quote;
+  const totalRef=useRef<HTMLElementTagNameMap["dd"]>(null);
+  const displayedQuote=bnsSandboxPreview&&view.kind==="quote"?quote?.buyship.quote_id:null;
+  useEffect(()=>{
+    if(displayedQuote) totalRef.current?.focus();
+  },[displayedQuote]);
   const selectedEvidence=selectedOffer?offerEvidence(selectedOffer,clock):null;
   const mercariManual=manualMercariHandoff&&view.kind==="manual";
   const selectedGrade=selectedEvidence?.gradeKind==="slab"?`${selectedEvidence.gradeCompany} ${selectedEvidence.gradeValue}${selectedEvidence.specialLabel?` · ${selectedEvidence.specialLabel.replaceAll("_"," ")}`:""} · seller claim`:selectedEvidence?.gradeKind==="raw"?`Raw · ${selectedEvidence.sellerCondition||"condition not reported"}`:"Grade unknown";
   async function copy(){if(receipt.mode==="synthetic_fixture")return;try{await navigator.clipboard.writeText(receipt.product_url);setCopied(true);}catch{setCopied(false);}}
   return <section className={s.review} aria-label="Forwarder review" data-review-state={view.kind}>
     {receipt.mode==="synthetic_fixture"&&<p className={s.notice}><strong>Offline example.</strong> Sample data, no marketplace or provider contacted.</p>}
-    <span className={s.eyebrow}>{sandboxOrderAvailable?"2 · BNS SANDBOX QUOTE":"2 · BNS REVIEW · NO ORDER OR PAYMENT"}</span>{bnsSandboxPreview&&<p className={s.notice} data-sandbox-label="">{sandboxOrderAvailable?"Buy&Ship sandbox test quote. Review the test recipient and confirm below.":"Buy&Ship sandbox · test quote, not a real price. No order or payment is made."}</p>}<h3>{view.title}</h3><p role="status">{view.message}</p>
+    <h3 className={view.kind==="quote"&&bnsSandboxPreview?s.screenReader:undefined}>{view.title}</h3>
+    {bnsSandboxPreview&&<p className={s.testLabel} data-sandbox-label="">{sandboxOrderAvailable?"Buy&Ship sandbox test quote.":"Buy&Ship sandbox · test quote, not a real price. No order or payment is made."}</p>}
+    {view.kind!=="quote"&&<p role="status">{view.message}</p>}
     {selectedOffer&&<div aria-label="Selected seller listing"><strong>{selectedOffer.title}</strong><p>{sellerView(selectedOffer).label} · {selectedOffer.source} · #{selectedOffer.native_id}<br/>Grade: {selectedGrade}</p>{mercariManual&&<p>Mercari item price <strong>{money(selectedOffer.price_minor,selectedOffer.currency)}</strong><br/>{selectedEvidence?.availabilityLabel}</p>}</div>}
     {view.kind==="variant"&&<div className={s.variants}>
       <p>These are options within the selected seller listing. They do not resolve an ambiguous catalog printing.</p>
@@ -34,21 +41,23 @@ export default function BnsReview({receipt,selectedOffer,selectionExpiresAt,cloc
       {view.canRetry&&<button type="button" disabled={pending} onClick={onContinue}>Retry quote check</button>}
     </div>}
     {view.kind==="quote"&&quote&&<div className={s.quote}>
-      <h4>Item prices before delivery and fees</h4><dl><div><dt>Marketplace asking price</dt><dd>{amount(quote.listing?.ask)}</dd></div><div><dt>BNS-resolved item ask</dt><dd>{amount(quote.buyship.resolve_price)}</dd></div></dl>
-      {quote.buyship.resolve_price_differs_from_observation&&<p className={s.notice}>The provider-resolved item ask changed from the source observation. Review both amounts.</p>}
-      {quote.listing?.ask&&quote.buyship.resolve_price&&quote.listing.ask.currency!==quote.buyship.resolve_price.currency&&<p className={s.notice}>The currencies differ. These amounts are not a savings comparison.</p>}
-      {!!Object.keys(quote.buyship.variant_options||{}).length&&<p>Quoted option: {Object.entries(quote.buyship.variant_options||{}).map(([k,v])=>`${k}: ${v}`).join(" · ")}</p>}
-      {quote.buyship.variant_key&&<p>Provider option reference: {quote.buyship.variant_key}</p>}
+      <dl><div className={s.total}><dt>{Object.hasOwn(quote.buyship.components,"supplier_fee")?"Quoted delivered total":"Quote total"}</dt><dd ref={totalRef} tabIndex={-1} aria-label={`${Object.hasOwn(quote.buyship.components,"supplier_fee")?"Quoted delivered total":"Quote total"} ${amount(quote.buyship.grand_total)}`}>{amount(quote.buyship.grand_total)}</dd></div></dl>
       {quote.buyship.destination&&<p>Destination: {quote.buyship.destination.country}{quote.buyship.destination.state?` · ${quote.buyship.destination.state}`:""} · quantity one</p>}
-      <p>Unit price in account currency: <strong>{amount(quote.buyship.unit_price)}</strong></p>
-      <h4>BNS-reported item and service amounts</h4><dl>{Object.entries(quote.buyship.components).filter(([name])=>!deliveryFees.has(name)).map(([name,m])=><div key={name}><dt>{fees[name]||name.replaceAll("_"," ")}</dt><dd>{amount(m)}</dd></div>)}</dl>
-      <h4>International delivery</h4><dl>{Object.entries(quote.buyship.components).filter(([name])=>deliveryFees.has(name)).map(([name,m])=><div key={name}><dt>{fees[name]}</dt><dd>{amount(m)}</dd></div>)}</dl>
-      <dl><div className={s.total}><dt>{Object.hasOwn(quote.buyship.components,"supplier_fee")?"Quoted delivered total":"Quote total"}</dt><dd>{amount(quote.buyship.grand_total)}</dd></div></dl>
-      <p className={s.notice}>{Object.hasOwn(quote.buyship.components,"supplier_fee")
-        ?"The delivered price includes the item, supplier fee, local and international shipping, duties and Buy&Ship’s fee. This amount applies until the quote expires."
-        :"This earlier quote omits the supplier fee breakdown. Request a fresh quote for the delivered total."}</p>
-      <p>Quoted {when(quote.buyship.quoted_at)}<br/>Expires {when(quote.buyship.expires_at)}{selectionExpiresAt&&Date.parse(selectionExpiresAt)<Date.parse(quote.buyship.expires_at)?<><br/>Recheck selection by {when(selectionExpiresAt)}</>:null}</p><details><summary>Quote reference</summary><small>{quote.buyship.quote_id}</small></details>
-      <p className={s.notice}>This quote binds the selected URL, provider option, quantity and destination. It does not independently confirm the seller&apos;s identity. Card identity, seller grade, certificate and physical authenticity remain unverified.</p>
+      {!!Object.keys(quote.buyship.variant_options||{}).length&&<p>Quoted option: {Object.entries(quote.buyship.variant_options||{}).map(([k,v])=>`${k}: ${v}`).join(" · ")}</p>}
+      <p>Expires {when(quote.buyship.expires_at)}{selectionExpiresAt&&Date.parse(selectionExpiresAt)<Date.parse(quote.buyship.expires_at)?<><br/>Recheck selection by {when(selectionExpiresAt)}</>:null}</p>
+      {!Object.hasOwn(quote.buyship.components,"supplier_fee")&&<p className={s.notice}>This earlier quote omits the supplier fee breakdown. Request a fresh quote for the delivered total.</p>}
+      {quote.buyship.resolve_price_differs_from_observation&&<p className={s.notice}>Item price changed from {amount(quote.listing?.ask)} to {amount(quote.buyship.resolve_price)}.</p>}
+      {quote.listing?.ask&&quote.buyship.resolve_price&&quote.listing.ask.currency!==quote.buyship.resolve_price.currency&&<p className={s.notice}>The currencies differ. These amounts are not a savings comparison.</p>}
+      <details className={s.breakdown}><summary>Price breakdown</summary>
+        <dl><div><dt>Marketplace asking price</dt><dd>{amount(quote.listing?.ask)}</dd></div><div><dt>BNS-resolved item ask</dt><dd>{amount(quote.buyship.resolve_price)}</dd></div>
+          <div><dt>Unit price in account currency</dt><dd>{amount(quote.buyship.unit_price)}</dd></div></dl>
+        <h4>Item and service fees</h4><dl>{Object.entries(quote.buyship.components).filter(([name])=>!deliveryFees.has(name)).map(([name,m])=><div key={name}><dt>{fees[name]||name.replaceAll("_"," ")}</dt><dd>{amount(m)}</dd></div>)}</dl>
+        <h4>International delivery</h4><dl>{Object.entries(quote.buyship.components).filter(([name])=>deliveryFees.has(name)).map(([name,m])=><div key={name}><dt>{fees[name]}</dt><dd>{amount(m)}</dd></div>)}</dl>
+        <p>Quoted {when(quote.buyship.quoted_at)}</p>
+        {quote.buyship.variant_key&&<p>Provider option reference: {quote.buyship.variant_key}</p>}
+        <details><summary>Quote reference</summary><small>{quote.buyship.quote_id}</small></details>
+      </details>
+      <p className={s.limit}>Seller identity, card authenticity and grade remain unverified.</p>
     </div>}
     {view.kind==="expired"&&onRefresh&&<button type="button" disabled={pending} onClick={onRefresh}>Research and choose again</button>}
     {receipt.mode==="synthetic_fixture"&&receipt.review_id&&onFinalCheck&&(view.kind==="manual"||view.kind==="quote")&&<button type="button" disabled={pending} onClick={onFinalCheck}>Recheck this example listing</button>}
