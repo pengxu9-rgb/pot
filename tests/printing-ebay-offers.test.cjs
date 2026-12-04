@@ -11,11 +11,12 @@ function panel(fetch){
   useEffect(effect,deps){const i=index++,old=cells[i];
    if(!old||old.deps.some((value,j)=>value!==deps[j])){old?.stop?.();effects.push(()=>{cells[i]={deps,stop:effect()};});}}
  };
- const window={addEventListener:(name,fn)=>listeners.set(name,fn),removeEventListener:name=>listeners.delete(name),setTimeout:()=>1,clearTimeout(){}};
+ let expire;
+ const window={addEventListener:(name,fn)=>listeners.set(name,fn),removeEventListener:name=>listeners.delete(name),setTimeout:fn=>{expire=fn;return 1;},clearTimeout(){}};
  vm.runInNewContext(compiled,{module:m,exports:m.exports,fetch,window,document:window,Date,Intl,URL,AbortController,require(name){
   if(name==='react')return hooks;
   if(name==='react/jsx-runtime')return jsx;
-  if(name==='react-dom')return {flushSync:fn=>fn()};
+  if(name==='react-dom')return {flushSync:fn=>fn(),createPortal:(children,container)=>jsx.jsx('test-portal',{children,container})};
   if(name==='@/lib/pokemon/listingEvidence.cjs')return require('../src/lib/pokemon/listingEvidence.cjs');
   if(name==='@/lib/pokemon/ebayPrintingMatch.cjs')return require('../src/lib/pokemon/ebayPrintingMatch.cjs');
   if(name==='next/link'||name==='./EbayOfferDetails')return ()=>null;
@@ -23,7 +24,7 @@ function panel(fetch){
   if(name.endsWith('.css'))return {};
   throw Error(name);
  }});
- return {printing:m.exports.PrintingEbayOffers,hide:()=>listeners.get('pagehide')(),render(props){
+ return {printing:m.exports.PrintingEbayOffers,hide:()=>listeners.get('pagehide')(),expire:()=>expire(),render(props){
   index=0;const result=m.exports.default(props);while(effects.length)effects.shift()();return result;
  }};
 }
@@ -34,6 +35,24 @@ function find(node,type){
  return null;
 }
 const card={name:'ピカチュウ',language:'ja',set_code:'SV4A',collector_number:'236/190',card_id:'ja:SV4A:236/190:unknown'};
+test('the in-app comparison reuses only the fresh, title-matched eBay asks and clears with the source panel',async()=>{
+ const {renderToStaticMarkup}=require('react-dom/server'),slot={};let reads=0;
+ const offers=['Japanese Pikachu S SV4a 236/190 PSA 10','Japanese Pikachu S SV4a 236/190 PSA 10',
+   'Japanese Pikachu S SV4a 236/190 PSA 9','Japanese Pikachu SV2a 025/165 PSA 10'].map((title,i)=>({
+   title,priceMinor:[3000,8000,100,50][i],url:'https://www.ebay.com/itm/'+String(123456789010+i)}));
+ const h=panel(async()=>{reads++;return Response.json({mode:'live',offers,observedAt:new Date().toISOString()});});
+ const props=h.printing({card,grade:'10',comparisonSlot:slot}).props,render=()=>h.render(props);
+ assert.equal(find(render(),'test-portal'),null);
+ await find(render(),'form').props.onSubmit({preventDefault(){}});
+ let portal=find(render(),'test-portal');
+ assert.equal(portal.props.container,slot);const markup=renderToStaticMarkup(portal.props.children);
+ assert.match(markup,/eBay US/);assert.match(markup,/2 title matches/);assert.match(markup,/\$30\.00–\$80\.00 USD/);
+ assert.match(markup,/unverified/);assert.doesNotMatch(markup,/1234567890|Japanese Pikachu|Buy here/);
+ assert.equal(find(h.render({...props,comparisonSlot:null}),'test-portal'),null);assert.equal(reads,1);
+ h.expire();assert.equal(find(render(),'test-portal'),null);
+ await find(render(),'form').props.onSubmit({preventDefault(){}});assert.ok(find(render(),'test-portal'));
+ h.hide();assert.equal(find(render(),'test-portal'),null);assert.equal(reads,2);
+});
 test('an explicit printing check sends only catalog search terms to the existing private eBay endpoint',async()=>{
  let release;const calls=[],h=panel(async(url,init)=>{calls.push({url,init});return await new Promise(resolve=>{release=resolve;});});
  const child=h.printing({card,grade:'10'}),view=h.render(child.props),submit=find(view,'form').props.onSubmit;

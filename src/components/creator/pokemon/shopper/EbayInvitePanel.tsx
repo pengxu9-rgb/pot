@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { flushSync } from "react-dom";
+import { createPortal, flushSync } from "react-dom";
 import { ArrowLeft, Search } from "lucide-react";
 import Link from "next/link";
 import EbayOfferDetails from "./EbayOfferDetails";
@@ -65,16 +65,17 @@ function errorMessage(status: number) {
   return "eBay search is temporarily unavailable. Try again in a moment.";
 }
 
-export function PrintingEbayOffers({card,grade="",standalonePage=false,referenceArtwork}:{card:Card;grade?:string;standalonePage?:boolean;referenceArtwork?:ReactNode}) {
+export function PrintingEbayOffers({card,grade="",standalonePage=false,referenceArtwork,comparisonSlot}:{card:Card;grade?:string;standalonePage?:boolean;referenceArtwork?:ReactNode;comparisonSlot?:HTMLElement|null}) {
   const target=printingSearch(card,grade);
   if(!target)return null;
-  return <EbayInvitePanel key={card.card_id+"|"+target.query} mode="live" printing={target} standalonePage={standalonePage} referenceArtwork={referenceArtwork}/>;
+  return <EbayInvitePanel key={card.card_id+"|"+target.query} mode="live" printing={target} standalonePage={standalonePage} referenceArtwork={referenceArtwork} comparisonSlot={comparisonSlot}/>;
 }
 
-export default function EbayInvitePanel({mode,printing,standalonePage=false,referenceArtwork}:{mode:Results["mode"];printing?:ReturnType<typeof printingSearch>;standalonePage?:boolean;referenceArtwork?:ReactNode}) {
+export default function EbayInvitePanel({mode,printing,standalonePage=false,referenceArtwork,comparisonSlot}:{mode:Results["mode"];printing?:ReturnType<typeof printingSearch>;standalonePage?:boolean;referenceArtwork?:ReactNode;comparisonSlot?:HTMLElement|null}) {
   const [query, setQuery] = useState("");
   const [state, setState] = useState<SearchState>({ status: "ready" });
   const request = useRef<AbortController | null>(null);
+  const panel = useRef<HTMLElement | null>(null);
   const searching = state.status === "searching";
 
   useEffect(() => {
@@ -139,6 +140,10 @@ export default function EbayInvitePanel({mode,printing,standalonePage=false,refe
       const results = parseResults(await response.json());
       if (controller.signal.aborted) return;
       if (results?.mode === mode) {
+        if (Date.parse(results.observedAt) + freshnessMs <= Date.now()) {
+          setState({status:"expired"});
+          return;
+        }
         const visible=printing?{...results,offers:results.offers.filter(offer=>matchesPrinting(printing,offer.title))}:results;
         setState({status:"results",query:term,results:visible});
       }
@@ -156,7 +161,9 @@ export default function EbayInvitePanel({mode,printing,standalonePage=false,refe
     {state.status==="expired" && <p className={styles.message} role="status">Search again for current listings.</p>}
     {state.status==="results" && <OfferResults query={state.query} results={state.results} printing={!!printing} referenceArtwork={referenceArtwork}/>}
   </>;
-  if (printing) return <section className={`${styles.results} ${styles.printingResults}`} aria-label="eBay US listings for the selected printing">
+  if (printing) return <section ref={panel} tabIndex={-1} className={`${styles.results} ${styles.printingResults}`} aria-label="eBay US listings for the selected printing">
+    {comparisonSlot && mode==="live" && state.status==="results" && createPortal(
+      <EbayComparison results={state.results} onReview={()=>{panel.current?.focus();panel.current?.scrollIntoView({block:"start"});}}/>,comparisonSlot)}
     <h3>eBay US</h3>
     {state.status==="ready"&&<p className={styles.resultMeta}>Not checked yet</p>}
     <form className={styles.form} method="post" onSubmit={search}>
@@ -199,6 +206,19 @@ export default function EbayInvitePanel({mode,printing,standalonePage=false,refe
       </section>
     </main>
   );
+}
+
+function EbayComparison({results,onReview}:{results:Results;onReview:()=>void}) {
+  const prices=results.offers.filter(row=>listingUrl(row.url)&&row.priceMinor>0).map(row=>row.priceMinor);
+  const low=Math.min(...prices), high=Math.max(...prices);
+  return <section className={styles.comparison} aria-label="eBay US candidate item prices">
+    <strong>eBay US</strong>
+    {prices.length>0 ? <>
+      <span className={styles.askRange}>{usd.format(low/100)}{low!==high && `–${usd.format(high/100)}`} USD</span>
+      <small>{prices.length} title {prices.length===1?"match":"matches"} · item {prices.length===1?"ask":"asks"} · finish and edition unverified</small>
+      <button type="button" onClick={onReview}>Review eBay listings</button>
+    </> : <small>No matching listing with a public price in this check.</small>}
+  </section>;
 }
 
 function OfferResults({ query, results, printing=false, referenceArtwork }: { query: string; results: Results; printing?:boolean; referenceArtwork?:ReactNode }) {

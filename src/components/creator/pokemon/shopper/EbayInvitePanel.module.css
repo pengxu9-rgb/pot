@@ -248,3 +248,21 @@
   background: var(--pot-hover, #232a34);
   color: var(--pot-muted, #a5afbf);
 }
+
+.comparison {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--pot-line, #37434d);
+  border-radius: 8px;
+}
+.comparison .askRange { font-weight: 650; font-variant-numeric: tabular-nums; }
+.comparison small { color: var(--pot-muted, #a5afbf); }
+.comparison button {
+  min-height: 36px;
+  padding: 0 4px;
+  color: inherit;
+  text-decoration: underline;
+}
