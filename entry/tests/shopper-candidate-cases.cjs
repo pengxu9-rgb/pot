@@ -10,6 +10,28 @@ module.exports = function registerCandidateTests({ harness, config, stable, regi
   const expires = () => new Date(Date.now() + 60000).toISOString();
   const open = (settings = {}) => harness({ candidate: 'true', expires: expires(), ...settings });
 
+  test('market preview admits catalog-anchored reads for the invited shopper within the window', async () => {
+    const entry = open({regular:'true', graded:'true', market:'true'});
+    const card_id = 'en:BASE5:021/082:normal';
+    const read = {card_id, query:'Dark Charizard', platforms:['snkrdunk','mercari'], comparison_action:'550e8400-e29b-41d4-a716-446655440000'};
+    const post = (path, data, extra={}) => entry.request(api+path,'POST',{origin,body:JSON.stringify(data),...extra});
+    for (const [path, data] of [
+      ['commerce/research',read], ['commerce/research',{card_id,query:'Dark Charizard',platforms:['shopify']}],
+      ['commerce/reference',{card_id,edition:'first',history_grade:'PSA 10'}],
+      ['ebay-invite-offers',{query:'Dark Charizard 21/82 Team Rocket English'}],
+    ]) {
+      assert.equal(await post(path,data),200);
+      assert.equal(entry.forwarded.at(-1).hostname,appHost);
+      assert.equal(await post(path,data,{assertion:''}),401);
+    }
+    for (const path of ['chat-create','commerce/handoff','commerce/select','commerce/sandbox-order','commerce/sandbox-order-status','shopify-choice'])
+      assert.equal(await post(path,read),404);
+    for (const change of [{product_urls:['https://example.com']},{card_id:'unrelated'},{platforms:['ebay']},{conversation:{}}])
+      assert.equal(await post('commerce/research',{...read,...change}),400);
+    assert.equal(await post('ebay-invite-offers',{query:'other'}),400);
+    assert.equal(await open({regular:'true',graded:'true'}).request(api+'commerce/research','POST',{origin,body:JSON.stringify(read)}),404);
+  });
+
   test('the ordinary signed-in shopper retains its price reference route', async () => {
     const entry = harness();
     const url = api + 'commerce/reference';

@@ -3,7 +3,7 @@ import {useCallback,useRef} from "react";
 import {pokemonApi as api} from "../../pokemonClient";
 import type {Conversation} from "@/lib/pokemon/types";
 import type {CommerceTransport} from "@/lib/pokemon/commerceTypes";
-export default function useConversationCommerce(thread:Conversation|null,onConversation:(value:Conversation)=>void,onUnavailable:()=>void,onBusyChange?:(busy:boolean)=>void,allowTemporaryComparison=false) {
+export default function useConversationCommerce(thread:Conversation|null,onConversation:(value:Conversation)=>void,onUnavailable:()=>void,onBusyChange?:(busy:boolean)=>void,allowTemporaryComparison=false, marketReadPreview=false) {
   const latest=useRef(thread),renderedId=useRef(thread?.id),generation=useRef(0);
   const queue=useRef<Promise<void>>(Promise.resolve()),needsSync=useRef<string|null>(null);
   const busyCount=useRef(0),temporaryComparison=useRef(false);
@@ -15,6 +15,10 @@ export default function useConversationCommerce(thread:Conversation|null,onConve
   }
   if(thread&&latest.current?.id===thread.id&&thread.version>=latest.current.version)latest.current=thread;
   const transport=useCallback<CommerceTransport>(async<T,>(operation:string,payload:unknown,signal?:AbortSignal)=>{
+    if (marketReadPreview) {
+      if (operation !== "commerce/research") throw Error("This preview supports listing searches only.");
+      return api<T>(operation,{...(payload as Record<string,unknown>),comparison_action:crypto.randomUUID()},signal);
+    }
     const requestedId=latest.current?.id,mine=generation.current,previous=queue.current;
     busyCount.current++;callbacks.current.onBusyChange?.(true);
     let release!:()=>void;queue.current=new Promise<void>(resolve=>{release=resolve;});
@@ -84,7 +88,7 @@ export default function useConversationCommerce(thread:Conversation|null,onConve
       if((error as {name?:string})?.name==="AbortError"&&!signal?.aborted)throw Error("This check could not finish. Refresh before continuing.");
       throw error;
     }finally{release();if(--busyCount.current===0)callbacks.current.onBusyChange?.(false);}
-  },[]);
+  },[marketReadPreview]);
   return Object.assign(transport,{isTemporaryComparison:()=>temporaryAllowed.current && temporaryComparison.current,invalidate:()=>{
     generation.current++;temporaryComparison.current=false;needsSync.current=latest.current?.id??null;
   },cancel:()=>{

@@ -536,7 +536,7 @@ class PublicMarketplaceCrawlTests(unittest.TestCase):
                 self.assertLessEqual(len(fetch.calls), 8)
 
     def test_ambiguous_mirror_title_is_not_excluded_at_discovery(self):
-        from pokemon_index.listing_evidence import conflicting_ball_mirror
+        from pokemon_index.marketplace_query import conflicting_ball_mirror
         for title in ("Master Ball [SV2a 153/165]", "Pikachu reverse holo", "モンボミラーではありません",
                       "ピカチュウ モンスターボールミラー / マスターボールミラー"):
             with self.subTest(title=title):
