@@ -32,7 +32,7 @@ test('requested grade, editions, species prefixes and numbers without denominato
 });
 test('printed promo numbers preserve their alphabetic series denominators',()=>{
  for(const [language,set,number] of [['ja','S-P','001/S-P'],['ja','SV-P','024/SV-P'],['en','MEP','001/mep'],
-  ['en','TEST','CC001/00025'],['en','TEST','XY150A/000211'],['en','TEST','DAR/103']]){
+  ['en','TEST','CC001/00025'],['en','TEST','XY150A/000211'],['en','TEST','DAR/103'],['en','SMA','SV49/SV94']]){
   const promo=printingSearch({name:language==='ja'?'ピカチュウ':'Pikachu',language,set_code:set,collector_number:number,card_id:[language,set,number,'normal'].join(':')});
   const title='Pikachu '+set+' '+number+' '+(language==='ja'?'Japanese':'English');
   assert.ok(matchesPrinting(promo,title),title);

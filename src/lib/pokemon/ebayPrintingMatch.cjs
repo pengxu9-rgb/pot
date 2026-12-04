@@ -14,6 +14,7 @@ const setKey=value=>normalized(value).toUpperCase().replace(/\d+/g,stripPadding)
 const coordinatePart='[a-z0-9]{1,16}(?:-[a-z0-9]{1,10})?';
 const coordinate=coordinatePart+'\\s*\\/\\s*'+coordinatePart;
 const numbers=new RegExp('(?<![a-z0-9/-])('+coordinate+')(?![a-z0-9/-])','giu');
+const markedNumbers=new RegExp('(?:#|\\bno\\.?\\s+)\\s*('+coordinatePart+')(?![a-z0-9/-])','giu');
 const setCodes=/(?<![a-z0-9])(?:SV|SM|SWSH|XY|CP|BW|DP|PCG|BASE|ME|M|S|E)\d{1,2}(?:\.\d{1,2})?[a-z]?(?![a-z0-9])/giu;
 const languages={
  ja:/\b(?:Japanese|JPN|JP|JA)\b|日本語|日(?:本)?版|日文/iu,
@@ -59,7 +60,9 @@ function matchesPrinting(target,title){
  if(new RegExp('\\b(?:not|except|excluding|without|unlike|instead of)\\s+(?:from\\s+)?(?:(?:the|a|an)\\s+)?#?(?:'+identityTerms+')(?![a-z0-9])','iu').test(text))return false;
  if(new RegExp('(?:'+identityTerms+')\\s*(?:では(?:ありません|ない|なく|無い)|じゃない)','iu').test(text))return false;
  if(nonCardMerchandise(text,target.names[0])||wordingCautions(text,target.names[0]).some(reason=>disallowed.has(reason)))return false;
- const seenSets=[...text.matchAll(setCodes)].map(hit=>setKey(hit[0]));
+ // Prefixes in collector numbers such as SV49/SV94 are not release codes.
+ const releaseText=text.replace(numbers,' ').replace(markedNumbers,' ');
+ const seenSets=[...releaseText.matchAll(setCodes)].map(hit=>setKey(hit[0]));
  if(seenSets.some(code=>code!==target.code))return false;
  const hasSet=seenSets.includes(target.code)||mentions(text,target.code)||target.setNames.some(name=>mentions(text,name));
  if(!hasSet)return false;
@@ -71,7 +74,7 @@ function matchesPrinting(target,title){
  // NM/Mint and English/Japanese are not printed coordinates. Catalog numbers
  // may have letters on either side, e.g. DAR/103, XY150A/000211 or 001/S-P.
  const claims=[...evidence.matchAll(numbers)].map(hit=>numberKey(hit[1])).filter(claim=>/\d/u.test(claim)||claim===target.number);
- const marked=[...evidence.matchAll(/(?:#|\bno\.?\s+)\s*([a-z]{0,4}\d{1,4}[a-z]?)(?![a-z\d/])/giu)].map(hit=>numberKey(hit[1]));
+ const marked=[...evidence.matchAll(markedNumbers)].map(hit=>numberKey(hit[1]));
  if(target.number.includes('/')){
   if(!claims.length||claims.some(number=>number!==target.number)||marked.some(number=>number!==target.number.split('/')[0]))return false;
  }else{
