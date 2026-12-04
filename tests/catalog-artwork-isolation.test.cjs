@@ -116,3 +116,12 @@ test("a failed image refreshes its current binding; stale and held evidence cann
   view().retry(ids[0], media);
   assert.equal(calls.length, 2);
 });
+
+test("nested explorer and seller views share the parent reference reads without sharing card details",()=>{
+  const referenceReads=new Map();
+  const ui=mount("../live/CurrentCards.tsx",{cards:[],children:null},{"../../pokemonClient":{pokemonApi:assert.fail}},{exportName:"CurrentCards",
+    contextValue:()=>({referenceReads,reads:new Map([[ids[0], {detail:first}]])})});
+  assert.equal(ui.tree.props.value.referenceReads,referenceReads);
+  assert.equal(ui.tree.props.value.reads.size,0);
+  ui.dispose();
+});

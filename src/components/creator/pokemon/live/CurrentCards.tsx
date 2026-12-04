@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import type { Card } from "@/lib/pokemon/types";
 import { pokemonApi as api } from "../../pokemonClient";
 import type { Detail } from "./LiveCollector";
@@ -26,7 +26,9 @@ export function CurrentCards({
 }) {
   const key = JSON.stringify([...new Set(cards.map((c) => c.card_id))]);
   const [state, setState] = useState<{ key: string; reads: Map<string, ArtworkRead> }>({ key: "", reads: new Map() });
-  const [referenceReads] = useState(()=>new Map<string,ReferenceRead>());
+  const parent = useContext(CurrentDetails);
+  const [localReferences] = useState(()=>new Map<string,ReferenceRead>());
+  const referenceReads = parent?.referenceReads ?? localReferences;
   const active = useRef<{ key: string; controller: AbortController; retrying: Set<string> } | null>(null);
   useEffect(() => {
     const controller = new AbortController();
