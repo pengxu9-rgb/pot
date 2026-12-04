@@ -109,3 +109,95 @@
   .prompts .arrow {order:3;margin-left:auto}
   .prompts span {gap:1px}
 }
+
+.welcome {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  max-width: 760px;
+  margin: 0 auto;
+  padding: 28px 0 20px;
+  gap: 20px;
+  text-align: center;
+  min-width: 0;
+}
+
+.welcome h2 {
+  color: #f2f4f6;
+  font-size: clamp(2rem, 4vw, 2.875rem);
+  letter-spacing: -0.03em;
+  line-height: 1.08;
+  margin: 0;
+}
+
+.welcome p {
+  color: #a5afbf;
+  font-size: 0.9375rem;
+  line-height: 1.5;
+  max-width: 60ch;
+  margin: 0;
+}
+
+@media (max-width: 640px) {
+  .welcome {
+    align-items: stretch;
+    text-align: left;
+    padding: 12px 0 16px;
+    gap: 16px;
+  }
+}
+
+.prompts {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  width: 100%;
+  max-width: 760px;
+  margin: 4px auto 0;
+}
+
+.prompts > * {
+  background-color: #181c23;
+  border: 1px solid rgba(165, 175, 191, 0.2);
+  border-radius: 12px;
+  padding: 14px 16px;
+  color: #f2f4f6;
+  text-align: left;
+  min-width: 0;
+  transition: border-color 160ms cubic-bezier(0.22, 1, 0.36, 1), transform 160ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.prompts > *:hover {
+  border-color: #65e8ba;
+  transform: translateY(-1px);
+}
+
+.prompts > *:focus-visible {
+  outline: 2px solid #ffd071;
+  outline-offset: 2px;
+}
+
+.prompts small, .prompts span {
+  color: #a5afbf;
+  font-size: 0.875rem;
+  line-height: 1.4;
+  overflow-wrap: break-word;
+}
+
+@media (max-width: 720px) {
+  .prompts {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .prompts > * {
+    transition: none;
+  }
+  .prompts > *:hover {
+    transform: none;
+  }
+}

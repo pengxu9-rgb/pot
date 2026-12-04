@@ -35,3 +35,17 @@
 .chartTable { overflow:auto; max-height:220px; }
 .chart table { width:100%; border-collapse:collapse; font-size:12px; }
 .chart th, .chart td { padding:4px; text-align:left; }
+
+:global([data-pot-shopper]) .chart {
+  background: #181c23;
+  padding: 12px;
+  border: 1px solid var(--pot-line);
+  border-radius: 8px;
+  font-variant-numeric: tabular-nums;
+}
+:global([data-pot-shopper]) .chartRange,
+:global([data-pot-shopper]) .credit {
+  color: #a5afbf;
+  font-size: 13px;
+  line-height: 1.45;
+}

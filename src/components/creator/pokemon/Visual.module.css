@@ -1,9 +1,20 @@
 .root {
-  --pv-sold: #0f6e56;
-  --pv-stone: #ecebe6;
-  --pv-meta: #6b6b68;
-  background: var(--pv-paper, #fafaf8);
-  color: var(--pv-ink, #2c2c2a);
+  --pv-paper: #111419;
+  --pv-paper-muted: #151921;
+  --pv-surface: #181c23;
+  --pv-ink: #f2f4f6;
+  --pv-meta: #a5afbf;
+  --pv-stone: #0d1015;
+  --pv-primary: #65e8ba;
+  --pv-primary-50: rgba(101, 232, 186, 0.14);
+  --pv-primary-800: #65e8ba;
+  --pv-border: rgba(242, 244, 246, 0.12);
+  --pv-border-strong: rgba(242, 244, 246, 0.2);
+  --pv-sold: #65e8ba;
+  --pv-gold: #f3cc84;
+  --pv-coral: #ffa99d;
+  background: var(--pv-paper);
+  color: var(--pv-ink);
   min-height: 100dvh;
   font:
     15px/1.5 Inter,
@@ -11,6 +22,7 @@
     BlinkMacSystemFont,
     "Segoe UI",
     sans-serif;
+  font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
 }
 .root * {
@@ -1739,4 +1751,39 @@
   .bar:has(.backendBadge) > .sample {
     margin-left: 0;
   }
+}
+
+.primary,
+.root .primary,
+.user {
+  background: #65e8ba;
+  color: #0c291f;
+  border-color: #65e8ba;
+  font-weight: 600;
+}
+.collapsed,
+.composeForm,
+.collectionStats > div {
+  background: var(--pv-surface) !important;
+}
+.badge {
+  background: rgba(17, 20, 25, 0.88);
+  color: #f2f4f6;
+  border: 1px solid rgba(242, 244, 246, 0.16);
+}
+.sample,
+.root .sample {
+  background: rgba(243, 204, 132, 0.12);
+  color: #f3cc84;
+  border: 1px solid rgba(243, 204, 132, 0.28);
+}
+.backendBadge,
+.added {
+  background: rgba(101, 232, 186, 0.14);
+  color: #65e8ba;
+  border-color: rgba(101, 232, 186, 0.35);
+}
+.root :is(button, a, input, select, textarea, summary):focus-visible {
+  outline: 2px solid #ffd071;
+  outline-offset: 3px;
 }
