@@ -12,7 +12,7 @@ const stripPadding=digits=>digits.replace(/^0+(?=\d)/u,'');
 const numberKey=value=>normalized(value).toUpperCase().replace(/\s+/g,'').replace(/\d+/g,stripPadding);
 const setKey=value=>normalized(value).toUpperCase().replace(/\d+/g,stripPadding);
 const coordinatePart='[a-z0-9]{1,16}(?:-[a-z0-9]{1,10})?';
-const coordinate=coordinatePart+'\\s*\\/\\s*'+coordinatePart;
+const coordinate='(?:'+coordinatePart+'|[!?])\\s*\\/\\s*'+coordinatePart;
 const numbers=new RegExp('(?<![a-z0-9/-])('+coordinate+')(?![a-z0-9/-])','giu');
 const markedNumbers=new RegExp('(?:#|\\bno\\.?\\s+)\\s*('+coordinatePart+')(?![a-z0-9/-])','giu');
 const setCodes=/(?<![a-z0-9])(?:SV|SM|SWSH|XY|CP|BW|DP|PCG|BASE|ME|M|S|E)\d{1,2}(?:\.\d{1,2})?[a-z]?(?![a-z0-9])/giu;
