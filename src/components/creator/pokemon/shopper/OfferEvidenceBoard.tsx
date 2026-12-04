@@ -107,7 +107,7 @@ export default function OfferEvidenceBoard({offers,cardId,cardName,selectedId=""
     if(target){target.focus({preventScroll:true});target.scrollIntoView({block:"center"});}
   }
   const decision:MarketDecision|null=
-    cardLayout?shopperOfferDecision({offers:visible,research,cardId,cardName,requestedPsaGrade,clock,certificateResults}):null;
+    cardLayout?shopperOfferDecision({offers:visible,research,cardId,cardName,requestedPsaGrade,clock,certificateResults,showSnkrdunkFeeEstimate}):null;
   const visiblePhotoPanels=JSON.stringify(visible.map(offer=>JSON.stringify([cardId,offer.offer_id,offer.observed_at])));
   useEffect(()=>{
     const present=new Set<string>(JSON.parse(visiblePhotoPanels));
@@ -358,7 +358,7 @@ export default function OfferEvidenceBoard({offers,cardId,cardName,selectedId=""
         <li key={row.offerId}><button type="button" className={s.marketRow} data-featured={row.offerId===decision.recommendedOfferId||undefined}
           onClick={()=>goToListing(row.offerId)}>
           <span className={s.marketSource}>{row.source}<small>{row.label}</small></span>
-          <strong>{row.price??"Price unavailable"}{row.price&&row.currency&&<small className={s.priceCode}> {row.currency}</small>}</strong><span aria-hidden="true">↓</span><span className={s.srOnly}>Show listing</span>
+          <strong>{row.price??"Price unavailable"}{row.price&&row.currency&&<small className={s.priceCode}> {row.currency}</small>}</strong><span aria-hidden="true">{row.offerId===decision.recommendedOfferId?"Review offer ↓":"↓"}</span><span className={s.srOnly}>Show listing</span>
         </button></li>)}</ul>}
     </section>}
     {cardLayout&&ebayComparisonSlotRef&&<div ref={ebayComparisonSlotRef} className={s.independentComparison}/>}

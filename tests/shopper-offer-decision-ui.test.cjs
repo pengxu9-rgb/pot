@@ -86,3 +86,18 @@ test("the eBay summary mount receives only its parent ref and works without nati
   h.update({cardLayout: false});
   assert.equal(h.find(el => el.ref === ebayComparisonSlotRef).length, 0);
 });
+
+test("showing the SNKRDUNK fee displays the estimate, its components and clears an item-only recommendation", t => {
+  const h = board(view([mercari, snkrdunk]));
+  t.after(() => h.dispose());
+  assert.equal(recommendedCards(h).length, 1);
+  h.update({showSnkrdunkFeeEstimate: true});
+  const section = h.html.match(/aria-label="Marketplace price comparison"[\s\S]*?<\/section>/)[0];
+  assert.match(section, /Item prices? and fees/);
+  assert.match(section, /¥10,350/);
+  assert.match(section, /¥10,000 \+ est\. ¥350 fee/);
+  assert.equal(recommendedCards(h).length, 0);
+  assert.doesNotMatch(h.html, /Item prices exclude shipping, taxes and fees/);
+  h.update({showSnkrdunkFeeEstimate: false});
+  assert.equal(recommendedCards(h).length, 1);
+});
