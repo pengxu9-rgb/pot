@@ -1,0 +1,1868 @@
+{
+  "schema": "pot.marketplace-card-cohort.v1",
+  "cards": [
+    {
+      "card_id": "ja:SV4A:236/190:holo",
+      "language": "ja",
+      "set_code": "SV4A",
+      "collector_number": "236/190",
+      "name": "ピカチュウ",
+      "set_name": "シャイニートレジャーex",
+      "rarity": "S",
+      "catalog_status": "verified",
+      "case_types": [
+        "shopper_journey",
+        "seller_candidates",
+        "same_name_different_release"
+      ],
+      "selection": "shopper_search",
+      "evidence": {
+        "ref": "work/shopper-ebay-identity-release/operator/ordinary-signed-in-journey.json",
+        "detail": "Signed-in operator journey on 2026-12-04, ebay_selected_printing. Seven seller candidates matched the card number. The finish and grade of each physical listing were not independently verified."
+      }
+    },
+    {
+      "card_id": "ja:M2A:211/193:holo",
+      "language": "ja",
+      "set_code": "M2A",
+      "collector_number": "211/193",
+      "name": "ドラメシヤ",
+      "set_name": "MEGAドリームex",
+      "rarity": "Illustration rare",
+      "catalog_status": "verified",
+      "case_types": [
+        "shopper_journey",
+        "quote_observed"
+      ],
+      "selection": "shopper_search",
+      "evidence": {
+        "ref": "work/shopper-ebay-identity-release/operator/ordinary-signed-in-journey.json",
+        "detail": "Signed-in operator journey on 2026-12-04, merchant_printings[0] and destination_quote. Shopper selected this Japanese catalog identity and opened a quote for SNKRDUNK item 49328538."
+      }
+    },
+    {
+      "card_id": "ja:S10B:027/071:unverified",
+      "language": "ja",
+      "set_code": "S10B",
+      "collector_number": "027/071",
+      "name": "ピカチュウ",
+      "set_name": "Pokémon GO",
+      "rarity": "rare_c_c",
+      "catalog_status": "unverified",
+      "case_types": [
+        "shopper_journey",
+        "uncertain_printing",
+        "same_name_different_release"
+      ],
+      "selection": "shopper_search",
+      "evidence": {
+        "ref": "work/shopper-ebay-identity-release/operator/ordinary-signed-in-journey.json",
+        "detail": "Signed-in operator journey on 2026-12-04, merchant_printings[1]. The catalog coordinate was selected from a merchant result; the finish remains unverified."
+      }
+    },
+    {
+      "card_id": "ja:S6A:089/069:unresolved_market_coordinate",
+      "language": "ja",
+      "set_code": "S6A",
+      "collector_number": "089/069",
+      "name": "リーフィアVMAX",
+      "set_name": "イーブイヒーローズ",
+      "rarity": "HR",
+      "catalog_status": "absent",
+      "case_types": [
+        "market_coordinate",
+        "catalog_gap"
+      ],
+      "selection": "marketplace_product",
+      "evidence": {
+        "ref": "https://snkrdunk.com/search?keywords=%E3%82%A4%E3%83%BC%E3%83%96%E3%82%A4%E3%83%92%E3%83%BC%E3%83%AD%E3%83%BC%E3%82%BA",
+        "detail": "SNKRDUNK search page identified S6A 089/069 without a captured finish label. No Japanese catalog row at this coordinate. The benchmark key is not a production printing ID."
+      }
+    },
+    {
+      "card_id": "ja:S6A:091/069:unresolved_market_coordinate",
+      "language": "ja",
+      "set_code": "S6A",
+      "collector_number": "091/069",
+      "name": "グレイシアVMAX",
+      "set_name": "イーブイヒーローズ",
+      "rarity": "HR",
+      "catalog_status": "absent",
+      "case_types": [
+        "market_coordinate",
+        "catalog_gap"
+      ],
+      "selection": "marketplace_product",
+      "evidence": {
+        "ref": "https://snkrdunk.com/search?keywords=%E3%82%A4%E3%83%BC%E3%83%96%E3%82%A4%E3%83%92%E3%83%BC%E3%83%AD%E3%83%BC%E3%82%BA",
+        "detail": "SNKRDUNK search page identified S6A 091/069 without a captured finish label. No Japanese catalog row at this coordinate. The benchmark key is not a production printing ID."
+      }
+    },
+    {
+      "card_id": "ja:S6A:092/069:unresolved_market_coordinate",
+      "language": "ja",
+      "set_code": "S6A",
+      "collector_number": "092/069",
+      "name": "ニンフィアVMAX",
+      "set_name": "イーブイヒーローズ",
+      "rarity": "HR",
+      "catalog_status": "absent",
+      "case_types": [
+        "market_coordinate",
+        "catalog_gap"
+      ],
+      "selection": "marketplace_product",
+      "evidence": {
+        "ref": "https://snkrdunk.com/search?keywords=%E3%82%A4%E3%83%BC%E3%83%96%E3%82%A4%E3%83%92%E3%83%BC%E3%83%AD%E3%83%BC%E3%82%BA",
+        "detail": "SNKRDUNK search page identified S6A 092/069 without a captured finish label. No Japanese catalog row at this coordinate. The benchmark key is not a production printing ID."
+      }
+    },
+    {
+      "card_id": "ja:S6A:093/069:unresolved_market_coordinate",
+      "language": "ja",
+      "set_code": "S6A",
+      "collector_number": "093/069",
+      "name": "ニンフィアVMAX",
+      "set_name": "イーブイヒーローズ",
+      "rarity": "HR",
+      "catalog_status": "absent",
+      "case_types": [
+        "market_coordinate",
+        "catalog_gap"
+      ],
+      "selection": "marketplace_product",
+      "evidence": {
+        "ref": "https://snkrdunk.com/search?keywords=%E3%82%A4%E3%83%BC%E3%83%96%E3%82%A4%E3%83%92%E3%83%BC%E3%83%AD%E3%83%BC%E3%82%BA",
+        "detail": "SNKRDUNK search page identified S6A 093/069 without a captured finish label. No Japanese catalog row at this coordinate. The benchmark key is not a production printing ID."
+      }
+    },
+    {
+      "card_id": "ja:S6A:096/069:unresolved_market_coordinate",
+      "language": "ja",
+      "set_code": "S6A",
+      "collector_number": "096/069",
+      "name": "アロマなおねえさん",
+      "set_name": "イーブイヒーローズ",
+      "rarity": "HR",
+      "catalog_status": "absent",
+      "case_types": [
+        "market_coordinate",
+        "catalog_gap"
+      ],
+      "selection": "marketplace_product",
+      "evidence": {
+        "ref": "https://snkrdunk.com/search?keywords=%E3%82%A4%E3%83%BC%E3%83%96%E3%82%A4%E3%83%92%E3%83%BC%E3%83%AD%E3%83%BC%E3%82%BA",
+        "detail": "SNKRDUNK search page identified S6A 096/069 without a captured finish label. No Japanese catalog row at this coordinate. The benchmark key is not a production printing ID."
+      }
+    },
+    {
+      "card_id": "ja:S6A:094/069:unverified_hr",
+      "language": "ja",
+      "set_code": "S6A",
+      "collector_number": "094/069",
+      "name": "ブラッキーVMAX",
+      "set_name": "イーブイヒーローズ",
+      "rarity": "HR",
+      "catalog_status": "unverified",
+      "case_types": [
+        "market_coordinate",
+        "uncertain_printing",
+        "historical_listing_coordinate"
+      ],
+      "selection": "marketplace_product",
+      "evidence": {
+        "ref": "https://snkrdunk.com/search?keywords=%E3%82%A4%E3%83%BC%E3%83%96%E3%82%A4%E3%83%92%E3%83%BC%E3%83%AD%E3%83%BC%E3%82%BA+%E3%83%96%E3%83%A9%E3%83%83%E3%82%AD%E3%83%BC&page=5",
+        "detail": "SNKRDUNK search page identified S6A 094/069 without a captured finish label. The historical Mercari cassette audit also named this coordinate; it did not establish the individual copy or its finish."
+      }
+    },
+    {
+      "card_id": "ja:S6A:095/069:unverified_hr_sa",
+      "language": "ja",
+      "set_code": "S6A",
+      "collector_number": "095/069",
+      "name": "ブラッキーVMAX",
+      "set_name": "イーブイヒーローズ",
+      "rarity": "HR",
+      "catalog_status": "unverified",
+      "case_types": [
+        "market_coordinate",
+        "uncertain_printing",
+        "historical_listing_coordinate"
+      ],
+      "selection": "marketplace_product",
+      "evidence": {
+        "ref": "https://snkrdunk.com/search?brandIds=pokemon&page=5",
+        "detail": "SNKRDUNK search page identified S6A 095/069 without a captured finish label. The historical Mercari cassette audit also named this coordinate; it did not establish the individual copy or its finish."
+      }
+    },
+    {
+      "card_id": "ja:SV2A:094/165:reverse_masterball",
+      "language": "ja",
+      "set_code": "SV2A",
+      "collector_number": "094/165",
+      "name": "ゲンガー",
+      "set_name": "ポケモンカード151",
+      "rarity": "Rare",
+      "catalog_status": "verified",
+      "case_types": [
+        "market_coordinate",
+        "shared_number_finish",
+        "master_ball_mirror"
+      ],
+      "selection": "marketplace_product",
+      "evidence": {
+        "ref": "https://snkrdunk.com/search?brandIds=pokemon&keywords=SV2a&searchCategoryIds=6&slide=right",
+        "detail": "SNKRDUNK search page identified SV2A 094/165 and explicitly labelled the master ball mirror treatment."
+      }
+    },
+    {
+      "card_id": "ja:SV2A:094/165:reverse_pokeball",
+      "language": "ja",
+      "set_code": "SV2A",
+      "collector_number": "094/165",
+      "name": "ゲンガー",
+      "set_name": "ポケモンカード151",
+      "rarity": "Rare",
+      "catalog_status": "verified",
+      "case_types": [
+        "market_coordinate",
+        "shared_number_finish",
+        "poke_ball_mirror"
+      ],
+      "selection": "marketplace_product",
+      "evidence": {
+        "ref": "https://snkrdunk.com/search?brandIds=pokemon&keywords=SV2a&searchCategoryIds=6&slide=right",
+        "detail": "SNKRDUNK search page identified SV2A 094/165 and explicitly labelled the poke ball mirror treatment."
+      }
+    },
+    {
+      "card_id": "ja:SV2A:025/165:reverse_masterball",
+      "language": "ja",
+      "set_code": "SV2A",
+      "collector_number": "025/165",
+      "name": "ピカチュウ",
+      "set_name": "ポケモンカード151",
+      "rarity": "Common",
+      "catalog_status": "verified",
+      "case_types": [
+        "market_coordinate",
+        "shared_number_finish",
+        "master_ball_mirror",
+        "same_name_different_release"
+      ],
+      "selection": "marketplace_product",
+      "evidence": {
+        "ref": "https://snkrdunk.com/search?brandIds=pokemon&keywords=SV2a&searchCategoryIds=6",
+        "detail": "SNKRDUNK search page identified SV2A 025/165 and explicitly labelled the master ball mirror treatment."
+      }
+    },
+    {
+      "card_id": "ja:SV-P:261/SV-P:normal",
+      "language": "ja",
+      "set_code": "SV-P",
+      "collector_number": "261/SV-P",
+      "name": "ヒロシマのピカチュウ",
+      "set_name": "スカーレット&バイオレット プロモカード",
+      "rarity": "Promo",
+      "catalog_status": "verified",
+      "case_types": [
+        "market_coordinate",
+        "promo"
+      ],
+      "selection": "marketplace_product",
+      "evidence": {
+        "ref": "https://snkrdunk.com/search?brandIds=pokemon&page=3",
+        "detail": "SNKRDUNK search page identified SV-P 261 without a captured finish label. The Japanese catalog has one row at this coordinate; the catalog variant is not verified for a seller copy. Pot records SV-P 261/SV-P."
+      }
+    },
+    {
+      "card_id": "ja:S-P:208/S-P:normal",
+      "language": "ja",
+      "set_code": "S-P",
+      "collector_number": "208/S-P",
+      "name": "ピカチュウ",
+      "rarity": "Promo",
+      "catalog_status": "verified",
+      "case_types": [
+        "market_coordinate",
+        "promo",
+        "same_name_different_release"
+      ],
+      "selection": "marketplace_product",
+      "evidence": {
+        "ref": "https://snkrdunk.com/search?brandIds=pokemon&page=3",
+        "detail": "SNKRDUNK search page identified S-P 208 without a captured finish label. The Japanese catalog has one row at this coordinate; the catalog variant is not verified for a seller copy. Pot records S-P 208/S-P."
+      }
+    },
+    {
+      "card_id": "ja:SV-P:260/SV-P:normal",
+      "language": "ja",
+      "set_code": "SV-P",
+      "collector_number": "260/SV-P",
+      "name": "トウホクのピカチュウ",
+      "set_name": "スカーレット&バイオレット プロモカード",
+      "rarity": "Promo",
+      "catalog_status": "verified",
+      "case_types": [
+        "market_coordinate",
+        "promo"
+      ],
+      "selection": "marketplace_product",
+      "evidence": {
+        "ref": "https://snkrdunk.com/search?brandIds=pokemon&page=3",
+        "detail": "SNKRDUNK search page identified SV-P 260 without a captured finish label. The Japanese catalog has one row at this coordinate; the catalog variant is not verified for a seller copy. Pot records SV-P 260/SV-P."
+      }
+    },
+    {
+      "card_id": "ja:SV-P:218/SV-P:normal",
+      "language": "ja",
+      "set_code": "SV-P",
+      "collector_number": "218/SV-P",
+      "name": "ピカチュウ",
+      "set_name": "スカーレット&バイオレット プロモカード",
+      "rarity": "Promo",
+      "catalog_status": "verified",
+      "case_types": [
+        "market_coordinate",
+        "promo",
+        "same_name_different_release"
+      ],
+      "selection": "marketplace_product",
+      "evidence": {
+        "ref": "https://snkrdunk.com/search?brandIds=pokemon&page=5",
+        "detail": "SNKRDUNK search page identified SV-P 218 without a captured finish label. The Japanese catalog has one row at this coordinate; the catalog variant is not verified for a seller copy. Pot records SV-P 218/SV-P."
+      }
+    },
+    {
+      "card_id": "ja:SV-P:242/SV-P:normal",
+      "language": "ja",
+      "set_code": "SV-P",
+      "collector_number": "242/SV-P",
+      "name": "ピカチュウ",
+      "set_name": "スカーレット&バイオレット プロモカード",
+      "rarity": "Promo",
+      "catalog_status": "verified",
+      "case_types": [
+        "market_coordinate",
+        "promo",
+        "same_name_different_release"
+      ],
+      "selection": "marketplace_product",
+      "evidence": {
+        "ref": "https://snkrdunk.com/search?brandIds=pokemon&page=5",
+        "detail": "SNKRDUNK search page identified SV-P 242 without a captured finish label. The Japanese catalog has one row at this coordinate; the catalog variant is not verified for a seller copy. Pot records SV-P 242/SV-P."
+      }
+    },
+    {
+      "card_id": "ja:S-P:227/S-P:normal",
+      "language": "ja",
+      "set_code": "S-P",
+      "collector_number": "227/S-P",
+      "name": "ピカチュウ",
+      "rarity": "Promo",
+      "catalog_status": "verified",
+      "case_types": [
+        "market_coordinate",
+        "promo",
+        "same_name_different_release"
+      ],
+      "selection": "marketplace_product",
+      "evidence": {
+        "ref": "https://snkrdunk.com/search?keywords=%E3%83%9D%E3%82%B1%E3%83%A2%E3%83%B3%E3%82%AB%E3%83%BC%E3%83%89%E3%82%B2%E3%83%BC%E3%83%A0+%E3%83%9D%E3%82%B1%E3%82%AB+%E3%83%88%E3%83%AC%E3%82%AB+%E3%82%B7%E3%83%B3%E3%82%B0%E3%83%AB%E3%82%AB%E3%83%BC%E3%83%89+%E3%83%97%E3%83%AD%E3%83%A2&page=12&slide=right",
+        "detail": "SNKRDUNK search page identified S-P 227 without a captured finish label. The Japanese catalog has one row at this coordinate; the catalog variant is not verified for a seller copy. Pot records S-P 227/S-P."
+      }
+    },
+    {
+      "card_id": "ja:S-P:069/S-P:normal",
+      "language": "ja",
+      "set_code": "S-P",
+      "collector_number": "069/S-P",
+      "name": "ポケモンセンターのお姉さん",
+      "rarity": "Promo",
+      "catalog_status": "verified",
+      "case_types": [
+        "market_coordinate",
+        "promo"
+      ],
+      "selection": "marketplace_product",
+      "evidence": {
+        "ref": "https://snkrdunk.com/search?keywords=%E3%83%9D%E3%82%B1%E3%83%A2%E3%83%B3%E3%82%AB%E3%83%BC%E3%83%89%E3%82%B2%E3%83%BC%E3%83%A0+%E3%83%9D%E3%82%B1%E3%82%AB+%E3%83%88%E3%83%AC%E3%82%AB+%E3%82%B7%E3%83%B3%E3%82%B0%E3%83%AB%E3%82%AB%E3%83%BC%E3%83%89+%E3%83%97%E3%83%AD%E3%83%A2&page=12&slide=right",
+        "detail": "SNKRDUNK search page identified S-P 069 without a captured finish label. The Japanese catalog has one row at this coordinate; the catalog variant is not verified for a seller copy. Pot records S-P 069/S-P."
+      }
+    },
+    {
+      "card_id": "ja:S-P:024/S-P:normal",
+      "language": "ja",
+      "set_code": "S-P",
+      "collector_number": "024/S-P",
+      "name": "ピカチュウ",
+      "rarity": "Promo",
+      "catalog_status": "verified",
+      "case_types": [
+        "market_coordinate",
+        "promo",
+        "same_name_different_release"
+      ],
+      "selection": "marketplace_product",
+      "evidence": {
+        "ref": "https://snkrdunk.com/search?keywords=%E3%83%9D%E3%82%B1%E3%83%A2%E3%83%B3%E3%82%AB%E3%83%BC%E3%83%89%E3%82%B2%E3%83%BC%E3%83%A0+%E3%83%9D%E3%82%B1%E3%82%AB+%E3%83%88%E3%83%AC%E3%82%AB+%E3%82%B7%E3%83%B3%E3%82%B0%E3%83%AB%E3%82%AB%E3%83%BC%E3%83%89+%E3%83%97%E3%83%AD%E3%83%A2&page=12&slide=right",
+        "detail": "SNKRDUNK search page identified S-P 024 without a captured finish label. The Japanese catalog has one row at this coordinate; the catalog variant is not verified for a seller copy. Pot records S-P 024/S-P."
+      }
+    },
+    {
+      "card_id": "ja:SMP:270/SM-P:unverified",
+      "language": "ja",
+      "set_code": "SMP",
+      "collector_number": "270/SM-P",
+      "name": "レッドのピカチュウ",
+      "catalog_status": "unverified",
+      "case_types": [
+        "market_coordinate",
+        "promo",
+        "uncertain_printing"
+      ],
+      "selection": "marketplace_product",
+      "evidence": {
+        "ref": "https://snkrdunk.com/search?brandIds=pokemon&keywords=%E3%83%94%E3%82%AB%E3%83%81%E3%83%A5%E3%82%A6&searchCategoryIds=6%2F33&slide=right",
+        "detail": "SNKRDUNK search page identified SM-P 270 without a captured finish label. The Japanese catalog has one row at this coordinate; the catalog variant is not verified for a seller copy. Pot records SMP 270/SM-P."
+      }
+    },
+    {
+      "card_id": "ja:XYP:064/XY-P:unverified_multi_record",
+      "language": "ja",
+      "set_code": "XYP",
+      "collector_number": "064/XY-P",
+      "name": "ピカチュウ",
+      "catalog_status": "unverified",
+      "case_types": [
+        "market_coordinate",
+        "promo",
+        "uncertain_printing",
+        "same_name_different_release"
+      ],
+      "selection": "marketplace_product",
+      "evidence": {
+        "ref": "https://snkrdunk.com/search?keywords=%E3%83%88%E3%83%AC%E3%82%AB+%E3%83%9D%E3%82%B1%E3%83%A2%E3%83%B3%E3%82%AB%E3%83%BC%E3%83%89%E3%82%B2%E3%83%BC%E3%83%A0+%E3%83%94%E3%82%AB%E3%83%81%E3%83%A5%E3%82%A6&page=9",
+        "detail": "SNKRDUNK search page identified XY-P 064 without a captured finish label. The Japanese catalog has one row at this coordinate; the catalog variant is not verified for a seller copy. Pot records XYP 064/XY-P."
+      }
+    },
+    {
+      "card_id": "ja:SMP:407/SM-P:unverified",
+      "language": "ja",
+      "set_code": "SMP",
+      "collector_number": "407/SM-P",
+      "name": "漫才ごっこピカチュウ",
+      "catalog_status": "unverified",
+      "case_types": [
+        "market_coordinate",
+        "promo",
+        "uncertain_printing"
+      ],
+      "selection": "marketplace_product",
+      "evidence": {
+        "ref": "https://snkrdunk.com/search?brandIds=pokemon&keywords=%E3%83%94%E3%82%AB%E3%83%81%E3%83%A5%E3%82%A6&page=2&searchCategoryIds=6%2F33&slide=right",
+        "detail": "SNKRDUNK search page identified SM-P 407 without a captured finish label. The Japanese catalog has one row at this coordinate; the catalog variant is not verified for a seller copy. Pot records SMP 407/SM-P."
+      }
+    },
+    {
+      "card_id": "ja:SMP:392/SM-P:unverified",
+      "language": "ja",
+      "set_code": "SMP",
+      "collector_number": "392/SM-P",
+      "name": "海で遊ぶピカチュウ",
+      "catalog_status": "unverified",
+      "case_types": [
+        "market_coordinate",
+        "promo",
+        "uncertain_printing"
+      ],
+      "selection": "marketplace_product",
+      "evidence": {
+        "ref": "https://snkrdunk.com/search?brandIds=pokemon&keywords=%E3%83%94%E3%82%AB%E3%83%81%E3%83%A5%E3%82%A6&page=2&searchCategoryIds=6%2F33&slide=right",
+        "detail": "SNKRDUNK search page identified SM-P 392 without a captured finish label. The Japanese catalog has one row at this coordinate; the catalog variant is not verified for a seller copy. Pot records SMP 392/SM-P."
+      }
+    },
+    {
+      "card_id": "ja:SV8A:217/187:normal",
+      "language": "ja",
+      "set_code": "SV8A",
+      "collector_number": "217/187",
+      "name": "ブラッキーex",
+      "set_name": "テラスタルフェスex",
+      "catalog_status": "verified",
+      "case_types": [
+        "market_coordinate"
+      ],
+      "selection": "marketplace_product",
+      "evidence": {
+        "ref": "https://snkrdunk.com/search?brandIds=pokemon&keywords=%E3%83%86%E3%83%A9%E3%82%B9%E3%82%BF%E3%83%AB%E3%83%95%E3%82%A7%E3%82%B9&searchCategoryIds=6&slide=right",
+        "detail": "SNKRDUNK search page identified SV8A 217/187 without a captured finish label. The Japanese catalog has one row at this coordinate; the catalog variant is not verified for a seller copy."
+      }
+    },
+    {
+      "card_id": "ja:M2A:230/193:holo",
+      "language": "ja",
+      "set_code": "M2A",
+      "collector_number": "230/193",
+      "name": "メガゲンガーex",
+      "set_name": "MEGAドリームex",
+      "rarity": "Ultra Rare",
+      "catalog_status": "verified",
+      "case_types": [
+        "market_coordinate"
+      ],
+      "selection": "marketplace_product",
+      "evidence": {
+        "ref": "https://snkrdunk.com/search?brandIds=pokemon&page=3",
+        "detail": "SNKRDUNK search page identified M2A 230/193 without a captured finish label. The Japanese catalog has one row at this coordinate; the catalog variant is not verified for a seller copy."
+      }
+    },
+    {
+      "card_id": "ja:SV11B:174/086:unverified",
+      "language": "ja",
+      "set_code": "SV11B",
+      "collector_number": "174/086",
+      "name": "ゼクロムex",
+      "set_name": "ブラックボルト",
+      "catalog_status": "unverified",
+      "case_types": [
+        "market_coordinate",
+        "uncertain_printing"
+      ],
+      "selection": "marketplace_product",
+      "evidence": {
+        "ref": "https://snkrdunk.com/search?brandIds=pokemon&page=3",
+        "detail": "SNKRDUNK search page identified SV11B 174/086 without a captured finish label. The Japanese catalog has one row at this coordinate; the catalog variant is not verified for a seller copy."
+      }
+    },
+    {
+      "card_id": "ja:SV8:132/106:holo",
+      "language": "ja",
+      "set_code": "SV8",
+      "collector_number": "132/106",
+      "name": "ピカチュウex",
+      "set_name": "超電ブレイカー",
+      "rarity": "Special illustration rare",
+      "catalog_status": "verified",
+      "case_types": [
+        "market_coordinate",
+        "same_name_different_release"
+      ],
+      "selection": "marketplace_product",
+      "evidence": {
+        "ref": "https://snkrdunk.com/search?brandIds=pokemon&page=3",
+        "detail": "SNKRDUNK search page identified SV8 132/106 without a captured finish label. The Japanese catalog has one row at this coordinate; the catalog variant is not verified for a seller copy."
+      }
+    },
+    {
+      "card_id": "ja:SV11W:174/086:holo",
+      "language": "ja",
+      "set_code": "SV11W",
+      "collector_number": "174/086",
+      "name": "レシラムex",
+      "set_name": "ホワイトフレア",
+      "rarity": "Black White Rare",
+      "catalog_status": "verified",
+      "case_types": [
+        "market_coordinate"
+      ],
+      "selection": "marketplace_product",
+      "evidence": {
+        "ref": "https://snkrdunk.com/search?brandIds=pokemon&page=3",
+        "detail": "SNKRDUNK search page identified SV11W 174/086 without a captured finish label. The Japanese catalog has one row at this coordinate; the catalog variant is not verified for a seller copy."
+      }
+    },
+    {
+      "card_id": "ja:S12:110/098:holo",
+      "language": "ja",
+      "set_code": "S12",
+      "collector_number": "110/098",
+      "name": "ルギアV",
+      "set_name": "パラダイムトリガー",
+      "rarity": "SR",
+      "catalog_status": "verified",
+      "case_types": [
+        "market_coordinate"
+      ],
+      "selection": "marketplace_product",
+      "evidence": {
+        "ref": "https://snkrdunk.com/search?brandIds=pokemon&page=3",
+        "detail": "SNKRDUNK search page identified S12 110/098 without a captured finish label. The Japanese catalog has one row at this coordinate; the catalog variant is not verified for a seller copy."
+      }
+    },
+    {
+      "card_id": "ja:M6A:163/103:holo",
+      "language": "ja",
+      "set_code": "M6A",
+      "collector_number": "163/103",
+      "name": "ミュウVMAX",
+      "set_name": "30th CELEBRATION",
+      "rarity": "Classic Collection",
+      "catalog_status": "verified",
+      "case_types": [
+        "market_coordinate",
+        "anniversary_release"
+      ],
+      "selection": "marketplace_product",
+      "evidence": {
+        "ref": "https://snkrdunk.com/search?brandIds=pokemon&page=3",
+        "detail": "SNKRDUNK search page identified M6A 163/103 without a captured finish label. The Japanese catalog has one row at this coordinate; the catalog variant is not verified for a seller copy."
+      }
+    },
+    {
+      "card_id": "ja:S10A:073/071:holo",
+      "language": "ja",
+      "set_code": "S10A",
+      "collector_number": "073/071",
+      "name": "ピカチュウ",
+      "set_name": "ダークファンタズマ",
+      "rarity": "Character Rare",
+      "catalog_status": "verified",
+      "case_types": [
+        "market_coordinate",
+        "same_name_different_release"
+      ],
+      "selection": "marketplace_product",
+      "evidence": {
+        "ref": "https://snkrdunk.com/search?brandIds=pokemon&page=3",
+        "detail": "SNKRDUNK search page identified S10A 073/071 without a captured finish label. The Japanese catalog has one row at this coordinate; the catalog variant is not verified for a seller copy."
+      }
+    },
+    {
+      "card_id": "ja:SV3:134/108:holo",
+      "language": "ja",
+      "set_code": "SV3",
+      "collector_number": "134/108",
+      "name": "リザードンex",
+      "set_name": "黒炎の支配者",
+      "rarity": "SAR",
+      "catalog_status": "verified",
+      "case_types": [
+        "market_coordinate",
+        "same_name_different_release"
+      ],
+      "selection": "marketplace_product",
+      "evidence": {
+        "ref": "https://snkrdunk.com/search?brandIds=pokemon&page=3",
+        "detail": "SNKRDUNK search page identified SV3 134/108 without a captured finish label. The Japanese catalog has one row at this coordinate; the catalog variant is not verified for a seller copy."
+      }
+    },
+    {
+      "card_id": "ja:S11:111/100:holo",
+      "language": "ja",
+      "set_code": "S11",
+      "collector_number": "111/100",
+      "name": "ギラティナV",
+      "set_name": "ロストアビス",
+      "rarity": "Ultra Rare",
+      "catalog_status": "verified",
+      "case_types": [
+        "market_coordinate"
+      ],
+      "selection": "marketplace_product",
+      "evidence": {
+        "ref": "https://snkrdunk.com/search?brandIds=pokemon&page=3",
+        "detail": "SNKRDUNK search page identified S11 111/100 without a captured finish label. The Japanese catalog has one row at this coordinate; the catalog variant is not verified for a seller copy."
+      }
+    },
+    {
+      "card_id": "ja:S12A:205/172:holo",
+      "language": "ja",
+      "set_code": "S12A",
+      "collector_number": "205/172",
+      "name": "ピカチュウ",
+      "set_name": "VSTARユニバース",
+      "rarity": "Illustration rare",
+      "catalog_status": "verified",
+      "case_types": [
+        "market_coordinate",
+        "same_name_different_release"
+      ],
+      "selection": "marketplace_product",
+      "evidence": {
+        "ref": "https://snkrdunk.com/search?brandIds=pokemon&page=3",
+        "detail": "SNKRDUNK search page identified S12A 205/172 without a captured finish label. The Japanese catalog has one row at this coordinate; the catalog variant is not verified for a seller copy."
+      }
+    },
+    {
+      "card_id": "ja:S8A:001/028:unverified",
+      "language": "ja",
+      "set_code": "S8A",
+      "collector_number": "001/028",
+      "name": "ピカチュウ",
+      "set_name": "25th アニバーサリーコレクション",
+      "catalog_status": "unverified",
+      "case_types": [
+        "market_coordinate",
+        "anniversary_release",
+        "uncertain_printing",
+        "same_name_different_release"
+      ],
+      "selection": "marketplace_product",
+      "evidence": {
+        "ref": "https://snkrdunk.com/search?brandIds=pokemon&page=5",
+        "detail": "SNKRDUNK search page identified S8A 001/028 without a captured finish label. The Japanese catalog has one row at this coordinate; the catalog variant is not verified for a seller copy."
+      }
+    },
+    {
+      "card_id": "ja:M1S:090/063:holo",
+      "language": "ja",
+      "set_code": "M1S",
+      "collector_number": "090/063",
+      "name": "アセロラのいたずら",
+      "set_name": "メガシンフォニア",
+      "rarity": "Special illustration rare",
+      "catalog_status": "verified",
+      "case_types": [
+        "market_coordinate"
+      ],
+      "selection": "marketplace_product",
+      "evidence": {
+        "ref": "https://snkrdunk.com/search?brandIds=pokemon&page=5",
+        "detail": "SNKRDUNK search page identified M1S 090/063 without a captured finish label. The Japanese catalog has one row at this coordinate; the catalog variant is not verified for a seller copy."
+      }
+    },
+    {
+      "card_id": "ja:SV2D:096/071:holo",
+      "language": "ja",
+      "set_code": "SV2D",
+      "collector_number": "096/071",
+      "name": "ナンジャモ",
+      "set_name": "クレイバースト",
+      "rarity": "SAR",
+      "catalog_status": "verified",
+      "case_types": [
+        "market_coordinate"
+      ],
+      "selection": "marketplace_product",
+      "evidence": {
+        "ref": "https://snkrdunk.com/search?brandIds=pokemon&page=5",
+        "detail": "SNKRDUNK search page identified SV2D 096/071 without a captured finish label. The Japanese catalog has one row at this coordinate; the catalog variant is not verified for a seller copy."
+      }
+    },
+    {
+      "card_id": "ja:SV9:126/100:normal",
+      "language": "ja",
+      "set_code": "SV9",
+      "collector_number": "126/100",
+      "name": "リーリエのピッピex",
+      "set_name": "バトルパートナーズ",
+      "catalog_status": "verified",
+      "case_types": [
+        "market_coordinate"
+      ],
+      "selection": "marketplace_product",
+      "evidence": {
+        "ref": "https://snkrdunk.com/search?brandIds=pokemon&page=5",
+        "detail": "SNKRDUNK search page identified SV9 126/100 without a captured finish label. The Japanese catalog has one row at this coordinate; the catalog variant is not verified for a seller copy."
+      }
+    },
+    {
+      "card_id": "ja:S8B:222/184:holo",
+      "language": "ja",
+      "set_code": "S8B",
+      "collector_number": "222/184",
+      "name": "ピカチュウV",
+      "set_name": "VMAXクライマックス",
+      "rarity": "Character Super Rare",
+      "catalog_status": "verified",
+      "case_types": [
+        "market_coordinate"
+      ],
+      "selection": "marketplace_product",
+      "evidence": {
+        "ref": "https://snkrdunk.com/search?brandIds=pokemon&keywords=%E3%83%94%E3%82%AB%E3%83%81%E3%83%A5%E3%82%A6&searchCategoryIds=6%2F33&slide=right",
+        "detail": "SNKRDUNK search page identified S8B 222/184 without a captured finish label. The Japanese catalog has one row at this coordinate; the catalog variant is not verified for a seller copy."
+      }
+    },
+    {
+      "card_id": "ja:S10B:028/071:unverified",
+      "language": "ja",
+      "set_code": "S10B",
+      "collector_number": "028/071",
+      "name": "ピカチュウ",
+      "set_name": "Pokémon GO",
+      "rarity": "rare_r_c",
+      "catalog_status": "unverified",
+      "case_types": [
+        "market_coordinate",
+        "uncertain_printing",
+        "same_name_different_release"
+      ],
+      "selection": "marketplace_product",
+      "evidence": {
+        "ref": "https://snkrdunk.com/search?brandIds=pokemon&keywords=%E3%83%94%E3%82%AB%E3%83%81%E3%83%A5%E3%82%A6&page=2&searchCategoryIds=6%2F33&slide=right",
+        "detail": "SNKRDUNK search page identified S10B 028/071 without a captured finish label. The Japanese catalog has one row at this coordinate; the catalog variant is not verified for a seller copy."
+      }
+    },
+    {
+      "card_id": "ja:SV1A:080/073:holo",
+      "language": "ja",
+      "set_code": "SV1A",
+      "collector_number": "080/073",
+      "name": "コイキング",
+      "set_name": "トリプレットビート",
+      "rarity": "AR",
+      "catalog_status": "verified",
+      "case_types": [
+        "market_coordinate"
+      ],
+      "selection": "marketplace_product",
+      "evidence": {
+        "ref": "https://snkrdunk.com/search?keywords=%E3%83%88%E3%83%AA%E3%83%97%E3%83%AC%E3%83%83%E3%83%88%E3%83%93%E3%83%BC%E3%83%88&page=53",
+        "detail": "SNKRDUNK search page identified SV1A 080/073 without a captured finish label. The Japanese catalog has one row at this coordinate; the catalog variant is not verified for a seller copy."
+      }
+    },
+    {
+      "card_id": "ja:SV1V:100/078:holo",
+      "language": "ja",
+      "set_code": "SV1V",
+      "collector_number": "100/078",
+      "name": "ミモザ",
+      "set_name": "バイオレットex",
+      "rarity": "Ultra Rare",
+      "catalog_status": "verified",
+      "case_types": [
+        "market_coordinate"
+      ],
+      "selection": "marketplace_product",
+      "evidence": {
+        "ref": "https://snkrdunk.com/search?keywords=%E3%83%9D%E3%82%B1%E3%83%A2%E3%83%B3%E3%82%AB%E3%83%BC%E3%83%89%E3%82%B2%E3%83%BC%E3%83%A0+%E3%82%B9%E3%82%AB%E3%83%BC%E3%83%AC%E3%83%83%E3%83%88%26%E3%83%90%E3%82%A4%E3%82%AA%E3%83%AC%E3%83%83%E3%83%88+%E6%8B%A1%E5%BC%B5%E3%83%91%E3%83%83%E3%82%AF&page=108",
+        "detail": "SNKRDUNK search page identified SV1V 100/078 without a captured finish label. The Japanese catalog has one row at this coordinate; the catalog variant is not verified for a seller copy."
+      }
+    },
+    {
+      "card_id": "ja:SV1S:107/078:holo",
+      "language": "ja",
+      "set_code": "SV1S",
+      "collector_number": "107/078",
+      "name": "ネストボール",
+      "set_name": "スカーレットex",
+      "rarity": "UR",
+      "catalog_status": "verified",
+      "case_types": [
+        "market_coordinate"
+      ],
+      "selection": "marketplace_product",
+      "evidence": {
+        "ref": "https://snkrdunk.com/search?keywords=%E3%83%9D%E3%82%B1%E3%83%A2%E3%83%B3%E3%82%AB%E3%83%BC%E3%83%89%E3%82%B2%E3%83%BC%E3%83%A0+%E3%82%B9%E3%82%AB%E3%83%BC%E3%83%AC%E3%83%83%E3%83%88%26%E3%83%90%E3%82%A4%E3%82%AA%E3%83%AC%E3%83%83%E3%83%88+%E6%8B%A1%E5%BC%B5%E3%83%91%E3%83%83%E3%82%AF&page=108",
+        "detail": "SNKRDUNK search page identified SV1S 107/078 without a captured finish label. The Japanese catalog has one row at this coordinate; the catalog variant is not verified for a seller copy."
+      }
+    },
+    {
+      "card_id": "ja:SV2A:201/165:holo",
+      "language": "ja",
+      "set_code": "SV2A",
+      "collector_number": "201/165",
+      "name": "リザードンex",
+      "set_name": "ポケモンカード151",
+      "rarity": "Special illustration rare",
+      "catalog_status": "verified",
+      "case_types": [
+        "market_coordinate",
+        "same_name_different_release"
+      ],
+      "selection": "marketplace_product",
+      "evidence": {
+        "ref": "https://snkrdunk.com/search?brandIds=pokemon&keywords=SV2a&searchCategoryIds=6&slide=right",
+        "detail": "SNKRDUNK search page identified SV2A 201/165 without a captured finish label. The Japanese catalog has one row at this coordinate; the catalog variant is not verified for a seller copy."
+      }
+    },
+    {
+      "card_id": "ja:SV8A:212/187:normal",
+      "language": "ja",
+      "set_code": "SV8A",
+      "collector_number": "212/187",
+      "name": "ニンフィアex",
+      "set_name": "テラスタルフェスex",
+      "catalog_status": "verified",
+      "case_types": [
+        "market_coordinate"
+      ],
+      "selection": "marketplace_product",
+      "evidence": {
+        "ref": "https://snkrdunk.com/search?brandIds=pokemon&keywords=%E3%83%86%E3%83%A9%E3%82%B9%E3%82%BF%E3%83%AB%E3%83%95%E3%82%A7%E3%82%B9&searchCategoryIds=6&slide=right",
+        "detail": "SNKRDUNK search page identified SV8A 212/187 without a captured finish label. The Japanese catalog has one row at this coordinate; the catalog variant is not verified for a seller copy."
+      }
+    },
+    {
+      "card_id": "ja:M2A:232/193:holo",
+      "language": "ja",
+      "set_code": "M2A",
+      "collector_number": "232/193",
+      "name": "メガカイリューex",
+      "set_name": "MEGAドリームex",
+      "rarity": "Ultra Rare",
+      "catalog_status": "verified",
+      "case_types": [
+        "market_coordinate"
+      ],
+      "selection": "marketplace_product",
+      "evidence": {
+        "ref": "https://snkrdunk.com/search?brandIds=pokemon&page=5",
+        "detail": "SNKRDUNK search page identified M2A 232/193 without a captured finish label. The Japanese catalog has one row at this coordinate; the catalog variant is not verified for a seller copy."
+      }
+    },
+    {
+      "card_id": "ja:SV8:136/106:holo",
+      "language": "ja",
+      "set_code": "SV8",
+      "collector_number": "136/106",
+      "name": "ピカチュウex",
+      "set_name": "超電ブレイカー",
+      "rarity": "Mega Hyper Rare",
+      "catalog_status": "verified",
+      "case_types": [
+        "market_coordinate",
+        "same_name_different_release"
+      ],
+      "selection": "marketplace_product",
+      "evidence": {
+        "ref": "https://snkrdunk.com/search?brandIds=pokemon&keywords=%E3%83%94%E3%82%AB%E3%83%81%E3%83%A5%E3%82%A6&page=2&searchCategoryIds=6%2F33&slide=right",
+        "detail": "SNKRDUNK search page identified SV8 136/106 without a captured finish label. The Japanese catalog has one row at this coordinate; the catalog variant is not verified for a seller copy."
+      }
+    },
+    {
+      "card_id": "ja:M6A:141/103:holo",
+      "language": "ja",
+      "set_code": "M6A",
+      "collector_number": "141/103",
+      "name": "ひかるセレビィ",
+      "set_name": "30th CELEBRATION",
+      "rarity": "Classic Collection",
+      "catalog_status": "verified",
+      "case_types": [
+        "market_coordinate",
+        "anniversary_release"
+      ],
+      "selection": "marketplace_product",
+      "evidence": {
+        "ref": "https://snkrdunk.com/search?brandIds=pokemon&page=3",
+        "detail": "SNKRDUNK search page identified M6A 141/103 without a captured finish label. The Japanese catalog has one row at this coordinate; the catalog variant is not verified for a seller copy."
+      }
+    },
+    {
+      "card_id": "ja:S12A:261/172:holo",
+      "language": "ja",
+      "set_code": "S12A",
+      "collector_number": "261/172",
+      "name": "ギラティナVSTAR",
+      "set_name": "VSTARユニバース",
+      "rarity": "Secret Rare",
+      "catalog_status": "verified",
+      "case_types": [
+        "market_coordinate"
+      ],
+      "selection": "marketplace_product",
+      "evidence": {
+        "ref": "https://snkrdunk.com/search?keywords=vstar+universe",
+        "detail": "SNKRDUNK search page identified S12A 261/172 without a captured finish label. The Japanese catalog has one row at this coordinate; the catalog variant is not verified for a seller copy."
+      }
+    },
+    {
+      "card_id": "ja:S8A:022/028:unverified",
+      "language": "ja",
+      "set_code": "S8A",
+      "collector_number": "022/028",
+      "name": "なみのりピカチュウVMAX",
+      "set_name": "25th アニバーサリーコレクション",
+      "catalog_status": "unverified",
+      "case_types": [
+        "market_coordinate",
+        "anniversary_release",
+        "uncertain_printing"
+      ],
+      "selection": "marketplace_product",
+      "evidence": {
+        "ref": "https://snkrdunk.com/search?brandIds=pokemon&keywords=%E3%83%94%E3%82%AB%E3%83%81%E3%83%A5%E3%82%A6&page=2&searchCategoryIds=6%2F33&slide=right",
+        "detail": "SNKRDUNK search page identified S8A 022/028 without a captured finish label. The Japanese catalog has one row at this coordinate; the catalog variant is not verified for a seller copy."
+      }
+    },
+    {
+      "card_id": "ja:S6A:085/069:unverified",
+      "language": "ja",
+      "set_code": "S6A",
+      "collector_number": "085/069",
+      "name": "ブラッキーV",
+      "set_name": "イーブイヒーローズ",
+      "rarity": "rare_sr_c",
+      "catalog_status": "unverified",
+      "case_types": [
+        "market_coordinate",
+        "uncertain_printing"
+      ],
+      "selection": "marketplace_product",
+      "evidence": {
+        "ref": "https://snkrdunk.com/search?keywords=%E3%82%A4%E3%83%BC%E3%83%96%E3%82%A4%E3%83%92%E3%83%BC%E3%83%AD%E3%83%BC%E3%82%BA",
+        "detail": "SNKRDUNK search page identified S6A 085/069 without a captured finish label. The Japanese catalog has one row at this coordinate; the catalog variant is not verified for a seller copy."
+      }
+    },
+    {
+      "card_id": "ja:S8B:223/184:holo",
+      "language": "ja",
+      "set_code": "S8B",
+      "collector_number": "223/184",
+      "name": "ピカチュウVMAX",
+      "set_name": "VMAXクライマックス",
+      "rarity": "Character Super Rare",
+      "catalog_status": "verified",
+      "case_types": [
+        "market_coordinate",
+        "same_name_different_release"
+      ],
+      "selection": "marketplace_product",
+      "evidence": {
+        "ref": "https://snkrdunk.com/search?brandIds=pokemon&keywords=%E3%83%94%E3%82%AB%E3%83%81%E3%83%A5%E3%82%A6&searchCategoryIds=6%2F33&slide=right",
+        "detail": "SNKRDUNK search page identified S8B 223/184 without a captured finish label. The Japanese catalog has one row at this coordinate; the catalog variant is not verified for a seller copy."
+      }
+    },
+    {
+      "card_id": "ja:SV1A:097/073:holo",
+      "language": "ja",
+      "set_code": "SV1A",
+      "collector_number": "097/073",
+      "name": "ラウドボーンex",
+      "set_name": "トリプレットビート",
+      "rarity": "SAR",
+      "catalog_status": "verified",
+      "case_types": [
+        "market_coordinate"
+      ],
+      "selection": "marketplace_product",
+      "evidence": {
+        "ref": "https://snkrdunk.com/search?keywords=%E3%83%88%E3%83%AA%E3%83%97%E3%83%AC%E3%83%83%E3%83%88%E3%83%93%E3%83%BC%E3%83%88&page=53",
+        "detail": "SNKRDUNK search page identified SV1A 097/073 without a captured finish label. The Japanese catalog has one row at this coordinate; the catalog variant is not verified for a seller copy."
+      }
+    },
+    {
+      "card_id": "ja:SV1V:108/078:holo",
+      "language": "ja",
+      "set_code": "SV1V",
+      "collector_number": "108/078",
+      "name": "基本雷エネルギー",
+      "set_name": "バイオレットex",
+      "rarity": "Hyper rare",
+      "catalog_status": "verified",
+      "case_types": [
+        "market_coordinate"
+      ],
+      "selection": "marketplace_product",
+      "evidence": {
+        "ref": "https://snkrdunk.com/search?keywords=%E3%83%9D%E3%82%B1%E3%83%A2%E3%83%B3%E3%82%AB%E3%83%BC%E3%83%89%E3%82%B2%E3%83%BC%E3%83%A0+%E3%82%B9%E3%82%AB%E3%83%BC%E3%83%AC%E3%83%83%E3%83%88%26%E3%83%90%E3%82%A4%E3%82%AA%E3%83%AC%E3%83%83%E3%83%88+%E6%8B%A1%E5%BC%B5%E3%83%91%E3%83%83%E3%82%AF&page=108",
+        "detail": "SNKRDUNK search page identified SV1V 108/078 without a captured finish label. The Japanese catalog has one row at this coordinate; the catalog variant is not verified for a seller copy."
+      }
+    },
+    {
+      "card_id": "ja:SV1S:101/078:holo",
+      "language": "ja",
+      "set_code": "SV1S",
+      "collector_number": "101/078",
+      "name": "サーナイトex",
+      "set_name": "スカーレットex",
+      "rarity": "SAR",
+      "catalog_status": "verified",
+      "case_types": [
+        "market_coordinate"
+      ],
+      "selection": "marketplace_product",
+      "evidence": {
+        "ref": "https://snkrdunk.com/search?keywords=%E3%83%9D%E3%82%B1%E3%83%A2%E3%83%B3%E3%82%AB%E3%83%BC%E3%83%89%E3%82%B2%E3%83%BC%E3%83%A0+%E3%82%B9%E3%82%AB%E3%83%BC%E3%83%AC%E3%83%83%E3%83%88%26%E3%83%90%E3%82%A4%E3%82%AA%E3%83%AC%E3%83%83%E3%83%88+%E6%8B%A1%E5%BC%B5%E3%83%91%E3%83%83%E3%82%AF&page=108",
+        "detail": "SNKRDUNK search page identified SV1S 101/078 without a captured finish label. The Japanese catalog has one row at this coordinate; the catalog variant is not verified for a seller copy."
+      }
+    },
+    {
+      "card_id": "ja:SV2A:205/165:holo",
+      "language": "ja",
+      "set_code": "SV2A",
+      "collector_number": "205/165",
+      "name": "ミュウex",
+      "set_name": "ポケモンカード151",
+      "rarity": "Special illustration rare",
+      "catalog_status": "verified",
+      "case_types": [
+        "market_coordinate"
+      ],
+      "selection": "marketplace_product",
+      "evidence": {
+        "ref": "https://snkrdunk.com/search?brandIds=pokemon&keywords=SV2a&searchCategoryIds=6&slide=right",
+        "detail": "SNKRDUNK search page identified SV2A 205/165 without a captured finish label. The Japanese catalog has one row at this coordinate; the catalog variant is not verified for a seller copy."
+      }
+    },
+    {
+      "card_id": "ja:SV8A:092/187:reverse_masterball",
+      "language": "ja",
+      "set_code": "SV8A",
+      "collector_number": "092/187",
+      "name": "ブラッキー",
+      "set_name": "テラスタルフェスex",
+      "catalog_status": "verified",
+      "case_types": [
+        "market_coordinate",
+        "shared_number_finish",
+        "master_ball_mirror",
+        "same_name_different_release"
+      ],
+      "selection": "marketplace_product",
+      "evidence": {
+        "ref": "https://snkrdunk.com/search?brandIds=pokemon&keywords=%E3%83%86%E3%83%A9%E3%82%B9%E3%82%BF%E3%83%AB%E3%83%95%E3%82%A7%E3%82%B9&searchCategoryIds=6&slide=right",
+        "detail": "SNKRDUNK search page identified SV8A 092/187 and explicitly labelled the master ball mirror treatment."
+      }
+    },
+    {
+      "card_id": "ja:SV4A:334/190:holo",
+      "language": "ja",
+      "set_code": "SV4A",
+      "collector_number": "334/190",
+      "name": "オンバーンex",
+      "set_name": "シャイニートレジャーex",
+      "rarity": "SSR",
+      "catalog_status": "verified",
+      "case_types": [
+        "market_coordinate"
+      ],
+      "selection": "marketplace_product",
+      "evidence": {
+        "ref": "https://snkrdunk.com/search?keywords=%E3%82%B7%E3%83%A3%E3%82%A4%E3%83%8B%E3%83%BC%E3%83%88%E3%83%AC%E3%82%B8%E3%83%A3%E3%83%BCex&page=30",
+        "detail": "SNKRDUNK search page identified SV4A 334/190 without a captured finish label. The Japanese catalog has one row at this coordinate; the catalog variant is not verified for a seller copy."
+      }
+    },
+    {
+      "card_id": "ja:M2A:234/193:holo",
+      "language": "ja",
+      "set_code": "M2A",
+      "collector_number": "234/193",
+      "name": "ピカチュウex",
+      "set_name": "MEGAドリームex",
+      "rarity": "Special illustration rare",
+      "catalog_status": "verified",
+      "case_types": [
+        "market_coordinate",
+        "same_name_different_release"
+      ],
+      "selection": "marketplace_product",
+      "evidence": {
+        "ref": "https://snkrdunk.com/search?brandIds=pokemon&keywords=%E3%83%94%E3%82%AB%E3%83%81%E3%83%A5%E3%82%A6&searchCategoryIds=6%2F33&slide=right",
+        "detail": "SNKRDUNK search page identified M2A 234/193 without a captured finish label. The Japanese catalog has one row at this coordinate; the catalog variant is not verified for a seller copy."
+      }
+    },
+    {
+      "card_id": "ja:SV8:122/106:holo",
+      "language": "ja",
+      "set_code": "SV8",
+      "collector_number": "122/106",
+      "name": "ピカチュウex",
+      "set_name": "超電ブレイカー",
+      "rarity": "Ultra Rare",
+      "catalog_status": "verified",
+      "case_types": [
+        "market_coordinate",
+        "same_name_different_release"
+      ],
+      "selection": "marketplace_product",
+      "evidence": {
+        "ref": "https://snkrdunk.com/search?brandIds=pokemon&keywords=%E3%83%94%E3%82%AB%E3%83%81%E3%83%A5%E3%82%A6&page=2&searchCategoryIds=6%2F33&slide=right",
+        "detail": "SNKRDUNK search page identified SV8 122/106 without a captured finish label. The Japanese catalog has one row at this coordinate; the catalog variant is not verified for a seller copy."
+      }
+    },
+    {
+      "card_id": "ja:M6A:159/103:holo",
+      "language": "ja",
+      "set_code": "M6A",
+      "collector_number": "159/103",
+      "name": "マッシブーンGX",
+      "set_name": "30th CELEBRATION",
+      "rarity": "Classic Collection",
+      "catalog_status": "verified",
+      "case_types": [
+        "market_coordinate",
+        "anniversary_release"
+      ],
+      "selection": "marketplace_product",
+      "evidence": {
+        "ref": "https://snkrdunk.com/search?brandIds=pokemon&page=5",
+        "detail": "SNKRDUNK search page identified M6A 159/103 without a captured finish label. The Japanese catalog has one row at this coordinate; the catalog variant is not verified for a seller copy."
+      }
+    },
+    {
+      "card_id": "ja:S12A:212/172:holo",
+      "language": "ja",
+      "set_code": "S12A",
+      "collector_number": "212/172",
+      "name": "リザードンVSTAR",
+      "set_name": "VSTARユニバース",
+      "rarity": "Special illustration rare",
+      "catalog_status": "verified",
+      "case_types": [
+        "market_coordinate"
+      ],
+      "selection": "marketplace_product",
+      "evidence": {
+        "ref": "https://snkrdunk.com/search?keywords=vstar+universe",
+        "detail": "SNKRDUNK search page identified S12A 212/172 without a captured finish label. The Japanese catalog has one row at this coordinate; the catalog variant is not verified for a seller copy."
+      }
+    },
+    {
+      "card_id": "ja:S8A:024/028:unverified",
+      "language": "ja",
+      "set_code": "S8A",
+      "collector_number": "024/028",
+      "name": "そらをとぶピカチュウVMAX",
+      "set_name": "25th アニバーサリーコレクション",
+      "catalog_status": "unverified",
+      "case_types": [
+        "market_coordinate",
+        "anniversary_release",
+        "uncertain_printing"
+      ],
+      "selection": "marketplace_product",
+      "evidence": {
+        "ref": "https://snkrdunk.com/search?brandIds=pokemon&keywords=%E3%83%94%E3%82%AB%E3%83%81%E3%83%A5%E3%82%A6&page=2&searchCategoryIds=6%2F33&slide=right",
+        "detail": "SNKRDUNK search page identified S8A 024/028 without a captured finish label. The Japanese catalog has one row at this coordinate; the catalog variant is not verified for a seller copy."
+      }
+    },
+    {
+      "card_id": "ja:S8B:279/184:holo",
+      "language": "ja",
+      "set_code": "S8B",
+      "collector_number": "279/184",
+      "name": "ピカチュウVMAX",
+      "set_name": "VMAXクライマックス",
+      "rarity": "Secret Rare",
+      "catalog_status": "verified",
+      "case_types": [
+        "market_coordinate",
+        "same_name_different_release"
+      ],
+      "selection": "marketplace_product",
+      "evidence": {
+        "ref": "https://snkrdunk.com/search?brandIds=pokemon&keywords=%E3%83%94%E3%82%AB%E3%83%81%E3%83%A5%E3%82%A6&page=2&searchCategoryIds=6%2F33&slide=right",
+        "detail": "SNKRDUNK search page identified S8B 279/184 without a captured finish label. The Japanese catalog has one row at this coordinate; the catalog variant is not verified for a seller copy."
+      }
+    },
+    {
+      "card_id": "ja:SV1A:095/073:holo",
+      "language": "ja",
+      "set_code": "SV1A",
+      "collector_number": "095/073",
+      "name": "ボスの指令（ゲーチス）",
+      "set_name": "トリプレットビート",
+      "catalog_status": "verified",
+      "case_types": [
+        "market_coordinate"
+      ],
+      "selection": "marketplace_product",
+      "evidence": {
+        "ref": "https://snkrdunk.com/search?keywords=%E3%83%88%E3%83%AA%E3%83%97%E3%83%AC%E3%83%83%E3%83%88%E3%83%93%E3%83%BC%E3%83%88&page=53",
+        "detail": "SNKRDUNK search page identified SV1A 095/073 without a captured finish label. The Japanese catalog has one row at this coordinate; the catalog variant is not verified for a seller copy."
+      }
+    },
+    {
+      "card_id": "ja:SV1V:105/078:holo",
+      "language": "ja",
+      "set_code": "SV1V",
+      "collector_number": "105/078",
+      "name": "ミモザ",
+      "set_name": "バイオレットex",
+      "rarity": "Special illustration rare",
+      "catalog_status": "verified",
+      "case_types": [
+        "market_coordinate"
+      ],
+      "selection": "marketplace_product",
+      "evidence": {
+        "ref": "https://snkrdunk.com/search?keywords=%E3%83%9D%E3%82%B1%E3%83%A2%E3%83%B3%E3%82%AB%E3%83%BC%E3%83%89%E3%82%B2%E3%83%BC%E3%83%A0+%E3%82%B9%E3%82%AB%E3%83%BC%E3%83%AC%E3%83%83%E3%83%88%26%E3%83%90%E3%82%A4%E3%82%AA%E3%83%AC%E3%83%83%E3%83%88+%E6%8B%A1%E5%BC%B5%E3%83%91%E3%83%83%E3%82%AF&page=108",
+        "detail": "SNKRDUNK search page identified SV1V 105/078 without a captured finish label. The Japanese catalog has one row at this coordinate; the catalog variant is not verified for a seller copy."
+      }
+    },
+    {
+      "card_id": "ja:SV2A:173/165:holo",
+      "language": "ja",
+      "set_code": "SV2A",
+      "collector_number": "173/165",
+      "name": "ピカチュウ",
+      "set_name": "ポケモンカード151",
+      "rarity": "Illustration rare",
+      "catalog_status": "verified",
+      "case_types": [
+        "market_coordinate",
+        "same_name_different_release"
+      ],
+      "selection": "marketplace_product",
+      "evidence": {
+        "ref": "https://snkrdunk.com/search?brandIds=pokemon&keywords=SV2a&searchCategoryIds=6&slide=right",
+        "detail": "SNKRDUNK search page identified SV2A 173/165 without a captured finish label. The Japanese catalog has one row at this coordinate; the catalog variant is not verified for a seller copy."
+      }
+    },
+    {
+      "card_id": "ja:SV8A:209/187:normal",
+      "language": "ja",
+      "set_code": "SV8A",
+      "collector_number": "209/187",
+      "name": "サンダースex",
+      "set_name": "テラスタルフェスex",
+      "catalog_status": "verified",
+      "case_types": [
+        "market_coordinate"
+      ],
+      "selection": "marketplace_product",
+      "evidence": {
+        "ref": "https://snkrdunk.com/search?brandIds=pokemon&keywords=%E3%83%86%E3%83%A9%E3%82%B9%E3%82%BF%E3%83%AB%E3%83%95%E3%82%A7%E3%82%B9&searchCategoryIds=6&slide=right",
+        "detail": "SNKRDUNK search page identified SV8A 209/187 without a captured finish label. The Japanese catalog has one row at this coordinate; the catalog variant is not verified for a seller copy."
+      }
+    },
+    {
+      "card_id": "ja:SV4A:323/190:holo",
+      "language": "ja",
+      "set_code": "SV4A",
+      "collector_number": "323/190",
+      "name": "クエスパトラex",
+      "set_name": "シャイニートレジャーex",
+      "rarity": "SSR",
+      "catalog_status": "verified",
+      "case_types": [
+        "market_coordinate"
+      ],
+      "selection": "marketplace_product",
+      "evidence": {
+        "ref": "https://snkrdunk.com/search?keywords=%E3%82%B7%E3%83%A3%E3%82%A4%E3%83%8B%E3%83%BC%E3%83%88%E3%83%AC%E3%82%B8%E3%83%A3%E3%83%BCex&page=30",
+        "detail": "SNKRDUNK search page identified SV4A 323/190 without a captured finish label. The Japanese catalog has one row at this coordinate; the catalog variant is not verified for a seller copy."
+      }
+    },
+    {
+      "card_id": "ja:M6A:151/103:holo",
+      "language": "ja",
+      "set_code": "M6A",
+      "collector_number": "151/103",
+      "name": "ダークライ＆クレセリアLEGEND",
+      "set_name": "30th CELEBRATION",
+      "rarity": "Classic Collection",
+      "catalog_status": "verified",
+      "case_types": [
+        "market_coordinate",
+        "anniversary_release"
+      ],
+      "selection": "marketplace_product",
+      "evidence": {
+        "ref": "https://snkrdunk.com/search?brandIds=pokemon&page=5",
+        "detail": "SNKRDUNK search page identified M6A 151/103 without a captured finish label. The Japanese catalog has one row at this coordinate; the catalog variant is not verified for a seller copy."
+      }
+    },
+    {
+      "card_id": "ja:S12A:183/172:holo",
+      "language": "ja",
+      "set_code": "S12A",
+      "collector_number": "183/172",
+      "name": "ミュウ",
+      "set_name": "VSTARユニバース",
+      "rarity": "Illustration rare",
+      "catalog_status": "verified",
+      "case_types": [
+        "market_coordinate"
+      ],
+      "selection": "marketplace_product",
+      "evidence": {
+        "ref": "https://snkrdunk.com/search?keywords=vstar+universe",
+        "detail": "SNKRDUNK search page identified S12A 183/172 without a captured finish label. The Japanese catalog has one row at this coordinate; the catalog variant is not verified for a seller copy."
+      }
+    },
+    {
+      "card_id": "ja:SV1A:099/073:holo",
+      "language": "ja",
+      "set_code": "SV1A",
+      "collector_number": "099/073",
+      "name": "キハダ",
+      "set_name": "トリプレットビート",
+      "rarity": "SAR",
+      "catalog_status": "verified",
+      "case_types": [
+        "market_coordinate"
+      ],
+      "selection": "marketplace_product",
+      "evidence": {
+        "ref": "https://snkrdunk.com/search?keywords=%E3%83%88%E3%83%AA%E3%83%97%E3%83%AC%E3%83%83%E3%83%88%E3%83%93%E3%83%BC%E3%83%88&page=53",
+        "detail": "SNKRDUNK search page identified SV1A 099/073 without a captured finish label. The Japanese catalog has one row at this coordinate; the catalog variant is not verified for a seller copy."
+      }
+    },
+    {
+      "card_id": "ja:SV1V:097/078:holo",
+      "language": "ja",
+      "set_code": "SV1V",
+      "collector_number": "097/078",
+      "name": "カエデ",
+      "set_name": "バイオレットex",
+      "rarity": "Ultra Rare",
+      "catalog_status": "verified",
+      "case_types": [
+        "market_coordinate"
+      ],
+      "selection": "marketplace_product",
+      "evidence": {
+        "ref": "https://snkrdunk.com/search?keywords=%E3%83%9D%E3%82%B1%E3%83%A2%E3%83%B3%E3%82%AB%E3%83%BC%E3%83%89%E3%82%B2%E3%83%BC%E3%83%A0+%E3%82%B9%E3%82%AB%E3%83%BC%E3%83%AC%E3%83%83%E3%83%88%26%E3%83%90%E3%82%A4%E3%82%AA%E3%83%AC%E3%83%83%E3%83%88+%E6%8B%A1%E5%BC%B5%E3%83%91%E3%83%83%E3%82%AF&page=108",
+        "detail": "SNKRDUNK search page identified SV1V 097/078 without a captured finish label. The Japanese catalog has one row at this coordinate; the catalog variant is not verified for a seller copy."
+      }
+    },
+    {
+      "card_id": "ja:SV2A:208/165:holo",
+      "language": "ja",
+      "set_code": "SV2A",
+      "collector_number": "208/165",
+      "name": "ミュウex",
+      "set_name": "ポケモンカード151",
+      "rarity": "Mega Hyper Rare",
+      "catalog_status": "verified",
+      "case_types": [
+        "market_coordinate"
+      ],
+      "selection": "marketplace_product",
+      "evidence": {
+        "ref": "https://snkrdunk.com/search?brandIds=pokemon&keywords=SV2a&searchCategoryIds=6&slide=right",
+        "detail": "SNKRDUNK search page identified SV2A 208/165 without a captured finish label. The Japanese catalog has one row at this coordinate; the catalog variant is not verified for a seller copy."
+      }
+    },
+    {
+      "card_id": "ja:SV8A:224/187:normal",
+      "language": "ja",
+      "set_code": "SV8A",
+      "collector_number": "224/187",
+      "name": "イーブイex",
+      "set_name": "テラスタルフェスex",
+      "catalog_status": "verified",
+      "case_types": [
+        "market_coordinate"
+      ],
+      "selection": "marketplace_product",
+      "evidence": {
+        "ref": "https://snkrdunk.com/search?brandIds=pokemon&keywords=%E3%83%86%E3%83%A9%E3%82%B9%E3%82%BF%E3%83%AB%E3%83%95%E3%82%A7%E3%82%B9&searchCategoryIds=6&slide=right",
+        "detail": "SNKRDUNK search page identified SV8A 224/187 without a captured finish label. The Japanese catalog has one row at this coordinate; the catalog variant is not verified for a seller copy."
+      }
+    },
+    {
+      "card_id": "ja:SV4A:325/190:holo",
+      "language": "ja",
+      "set_code": "SV4A",
+      "collector_number": "325/190",
+      "name": "ウェーニバルex",
+      "set_name": "シャイニートレジャーex",
+      "rarity": "SSR",
+      "catalog_status": "verified",
+      "case_types": [
+        "market_coordinate"
+      ],
+      "selection": "marketplace_product",
+      "evidence": {
+        "ref": "https://snkrdunk.com/search?keywords=%E3%82%B7%E3%83%A3%E3%82%A4%E3%83%8B%E3%83%BC%E3%83%88%E3%83%AC%E3%82%B8%E3%83%A3%E3%83%BCex&page=30",
+        "detail": "SNKRDUNK search page identified SV4A 325/190 without a captured finish label. The Japanese catalog has one row at this coordinate; the catalog variant is not verified for a seller copy."
+      }
+    },
+    {
+      "card_id": "ja:SV-P:065/SV-P:normal",
+      "language": "ja",
+      "set_code": "SV-P",
+      "collector_number": "065/SV-P",
+      "name": "ブースター",
+      "set_name": "スカーレット&バイオレット プロモカード",
+      "rarity": "Promo",
+      "catalog_status": "verified",
+      "case_types": [
+        "market_coordinate",
+        "promo"
+      ],
+      "selection": "marketplace_product",
+      "evidence": {
+        "ref": "https://snkrdunk.com/search?keywords=%E3%83%9D%E3%82%B1%E3%83%A2%E3%83%B3%E3%82%AB%E3%83%BC%E3%83%89%E3%82%B2%E3%83%BC%E3%83%A0+%E3%83%9D%E3%82%B1%E3%82%AB+%E3%83%88%E3%83%AC%E3%82%AB+%E3%82%B7%E3%83%B3%E3%82%B0%E3%83%AB%E3%82%AB%E3%83%BC%E3%83%89+%E3%83%97%E3%83%AD%E3%83%A2&page=12&slide=right",
+        "detail": "SNKRDUNK search page identified SV-P 065 without a captured finish label. The Japanese catalog has one row at this coordinate; the catalog variant is not verified for a seller copy. Pot records SV-P 065/SV-P."
+      }
+    },
+    {
+      "card_id": "ja:S-P:265/S-P:normal",
+      "language": "ja",
+      "set_code": "S-P",
+      "collector_number": "265/S-P",
+      "name": "ピカチュウVMAX",
+      "rarity": "Promo",
+      "catalog_status": "verified",
+      "case_types": [
+        "market_coordinate",
+        "promo",
+        "same_name_different_release"
+      ],
+      "selection": "marketplace_product",
+      "evidence": {
+        "ref": "https://snkrdunk.com/search?brandIds=pokemon&keywords=%E3%83%94%E3%82%AB%E3%83%81%E3%83%A5%E3%82%A6&page=2&searchCategoryIds=6%2F33&slide=right",
+        "detail": "SNKRDUNK search page identified S-P 265 without a captured finish label. The Japanese catalog has one row at this coordinate; the catalog variant is not verified for a seller copy. Pot records S-P 265/S-P."
+      }
+    },
+    {
+      "card_id": "ja:M6A:152/103:holo",
+      "language": "ja",
+      "set_code": "M6A",
+      "collector_number": "152/103",
+      "name": "ダークライ＆クレセリアLEGEND",
+      "set_name": "30th CELEBRATION",
+      "rarity": "Classic Collection",
+      "catalog_status": "verified",
+      "case_types": [
+        "market_coordinate",
+        "anniversary_release"
+      ],
+      "selection": "marketplace_product",
+      "evidence": {
+        "ref": "https://snkrdunk.com/search?brandIds=pokemon&page=5",
+        "detail": "SNKRDUNK search page identified M6A 152/103 without a captured finish label. The Japanese catalog has one row at this coordinate; the catalog variant is not verified for a seller copy."
+      }
+    },
+    {
+      "card_id": "ja:S12A:221/172:holo",
+      "language": "ja",
+      "set_code": "S12A",
+      "collector_number": "221/172",
+      "name": "ミュウツーVSTAR",
+      "set_name": "VSTARユニバース",
+      "rarity": "Special illustration rare",
+      "catalog_status": "verified",
+      "case_types": [
+        "market_coordinate"
+      ],
+      "selection": "marketplace_product",
+      "evidence": {
+        "ref": "https://snkrdunk.com/search?keywords=vstar+universe",
+        "detail": "SNKRDUNK search page identified S12A 221/172 without a captured finish label. The Japanese catalog has one row at this coordinate; the catalog variant is not verified for a seller copy."
+      }
+    },
+    {
+      "card_id": "ja:SV1A:096/073:holo",
+      "language": "ja",
+      "set_code": "SV1A",
+      "collector_number": "096/073",
+      "name": "マスカーニャex",
+      "set_name": "トリプレットビート",
+      "rarity": "SAR",
+      "catalog_status": "verified",
+      "case_types": [
+        "market_coordinate"
+      ],
+      "selection": "marketplace_product",
+      "evidence": {
+        "ref": "https://snkrdunk.com/search?keywords=%E3%83%88%E3%83%AA%E3%83%97%E3%83%AC%E3%83%83%E3%83%88%E3%83%93%E3%83%BC%E3%83%88&page=53",
+        "detail": "SNKRDUNK search page identified SV1A 096/073 without a captured finish label. The Japanese catalog has one row at this coordinate; the catalog variant is not verified for a seller copy."
+      }
+    },
+    {
+      "card_id": "ja:SV1V:106/078:holo",
+      "language": "ja",
+      "set_code": "SV1V",
+      "collector_number": "106/078",
+      "name": "ミライドンex",
+      "set_name": "バイオレットex",
+      "rarity": "Hyper rare",
+      "catalog_status": "verified",
+      "case_types": [
+        "market_coordinate"
+      ],
+      "selection": "marketplace_product",
+      "evidence": {
+        "ref": "https://snkrdunk.com/search?keywords=%E3%83%9D%E3%82%B1%E3%83%A2%E3%83%B3%E3%82%AB%E3%83%BC%E3%83%89%E3%82%B2%E3%83%BC%E3%83%A0+%E3%82%B9%E3%82%AB%E3%83%BC%E3%83%AC%E3%83%83%E3%83%88%26%E3%83%90%E3%82%A4%E3%82%AA%E3%83%AC%E3%83%83%E3%83%88+%E6%8B%A1%E5%BC%B5%E3%83%91%E3%83%83%E3%82%AF&page=108",
+        "detail": "SNKRDUNK search page identified SV1V 106/078 without a captured finish label. The Japanese catalog has one row at this coordinate; the catalog variant is not verified for a seller copy."
+      }
+    },
+    {
+      "card_id": "ja:SV2A:183/165:holo",
+      "language": "ja",
+      "set_code": "SV2A",
+      "collector_number": "183/165",
+      "name": "ミュウツー",
+      "set_name": "ポケモンカード151",
+      "rarity": "Illustration rare",
+      "catalog_status": "verified",
+      "case_types": [
+        "market_coordinate"
+      ],
+      "selection": "marketplace_product",
+      "evidence": {
+        "ref": "https://snkrdunk.com/search?brandIds=pokemon&keywords=SV2a&searchCategoryIds=6&slide=right",
+        "detail": "SNKRDUNK search page identified SV2A 183/165 without a captured finish label. The Japanese catalog has one row at this coordinate; the catalog variant is not verified for a seller copy."
+      }
+    },
+    {
+      "card_id": "ja:SV8A:236/187:normal",
+      "language": "ja",
+      "set_code": "SV8A",
+      "collector_number": "236/187",
+      "name": "ピカチュウex",
+      "set_name": "テラスタルフェスex",
+      "catalog_status": "verified",
+      "case_types": [
+        "market_coordinate",
+        "same_name_different_release"
+      ],
+      "selection": "marketplace_product",
+      "evidence": {
+        "ref": "https://snkrdunk.com/search?brandIds=pokemon&keywords=%E3%83%86%E3%83%A9%E3%82%B9%E3%82%BF%E3%83%AB%E3%83%95%E3%82%A7%E3%82%B9&searchCategoryIds=6&slide=right",
+        "detail": "SNKRDUNK search page identified SV8A 236/187 without a captured finish label. The Japanese catalog has one row at this coordinate; the catalog variant is not verified for a seller copy."
+      }
+    },
+    {
+      "card_id": "ja:SV4A:349/190:holo",
+      "language": "ja",
+      "set_code": "SV4A",
+      "collector_number": "349/190",
+      "name": "リザードンex",
+      "set_name": "シャイニートレジャーex",
+      "rarity": "SAR",
+      "catalog_status": "verified",
+      "case_types": [
+        "market_coordinate",
+        "same_name_different_release"
+      ],
+      "selection": "marketplace_product",
+      "evidence": {
+        "ref": "https://snkrdunk.com/search?keywords=%E3%82%B7%E3%83%A3%E3%82%A4%E3%83%8B%E3%83%BC%E3%83%88%E3%83%AC%E3%82%B8%E3%83%A3%E3%83%BCex&page=30",
+        "detail": "SNKRDUNK search page identified SV4A 349/190 without a captured finish label. The Japanese catalog has one row at this coordinate; the catalog variant is not verified for a seller copy."
+      }
+    },
+    {
+      "card_id": "ja:SV-P:074/SV-P:normal",
+      "language": "ja",
+      "set_code": "SV-P",
+      "collector_number": "074/SV-P",
+      "name": "ピカチュウ",
+      "set_name": "スカーレット&バイオレット プロモカード",
+      "rarity": "Promo",
+      "catalog_status": "verified",
+      "case_types": [
+        "market_coordinate",
+        "promo",
+        "same_name_different_release"
+      ],
+      "selection": "marketplace_product",
+      "evidence": {
+        "ref": "https://snkrdunk.com/search?keywords=%E3%83%9D%E3%82%B1%E3%83%A2%E3%83%B3%E3%82%AB%E3%83%BC%E3%83%89%E3%82%B2%E3%83%BC%E3%83%A0+%E3%83%9D%E3%82%B1%E3%82%AB+%E3%83%88%E3%83%AC%E3%82%AB+%E3%82%B7%E3%83%B3%E3%82%B0%E3%83%AB%E3%82%AB%E3%83%BC%E3%83%89+%E3%83%97%E3%83%AD%E3%83%A2&page=12&slide=right",
+        "detail": "SNKRDUNK search page identified SV-P 074 without a captured finish label. The Japanese catalog has one row at this coordinate; the catalog variant is not verified for a seller copy. Pot records SV-P 074/SV-P."
+      }
+    },
+    {
+      "card_id": "ja:S-P:272/S-P:normal",
+      "language": "ja",
+      "set_code": "S-P",
+      "collector_number": "272/S-P",
+      "name": "ピカチュウ",
+      "rarity": "Promo",
+      "catalog_status": "verified",
+      "case_types": [
+        "market_coordinate",
+        "promo",
+        "same_name_different_release"
+      ],
+      "selection": "marketplace_product",
+      "evidence": {
+        "ref": "https://snkrdunk.com/search?brandIds=pokemon&keywords=%E3%83%94%E3%82%AB%E3%83%81%E3%83%A5%E3%82%A6&page=2&searchCategoryIds=6%2F33&slide=right",
+        "detail": "SNKRDUNK search page identified S-P 272 without a captured finish label. The Japanese catalog has one row at this coordinate; the catalog variant is not verified for a seller copy. Pot records S-P 272/S-P."
+      }
+    },
+    {
+      "card_id": "ja:M6A:127/103:holo",
+      "language": "ja",
+      "set_code": "M6A",
+      "collector_number": "127/103",
+      "name": "ピカチュウex",
+      "set_name": "30th CELEBRATION",
+      "rarity": "Special illustration rare",
+      "catalog_status": "verified",
+      "case_types": [
+        "market_coordinate",
+        "anniversary_release",
+        "same_name_different_release"
+      ],
+      "selection": "marketplace_product",
+      "evidence": {
+        "ref": "https://snkrdunk.com/search?brandIds=pokemon&keywords=%E3%83%94%E3%82%AB%E3%83%81%E3%83%A5%E3%82%A6&searchCategoryIds=6%2F33&slide=right",
+        "detail": "SNKRDUNK search page identified M6A 127/103 without a captured finish label. The Japanese catalog has one row at this coordinate; the catalog variant is not verified for a seller copy."
+      }
+    },
+    {
+      "card_id": "ja:S12A:211/172:holo",
+      "language": "ja",
+      "set_code": "S12A",
+      "collector_number": "211/172",
+      "name": "リザードンV",
+      "set_name": "VSTARユニバース",
+      "rarity": "Special illustration rare",
+      "catalog_status": "verified",
+      "case_types": [
+        "market_coordinate"
+      ],
+      "selection": "marketplace_product",
+      "evidence": {
+        "ref": "https://snkrdunk.com/search?keywords=vstar+universe",
+        "detail": "SNKRDUNK search page identified S12A 211/172 without a captured finish label. The Japanese catalog has one row at this coordinate; the catalog variant is not verified for a seller copy."
+      }
+    },
+    {
+      "card_id": "ja:S6A:083/069:unverified",
+      "language": "ja",
+      "set_code": "S6A",
+      "collector_number": "083/069",
+      "name": "ニンフィアV",
+      "set_name": "イーブイヒーローズ",
+      "rarity": "rare_sr_c",
+      "catalog_status": "unverified",
+      "case_types": [
+        "market_coordinate",
+        "uncertain_printing"
+      ],
+      "selection": "marketplace_product",
+      "evidence": {
+        "ref": "https://snkrdunk.com/search?keywords=%E3%82%A4%E3%83%BC%E3%83%96%E3%82%A4%E3%83%92%E3%83%BC%E3%83%AD%E3%83%BC%E3%82%BA",
+        "detail": "SNKRDUNK search page identified S6A 083/069 without a captured finish label. The Japanese catalog has one row at this coordinate; the catalog variant is not verified for a seller copy."
+      }
+    },
+    {
+      "card_id": "ja:SV1A:092/073:holo",
+      "language": "ja",
+      "set_code": "SV1A",
+      "collector_number": "092/073",
+      "name": "キハダ",
+      "set_name": "トリプレットビート",
+      "rarity": "SR",
+      "catalog_status": "verified",
+      "case_types": [
+        "market_coordinate"
+      ],
+      "selection": "marketplace_product",
+      "evidence": {
+        "ref": "https://snkrdunk.com/search?keywords=%E3%83%88%E3%83%AA%E3%83%97%E3%83%AC%E3%83%83%E3%83%88%E3%83%93%E3%83%BC%E3%83%88&page=53",
+        "detail": "SNKRDUNK search page identified SV1A 092/073 without a captured finish label. The Japanese catalog has one row at this coordinate; the catalog variant is not verified for a seller copy."
+      }
+    },
+    {
+      "card_id": "ja:SV1V:107/078:holo",
+      "language": "ja",
+      "set_code": "SV1V",
+      "collector_number": "107/078",
+      "name": "ふしぎなアメ",
+      "set_name": "バイオレットex",
+      "rarity": "Hyper rare",
+      "catalog_status": "verified",
+      "case_types": [
+        "market_coordinate"
+      ],
+      "selection": "marketplace_product",
+      "evidence": {
+        "ref": "https://snkrdunk.com/search?keywords=%E3%83%9D%E3%82%B1%E3%83%A2%E3%83%B3%E3%82%AB%E3%83%BC%E3%83%89%E3%82%B2%E3%83%BC%E3%83%A0+%E3%82%B9%E3%82%AB%E3%83%BC%E3%83%AC%E3%83%83%E3%83%88%26%E3%83%90%E3%82%A4%E3%82%AA%E3%83%AC%E3%83%83%E3%83%88+%E6%8B%A1%E5%BC%B5%E3%83%91%E3%83%83%E3%82%AF&page=108",
+        "detail": "SNKRDUNK search page identified SV1V 107/078 without a captured finish label. The Japanese catalog has one row at this coordinate; the catalog variant is not verified for a seller copy."
+      }
+    },
+    {
+      "card_id": "ja:SV2A:025/165:reverse_pokeball",
+      "language": "ja",
+      "set_code": "SV2A",
+      "collector_number": "025/165",
+      "name": "ピカチュウ",
+      "set_name": "ポケモンカード151",
+      "rarity": "Common",
+      "catalog_status": "verified",
+      "case_types": [
+        "shopper_journey",
+        "same_number_variant"
+      ],
+      "selection": "shopper_search",
+      "evidence": {
+        "ref": "docs/review/marketplace-card-identity/signed-in-probes-20261204.json",
+        "detail": "Signed-in operator searched Japanese Pikachu SV2a 025/165 and chose the Poké Ball mirror. Pot returned this catalog variant alongside the plain and Master Ball printings."
+      }
+    },
+    {
+      "card_id": "ja:SV8A:211/187:normal",
+      "language": "ja",
+      "set_code": "SV8A",
+      "collector_number": "211/187",
+      "name": "エーフィex",
+      "set_name": "テラスタルフェスex",
+      "catalog_status": "verified",
+      "case_types": [
+        "market_coordinate"
+      ],
+      "selection": "marketplace_product",
+      "evidence": {
+        "ref": "https://snkrdunk.com/search?brandIds=pokemon&keywords=%E3%83%86%E3%83%A9%E3%82%B9%E3%82%BF%E3%83%AB%E3%83%95%E3%82%A7%E3%82%B9&searchCategoryIds=6&slide=right",
+        "detail": "SNKRDUNK search page identified SV8A 211/187 without a captured finish label. The Japanese catalog has one row at this coordinate; the catalog variant is not verified for a seller copy."
+      }
+    },
+    {
+      "card_id": "ja:SV4A:341/190:holo",
+      "language": "ja",
+      "set_code": "SV4A",
+      "collector_number": "341/190",
+      "name": "ミミッキュ",
+      "set_name": "シャイニートレジャーex",
+      "rarity": "AR",
+      "catalog_status": "verified",
+      "case_types": [
+        "market_coordinate"
+      ],
+      "selection": "marketplace_product",
+      "evidence": {
+        "ref": "https://snkrdunk.com/search?keywords=%E3%82%B7%E3%83%A3%E3%82%A4%E3%83%8B%E3%83%BC%E3%83%88%E3%83%AC%E3%82%B8%E3%83%A3%E3%83%BCex&page=30",
+        "detail": "SNKRDUNK search page identified SV4A 341/190 without a captured finish label. The Japanese catalog has one row at this coordinate; the catalog variant is not verified for a seller copy."
+      }
+    },
+    {
+      "card_id": "ja:SV-P:067/SV-P:normal",
+      "language": "ja",
+      "set_code": "SV-P",
+      "collector_number": "067/SV-P",
+      "name": "ブラッキー",
+      "set_name": "スカーレット&バイオレット プロモカード",
+      "rarity": "Promo",
+      "catalog_status": "verified",
+      "case_types": [
+        "market_coordinate",
+        "promo",
+        "same_name_different_release"
+      ],
+      "selection": "marketplace_product",
+      "evidence": {
+        "ref": "https://snkrdunk.com/search?keywords=%E3%83%9D%E3%82%B1%E3%83%A2%E3%83%B3%E3%82%AB%E3%83%BC%E3%83%89%E3%82%B2%E3%83%BC%E3%83%A0+%E3%83%9D%E3%82%B1%E3%82%AB+%E3%83%88%E3%83%AC%E3%82%AB+%E3%82%B7%E3%83%B3%E3%82%B0%E3%83%AB%E3%82%AB%E3%83%BC%E3%83%89+%E3%83%97%E3%83%AD%E3%83%A2&page=12&slide=right",
+        "detail": "SNKRDUNK search page identified SV-P 067 without a captured finish label. The Japanese catalog has one row at this coordinate; the catalog variant is not verified for a seller copy. Pot records SV-P 067/SV-P."
+      }
+    },
+    {
+      "card_id": "ja:S-P:002/S-P:normal",
+      "language": "ja",
+      "set_code": "S-P",
+      "collector_number": "002/S-P",
+      "name": "シブヤのピカチュウ",
+      "rarity": "Promo",
+      "catalog_status": "verified",
+      "case_types": [
+        "market_coordinate",
+        "promo"
+      ],
+      "selection": "marketplace_product",
+      "evidence": {
+        "ref": "https://snkrdunk.com/search?brandIds=pokemon&keywords=%E3%83%94%E3%82%AB%E3%83%81%E3%83%A5%E3%82%A6&page=2&searchCategoryIds=6%2F33&slide=right",
+        "detail": "SNKRDUNK search page identified S-P 002 without a captured finish label. The Japanese catalog has one row at this coordinate; the catalog variant is not verified for a seller copy. Pot records S-P 002/S-P."
+      }
+    },
+    {
+      "card_id": "ja:M6A:126/103:holo",
+      "language": "ja",
+      "set_code": "M6A",
+      "collector_number": "126/103",
+      "name": "ピカチュウex",
+      "set_name": "30th CELEBRATION",
+      "rarity": "Special illustration rare",
+      "catalog_status": "verified",
+      "case_types": [
+        "market_coordinate",
+        "anniversary_release",
+        "same_name_different_release"
+      ],
+      "selection": "marketplace_product",
+      "evidence": {
+        "ref": "https://snkrdunk.com/search?brandIds=pokemon&keywords=%E3%83%94%E3%82%AB%E3%83%81%E3%83%A5%E3%82%A6&searchCategoryIds=6%2F33&slide=right",
+        "detail": "SNKRDUNK search page identified M6A 126/103 without a captured finish label. The Japanese catalog has one row at this coordinate; the catalog variant is not verified for a seller copy."
+      }
+    }
+  ]
+}

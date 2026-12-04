@@ -101,3 +101,89 @@
 .board .inlinePhoto[aria-pressed=true]{cursor:zoom-out}
 .board .inlinePhoto[aria-pressed=true] img{width:min(440px,70vw);height:auto;max-height:70vh;object-fit:contain}
 .gallery figure:has(.inlinePhoto[aria-pressed=true]){max-width:100%;grid-column:1/-1}
+
+.offerCardSection {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: 10px;
+  min-width: 0;
+}
+
+.offerCardSection > h3,
+.offerCardSection > h4 { grid-column: 1 / -1; }
+.offerCardSection .gridGroup { display: contents; }
+
+.offerCard {
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--pot-panel, white);
+}
+.offerCard.selected { border-color: var(--accent); }
+
+.cardContent {
+  display: grid;
+  gap: 6px;
+  padding: 10px;
+}
+.cardContent > p { font-size: 12px; }
+.cardContent .listingTitleButton { overflow-wrap: anywhere; line-height: 1.35; }
+.cardContent .cardPrice strong { font-size: 19px; font-variant-numeric: tabular-nums; }
+.cardPrice small, .cardGrade { color: var(--muted); }
+
+.offerImage {
+  display: grid;
+  position: relative;
+  place-items: center;
+  aspect-ratio: 3 / 4;
+  overflow: hidden;
+  text-align: center;
+  background: var(--pot-inset, #f2f4ee);
+  border-radius: 8px;
+  color: var(--muted);
+}
+.offerImage > :first-child { min-width: 0; max-width: 100%; }
+.offerImage > button {
+  position: absolute;
+  inset: 0;
+  border: 0;
+  background: transparent;
+  padding: 7px 7px 28px;
+}
+.offerImage img { width: 100%; height: 100%; max-height: 100%; object-fit: contain; }
+.offerImage .referenceFrame { position: absolute; inset: 7px 7px 28px; display: grid; place-items: center; overflow: hidden; }
+.offerImage .imageLabel {
+  position: absolute;
+  inset: auto 0 0;
+  padding: 5px;
+  background: var(--pot-hover, #eaf0e6);
+  color: var(--ink);
+  font-size: 11px;
+  line-height: 1.25;
+  pointer-events: none;
+}
+.cardActions { display: grid; gap: 4px; }
+.cardActions > a,
+.cardActions > button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  text-align: center;
+  min-height: 44px;
+  border-radius: 7px;
+  border: 1px solid var(--line);
+  padding: 5px;
+}
+.cardActions small { font-size: 10px; }
+.offerCard .details { margin: 0 10px 10px; }
+.offerCard .details > summary { color: var(--ink); font-size: 12px; overflow-wrap: anywhere; }
+
+@container (min-width: 570px) {
+  .offerCardSection { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@container (min-width: 920px) {
+  .offerCardSection { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+}

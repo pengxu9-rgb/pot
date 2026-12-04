@@ -1,0 +1,369 @@
+{
+  "schema": "pot.marketplace-card-observations.v1",
+  "attempts": [
+    {
+      "card_id": "ja:SV4A:236/190:holo",
+      "source": "ebay_us",
+      "date": "2026-12-04",
+      "kind": "observed",
+      "stage": "search",
+      "result": "retrieved",
+      "ref": "docs/review/marketplace-card-identity/observations.json",
+      "detail": "All seven returned candidates showed the target collector number; no full-printing adjudication or eBay listing IDs retained. Earlier 036/103 was excluded in this release.",
+      "returned": 7,
+      "aggregate": {
+        "coordinates_only": 7
+      },
+      "source_ref": "outputs/pot-marketplace-offer-acceptance.md"
+    },
+    {
+      "card_id": "ja:SV4A:236/190:holo",
+      "source": "mercari",
+      "date": "2026-12-01",
+      "kind": "observed",
+      "stage": "search",
+      "result": "not_retrievable",
+      "ref": "docs/review/marketplace-card-identity/observations.json",
+      "detail": "Search completed without readable listing links; inventory unknown.",
+      "source_ref": "outputs/pot-shopper-bns-e2e-2026-12-01.md"
+    },
+    {
+      "card_id": "ja:SV4A:236/190:holo",
+      "source": "mercari",
+      "date": "2026-12-04",
+      "kind": "observed",
+      "stage": "search",
+      "result": "not_retrievable",
+      "ref": "docs/review/marketplace-card-identity/observations.json",
+      "detail": "Search ran for the selected printing and returned no readable listings; inventory unknown.",
+      "source_ref": "outputs/pot-marketplace-offer-acceptance.md"
+    },
+    {
+      "card_id": "ja:M2A:211/193:holo",
+      "source": "mercari",
+      "date": "2026-12-04",
+      "kind": "observed",
+      "stage": "search",
+      "result": "not_retrievable",
+      "ref": "docs/review/marketplace-card-identity/observations.json",
+      "detail": "Search ran alongside Dreepy seller comparison without a readable Mercari listing; inventory unknown.",
+      "source_ref": "outputs/pot-marketplace-offer-acceptance.md"
+    },
+    {
+      "card_id": "ja:M2A:211/193:holo",
+      "source": "snkrdunk",
+      "date": "2026-12-04",
+      "kind": "observed",
+      "stage": "search",
+      "result": "retrieved",
+      "ref": "docs/review/marketplace-card-identity/observations.json",
+      "detail": "Three search results for selected Dreepy M2A 211/193. Only the selected offer ID, provider item option, quantity and price were retained. Printing and PSA 10 were not independently verified.",
+      "returned": 3,
+      "listings": [
+        {
+          "id": "49328538",
+          "scope": "single",
+          "identity": "unknown",
+          "grade_kind": "slab",
+          "grader": "PSA",
+          "grade": "10",
+          "availability": "unknown",
+          "price_minor": 4600,
+          "currency": "JPY"
+        }
+      ],
+      "source_ref": "outputs/pot-marketplace-offer-acceptance.md"
+    },
+    {
+      "card_id": "ja:SV4A:236/190:holo",
+      "source": "snkrdunk",
+      "date": "2026-12-01",
+      "kind": "observed",
+      "stage": "search",
+      "result": "retrieved",
+      "ref": "docs/review/marketplace-card-identity/observations.json",
+      "detail": "All three are seller-claimed PSA 10. Buy&Ship's selected item title includes Pikachu S, SV4a and 236/190. Search report does not transcribe the other titles or verify the exact physical printing.",
+      "returned": 3,
+      "listings": [
+        {
+          "id": "53389859",
+          "scope": "single",
+          "identity": "coordinates_only",
+          "grade_kind": "slab",
+          "grader": "PSA",
+          "grade": "10",
+          "availability": "unknown",
+          "price_minor": 19900,
+          "currency": "JPY"
+        },
+        {
+          "id": "51746745",
+          "scope": "unknown",
+          "identity": "unknown",
+          "grade_kind": "slab",
+          "grader": "PSA",
+          "grade": "10",
+          "availability": "unknown",
+          "price_minor": 33000,
+          "currency": "JPY"
+        },
+        {
+          "id": "51484893",
+          "scope": "unknown",
+          "identity": "unknown",
+          "grade_kind": "slab",
+          "grader": "PSA",
+          "grade": "10",
+          "availability": "unknown",
+          "price_minor": 35000,
+          "currency": "JPY"
+        }
+      ],
+      "source_ref": "outputs/pot-shopper-bns-e2e-2026-12-01.md"
+    },
+    {
+      "card_id": "ja:SV4A:236/190:holo",
+      "source": "snkrdunk",
+      "date": "2026-12-03",
+      "kind": "observed",
+      "stage": "search",
+      "result": "retrieved",
+      "ref": "docs/review/marketplace-card-identity/observations.json",
+      "detail": "Three filtered search results with seller PSA 10 claims. Quote and receipt bind the first offer to one copy. Report does not retain title-level printing evidence for the three listings.",
+      "returned": 3,
+      "listings": [
+        {
+          "id": "51781495",
+          "scope": "single",
+          "identity": "unknown",
+          "grade_kind": "slab",
+          "grader": "PSA",
+          "grade": "10",
+          "availability": "unknown",
+          "price_minor": 19999,
+          "currency": "JPY"
+        },
+        {
+          "id": "53475777",
+          "scope": "unknown",
+          "identity": "unknown",
+          "grade_kind": "slab",
+          "grader": "PSA",
+          "grade": "10",
+          "availability": "unknown",
+          "price_minor": 20500,
+          "currency": "JPY"
+        },
+        {
+          "id": "51823815",
+          "scope": "unknown",
+          "identity": "unknown",
+          "grade_kind": "slab",
+          "grader": "PSA",
+          "grade": "10",
+          "availability": "unknown",
+          "price_minor": 28888,
+          "currency": "JPY"
+        }
+      ],
+      "source_ref": "work/bns-order-qa/pr70-candidate-retry-20261203/signed-in-journey.md"
+    },
+    {
+      "card_id": "ja:SV4A:236/190:holo",
+      "source": "snkrdunk",
+      "date": "2026-12-04",
+      "kind": "observed",
+      "stage": "search",
+      "result": "retrieved",
+      "ref": "docs/review/marketplace-card-identity/observations.json",
+      "detail": "Signed-in search observed three offers. The report names #46240624 as seller-claimed PSA 10 and quantity one; #48032195 was selected and its test quote checked. The listing titles in this search were not retained. Remaining candidate is unscored.",
+      "returned": 3,
+      "listings": [
+        {
+          "id": "46240624",
+          "scope": "single",
+          "identity": "unknown",
+          "grade_kind": "slab",
+          "grader": "PSA",
+          "grade": "10",
+          "availability": "unknown",
+          "price_minor": 59000,
+          "currency": "JPY"
+        },
+        {
+          "id": "48032195",
+          "scope": "single",
+          "identity": "unknown",
+          "grade_kind": "unknown",
+          "availability": "unknown",
+          "price_minor": 46000,
+          "currency": "JPY"
+        }
+      ],
+      "source_ref": "outputs/pot-marketplace-offer-acceptance.md"
+    },
+    {
+      "card_id": "ja:SV2A:025/165:reverse_masterball",
+      "source": "ebay_us",
+      "date": "2026-12-04T03:44:00Z",
+      "batch": "20261204-sv2a-masterball",
+      "kind": "observed",
+      "stage": "search",
+      "result": "retrieved",
+      "ref": "docs/review/marketplace-card-identity/signed-in-probes-20261204.json",
+      "detail": "Provider displayed 03:44 UTC, minute precision. Five candidate titles showed 025/165, three with generic reverse holo wording; none specified Master Ball or Poké Ball explicitly. No independently exact printing or availability inferred.",
+      "returned": 5,
+      "aggregate": {
+        "coordinates_only": 5
+      }
+    },
+    {
+      "card_id": "ja:SV2A:025/165:reverse_masterball",
+      "source": "snkrdunk",
+      "date": "2026-12-04T03:44:00Z",
+      "batch": "20261204-sv2a-masterball",
+      "kind": "observed",
+      "stage": "search",
+      "result": "retrieved",
+      "ref": "docs/review/marketplace-card-identity/signed-in-probes-20261204.json",
+      "detail": "Same signed-in panel as the 03:44 UTC eBay check. All three titles explicitly indicated the Poké Ball mirror with 025/165. All three were excluded from the selected Master Ball printing.",
+      "returned": 3,
+      "aggregate": {
+        "wrong": 3
+      }
+    },
+    {
+      "card_id": "ja:SV2A:025/165:reverse_masterball",
+      "source": "mercari",
+      "date": "2026-12-04T03:44:00Z",
+      "batch": "20261204-sv2a-masterball",
+      "kind": "observed",
+      "stage": "search",
+      "result": "retrieved",
+      "ref": "docs/review/marketplace-card-identity/signed-in-probes-20261204.json",
+      "detail": "Same signed-in panel as the 03:44 UTC eBay check. One readable title explicitly matched 025/165 and used the Japanese Poké Ball mirror shorthand; excluded from the selected Master Ball printing. Quantity unstated.",
+      "returned": 1,
+      "aggregate": {
+        "wrong": 1
+      }
+    },
+    {
+      "card_id": "ja:SV2A:025/165:reverse_pokeball",
+      "source": "snkrdunk",
+      "date": "2026-12-04",
+      "batch": "20261204-sv2a-pokeball",
+      "kind": "observed",
+      "stage": "search",
+      "result": "not_retrievable",
+      "ref": "docs/review/marketplace-card-identity/signed-in-probes-20261204.json",
+      "detail": "Provider status: Didn’t respond. No inference about available inventory or finish."
+    },
+    {
+      "card_id": "ja:SV2A:025/165:reverse_pokeball",
+      "source": "mercari",
+      "date": "2026-12-04",
+      "batch": "20261204-sv2a-pokeball",
+      "kind": "observed",
+      "stage": "search",
+      "result": "not_retrievable",
+      "ref": "docs/review/marketplace-card-identity/signed-in-probes-20261204.json",
+      "detail": "Provider status: Didn’t respond. No inference about available inventory or finish."
+    },
+    {
+      "card_id": "ja:SV2A:173/165:holo",
+      "source": "mercari",
+      "date": "2026-10-21T14:25:35.673613+00:00",
+      "kind": "observed",
+      "stage": "listing_detail",
+      "result": "retrieved",
+      "returned": 1,
+      "ref": "docs/review/marketplace-card-identity/observations.json",
+      "detail": "Private read-only discovery followed a candidate to the Mercari item-detail page. The retained structured observation counted two pages, recognized Pikachu AR, SV2a and 173/165, and recorded listing scope. Grade, availability, and exact physical finish unknown. Historical control, not December traffic or current stock.",
+      "aggregate": {
+        "coordinates_only": 1
+      },
+      "source_ref": "workspace archive: 2026-10-20/i/work/live-crawl-recovery/mercari-preload-detail.json"
+    },
+    {
+      "card_id": "ja:SV4A:349/190:holo",
+      "source": "mercari",
+      "date": "2026-11-11T16:29:24.278873+00:00",
+      "kind": "observed",
+      "stage": "listing_detail",
+      "result": "retrieved",
+      "returned": 1,
+      "ref": "docs/review/marketplace-card-identity/observations.json",
+      "detail": "Separate refresh of the same item ID that a bounded Mercari search for Charizard ex SV4a 349/190 had returned. The retained HTTP trace records HTTP 200 on the item URL. Seller claim PSA 10; identity unresolved, quantity unknown and availability unknown. Historical direct detail refresh, not current stock.",
+      "aggregate": {
+        "unknown": 1
+      },
+      "source_ref": "workspace archive: 2026-10-21/referenced-chatgpt-conversation-this-is-an/output/pot-mercari-readonly-canary-20261112/result.json"
+    }
+  ],
+  "quotes": [
+    {
+      "card_id": "ja:SV4A:236/190:holo",
+      "source": "snkrdunk",
+      "listing_id": "53389859",
+      "returned_listing_id": "53389859",
+      "quantity": 1,
+      "returned_quantity": 1,
+      "provider": "buyship_uat",
+      "date": "2026-12-01",
+      "destination": "US-CA",
+      "currency": "USD",
+      "total_minor": 18405,
+      "ref": "docs/review/marketplace-card-identity/observations.json",
+      "detail": "Provider option u53389859 identified the same listing and quantity one. Item ¥19,900.",
+      "source_ref": "outputs/pot-shopper-bns-e2e-2026-12-01.md"
+    },
+    {
+      "card_id": "ja:SV4A:236/190:holo",
+      "source": "snkrdunk",
+      "listing_id": "51781495",
+      "returned_listing_id": "51781495",
+      "quantity": 1,
+      "returned_quantity": 1,
+      "provider": "buyship_uat",
+      "date": "2026-12-03",
+      "destination": "US-CA",
+      "currency": "USD",
+      "total_minor": 18470,
+      "ref": "docs/review/marketplace-card-identity/observations.json",
+      "detail": "Shopper quote for one copy and Orders receipt round-trip retained the selected listing.",
+      "source_ref": "work/bns-order-qa/pr70-candidate-retry-20261203/signed-in-journey.md"
+    },
+    {
+      "card_id": "ja:SV4A:236/190:holo",
+      "source": "snkrdunk",
+      "listing_id": "48032195",
+      "returned_listing_id": "48032195",
+      "quantity": 1,
+      "returned_quantity": 1,
+      "provider": "buyship_uat",
+      "date": "2026-12-04",
+      "destination": "HK",
+      "currency": "USD",
+      "total_minor": 32269,
+      "ref": "docs/review/marketplace-card-identity/observations.json",
+      "detail": "Provider confirmed matching listing, option and single quantity, ¥46,000 asking and rechecked price.",
+      "source_ref": "outputs/pot-marketplace-offer-acceptance.md"
+    },
+    {
+      "card_id": "ja:M2A:211/193:holo",
+      "source": "snkrdunk",
+      "listing_id": "49328538",
+      "returned_listing_id": "49328538",
+      "quantity": 1,
+      "returned_quantity": 1,
+      "provider": "buyship_uat",
+      "date": "2026-12-04",
+      "destination": "HK",
+      "currency": "USD",
+      "total_minor": 3383,
+      "ref": "docs/review/marketplace-card-identity/observations.json",
+      "detail": "Provider option u49328538 returned the selected single at the observed ¥4,600 price.",
+      "source_ref": "outputs/pot-marketplace-offer-acceptance.md"
+    }
+  ]
+}

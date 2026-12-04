@@ -911,8 +911,8 @@ class CommerceLoop:
 
     def research(self, owner, request):
         from .approved_sources import ApprovedSources, EbayDeletionUnavailable
-        from .marketplace_query import english_card_search
-        from .marketplace_crawl import CrawlBlocked
+        from .marketplace_query import card_search
+        from .marketplace_crawl import Crawler, CrawlBlocked
         owner = self._owner(owner)
         _request(request, ("card_id", "query"), ("platforms", "product_urls"))
         card_id = _text(request["card_id"], "card context")
@@ -953,14 +953,15 @@ class CommerceLoop:
                 channel_method = ready["method"]
             try:
                 chosen = [url for src, url in validated if src == source]
-                # An English card on Mercari or SNKRDUNK is searched the way those sellers write it (Japanese name,
-                # printed number, 英語版). Each returned listing must then name the card and say it is the English
-                # version; one that does not is dropped rather than shown as a possible match.
-                plan = None if chosen else english_card_search(source, card_id, query)
+                # Adapt the query before spending this source's listing budget.
+                plan = None if chosen else card_search(source, card_id, query)
+                search_options = {"limit": 3}
+                if plan and plan.rule and type(self.crawler) in (ApprovedSources, Crawler):
+                    search_options["title_rule"] = plan.rule
                 response = self._produce(lambda: (
                     {"status": "researched", "listings": [(self.crawler.onboard_url(url) if type(self.crawler) is ApprovedSources else self.crawler.detail(url)) for url in chosen]}
-                    if chosen else self.crawler.search(source, plan.query if plan else query, limit=3)))
-                if plan is not None and isinstance(response, dict) and isinstance(response.get("listings"), list):
+                    if chosen else self.crawler.search(source, plan.query if plan else query, **search_options)))
+                if plan is not None and plan.rule is not None and isinstance(response, dict) and isinstance(response.get("listings"), list):
                     kept = [row for row in response["listings"] if isinstance(row, dict) and plan.rule.matches(row.get("title"))]
                     if len(kept) != len(response["listings"]):
                         response = {**response, "listings": kept}

@@ -143,7 +143,7 @@ export function GradedListingTurn({turn,onPage,onClose,needsContext,marketplaceP
       {turn.status === "done" && <>
         <p role="status">{turn.result.offers.length ? turn.result.offers.length + (turn.result.offers.length === 1 ? " match" : " matches") : "No matches"} among {turn.result.checked} eligible eBay US listings checked.</p>
         <p>Page {turn.offset / 10 + 1} · Up to 10 listings checked at a time. Prices exclude shipping and tax. Language and grade come from the seller.</p>
-        <ul>{turn.result.offers.map(o => <li key={turn.result.observedAt+o.url}><EbayOfferDetails offer={o} onFindPrinting={turn.ebayOnly ? undefined : onFindPrinting} description={language(intent)+" · PSA "+intent.grade+" · seller reported"}/><strong>{usd.format(o.priceMinor / 100)}</strong></li>)}</ul>
+        <ul className={styles.gradedOfferGrid}>{turn.result.offers.map(o => <li key={turn.result.observedAt+o.url}><EbayOfferDetails offer={o} featured onFindPrinting={turn.ebayOnly ? undefined : onFindPrinting} matchReason={`Seller listing reports ${language(intent)}, PSA ${intent.grade} and a single-card USD ask within your budget. Check the exact printing.`}/></li>)}</ul>
         <small>Checked <time dateTime={turn.result.observedAt}>{new Date(turn.result.observedAt).toLocaleTimeString()}</time></small>
         <nav aria-label="Listing pages" className={styles.inventoryPages}>
           {turn.offset > 0 && <button className={styles.tool} onClick={()=>onPage(turn.offset-10)}>Previous page</button>}

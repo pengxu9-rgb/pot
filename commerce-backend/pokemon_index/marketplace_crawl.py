@@ -29,7 +29,7 @@ from .ebay_discovery import browse_urls as validate_ebay_browse_urls, listing_an
 from .mercari_discovery import preload_product_urls
 from .public_robots import RobotsPolicy
 from .seller_evidence import extracted_seller, seller_identity, snkr_seller_summary
-from .listing_evidence import extracted_listing_evidence, platform_product_reference
+from .listing_evidence import MIRROR_TERMS, conflicting_ball_mirror, extracted_listing_evidence, platform_product_reference
 
 USER_AGENT = "PokemonPublicResearch/1.0"
 HOSTS = {"mercari": {"jp.mercari.com"}, "ebay_us": {"www.ebay.com", "ebay.com"},
@@ -224,11 +224,22 @@ def _meta_one(page, key):
     return next(iter(values)) if len(values) == 1 else None
 
 
+_PROMO_SERIES = r"(?:SV-P|SM-?P|XY-?P|BW-?P|DP-?P|S-P)"
 _COLLECTOR_REF = re.compile(
-    r"(?<![A-Za-z0-9])([A-Za-z]{0,4}[0-9]{1,4})\s*/\s*([A-Za-z]{0,4}[0-9]{1,4})(?![A-Za-z0-9])")
+    r"(?<![A-Z0-9/-])([A-Z]{0,4}[0-9]{1,4})\s*/\s*"
+    r"([A-Z]{0,4}[0-9]{1,4}|" + _PROMO_SERIES + r")(?![A-Z0-9/-])")
 _SET_REF = re.compile(
-    r"(?<![A-Za-z0-9])((?:SWSH|HGSS|BASE|PROMO|PCG|ADV|SVP|SMP|BWP|DPP|HSP|XYP|"
-    r"SV|SM|XY|BW|DP|PT|CP|GYM|EX|POP|PL|COL|MEW|CEL|MC|S)[0-9]+[A-Za-z0-9.-]*)(?![A-Za-z0-9])")
+    r"(?<![A-Z0-9-])(" + _PROMO_SERIES + r"|(?:SWSH|HGSS|BASE|PROMO|PCG|ADV|SVP|SMP|BWP|DPP|HSP|XYP|"
+    r"SV|SM|XY|BW|DP|PT|CP|GYM|EX|POP|PL|COL|MEW|CEL|MC|ME|M|S)[0-9]+[A-Z0-9.-]*)(?![A-Z0-9-])")
+_PROMO_ALIASES = {"SMP": "SM-P", "XYP": "XY-P", "BWP": "BW-P", "DPP": "DP-P"}
+
+
+def _printed_number_part(part):
+    match = re.fullmatch(r"([A-Z]*)([0-9]+)", part)
+    if match is None:
+        return _PROMO_ALIASES.get(part, part)
+    return match[1] + str(int(match[2]))
+
 
 # A bounded contradiction guard, not a catalog translation/equivalence service.
 # The full reviewed bilingual resolver needs a catalog DB, which this transport
@@ -283,15 +294,15 @@ def _query_context(text):
     original, text = text, unicodedata.normalize("NFKC", text).upper()
     numbers = set()
     for match in _COLLECTOR_REF.finditer(text):
-        def number(part):
-            prefix, digits = re.fullmatch(r"([A-Z]*)([0-9]+)", part).groups()
-            return prefix + str(int(digits))
-        numbers.add(number(match[1]) + "/" + number(match[2]))
+        numbers.add(_printed_number_part(match[1]) + "/" + _printed_number_part(match[2]))
     # Grade and coded collector numbers must not masquerade as set context.
     stripped = _COLLECTOR_REF.sub(" ", text)
     stripped = core.GRADE_RE.sub(" ", stripped)
-    sets = {match[1] for match in _SET_REF.finditer(stripped)
-            if not re.match(r"^(?:PSA|BGS|CGC|ARS|PGC)[0-9]", match[1])}
+    sets = {_PROMO_ALIASES.get(match[1], match[1]) for match in _SET_REF.finditer(stripped)}
+    # A printed promo denominator names its release even when the seller omits
+    # a separate set code. Keep any other title set codes available for review.
+    sets.update(number.split("/")[1] for number in numbers
+                if re.fullmatch(_PROMO_SERIES, number.split("/")[1]))
     bare = set(re.findall(r"(?<![A-Z0-9])[0-9]{1,4}(?![A-Z0-9])", _SET_REF.sub(" ", stripped)))
     return {"numbers": numbers, "sets": sets, "bare_numbers": {str(int(n)) for n in bare},
             "characters": _named_characters(original)}
@@ -300,6 +311,7 @@ def _query_context(text):
 def _query_matches(query_context, title):
     candidate = _query_context(title)
     return (len(query_context["numbers"]) <= 1
+            and (not query_context.get("mirror") or not conflicting_ball_mirror(title, query_context["mirror"]))
             and (not query_context["characters"] or not candidate["characters"]
                  or query_context["characters"] == candidate["characters"])
             and (not query_context["numbers"] or candidate["numbers"] == query_context["numbers"])
@@ -810,7 +822,7 @@ class Crawler:
         return self._detail(url)
 
     @_discard_page_cache
-    def search(self, source, query, limit=5):
+    def search(self, source, query, limit=5, *, title_rule=None):
         """Discover public URLs and inspect a bounded number of their detail pages."""
         source = _source(source)
         if not isinstance(query, str) or not query.strip() or len(query) > 512 or re.search(r"[\x00-\x1f]|://", query):
@@ -821,8 +833,16 @@ class Crawler:
         result = {"source": source, "status": "ok", "message": "public_html_research",
                   "candidates": [], "listings": [], "errors": [], "product_summaries": []}
         query_context = _query_context(query)
+        name_query = query
+        if source in {"snkrdunk", "mercari"} and query_context["numbers"]:
+            base, _, suffix = query.strip().rpartition(" ")
+            for finish, term in MIRROR_TERMS.items():
+                if suffix == term and not _seed_name_grounded(base, ""):
+                    query_context["mirror"], name_query = finish, base
+                    break
         seed_fallback = False
         mercari_preload = False
+        rejected_title = False
         try:
             if source not in self.authorized_sources:
                 raise CrawlBlocked("source_access_not_authorized")
@@ -855,7 +875,7 @@ class Crawler:
                         if page.login:
                             raise CrawlBlocked("login_required")
                         if (not _query_matches(query_context, _primary_title(page))
-                                or not _seed_name_grounded(query, _primary_title(page))):
+                                or not _seed_name_grounded(name_query, _primary_title(page))):
                             continue
                         parent = urlsplit(seed_url).path.split("/used/", 1)[0] + "/used/"
                         links.extend(urljoin(seed_url, href) for href in page.links
@@ -970,11 +990,11 @@ class Crawler:
                     row = self._detail(url)
                     if not _query_matches(query_context, row["title"]):
                         continue
-                    if source == "snkrdunk" and seed_fallback and not _seed_name_grounded(query, row["title"]):
+                    if source == "snkrdunk" and seed_fallback and not _seed_name_grounded(name_query, row["title"]):
                         continue
                     if source == "ebay_us" and self.ebay_browse_urls and not _seed_name_grounded(query, row["title"]):
                         continue
-                    if source == "mercari" and mercari_preload and not _seed_name_grounded(query, row["title"]):
+                    if source == "mercari" and mercari_preload and not _seed_name_grounded(name_query, row["title"]):
                         continue
                     if source == "snkrdunk" and row["scope"] == "product_summary":
                         page = _Page(self._html_cache[url][1])
@@ -985,6 +1005,11 @@ class Crawler:
                             result["product_summaries"].append(row)
                             queue = children[:20] + queue
                             continue
+                    # Product pages may link to individual copies in other languages.
+                    # Filter the listing before counting it toward the result limit.
+                    if title_rule is not None and not title_rule.matches(row["title"]):
+                        rejected_title = True
+                        continue
                     row["query_match_basis"] = ("collector_context" if query_context["numbers"] or query_context["sets"]
                                                 else "public_search_query_identity_unverified")
                     row["name_match_status"] = ("recognized_character_context" if query_context["characters"]
@@ -1000,14 +1025,16 @@ class Crawler:
                 result["status"], result["message"] = "partial", "some_public_pages_unavailable"
             elif not result["candidates"]:
                 result["status"], result["message"] = "blocked", (
-                    "query_mapping_required" if source == "snkrdunk" else
+                    "query_mapping_required" if source == "snkrdunk" or rejected_title else
                     "public_browse_has_no_matching_listing_links" if source == "ebay_us" and self.ebay_browse_urls
                     else "public_search_has_no_listing_links")
-        except (CrawlBlocked, OSError, TimeoutError) as exc:
+        except CrawlBlocked as exc:
             result["status"], result["message"] = "blocked", str(exc)[:160]
+        except OSError:  # includes connection resets and read timeouts
+            result["status"], result["message"] = "blocked", "public_search_unavailable"
         # A search page that could not be read is not an empty search. Without this,
         # an HTTP 403 or a challenge page ended as "no matching listing".
-        if (result.get("discovery_error") and result["status"] == "blocked"
+        if ("discovery_error" in result and result["status"] == "blocked"
                 and result["message"] == "query_mapping_required"):
             result["message"] = "public_search_unavailable"
         return result

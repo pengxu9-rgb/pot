@@ -1,4 +1,4 @@
-"""Search wording for an English card on a Japanese marketplace.
+"""Search wording for a selected printing on a Japanese marketplace.
 
 Mercari Japan and SNKRDUNK sellers write a card's Japanese name and its printed
 number, and say when a copy is the English version (英語版). The research query
@@ -11,11 +11,9 @@ every listing must pass:
 - the title says it is the English version (英語版, English, or SNKRDUNK's "[MEW EN 199/165]" set bracket)
   and names no other language.
 
-The collector number is still checked by the crawler's own query match. The
-name table is the 1,025 species names from PokéAPI; a card name that is not a
-plain species with an optional mechanic suffix ("Dark Charizard", a Trainer)
-keeps its English name. Nothing here asserts that a listing is the chosen card:
-every row stays an unverified observation.
+Japanese mirror variants share a collector number. Adding their local finish
+name before the bounded search keeps those variants distinct. The crawler
+checks the collector number. Search wording never verifies a seller's copy.
 """
 from __future__ import annotations
 
@@ -26,6 +24,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import core
+from .listing_evidence import MIRROR_TERMS
 
 JAPANESE_MARKETPLACES = ("mercari", "snkrdunk")
 _SUFFIX = re.compile(r"(?:[\s-]+(ex|EX|GX|V|VMAX|VSTAR))?")
@@ -82,11 +81,11 @@ class TitleRule:
 @dataclass(frozen=True)
 class MarketplaceSearch:
     query: str
-    rule: TitleRule
+    rule: TitleRule | None = None
 
 
-def english_card_search(source, card_id, query):
-    """Return the search for an English card on a Japanese marketplace, or None to keep the request's query.
+def card_search(source, card_id, query):
+    """Adapt the shopper's exact card search to the marketplace, or keep the request's query.
 
     `query` must be the app's research query for this card: "<name> <set code> <number>" with an optional
     "PSA <grade>". Anything else is left alone.
@@ -94,9 +93,9 @@ def english_card_search(source, card_id, query):
     if source not in JAPANESE_MARKETPLACES or not isinstance(card_id, str) or not isinstance(query, str):
         return None
     parts = card_id.split(":")
-    if len(parts) != 4 or parts[0] != "en" or not all(parts):
+    if len(parts) != 4 or parts[0] not in {"en", "ja"} or not all(parts):
         return None
-    _, set_code, number, _variant = parts
+    language, set_code, number, variant = parts
     text = _nfkc(query).strip()
     marker = f" {set_code} {number}"
     at = text.find(marker)
@@ -105,9 +104,17 @@ def english_card_search(source, card_id, query):
     name, rest = text[:at].strip(), text[at + len(marker):].strip()
     if rest and not _GRADE.fullmatch(rest):
         return None
+    if language == "ja":
+        term = MIRROR_TERMS.get(variant)
+        return MarketplaceSearch(f"{text} {term}") if term else None
     match = re.fullmatch(r"(.+?)" + _SUFFIX.pattern, name)
     species = SPECIES.get(match[1].casefold()) if match else None
-    if species:
+    # Mercari sellers use わるいリザードン and print 21/82 or 4/82 on the English
+    # Team Rocket card. The title still has to identify the English language.
+    if name.casefold() == "dark charizard" and set_code == "BASE5" and number in {"021/082", "004/082"}:
+        search_name, names = "わるいリザードン", ("わるいリザードン", "Dark Charizard")
+        number = "/".join(str(int(part)) for part in number.split("/"))
+    elif species:
         english, japanese = species
         search_name, names = japanese + (match[2] or ""), (japanese, english)
     else:
@@ -120,3 +127,10 @@ def english_card_search(source, card_id, query):
     if rest:
         words.append(rest)
     return MarketplaceSearch(" ".join(words), TitleRule(names))
+
+
+def english_card_search(source, card_id, query):
+    """English-only variant retained for callers that supply their own Japanese queries."""
+    if isinstance(card_id, str) and card_id.startswith("en:"):
+        return card_search(source, card_id, query)
+    return None

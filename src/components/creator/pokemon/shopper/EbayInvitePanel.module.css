@@ -211,3 +211,37 @@
     text-align: left;
   }
 }
+
+.printingGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.printingCard {
+  min-width: 0;
+  padding: 10px;
+  border: 1px solid var(--pot-line, var(--line));
+  border-radius: 12px;
+  background: var(--pot-panel, white);
+  overflow-wrap: anywhere;
+}
+@media (min-width: 760px) { .printingGrid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (min-width: 1100px) { .printingGrid { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
+
+.printingResults .form { margin-top: 8px; }
+.printingResults .formRow button {
+  background: var(--pot-mint, #365737);
+  color: var(--pot-ink, #fff);
+}
+.printingResults .formRow button:hover:not(:disabled) {
+  background: var(--pot-mint, #365737);
+  text-decoration: underline;
+}
+.printingResults .formRow button:disabled {
+  background: var(--pot-hover, #e5e9e1);
+  color: var(--pot-muted, #485244);
+}

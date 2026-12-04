@@ -181,3 +181,48 @@ test("opening the first exact-card comparison keeps the broad results until the 
   h.update({agent:{...agent,sheet:"compare",thread:{id:"other-chat"},gradedOfferSearch:{cardId:card.card_id,intent}}});
   assert.equal(clears,original+1);
 });
+
+test("the private Dark Charizard comparison displays both available Shopify cards up front",t=>{
+  const board=require("./helpers/comparisonBoardHarness.cjs");
+  const {clock}=require("./comparisonQualitySamples.cjs");
+  const {product}=require("./shopifyCatalogSamples.cjs");
+  const {normalizeCatalog}=require("../src/lib/pokemon/shopifyCatalog.cjs");
+  const React=require("react");
+  const target={card_id:"en:BASE5:021/082:normal",name:"Dark Charizard",language:"en",set_code:"BASE5",collector_number:"021/082"};
+  const merchants=[product(),product({id:"3",shop:"3"})];
+  for(const merchant of merchants)merchant.title=merchant.variants[0].title="Pokémon Dark Charizard Team Rocket 21/82";
+  merchants[1].media=[];
+  merchants[1].variants[0].media=[];
+  const research=normalizeCatalog({products:merchants},target,{now:clock});
+  assert.equal(research.offers.length,2);
+  const h=board({offers:research.offers,research,cardLayout:true,filteredMarkets:true,shopifyReturnedCount:2,
+    cardId:target.card_id,clock,requestedPsaGrade:"10",referenceArtwork:React.createElement("img",{src:"/card-reference.png",alt:""})});
+  t.after(()=>h.dispose());
+  const cards=h.find(e=>e.type==="article");
+  assert.equal(cards.length,2);
+  assert.match(h.html,/Shopify stores · Merchant image/);
+  assert.match(h.html,/Shopify stores · Card reference/);
+  assert.match(h.html,/Grade unknown/);
+  assert.equal(h.find(e=>e.type==="a"&&e.props.children==="View listing ↗").length,2);
+  assert.doesNotMatch(h.html,/Show Shopify listings|Lowest of|Buy here/);
+});
+
+test("the eBay offer card exposes live image provenance, seller grade, uncertainty, and the original listing",t=>{
+  const React=require("react");
+  const offer={title:"Pokémon Dark Charizard 21/82 Team Rocket PSA 9",url:source,priceMinor:8500,
+    photoUrls:["https://i.ebayimg.com/images/g/test/s-l500.jpg"]};
+  const h=mount("EbayOfferDetails.tsx",{offer,featured:true,summaryNote:"Finish and edition unverified",
+    matchReason:"Seller title matches the card name, set and number.",referenceArtwork:React.createElement("img",{src:"/card-reference.png",alt:""})});
+  t.after(()=>h.dispose());
+  assert.match(h.html,/eBay US · Listing photo/);
+  assert.match(h.html,/PSA 9 · seller claim/);
+  assert.match(h.html,/Finish and edition unverified/);
+  assert.match(h.html,/\$85\.00/);
+  assert.equal(h.find(e=>e.type==="a"&&e.props.children==="View listing ↗")[0].props.href,source);
+  h.find(e=>e.type==="button"&&e.props["aria-label"]==="Review eBay listing and photos")[0].props.onClick();
+  h.update({});
+  assert.equal(h.find(e=>e.type==="details")[0].props.open,true);
+  h.find(e=>e.type==="img"&&e.props.src===offer.photoUrls[0])[0].props.onError();
+  h.update({});
+  assert.match(h.html,/eBay US · Card reference/);
+});

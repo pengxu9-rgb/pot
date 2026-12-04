@@ -73,6 +73,11 @@ function asksCurrentPriceHistory(value) {
   if (asksPriceHistory(text)) return !/https?:\/\//iu.test(text) && !questionlessQuery(text);
   return /^(?:(?:这张|這張|呢張)(?:卡)?(?:的|嘅)?(?:价格|價格|價錢|价钱)(?:走势|走勢|趋势|趨勢)(?:如何|怎麼樣|怎么样|點樣)?|(?:このカード|これ)の(?:価格|値段|相場)(?:は|が)(?:上がった|下がった)(?:の|のですか|んですか)?)[?!。]*$/u.test(text);
 }
+function englishMarketCoordinates(card) {
+  const release=String(card.set_name||card.set_code||"").normalize("NFKC").trim();
+  const number=String(card.collector_number||"").normalize("NFKC").replace(/\d+/g,digits=>digits.replace(/^0+(?=\d)/,""));
+  return {release, number};
+}
 function cardResearchQuery(card, text = "") {
   const grade = String(text).match(/\bPSA\s*(\d+(?:\.\d+)?)\b/i);
   return [card.name.replace(" · synthetic example", ""), card.set_code, card.collector_number, grade ? "PSA " + grade[1] : ""].filter(Boolean).join(" ").slice(0, 240);
@@ -84,4 +89,4 @@ function researchGradeFilter(query){
   if(!claims.length||claims.some(c=>c[1].toUpperCase()!=="PSA")||new Set(claims.map(c=>c[2])).size!==1)return "";
   const grade=claims[0][2];return /^\d{1,2}(?:\.\d)?$/.test(grade)&&Number(grade)>0&&Number(grade)<=10?grade:"";
 }
-module.exports = { commerceIntent, catalogLanguageQuery, catalogQuery, questionlessQuery, cardResearchQuery, researchGradeFilter, asksPriceHistory, asksCurrentPriceHistory };
+module.exports = { commerceIntent, catalogLanguageQuery, catalogQuery, questionlessQuery, cardResearchQuery, englishMarketCoordinates, researchGradeFilter, asksPriceHistory, asksCurrentPriceHistory };

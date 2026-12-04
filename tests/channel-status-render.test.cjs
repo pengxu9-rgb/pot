@@ -42,7 +42,8 @@ test('a source that could tie no listing to the card says so with the backend re
  const failed=strip(research([
   {source:'snkrdunk',status:'blocked',method:'crawl',duration_ms:700,reason_code:'public_search_unavailable',message:UNREADABLE},
   {source:'mercari',status:'unavailable',method:'crawl',duration_ms:8000,message:'OFFLINE timeout'}]));
- assert.equal(failed.SNKRDUNK,'Didn’t respond');assert.equal(failed.Mercari,'Didn’t respond');
+ const retry='Didn’t respond Refresh selected marketplaces to try again.';
+ assert.equal(failed.SNKRDUNK,retry);assert.equal(failed.Mercari,retry);
  const empty=strip(research([{source:'snkrdunk',status:'no_results',method:'crawl',duration_ms:5,message:'OFFLINE'},{source:'mercari',status:'ok',method:'crawl',duration_ms:5,message:'OFFLINE'}]));
  assert.equal(empty.SNKRDUNK,'No listings found in this check');
 });

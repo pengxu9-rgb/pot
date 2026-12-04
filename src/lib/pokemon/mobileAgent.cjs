@@ -270,7 +270,11 @@ function unsupportedAsk(text) {
 }
 // The answer to such a request. The page shows it beside the shopper's message; neither is sent or saved. It names
 // only what this page shows: Recent sales needs the sold-price reference, Buying options needs Shopify buying.
-function unsupportedAnswer(kind, {listings = true, sold = true, buyingOptions = true} = {}) {
+function unsupportedAnswer(kind, {listings = true, sold = true, buyingOptions = true, testQuotes = false} = {}) {
+  if (listings && testQuotes && (kind === "buying" || kind === "buying_and_alerts")) {
+    const quote = "Select an eligible SNKRDUNK or Mercari offer in seller listings to review a Buy&Ship test quote in Pot.";
+    return kind === "buying" ? quote : quote + " Price alerts are unavailable.";
+  }
   if (kind === "buying_and_alerts") {
     return listings ? BUY_AND_ALERT_LIMITS + " Find seller listings shows current seller asks." : BUY_AND_ALERT_LIMITS;
   }
@@ -280,8 +284,8 @@ function unsupportedAnswer(kind, {listings = true, sold = true, buyingOptions = 
     (buyingOptions ? " For a Shopify store, Buying options helps you review its checkout first." : "");
 }
 function priceHistoryNote({listings = true, sold = true} = {}) {
-  return "Pot doesn't keep its own price history yet." + (listings && sold ? " In Find seller listings, Recent sales shows recent sold prices where available, next to current seller asks."
-    : listings ? " Find seller listings shows current seller asks." : "");
+  if (listings && sold) return "Open Recent sales in the seller listings. Choose the edition if prompted, then a grade to see its historical sale prices from PokeInvest where available.";
+  return "Pot doesn't keep its own price history yet." + (listings ? " Find seller listings shows current seller asks." : "");
 }
 function gradeNotice(grade, listings = true) {
   return "I asked the catalog for the card without the grade: it lists card printings, not graded copies." +

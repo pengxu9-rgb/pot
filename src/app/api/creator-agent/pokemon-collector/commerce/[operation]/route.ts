@@ -62,9 +62,13 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ ope
       // beginCommerce/finishCommerce or the durable chat store: PokeInvest's terms forbid redistribution.
       const pokeinvest=require("@/lib/pokemon/pokeinvestServer.cjs");
       if(!pokeinvest.enabled())return json(403,{error:"pokeinvest_disabled"});
-      if(!payload||typeof payload!=="object"||Array.isArray(payload)||Object.keys(payload).join()!=="card_id"||typeof payload.card_id!=="string")return json(400,{error:"invalid_commerce_request"});
-      const detail=await require("@/lib/pokemon/liveCatalog.cjs").liveCatalog().card(payload.card_id,req.signal);
-      return json(200,await pokeinvest.reference(detail.card,{setName:detail.set?.name??null,detail,signal:req.signal}));
+      if(!payload||typeof payload!=="object"||Array.isArray(payload)||Object.keys(payload).some(k=>!["card_id","edition","history_grade"].includes(k))||typeof payload.card_id!=="string"||
+        ("edition" in payload && !["first","unlimited"].includes(payload.edition))||
+        ("history_grade" in payload && !require("@/lib/pokemon/pokeinvestHistory.cjs").historyGradeValid(payload.history_grade)))return json(400,{error:"invalid_commerce_request"});
+      const catalog=require("@/lib/pokemon/liveCatalog.cjs").liveCatalog();
+      const readCard=(id:string)=>catalog.card(id,req.signal);
+      const detail=await readCard(payload.card_id);
+      return json(200,await pokeinvest.reference(detail.card,{setName:detail.set?.name??null,detail,readCard,edition:payload.edition,historyGrade:payload.history_grade,signal:req.signal}));
     }
     if(operation==="research"&&Array.isArray(payload?.platforms)&&payload.platforms.includes("shopify")){
       // Catalog terms require query-time results. This read is intentionally

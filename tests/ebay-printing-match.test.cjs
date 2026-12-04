@@ -39,3 +39,40 @@ test('printed promo numbers preserve their alphabetic series denominators',()=>{
   for(const other of ['036/103','001/XYZ','001/S-PX','002/'+set])assert.equal(matchesPrinting(promo,title+' '+other),false,other);
  }
 });
+
+test('Dark Charizard uses the marketed release name and the printed number, including unpadded auction titles',()=>{
+ const card={language:'en', name:'Dark Charizard', set_name:'Team Rocket', set_code:'BASE5', collector_number:'021/082', card_id:'en:BASE5:021/082:normal'};
+ const target=printingSearch(card);
+ assert.equal(target.query,'Dark Charizard 21/82 Team Rocket English');
+ for(const title of ['Dark Charizard 21/82 Team Rocket Unlimited Non-Holo Pokémon TCG','Dark Charizard 021/082 Team Rocket English']){
+  // A seller's unlimited claim remains evidence on the offer; the catalog's
+  // unspecified-edition card never asserts that it is the selected edition.
+  assert.equal(matchesPrinting(target,title),true);
+ }
+ assert.equal(matchesPrinting(target,'Dark Charizard 4/82 Holo Team Rocket (English)'),false);
+ assert.equal(matchesPrinting(target,'Dark Charizard Team Rocket 21/82 Holo'),false);
+ assert.equal(matchesPrinting(target,'Dark Charizard Team Rocket 21/82 Japanese'),false);
+ assert.equal(matchesPrinting(target,'Dark Charizard Team Rocket 21/82 Unlimited 1st Edition'),false);
+ const limited=printingSearch({...card,card_id:card.card_id+'_1st_edition'});
+ assert.match(limited.query,/Team Rocket 1st Edition English$/);
+ assert.ok(matchesPrinting(limited,'Dark Charizard Team Rocket Non Holo 21/82 1st Edition English'));
+ assert.equal(matchesPrinting(limited,'Dark Charizard Team Rocket 21/82 Unlimited English'),false);
+});
+
+test('explicit ball-pattern searches and Japanese seller shorthand distinguish the 025/165 mirrors',()=>{
+ const card={language:'ja',name:'ピカチュウ',set_code:'SV2A',collector_number:'025/165'};
+ const master=printingSearch({...card,card_id:'ja:SV2A:025/165:reverse_masterball'});
+ const poke=printingSearch({...card,card_id:'ja:SV2A:025/165:reverse_pokeball'});
+ assert.match(master.query,/Master Ball Mirror/);
+ assert.match(poke.query,/Poké Ball Mirror/);
+ for(const [title,wanted] of [
+  ['ピカチュウ 025/165 C SV2a モンボミラー',poke],
+  ['ピカチュウ 025/165 C SV2a マスボミラー',master],
+ ]) {
+   assert.ok(matchesPrinting(wanted,title));
+   assert.equal(matchesPrinting(wanted===master?poke:master,title),false);
+ }
+ // Generic mirror titles are still eligible as coordinate candidates. The
+ // results panel labels their finish unverified instead of calling them exact.
+ assert.ok(matchesPrinting(master,'Pikachu 025/165 SV2a Reverse Holo Japanese'));
+});

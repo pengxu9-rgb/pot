@@ -1,5 +1,5 @@
 "use client";
-import {useState,type ComponentProps} from "react";
+import {useState,type ComponentProps,type ReactNode} from "react";
 import type {Offer} from "@/lib/pokemon/commerceTypes";
 import ShopperOfferFilters,{type ShopperOfferFilterValue} from "./ShopperOfferFilters";
 const {defaultOfferFilters,matchesOfferFilters,gradeChoices}=require("@/lib/pokemon/shopperOfferFilters.cjs");
@@ -33,7 +33,7 @@ export default function PrivateShopper({partnerOrigin,...props}:Props) {
       setChoices(current=>({...current,grades:[id]}));
       return true;
     },
-    printingEbayOffers:independentEbay?(card:Card,grade:string)=><PrintingEbayOffers card={card} grade={independentGrade||grade} standalonePage={props.ebayStandalonePage}/>:undefined,
+    printingEbayOffers:independentEbay?(card:Card,grade:string,referenceArtwork?:ReactNode)=><PrintingEbayOffers card={card} grade={independentGrade||grade} standalonePage={props.ebayStandalonePage} referenceArtwork={referenceArtwork}/>:undefined,
     allowsEbayGrade:(grade:string)=>(choices.markets===null || choices.markets.includes("ebay_us")) && (choices.grades===null || choices.grades.includes("PSA:"+grade)),
     showFee:choices.estimateSnkrdunkFee,
     showShopify:choices.markets===null||choices.markets.includes("shopify"),

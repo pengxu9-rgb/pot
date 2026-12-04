@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { ArrowLeft, Search } from "lucide-react";
 import Link from "next/link";
@@ -65,13 +65,13 @@ function errorMessage(status: number) {
   return "eBay search is temporarily unavailable. Try again in a moment.";
 }
 
-export function PrintingEbayOffers({card,grade="",standalonePage=false}:{card:Card;grade?:string;standalonePage?:boolean}) {
+export function PrintingEbayOffers({card,grade="",standalonePage=false,referenceArtwork}:{card:Card;grade?:string;standalonePage?:boolean;referenceArtwork?:ReactNode}) {
   const target=printingSearch(card,grade);
   if(!target)return null;
-  return <EbayInvitePanel key={card.card_id+"|"+target.query} mode="live" printing={target} standalonePage={standalonePage}/>;
+  return <EbayInvitePanel key={card.card_id+"|"+target.query} mode="live" printing={target} standalonePage={standalonePage} referenceArtwork={referenceArtwork}/>;
 }
 
-export default function EbayInvitePanel({mode,printing,standalonePage=false}:{mode:Results["mode"];printing?:ReturnType<typeof printingSearch>;standalonePage?:boolean}) {
+export default function EbayInvitePanel({mode,printing,standalonePage=false,referenceArtwork}:{mode:Results["mode"];printing?:ReturnType<typeof printingSearch>;standalonePage?:boolean;referenceArtwork?:ReactNode}) {
   const [query, setQuery] = useState("");
   const [state, setState] = useState<SearchState>({ status: "ready" });
   const request = useRef<AbortController | null>(null);
@@ -154,13 +154,13 @@ export default function EbayInvitePanel({mode,printing,standalonePage=false}:{mo
     {searching && <p className={styles.message} role="status">Searching eBay US…</p>}
     {state.status==="failed" && <p className={`${styles.message} ${styles.error}`} role="alert">{state.message}</p>}
     {state.status==="expired" && <p className={styles.message} role="status">Search again for current listings.</p>}
-    {state.status==="results" && <OfferResults query={state.query} results={state.results} printing={!!printing}/>}
+    {state.status==="results" && <OfferResults query={state.query} results={state.results} printing={!!printing} referenceArtwork={referenceArtwork}/>}
   </>;
-  if (printing) return <section className={styles.results} aria-label="eBay US listings for the selected printing">
+  if (printing) return <section className={`${styles.results} ${styles.printingResults}`} aria-label="eBay US listings for the selected printing">
     <h3>eBay US</h3>
-    <p className={styles.resultMeta}>Pot checks the seller’s title for the card name, set and number. Confirm the finish and condition in the listing.</p>
+    {state.status==="ready"&&<p className={styles.resultMeta}>Not checked yet</p>}
     <form className={styles.form} method="post" onSubmit={search}>
-      <div className={styles.formRow}><button type="submit" disabled={searching}>Check eBay for this printing</button></div>
+      <div className={styles.formRow}><button type="submit" disabled={searching}>{searching?"Checking eBay US…":state.status==="failed"?"Retry eBay listings":"Check eBay listings"}</button></div>
     </form>
     {responseContent}
     {state.status==="results" && standalonePage && <a className={styles.back} href="/creator/pokemon-collector/ebay">Search eBay US manually</a>}
@@ -201,7 +201,7 @@ export default function EbayInvitePanel({mode,printing,standalonePage=false}:{mo
   );
 }
 
-function OfferResults({ query, results, printing=false }: { query: string; results: Results; printing?:boolean }) {
+function OfferResults({ query, results, printing=false, referenceArtwork }: { query: string; results: Results; printing?:boolean; referenceArtwork?:ReactNode }) {
   const { offers, mode, observedAt } = results;
   const synthetic = mode === "synthetic";
 
@@ -213,19 +213,19 @@ function OfferResults({ query, results, printing=false }: { query: string; resul
           printing?"No seller title in this search matched the selected card’s details.":"No listings found. Try adding a set name or collector number."}
         {!synthetic && offers.length > 0 && <> · Checked <time dateTime={observedAt}>{checkedAt.format(new Date(observedAt))} UTC</time></>}
       </p>
-      {offers.length > 0 && <ul className={styles.list}>
+      {offers.length > 0 && <ul className={printing?styles.printingGrid:styles.list}>
         {offers.map((offer, index) => {
           const url = synthetic ? undefined : listingUrl(offer.url);
           return (
-            <li key={`${index}:${offer.url}`} className={styles.offer}>
+            <li key={`${index}:${offer.url}`} className={printing&&url?styles.printingCard:styles.offer}>
               <div className={styles.offerDetails}>
-                {url ? <EbayOfferDetails key={observedAt+url} offer={{...offer,url}} description={offer.condition}/> :
+                {url ? <EbayOfferDetails key={observedAt+url} offer={{...offer,url}} description={offer.condition} featured={printing} summaryNote={printing?"Finish and edition unverified":undefined} referenceArtwork={referenceArtwork} matchReason={printing?"The seller title matches the card name, set and number. Finish and edition are unverified.":"Returned by your eBay search. Check the card number and printing."}/> :
                   <><h3>{offer.title}</h3>{offer.condition&&<p>{offer.condition}</p>}</>}
               </div>
-              <div className={styles.price}>
+              {(!printing||!url)&&<div className={styles.price}>
                 <strong>{usd.format(offer.priceMinor / 100)}</strong>
                 <span>USD item price</span>
-              </div>
+              </div>}
             </li>
           );
         })}

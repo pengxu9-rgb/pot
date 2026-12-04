@@ -73,10 +73,20 @@ function identityConfirmed(detail) {
 const dexIds = detail => (Array.isArray(detail?.discovery_facets) ? detail.discovery_facets : [])
   .filter(f => f?.facet_type === "dex_id" && /^[0-9]{1,4}$/.test(f.value)).map(f => String(Number(f.value)));
 
+// The provider's unbracketed #21 page and its separate [1st Edition] page
+// are reviewed Unlimited / 1st Edition price references for this exact card.
+function supportsUnlimitedReference(card, detail) {
+  if (card?.card_id !== "en:BASE5:021/082:normal" || card.name !== "Dark Charizard" ||
+      card.language !== "en" || card.set_code !== "BASE5" || card.collector_number !== "021/082" ||
+      card.variant !== "normal" || !Array.isArray(detail?.variants_at_number) || detail.variants_at_number.length !== 2) return false;
+  return ["normal","normal_1st_edition"].every(variant => detail.variants_at_number.some(
+    row=>row?.variant===variant && row?.card_id==="en:BASE5:021/082:"+variant));
+}
+
 // What to look for, or why there is nothing to look for. `setName` is the catalog's set name (English cards only);
 // `detail` is the catalog card detail (review state, Pokédex facets, printings at this number). It is required: without
 // it none of the live checks can run.
-function lookupPlan(card, setName, detail) {
+function lookupPlan(card, setName, detail, {unlimitedReference = false} = {}) {
   if (!card || !["ja", "en"].includes(card.language)) return {refused: "unsupported_language"};
   if (!detail || detail.card?.card_id !== card.card_id || !Array.isArray(detail.variants_at_number)) return {refused: "catalog_detail_missing"};
   if (!identityConfirmed(detail)) return {refused: "catalog_identity_unconfirmed"};
@@ -85,12 +95,13 @@ function lookupPlan(card, setName, detail) {
   if (!set) return {refused: "set_not_mapped"};
   if (!Object.hasOwn(PRINTING, card.variant)) return {refused: "printing_not_priced_separately"};
   if (AMBIGUOUS.has(`${setKey}:${numberKey(card.collector_number)}`)) return {refused: "printing_ambiguous"};
-  if (EDITION_SETS.has(setKey) && PLAIN.has(card.variant)) return {refused: "edition_not_stated"};
+  const selectedUnlimited = unlimitedReference && supportsUnlimitedReference(card, detail);
+  if (!selectedUnlimited && EDITION_SETS.has(setKey) && PLAIN.has(card.variant)) return {refused: "edition_not_stated"};
   // The live catalog's own list of printings at this number decides too, so a printing added after the table was
   // built is still caught.
   const siblings = detail.variants_at_number.filter(v => v && v.card_id !== card.card_id && typeof v.variant === "string");
   if (siblings.some(v => Object.hasOwn(PRINTING, v.variant) && PRINTING[v.variant] === PRINTING[card.variant])) return {refused: "printing_ambiguous"};
-  if (PLAIN.has(card.variant) && siblings.some(v => /1st_edition|shadowless/.test(v.variant))) return {refused: "edition_not_stated"};
+  if (!selectedUnlimited && PLAIN.has(card.variant) && siblings.some(v => /1st_edition|shadowless/.test(v.variant))) return {refused: "edition_not_stated"};
   // A lookalike PokeInvest doesn't price on its own (Poké Ball mirror, cosmos, stamps...) may be sold under this card's
   // price, plain or reverse. Only the Master Ball mirror is proven to have its own PokeInvest card (22 Nov trial).
   if (card.variant !== "reverse_masterball" && siblings.some(v => !Object.hasOwn(PRINTING, v.variant) && !mixAllowed(setKey, card.variant, v.variant))) return {refused: "lookalike_not_priced_separately"};
@@ -175,4 +186,4 @@ function referenceValues(prices) {
   return out;
 }
 const PAGE = /^https:\/\/www\.pokeinvest\.io\/card\/[a-z0-9\-]{1,80}\/[a-z0-9\-]{1,120}$/;
-module.exports = {numberKey, SEARCH_LIMIT, lookupPlan, pickCandidate, sameCard, referenceValues, japaneseName, identityConfirmed, SET_NAMES, PRINTING, MIN_SALES, MAX_WINDOW_DAYS, PAGE};
+module.exports = {numberKey, SEARCH_LIMIT, lookupPlan, supportsUnlimitedReference, pickCandidate, sameCard, referenceValues, japaneseName, identityConfirmed, SET_NAMES, PRINTING, MIN_SALES, MAX_WINDOW_DAYS, PAGE};
