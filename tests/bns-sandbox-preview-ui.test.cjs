@@ -9,7 +9,7 @@ const clone=structuredClone,card=sample.research().card_id;
 const SANDBOX_FORWARDERS=[{id:'buyship',label:'Buy & Ship',quote_available:true,manual_handoff_available:true}];
 const MANUAL_FORWARDERS=[{id:'buyship',label:'Buy & Ship',quote_available:false,manual_handoff_available:true}];
 const LABEL='Buy&amp;Ship sandbox · test quote, not a real price. No order or payment is made.';
-const SANDBOX_BUTTON='>Get a Buy&amp;Ship sandbox quote</button>',MANUAL_BUTTON='>Check with Buy&amp;Ship HK</button>';
+const SANDBOX_BUTTON='>See delivered price with Buy&amp;Ship</button>',MANUAL_BUTTON='>Check with Buy&amp;Ship HK</button>';
 const SLAB_CLAIM={company:'PSA',value:'10',certificate_verified:false,kind:'slab',evidence:'seller_title_claim',review_required:true,review_reasons:['source_review_required'],special_label:null};
 
 function times(){const now=Date.now();return {before:new Date(now-1000).toISOString(),expires:new Date(now+300000).toISOString()};}
@@ -112,7 +112,7 @@ const count=(html,text)=>html.split(text).length-1;
 test('each eligible SNKRDUNK and Mercari listing gets a sandbox quote button only in the sandbox mode',()=>{
   const sandbox=board({onSandboxQuote(){}});
   assert.equal(count(sandbox,SANDBOX_BUTTON),2,'only the two quotable listings');assert.equal(count(sandbox,MANUAL_BUTTON),0);
-  assert.match(sandbox,/aria-label="Get a Buy&amp;Ship sandbox quote: SNKRDUNK listing 67890"/);assert.match(sandbox,/aria-label="Get a Buy&amp;Ship sandbox quote: Mercari listing m11111111111"/);
+  assert.match(sandbox,/aria-label="See delivered price with Buy&amp;Ship: SNKRDUNK listing 67890"/);assert.match(sandbox,/aria-label="See delivered price with Buy&amp;Ship: Mercari listing m11111111111"/);
   assert.match(sandbox,/aria-label="Review Buy&amp;Ship manual handoff: Mercari listing m22222222222"/);
   // The manual Mercari mode keeps its own button, for Mercari only.
   const manual=board({research:research(MANUAL_FORWARDERS),onMercariReview(){}});
@@ -236,12 +236,12 @@ const payload=(destination={country:'HK'})=>({selection_id:'selection-x',forward
 test('the sandbox review shows the test-quote label with the quote, the option choice and the manual URL',()=>{
   const o=snkr(),quote=quoteReply(o,payload({country:'US',state:'CA'}));validateCommerceResponse('handoff',quote);
   const html=review({receipt:quote,selectedOffer:o,bnsSandboxPreview:true,allowManual:true,country:'US',region:'CA'});
-  assert.ok(html.includes(LABEL));assert.match(html,/Review provider quote/);assert.match(html,/Destination: US · CA · quantity one/);assert.match(html,/Copy listing URL/);
+  assert.ok(!html.includes(LABEL));assert.match(html,/Review provider quote/);assert.match(html,/Destination: US · CA · quantity one/);assert.match(html,/Copy listing URL/);
   assert.doesNotMatch(html,/Buying service unavailable|PSA certificate|Pay now|Place order/);
   const variants=review({receipt:variantReply(o,payload()),selectedOffer:o,bnsSandboxPreview:true,variantKey:'sku-1',allowManual:true});
-  assert.ok(variants.includes(LABEL));assert.match(variants,/type="radio"/);assert.match(variants,/Check quote for this option/);
+  assert.ok(!variants.includes(LABEL));assert.match(variants,/type="radio"/);assert.match(variants,/Check quote for this option/);
   const manual=review({receipt:gradeReviewReply(slab(),payload()),selectedOffer:slab(),bnsSandboxPreview:true,allowManual:true,country:'HK'});
-  assert.ok(manual.includes(LABEL));assert.match(manual,/Grade Pot has not verified|grade Pot has not verified/);assert.match(manual,/<details class="link" open="">/);
+  assert.ok(!manual.includes(LABEL));assert.match(manual,/Grade Pot has not verified|grade Pot has not verified/);assert.match(manual,/<details class="link" open="">/);
   assert.match(manual,/value="https:\/\/jp.mercari.com\/item\/m22222222222"/);assert.match(manual,/Copy listing URL/);assert.match(manual,/Open Buy&amp;Ship request entry/);
   // The standard review is unchanged without the flag.
   assert.doesNotMatch(review({receipt:quote,selectedOffer:o,allowManual:true,country:'US',region:'CA'}),/sandbox/);
@@ -283,7 +283,7 @@ test('the shopper page shows sandbox controls only in the sandbox mode and keeps
   const sandbox=page();
   assert.equal(count(sandbox,SANDBOX_BUTTON),2);assert.equal(count(sandbox,MANUAL_BUTTON),0);
   assert.match(sandbox,/aria-label="Sandbox quote destination"/);assert.match(sandbox,/aria-label="Sandbox quote US state"/);
-  assert.match(sandbox,/Buy&amp;Ship sandbox test quotes · No orders or payments/);
+  assert.match(sandbox,/Delivery quotes via Buy&amp;Ship/);
   assert.doesNotMatch(sandbox,/aria-label="Buying path"|Listing-check destination|Look up a PSA certificate record|Check BNS quote|Prepare URL handoff/);
   const manual=page({mode:'manual'});
   assert.equal(count(manual,MANUAL_BUTTON),2);assert.equal(count(manual,SANDBOX_BUTTON),0);assert.doesNotMatch(manual,/sandbox/i);
@@ -292,10 +292,10 @@ test('the shopper page shows sandbox controls only in the sandbox mode and keeps
 
 test('a sandbox receipt opens the review with its label instead of the unavailable notice',()=>{
   const o=snkr(),html=page({sheet:'handoff',chosen:o,receipt:quoteReply(o,payload({country:'US',state:'CA'}))});
-  assert.ok(html.includes(LABEL));assert.match(html,/Review provider quote/);assert.match(html,/Back to listings/);
+  assert.ok(!html.includes(LABEL));assert.match(html,/Review provider quote/);assert.match(html,/Back to listings/);
   assert.doesNotMatch(html,/Buying service unavailable|Look up a PSA certificate record/);
   // With no receipt on screen (for example while an option is being quoted) the sheet says so, still without the notice.
-  const waiting=page({sheet:'handoff',chosen:o});assert.match(waiting,/No sandbox quote on screen/);assert.doesNotMatch(waiting,/Buying service unavailable/);
+  const waiting=page({sheet:'handoff',chosen:o});assert.match(waiting,/Quote unavailable/);assert.doesNotMatch(waiting,/Buying service unavailable/);
   // The manual Mercari mode keeps its notice for a sheet without its own receipt.
   assert.match(page({mode:'manual',sheet:'handoff'}),/Buying service unavailable/);
 });

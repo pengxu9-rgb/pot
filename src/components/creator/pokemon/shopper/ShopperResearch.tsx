@@ -12,7 +12,7 @@ const {catalogLanguageQuery} = require("@/lib/pokemon/commerceChat.cjs");
 const {variantLabel} = require("@/lib/pokemon/variantLabel.cjs");
 type Page = {cards: Card[]; total: number; offset: number; query: string;needs_set_code?:boolean};
 type Props = {
-  filterControls?:ReactNode; filtersActive?:boolean; previousOffers?:{card:Card;count:number;open:()=>void};
+  filterControls?:ReactNode; filtersActive?:boolean; previousOffers?:{card:Card;open:()=>void};
   compare: boolean; ready: boolean; cards: Card[]; soldEnabled: boolean; grade: string;
   onCompare: () => void; onExplore: () => void; onSellers: (card: Card) => void;
 };
@@ -84,7 +84,7 @@ export default function ShopperResearch({filterControls,filtersActive,previousOf
       </form>
       {filterControls && <div className={s.filters}>{filterControls}</div>}
       {previousOffers ? <button className={s.matchCount} onClick={previousOffers.open}>
-        {previousOffers.card.name} {previousOffers.card.collector_number} · {previousOffers.count} matching {previousOffers.count===1?"offer":"offers"} →
+        {previousOffers.card.name} {previousOffers.card.collector_number} · View seller listings →
       </button> : filtersActive && <p className={s.help}>Filters apply to seller listings.</p>}
       {pending&&<p className={s.help} role="status">Searching…</p>}
       {error&&<p className={s.help} role="alert">{error} <button onClick={()=>void search(submitted)}>Retry search</button></p>}

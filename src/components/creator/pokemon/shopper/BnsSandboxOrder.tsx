@@ -20,10 +20,10 @@ const messages: Record<string, string> = {
   order_budget_currency: "The delivered quote and the conversation budget use different currencies. Review your budget currency before placing this order.",
   order_brief_unavailable: "The original buying brief could not be verified. Reopen the original chat and request a new quote. If a previous attempt has an unknown outcome, recover that attempt first.",
   order_read_unavailable: "Buy&Ship has not confirmed an existing order for this quote. Check the order outcome before starting another quote.",
-  order_scope_unavailable: "Sandbox ordering is unavailable for this account.",
-  order_review_invalid: "This sandbox review could not be verified. Check the order with Buy&Ship before trying another quote.",
+  order_scope_unavailable: "Ordering is unavailable for this account.",
+  order_review_invalid: "This order review could not be verified. Check the order with Buy&Ship before trying another quote.",
   order_conflict: "An order already exists with different details. Check the existing order with Buy&Ship.",
-  order_rejected: "Buy&Ship declined this sandbox order.",
+  order_rejected: "Buy&Ship declined this order.",
   order_rate_limited: "Buy&Ship is rate limiting requests. Wait before trying again.",
   quote_expired: "The quote expired. Request a new quote and review its total.",
 };
@@ -200,10 +200,10 @@ export function OrderForm({partition,review,quoteId,amount,fresh,lastRead}:{
     } finally { lock.current = false;setPending(false); }
   }
 
-  if (other) return <p role="status" className={s.notice}>Return to the shopper home to recover your previous sandbox order before confirming another quote.</p>;
-  return <section className={s.review} aria-label="Sandbox order">
-    <span className={s.eyebrow}>BUY&amp;SHIP SANDBOX</span>
-    <h3>{receipt ? "Sandbox order receipt" : saved ? "Resume your sandbox order" : "Review your test order"}</h3>
+  if (other) return <p role="status" className={s.notice}>Return to the shopper home to recover your previous order before confirming another quote.</p>;
+  return <section className={s.review} aria-label="Buy&Ship order">
+    <span className={s.eyebrow}>BUY&amp;SHIP</span>
+    <h3>{receipt ? "Order receipt" : saved ? "Resume your order" : "Review your order"}</h3>
     {(fresh || selectedListing) && <p><strong>{selectedListing?.title ?? fresh?.title}</strong> · Quantity 1{fresh?.variant && <> · Option {fresh.variant}</>}</p>}
     <dl>{lastRead?.partner && <><div><dt>Requesting app or agent</dt><dd>{lastRead.partner.origin}</dd></div><div><dt>Partner request</dt><dd>{lastRead.partner.requestId}</dd></div></>}
       {selectedListing && <div><dt>Selected listing</dt><dd>{selectedListing.source==="snkrdunk" ? "SNKRDUNK" : "Mercari"} · #{selectedListing.native_id}</dd></div>}
@@ -212,28 +212,28 @@ export function OrderForm({partition,review,quoteId,amount,fresh,lastRead}:{
         <div><dt>{!receipt?.status && lastRead ? "Last reported status" : "Status"}</dt><dd>{receipt?.status ?? lastRead?.status ?? "Awaiting status verification"}</dd></div></>}
       <div><dt>Quote ID</dt><dd>{quoteId}</dd></div></dl>
     {!saved && fresh && <>
-      <h4>Test recipient</h4>
+      <h4>Ship to</h4>
       <p>{fresh.recipient.recipient_name}<br/>{fresh.recipient.address_line1}<br/>
         {[fresh.recipient.city,fresh.recipient.state].filter(Boolean).join(", ")} {fresh.recipient.postal_code}<br/>
         {fresh.recipient.country} · {fresh.recipient.phone_number}<br/>{fresh.recipient.email}</p>
       {!terminal && <label className={s.variant}><input type="checkbox" checked={confirmed}
         disabled={pending || stale || !!budgetIssue || !ready} onChange={event=>setConfirmed(event.target.checked)}/>
-        <span>I confirm this sandbox order for {total} using the test recipient above.</span></label>}
+        <span>I confirm this order for {total}, shipped to the recipient above.</span></label>}
       {budgetIssue && <p role="status" className={s.notice}>{messages[budgetIssue]}</p>}
       {stale && !terminal && <p>Quote or listing selection expired. Request a fresh quote to continue.</p>}
     </>}
     {saved && !receipt && !pending && !message && <p>{statusCheck ? "Read back this order to see its current status." :
       "A submission was started in this tab. Use the original quote to recover its outcome."}</p>}
-    {!ready && <p role="status">Tab recovery storage must be available before placing a sandbox order.</p>}
+    {!ready && <p role="status">Tab recovery storage must be available before placing an order.</p>}
     {action && expiry > Math.max(time,Date.now()) && <button type="button" disabled={pending || !ready || conflict}
-      onClick={()=>void submit(false,true)}>Open test checkout</button>}
+      onClick={()=>void submit(false,true)}>Continue to payment</button>}
     {action && expiry <= Math.max(time,Date.now()) && <p>The payment link expired. Refresh the order status.</p>}
     {issue==="order_lookup_pending" && <p>Refresh the order status to verify the receipt for this quote.</p>}
     {issue==="payment_refused" && <p>Buy&amp;Ship created this order but could not open checkout. Contact Buy&amp;Ship with the order ID.</p>}
     {!conflict && issue==="payment_unavailable" && <button type="button" disabled={pending || !ready} onClick={()=>void submit(true)}>Retry payment link for this order</button>}
     {message && <p role="status" className={s.notice}>{message}</p>}
     <button type="button" onClick={()=>void submit()} disabled={!ready || pending || terminal || (!saved && (stale || !!budgetIssue || !confirmed))}>
-      {pending ? "Checking with Buy&Ship…" : statusCheck ? "Refresh order status" : saved ? "Retry same sandbox order" : "Place sandbox order"}
+      {pending ? "Checking with Buy&Ship…" : statusCheck ? "Refresh order status" : saved ? "Retry this order" : "Place order"}
     </button>
     {receipt?.status && receipt.grand_total && !pending && <div className={s.finish}>
       <p>Keep this review open to refresh the order. Finishing closes recovery in this tab.</p>

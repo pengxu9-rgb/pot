@@ -68,7 +68,7 @@ test("Buy here and the original marketplace listing are both available on the sa
   const quotes = [];
   const h = board({...view([offer]), cardId: offer.card_id, requestedPsaGrade: "", onSandboxQuote: id => quotes.push(id)});
   t.after(() => h.dispose());
-  const action = h.find(el => el.type === "button" && el.props["aria-label"]?.startsWith("Buy here"))[0];
+  const action = h.find(el => el.type === "button" && el.props["aria-label"]?.startsWith("See delivered price"))[0];
   assert.ok(action);
   assert.equal(h.find(el => el.type === "a" && el.props.children === "View listing ↗")[0].props.href, offer.url);
   assert.equal(quotes.length, 0);

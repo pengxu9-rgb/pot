@@ -20,12 +20,12 @@ function SavedReceipt({item}:{item:Summary}) {
   const price=money(item.grand_total.subunit_amount,item.grand_total.currency)+" "+item.grand_total.currency;
   return <details className={s.saved}>
     <summary>
-      <span className={s.summaryCopy}><strong>{listing?.title || "Buy&Ship sandbox order"}</strong><small>#{item.order_id} · {statusLabels[item.status]}</small></span>
+      <span className={s.summaryCopy}><strong>{listing?.title || "Buy&Ship order"}</strong><small>#{item.order_id} · {statusLabels[item.status]}</small></span>
       <strong className={s.amount}>{price}</strong>
     </summary>
     <dl>
       {item.partner && <><div><dt>Requesting app or agent</dt><dd>{item.partner.origin}</dd></div><div><dt>Partner request</dt><dd>{item.partner.requestId}</dd></div></>}
-      <div><dt>Checkout provider</dt><dd>Buy&amp;Ship sandbox</dd></div>
+      <div><dt>Checkout provider</dt><dd>Buy&amp;Ship</dd></div>
       {listing && <div><dt>Selected listing</dt><dd>{listing.source==="snkrdunk"?"SNKRDUNK":"Mercari"} · #{listing.native_id}</dd></div>}
       <div><dt>Quote ID</dt><dd>{item.quote_id}</dd></div>
       <div><dt>Last provider check</dt><dd><time dateTime={new Date(item.checked_at).toISOString()}>{stamp.format(item.checked_at)}</time></dd></div>
@@ -65,12 +65,12 @@ function TabReceipts({partition}:{partition:string}) {
         {archived.map(item=><SavedReceipt key={item.order_id} item={item}/>)}
       </section>}
     {!current && !history.length && !issue && <div className={s.blank}><h2>No receipts in this tab yet</h2>
-      <p>Your Buy&amp;Ship test orders appear here.</p></div>}
+      <p>Your orders appear here.</p></div>}
   </div>;
 }
 
 export default function ShopperOrders({partition}:{partition:string|null}) {
-  if(!partition)return <div className={s.blank}><h2>Sandbox checkout is unavailable</h2>
+  if(!partition)return <div className={s.blank}><h2>Checkout unavailable</h2>
     <p>Open an invited checkout session to see Buy&amp;Ship receipts.</p></div>;
   return <TabReceipts key={partition} partition={partition}/>;
 }

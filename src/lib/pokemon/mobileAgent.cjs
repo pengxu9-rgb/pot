@@ -116,7 +116,7 @@ const CHANNEL_NAMES = {snkrdunk:"SNKRDUNK", mercari:"Mercari", ebay:"eBay", ebay
 function previewScope({browsingBeta = false, readOnlyOffers = false, readOnlySources = [], shopifyEnabled = false, bnsSandboxPreview = false, bnsSandboxOrders = false} = {}) {
   if (readOnlyOffers) {
     const names = [...new Set([...readOnlySources, ...(shopifyEnabled ? ["shopify"] : [])].map(v => CHANNEL_NAMES[v] || v))];
-    return `Private preview · Item prices from ${names.length > 1 ? names.slice(0, -1).join(", ") + " and " + names.at(-1) : names[0] || "approved channels"} · ${bnsSandboxPreview && bnsSandboxOrders ? "Buy&Ship sandbox test quotes and orders" : bnsSandboxPreview ? "Buy&Ship sandbox test quotes · No orders or payments" : "No quotes or orders yet"}`;
+    return `Private preview · Item prices from ${names.length > 1 ? names.slice(0, -1).join(", ") + " and " + names.at(-1) : names[0] || "approved channels"} · ${bnsSandboxPreview && bnsSandboxOrders ? "Cross-border checkout via Buy&Ship" : bnsSandboxPreview ? "Delivery quotes via Buy&Ship" : "No quotes or orders yet"}`;
   }
   return browsingBeta ? "Seller offers and BNS quotes off · Orders and payments disabled" : "Orders and payments disabled";
 }
