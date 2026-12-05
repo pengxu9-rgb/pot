@@ -55,7 +55,7 @@ export default function SellerPrintingPicker({language,sources,ready,onChoose,ac
     {cards.length>0&&<ul>{cards.map(card=><li key={card.card_id}>
       <button type="button" disabled={!ready} onClick={()=>onChoose(card)}>
         <strong>{card.name}</strong><span>{card.language.toUpperCase()} · {card.set_code} {card.collector_number} · {variantLabel(card.card_id.split(":").slice(3).join(":"))}</span>
-        <span>Compare offers →</span>
+        <span>Compare buying options →</span>
       </button>
     </li>)}</ul>}
     {page&&(page.offset>0||page.offset+12<page.total)&&<nav aria-label="Printing pages">

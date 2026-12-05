@@ -72,6 +72,7 @@ const server=http.createServer(async(req,res)=>{
   if(!shopperCandidate&&!invitedOrderSurface&&/^\/api\/creator-agent\/pokemon-collector\/commerce\/sandbox-order(?:-status)?$/.test(pathname)){
     fail(res,404,"route_unavailable");return;
   }
+  if(pathname==="/api/creator-agent/pokemon-collector/commerce/quote-preview"&&!invitedOrderSurface){fail(res,404,"route_unavailable");return;}
   const searchRoute=pathname===SEARCH_PAGE||pathname===SEARCH_API;
   const regular=regularSearch&&req.headers.host===regularHost;
   const exactSearch=(req.method==="GET"&&req.url===SEARCH_PAGE)||(req.method==="POST"&&req.url===SEARCH_API);

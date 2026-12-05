@@ -38,12 +38,12 @@ test("late searches cannot replace a newer printing; choices from separate queri
   assert.equal(requests[1].op,"catalog/search");
   assert.equal(requests[1].payload.q,"ja shiny Pikachu SV4a 236/190");
   await reply(1,pika);await reply(0,mew);
-  ui.click("Find sellers");
+  ui.click("Compare buying options");
   assert.deepEqual(events,[pika.card_id]);
   const pick=()=>{ui.find(n=>n.type==="button"&&"aria-pressed" in n.props)[0].props.onClick();ui.update({});};
   pick();start("Mew ex");await reply(2,mew);pick();
   ui.update({compare:true});
   assert.match(ui.html,/Pikachu/);assert.match(ui.html,/Mew ex/);
-  for(const button of ui.find(n=>n.type==="button"&&n.props.children==="Find seller listings"))button.props.onClick();
+  for(const button of ui.find(n=>n.type==="button"&&n.props.children==="Compare buying options"))button.props.onClick();
   assert.deepEqual(events,[pika.card_id,pika.card_id,mew.card_id]);
 });

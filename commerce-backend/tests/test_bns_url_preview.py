@@ -1,5 +1,6 @@
 """Selected URL previews use injected wire responses, never a provider or DB."""
 import copy
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import redirect_stdout
 from datetime import datetime, timedelta, timezone
 import io
@@ -9,6 +10,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from threading import Event
 import time
 from types import SimpleNamespace
 import unittest
@@ -635,6 +637,108 @@ assert.equal(handoffMatches(result,p.offer,p.card,'buyship',{country:'HK'},undef
     def sandbox_loop(self):
         self.producer = Producer(self.row)
         return CommerceLoop(self.producer, forwarders={"buyship": self.forwarder()}, bns_sandbox_preview=True)
+
+    def preview_request(self, loop):
+        offer = loop.research("owner-a", {"card_id": CARD, "query": "Pikachu", "platforms": ["mercari"]})["offers"][0]
+        fee = {"currency": "HKD", "subunit_amount": 0}
+        self.fixture["quote"]["items"][0]["supplier_fee"] = fee
+        self.fixture["quote"]["totals"]["supplier_fee"] = fee
+        return {"card_id": CARD, "offer_id": offer["offer_id"], "expected_observed_at": offer["observed_at"],
+                "expected_price_minor": offer["price_minor"], "currency": offer["currency"]}
+
+    def test_display_preview_is_read_only_and_handoff_reuses_only_after_rechecking(self):
+        loop = self.sandbox_loop()
+        loop.sandbox_orders = Mock()
+        req = self.preview_request(loop)
+        display = req | {"destination": {"country":"HK"}}
+        result = loop.quote_preview("owner-a", display)
+        self.assertEqual(set(result), {"card_id","offer_id","observed_at","currency","price_minor","destination","grand_total","expires_at"})
+        self.assertEqual(result["grand_total"],self.fixture["quote"]["totals"]["grand_total"])
+        self.assertEqual(loop.quote_preview("owner-a", display), result)
+        self.assertEqual(loop._selections, {})
+        loop.sandbox_orders.issue.assert_not_called()
+        self.assertEqual(len(self.workers), 1)
+        with self.assertRaises(CommerceError):
+            loop.quote_preview("other-owner",display)
+        with self.assertRaises(CommerceError):
+            loop.quote_preview("owner-a",display | {"expected_price_minor":1})
+        self.assertEqual(len(self.workers), 1)
+        selected = loop.select("owner-a", req)
+        before = len(self.producer.calls)
+        normal = self.handoff(loop, selected)
+        self.assertGreater(len(self.producer.calls), before)
+        self.assertEqual(normal["quote"]["buyship"]["grand_total"], result["grand_total"])
+        self.assertEqual(len(self.workers), 1)
+        loop.sandbox_orders.issue.assert_called_once()
+        self.assertEqual(loop._delivery_previews, {})
+
+    def test_click_coalesces_inflight_delivery_preview(self):
+        loop = self.sandbox_loop()
+        req = self.preview_request(loop)
+        started, clicked, release = Event(), Event(), Event()
+        provider = loop.forwarders["buyship"]
+        check_quote = provider.preview_before
+        consume = loop._consume_delivery_preview
+
+        def delayed_quote(*args, **kwargs):
+            started.set()
+            self.assertTrue(release.wait(4))
+            return check_quote(*args, **kwargs)
+
+        def click(*args, **kwargs):
+            clicked.set()
+            return consume(*args, **kwargs)
+
+        with patch.object(provider, "preview_before", side_effect=delayed_quote), \
+                patch.object(loop, "_consume_delivery_preview", side_effect=click), ThreadPoolExecutor(2) as pool:
+            display = pool.submit(loop.quote_preview, "owner-a", req | {"destination": {"country": "HK"}})
+            try:
+                self.assertTrue(started.wait(4))
+                selected = loop.select("owner-a", req)
+                checkout = pool.submit(self.handoff, loop, selected)
+                self.assertTrue(clicked.wait(4))
+            finally:
+                release.set()
+            self.assertEqual(checkout.result()["quote"]["buyship"]["grand_total"], display.result()["grand_total"])
+            self.assertEqual(len(self.workers), 1)
+
+    def test_display_preview_never_redeems_against_changed_offer_or_destination(self):
+        for case in ["changed", "destination", "expired"]:
+            with self.subTest(case=case):
+                self.row["price_minor"] = 12000
+                self.fixture["quote"]["destination"]={"country":"HK"}
+                self.workers.clear()
+                loop = self.sandbox_loop()
+                req = self.preview_request(loop)
+                loop.quote_preview("owner-a", req | {"destination":{"country":"HK"}})
+                selected = loop.select("owner-a", req)
+                if case == "changed":
+                    self.row["price_minor"] += 1
+                    with self.assertRaises(CommerceError) as raised:
+                        self.handoff(loop, selected)
+                    self.assertEqual(raised.exception.code, "offer_changed")
+                    self.assertEqual(len(self.workers),1)
+                    continue
+                if case == "expired":
+                    loop._delivery_previews[req["offer_id"]]["expires"] = self.instant - timedelta(seconds=1)
+                dest = {"country":"HK"} if case=="expired" else {"country":"US","state":"CA"}
+                self.fixture["quote"]["destination"]=dest
+                result = self.handoff(loop, selected, destination=dest)
+                self.assertEqual(result["quote"]["buyship"]["destination"],dest)
+                self.assertEqual(len(self.workers),2)
+
+    def test_preview_refusal_has_no_grant_or_automatic_retry(self):
+        loop = self.sandbox_loop()
+        loop.sandbox_orders = Mock()
+        req = self.preview_request(loop) | {"destination":{"country":"HK"}}
+        self.multiple_variants()
+        for expected in ["quote_unavailable", "quote_preview_busy"]:
+            with self.assertRaises(CommerceError) as raised:
+                loop.quote_preview("owner-a", req)
+            self.assertEqual(raised.exception.code,expected)
+        self.assertEqual(len(self.workers),1)
+        self.assertEqual(loop._selections,{})
+        loop.sandbox_orders.issue.assert_not_called()
 
     def test_sandbox_mode_needs_the_url_preview_forwarder_alone(self):
         producer = Producer(self.row)

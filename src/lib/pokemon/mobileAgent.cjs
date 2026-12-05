@@ -207,7 +207,7 @@ function recordsOwnTurn(before, text, {acceptedOnly = false} = {}) {
 // A research question that names the card already on screen by its collector number and nothing else ("is 11100 yen
 // a good price for the 173/165?") is about that card. Every remaining word must be that card's own number, set code,
 // language or name; a bare "the other one", a name alone or any other word goes to the catalog search instead.
-// Pot keeps no price history of its own. Find seller listings does show recent sold prices where a source has them,
+// Pot keeps no price history of its own. Compare buying options does show recent sold prices where a source has them,
 // so the note points there rather than saying no past prices exist (live persona rerun, 2026-11-26).
 const PRICE_HISTORY_NOTE = priceHistoryNote();
 const { typedPsaGrade, withoutPsaGrade, keptGrade, withdrawsGrade, gradeRange, NEGATION } = require("./chatGrade.cjs");
@@ -282,23 +282,23 @@ function unsupportedAnswer(kind, {listings = true, sold = true, buyingOptions = 
     return kind === "buying" ? quote : quote + " Price alerts are unavailable.";
   }
   if (kind === "buying_and_alerts") {
-    return listings ? BUY_AND_ALERT_LIMITS + " Find seller listings shows current seller asks." : BUY_AND_ALERT_LIMITS;
+    return listings ? BUY_AND_ALERT_LIMITS + " Compare buying options shows current seller asks." : BUY_AND_ALERT_LIMITS;
   }
   if (!listings) return UNSUPPORTED_TEXT_NO_LISTINGS[kind];
-  if (kind === "alerts") return "Pot can't track prices or send alerts yet. To see where a card stands today, choose it and then Find seller listings: you'll see current seller asks" + (sold ? " and, where available, recent sold prices." : ".");
-  return "Pot can't buy a card for you or take payment yet. To buy, open the listing on the seller's own page: in Find seller listings it's under Listing details & photos, Open original listing." +
+  if (kind === "alerts") return "Pot can't track prices or send alerts yet. To see where a card stands today, choose it and then Compare buying options: you'll see current seller asks" + (sold ? " and, where available, recent sold prices." : ".");
+  return "Pot can't buy a card for you or take payment yet. To buy, open the listing on the seller's own page: in Compare buying options it's under Listing details & photos, Open original listing." +
     (buyingOptions ? " For a Shopify store, Buying options helps you review its checkout first." : "");
 }
 function priceHistoryNote({listings = true, sold = true} = {}) {
   if (listings && sold) return "Open Recent sales in the seller listings. Choose the edition if prompted, then a grade to see its historical sale prices from PokeInvest where available.";
-  return "Pot doesn't keep its own price history yet." + (listings ? " Find seller listings shows current seller asks." : "");
+  return "Pot doesn't keep its own price history yet." + (listings ? " Compare buying options shows current seller asks." : "");
 }
 function gradeNotice(grade, listings = true) {
   return "I asked the catalog for the card without the grade: it lists card printings, not graded copies." +
-    (listings ? " When you choose a card, Find seller listings looks for PSA " + grade + " copies." : "");
+    (listings ? " When you choose a card, Compare buying options looks for PSA " + grade + " copies." : "");
 }
 function gradeOnlyNotice(grade, {listings = true, started = false} = {}) {
-  return "Got it: PSA " + grade + "." + (listings && started ? " When you choose a card, Find seller listings looks for PSA " + grade + " copies."
+  return "Got it: PSA " + grade + "." + (listings && started ? " When you choose a card, Compare buying options looks for PSA " + grade + " copies."
     : started ? " Seller listings are off in this preview." : " Which card or character are you looking for?");
 }
 // A catalog search that matched nothing in full is tried once more without the question's own words. That second try

@@ -42,7 +42,7 @@ test('each row is complete, in the right script, and keeps button names and the 
     assert.ok(hans&&hant&&ja,en);
     assert.doesNotMatch(hans,TRADITIONAL,'Traditional character in Simplified: '+hans);
     assert.doesNotMatch(hant,SIMPLIFIED,'Simplified character in Traditional: '+hant);
-    for(const kept of ['Find seller listings','Recent sales','Open original listing','Listing details & photos','Buying options','New question:','Details'])
+    for(const kept of ['Compare buying options','Recent sales','Open original listing','Listing details & photos','Buying options','New question:','Details'])
       if(en.includes(kept))for(const t of [hans,hant,ja])assert.ok(t.includes(kept),kept+' kept in: '+t);
   }
 });
@@ -51,7 +51,7 @@ test('templated sentences keep the card name, count, grade and the shopper\'s ow
   assert.equal(localize('I read “耿鬼” as Gengar, “喷火龙” as Charizard for the catalog.','zh-Hans'),'我在目录里把“耿鬼”当作 Gengar，“喷火龙”当作 Charizard 来查。');
   assert.match(localize('Here are 5 source-backed options for your collection. Save any you want to revisit, or tell me what to change.','zh-Hant'),/^這裡有 5 個/);
   assert.match(localize('Here is one source-backed option for your collection. Save any you want to revisit, or tell me what to change.','ja'),/候補が 1 件/);
-  assert.equal(localize('Got it: PSA 9. When you choose a card, Find seller listings looks for PSA 9 copies.','zh-Hans'),'好的：PSA 9。选好卡后，“Find seller listings”会找 PSA 9 的卡。');
+  assert.equal(localize('Got it: PSA 9. When you choose a card, Compare buying options looks for PSA 9 copies.','zh-Hans'),'好的：PSA 9。选好卡后，“Compare buying options”会找 PSA 9 的卡。');
   assert.match(localize('You’ve set ゲンガー as your current catalog target. Physical copy, price and availability remain unverified.','ja'),/^ゲンガー を現在の目標にしました/);
 });
 test('the shopper\'s quoted words and card names are never translated or re-spaced',()=>{
@@ -130,7 +130,7 @@ test('an exact price question resolves the same two printings in both Chinese sc
   assert.deepEqual(printingIds(simplified), japanesePrintings);
   const traditional = await shopperMessages('日版噴火龍ex SV4A 349/190 的價格是多少？');
   assert.deepEqual(printingIds(traditional), japanesePrintings);
-  assert.match(traditional.at(-1).text, /Find seller listings/);
+  assert.match(traditional.at(-1).text, /Compare buying options/);
 });
 
 test('every distinct spelling in the shipped name table resolves to its full species', () => {

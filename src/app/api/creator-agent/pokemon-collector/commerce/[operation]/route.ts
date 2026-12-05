@@ -17,11 +17,13 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ ope
     if (!requestAllowed(req.headers) || req.nextUrl.search) return json(403, { error: "collector_caller_denied" });
     const operation = (await params).operation;
     const isOrder = orderOperation(operation);
-    if (!isOrder && !["research", "select", "handoff", "recheck-handoff", "psa", "read-certificate", "reference"].includes(operation)) return json(404, { error: "route_not_found" });
+    const displayPreview = operation === "quote-preview";
+    if (!isOrder && !["quote-preview", "research", "select", "handoff", "recheck-handoff", "psa", "read-certificate", "reference"].includes(operation)) return json(404, { error: "route_not_found" });
     if(operation==="recheck-handoff"&&!syntheticEnabled())return json(403,{error:"read_only_scope"});
     const service = demoRuntime(), session = req.cookies.get(demoCookieName())?.value || "";
     if (!(await validDemoSession(service.directory, session))) return json(403, { error: "collector_caller_denied" });
     const beta=betaScope();
+    if (displayPreview && (!beta?.invitedSandboxOrders || !sandboxOrderAccess(beta,req.headers))) return json(403,{error:"read_only_scope"});
     if (isOrder) {
       if (!sandboxOrderAccess(beta, req.headers)) return json(403, {error:"order_scope_unavailable"});
     } else if (!publicReadOperationAllowed(operation)) return json(403,{error:"read_only_scope"});
@@ -47,7 +49,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ ope
       const previewRead = operation === "research" && beta?.marketReadPreview === true;
       if ((!beta?.bnsSandboxPreview && !previewRead) || transientEbay || !principal || !/^[a-f0-9]{64}$/.test(principal) ||
           principalSession(principal) !== session) return json(403, {error:"collector_caller_denied"});
-      if (!["research", "select", "handoff"].includes(operation)) return json(403, {error:"read_only_scope"});
+      if (!["research", "select", "handoff","quote-preview"].includes(operation)) return json(403, {error:"read_only_scope"});
       if (typeof comparisonAction !== "string" || !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(comparisonAction) ||
           Object.hasOwn(payload,"conversation") || Object.hasOwn(payload,"partner_claim")) return json(400,{error:"invalid_commerce_request"});
       payload={...payload};delete payload.comparison_action;
@@ -112,6 +114,12 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ ope
     if(localReadOnly&&!["research","psa"].includes(operation))return json(403,{error:"collector_caller_denied"});
     if (isOrder) {
       if (!validOrderRequest(operation, payload)) return json(400, {error:"invalid_commerce_request"});
+    } else if(displayPreview && !comparison) {
+      // The owner of the retained offer is authenticated by the sidecar. This read never
+      // acquires a chat lease or writes a commerce event to the saved conversation.
+      if (!require("@/lib/pokemon/shopperOrderBudget.cjs").chatId(payload?.conversation_id))
+        return json(400,{error:"invalid_commerce_request"});
+      payload={...payload};delete payload.conversation_id;
     } else if(!transientEbay && !comparison){
       if(!localReadOnly)history.context(conversation);
       payload={...payload};delete payload.conversation;
@@ -173,6 +181,19 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ ope
       const safe = ["source_shared_allowance_exhausted", "source_shared_budget_unavailable", "source_window_closed", "read_only_scope", "grade_review_required", "offer_changed", "offer_unavailable", "refresh_unavailable", "stock_not_confirmed", "selection_expired", "selection_not_found", "invalid_request", "unsupported_url", "unsupported_forwarder", "quote_unavailable"];
       const error=safe.includes(value.error)?value.error:"commerce_unavailable";throw Object.assign(Error(error),{status:response.status===409?409:503});
     }
+    if(displayPreview) {
+      const total=value?.grand_total;
+      if(!value || value.card_id!==payload.card_id || value.offer_id!==payload.offer_id ||
+          value.observed_at!==payload.expected_observed_at || value.price_minor!==payload.expected_price_minor ||
+          value.currency!==payload.currency || value.destination?.country!==payload.destination.country ||
+          value.destination?.state!==payload.destination.state || !(Date.parse(value.expires_at)>Date.now()) ||
+          !total || typeof total.currency!=="string" || !/^[A-Z]{3}$/.test(total.currency) ||
+          !Number.isSafeInteger(total.subunit_amount) || total.subunit_amount<0)
+        throw Error("invalid_commerce_response");
+      return {card_id:payload.card_id,offer_id:payload.offer_id,observed_at:value.observed_at,price_minor:value.price_minor,
+        currency:value.currency,destination:payload.destination,expires_at:value.expires_at,
+        grand_total:{currency:total.currency,subunit_amount:total.subunit_amount}};
+    }
     if (isOrder) {
       if (!validOrderResult(value) || payload.order_id && value.order_id!==payload.order_id)
         throw Error("invalid_commerce_response");
@@ -215,7 +236,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ ope
     // without a durable pending marker or an offer in conversation history.
     // The sidecar admits this action to its shared ledger and owns the short-lived
     // offer/selection. No conversation, reusable order authorization or new chat slot is needed.
-    const value=comparison?await invoke({event_id:comparisonAction,started_at:Date.now()}):
+    const value=displayPreview?await invoke():comparison?await invoke({event_id:comparisonAction,started_at:Date.now()}):
       isOrder||localReadOnly||transientEbay?await invoke():await runCommerce({signal:req.signal,
       begin:()=>service.chats.beginCommerce({demoSession:session},{id:conversation.id,version:conversation.version,request_id:conversation.request_id,operation,request:payload},{signal:req.signal,deadline:Date.now()+8000}),
       finish:(reservation:{event_id:string},result:{response?:Record<string,unknown>;error?:string})=>{

@@ -135,7 +135,7 @@ export default function PrivateWorkspace({onMarketResearch,listingFilters,offerC
         {composer}
       </footer></>}
       {!welcome && <div className={s.tools}>
-        {!turn&&canFindSellers&&<button disabled={busy} onClick={()=>a.card?a.setSheet("compare"):navigate("offers")}><Columns2 size={15}/> Compare seller offers</button>}
+        {!turn&&canFindSellers&&<button disabled={busy} onClick={()=>a.card?a.setSheet("compare"):navigate("offers")}><Columns2 size={15}/> Compare buying options</button>}
         {/* The protected eBay page expects document navigation. */}
         {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
         {ebaySearch&&ebayStandalonePage&&<a href="/creator/pokemon-collector/ebay">Search eBay US ↗</a>}

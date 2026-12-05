@@ -268,7 +268,7 @@ test('where seller listings are off, the answers do not point at them',async()=>
   assert.equal(h.value.localTurn.answer,shared.UNSUPPORTED_TEXT_NO_LISTINGS.alerts);
   await h.value.send('Japanese Gengar');await h.settle();
   await h.value.send('PSA 9');await h.settle();
-  assert.match(h.value.localTurn.answer,/Seller listings are off/);assert.doesNotMatch(h.value.localTurn.answer,/Find seller listings/);
+  assert.match(h.value.localTurn.answer,/Seller listings are off/);assert.doesNotMatch(h.value.localTurn.answer,/Compare buying options/);
 });
 
 test('the next message clears an earlier answer pair, and New Chat clears the typed grade from the header',async()=>{
@@ -284,13 +284,13 @@ test('the answers name only what the page shows: Recent sales and Buying options
   assert.match(shared.unsupportedAnswer('buying'),/Buying options/);assert.match(shared.unsupportedAnswer('buying'),/Listing details & photos/);
   assert.doesNotMatch(shared.unsupportedAnswer('alerts',{sold:false}),/sold prices/);assert.match(shared.unsupportedAnswer('alerts'),/recent sold prices/);
   assert.doesNotMatch(shared.priceHistoryNote({sold:false}),/Recent sales/);assert.match(shared.priceHistoryNote(),/Recent sales/);
-  assert.doesNotMatch(shared.priceHistoryNote({listings:false}),/Find seller listings/);
+  assert.doesNotMatch(shared.priceHistoryNote({listings:false}),/Compare buying options/);
 });
 test('a new seller-listing check clears an older answer pair',async()=>{
   const h=harness({});await h.settle();await onScreen(h);
   await h.value.send('track this price for me');await h.settle();assert.ok(h.value.localTurn);
   await h.value.researchCard(AR);await h.settle();
-  assert.equal(h.value.localTurn,null,'Find seller listings again clears the earlier answer');
+  assert.equal(h.value.localTurn,null,'Compare buying options again clears the earlier answer');
 });
 test('a typed grade in an exact printing question shows in the header',async()=>{
   const h=harness({'pikachu SV2A 173/165':[AR]});await h.settle();
@@ -671,7 +671,7 @@ test('a shopper asking for both a purchase and a price alert gets both limits wi
     const answer = shared.unsupportedAnswer('buying_and_alerts', {listings});
     assert.match(answer, /can't buy a card for you/i);
     assert.match(answer, /track prices or send alerts/i);
-    assert.equal(answer.includes('Find seller listings'), listings);
+    assert.equal(answer.includes('Compare buying options'), listings);
     for (const lang of ['zh-Hans', 'zh-Hant', 'ja']) assert.doesNotMatch(shared.localize(answer, lang), /can't buy/);
   }
 });

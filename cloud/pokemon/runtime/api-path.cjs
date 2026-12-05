@@ -4,7 +4,7 @@ const operations =
 const apiPattern = new RegExp(
   "^/api/creator-agent/pokemon-collector/(?:" +
     operations +
-    "|catalog/(?:search|card|status|market)|commerce/(?:sandbox-order|sandbox-order-status|research|select|handoff|recheck-handoff|psa|read-certificate|reference))$",
+    "|catalog/(?:search|card|status|market)|commerce/(?:sandbox-order|sandbox-order-status|quote-preview|research|select|handoff|recheck-handoff|psa|read-certificate|reference))$",
 );
 // Read-only owner-state calls are not counted against the beta usage limit (L5). They make no
 // provider call, each still runs under the owner's state lease, and a page load fires several at

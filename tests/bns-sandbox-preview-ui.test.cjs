@@ -126,6 +126,17 @@ test('each eligible SNKRDUNK and Mercari listing gets a sandbox quote button onl
   assert.equal(count(board({research:stale,onSandboxQuote(){}}),SANDBOX_BUTTON),0);
 });
 
+test('only the first visible quotable card gets an automatic delivered-price read',()=>{
+  const rendered=[];
+  const html=board({cardLayout:true,onSandboxQuote(){},renderDeliveryPreview(offer){
+    rendered.push(offer.offer_id);return "Preview mount";
+  }});
+  assert.equal(rendered.length,1);
+  assert.ok(["67890","m11111111111"].includes(rendered[0]));
+  assert.equal(count(html,"Preview mount"),1);
+  assert.equal(count(board({cardLayout:true,renderDeliveryPreview(){return "Preview mount";}}),"Preview mount"),0);
+});
+
 // Real commerce hook with React scheduling and IO replaced (as in live-offer-journey).
 function flowHarness({flags={bnsSandboxPreview:true},forwarders=SANDBOX_FORWARDERS,offers=[snkr(),mercari(),slab()],reply}={}){
   const cells=[],effects=[],requests=[],selections=new Map();let cursor=0,dirty=true,value;

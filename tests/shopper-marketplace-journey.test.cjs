@@ -35,7 +35,7 @@ test("picker keeps the graded language, ignores replaced searches and selects an
   assert.equal(requests[1].op,"catalog/search");assert.equal(requests[1].input.q,"ja SV4a 236/190");
   requests[1].resolve({cards:[card,{...card,card_id:"en:FOO:236/190:holo",language:"en"}],total:2,offset:0});
   requests[0].resolve({cards:[],offset:0,total:0});await new Promise(setImmediate);ui.update({});
-  const choices=ui.find(e=>e.type==="button" && e.props.children?.some?.(c=>c?.props?.children==="Compare offers →"));
+  const choices=ui.find(e=>e.type==="button" && e.props.children?.some?.(c=>c?.props?.children==="Compare buying options →"));
   assert.equal(choices.length,1);choices[0].props.onClick();
   assert.deepEqual(picks,[card]);assert.match(ui.html,/SNKRDUNK · Mercari · Shopify stores/);
 });
