@@ -294,8 +294,13 @@ export default function useMobileAgent({selectedMarketSources,customGradeFilter,
   function openCertificateEvidence(offer:Offer){if(!canAct())return;setCertificateEvidenceOffer(offer);setSheet("certificate-evidence");}
   function useCertificateNumber(number:string){if(!certificateEvidenceOffer||readOnlyOffers)return;setCertificateOfferId(certificateEvidenceOffer.offer_id);setCertificate(number);setSheet("psa");}
   function openCertificate(offer:Offer){setCertificateOfferId(offer.offer_id);setCertificate(offer.certificate?.number_claim||offer.certificate_number_claim||"");setSheet("psa");}
-  async function prepareHandoff(mercariOfferId?:string){setError("");await flow.prepareHandoff(mercariOfferId);}
-  useEffect(()=>{if(flow.receipt)setSheet(current=>current==="compare"||current==="handoff"?"handoff":current);},[flow.receipt]);
+  async function prepareHandoff(listingId?:string){
+    setError("");
+    await flow.prepareHandoff(listingId, bnsSandboxPreview ? ()=>setSheet("handoff") : undefined);
+  }
+  useEffect(()=>{
+    if(!bnsSandboxPreview && flow.receipt)setSheet(current=>current==="compare"||current==="handoff"?"handoff":current);
+  },[flow.receipt,bnsSandboxPreview]);
   async function send(text:string){
     const value=text.trim();if(!value||!canAct())return;lastLanguage.current=languageOf(value);setNotice("");setLocalTurn(null);
     const lookup=browsingBeta?shared.catalogSearchCommand(value):null;

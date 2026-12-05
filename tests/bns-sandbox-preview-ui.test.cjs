@@ -149,6 +149,27 @@ function flowHarness({flags={bnsSandboxPreview:true},forwarders=SANDBOX_FORWARDE
     ops(){return requests.map(r=>r.operation);},dispose(){cells.forEach(c=>c?.cleanup?.());}};
 }
 
+test('quote review opens at admission even when the provider is slow or fails',async t=>{
+  let rejectQuote;
+  const h=flowHarness({reply:()=>new Promise((_,reject)=>{rejectQuote=reject;})});
+  t.after(()=>h.dispose());
+  await h.research();
+  let opened=0;
+  const openReview=()=>{opened++;};
+  await h.value.prepareHandoff('unknown-listing',openReview);
+  assert.equal(opened,0);
+  const request=h.value.prepareHandoff(h.offers[0].offer_id,openReview);
+  await h.settle();
+  assert.equal(opened,1);
+  assert.equal(h.value.pending,'handoff');
+  assert.equal(h.value.receipt,null);
+  rejectQuote(Error('Provider unavailable'));
+  await request;
+  await h.settle();
+  assert.equal(opened,1);
+  assert.equal(h.value.error,'Provider unavailable');
+});
+
 test('a sandbox quote selects the listing, then asks Buy&Ship for the chosen destination; a variant goes on the next request',async t=>{
   const h=flowHarness({reply:(o,payload,n)=>n===1?variantReply(o,payload):quoteReply(o,payload)});t.after(()=>h.dispose());await h.research();
   const [listing]=h.offers;
