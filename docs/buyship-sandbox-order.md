@@ -18,6 +18,11 @@ Use `bnsuat-<12 lowercase hex characters>` as the app and entry revision suffix.
 
 The sidecar can receive an operator-approved test mailbox in `POT_BNS_TEST_RECIPIENT_EMAIL` and destination-specific test numbers in `POT_BNS_TEST_PHONE_US` and `POT_BNS_TEST_PHONE_HK`. Bind custom contact details to `POT_BNS_TEST_RECIPIENT_OWNER`, the authenticated commerce owner for that candidate revision. Other shoppers cannot use or see that recipient. Keep contact settings out of source and logs. The default US recipient uses a fictional number and a non-deliverable mailbox. Hong Kong requires an explicitly configured test number and postal code `000`.
 
+For the ordinary invited UAT shopper, configure server-only `POT_BNS_INVITED_HK_FIXTURES` as a JSON object with an `active` profile containing `phone` and `mail_domain`. Supply a partner-approved or organization-controlled Hong Kong test number and a controlled catch-all test mail domain accepting `pot-<owner hash>@<domain>`. Verify regional number validity, ownership and mailbox routing before configuration. The app checks basic format and rejects the reserved HK 5555 block and reserved mail domains. Missing or unusable active configuration leaves Hong Kong delivery quotes available without granting a new order. US fixtures use their existing values.
+
+On rotation, move the previous profile unchanged to the `retired` array in the same configuration. Preserve retired profiles as long as their orders can be recovered. Set `active` to null with retained profiles to pause Hong Kong orders. The previous built-in Hong Kong profile is recognized automatically for historical recovery. A retired profile can read a bound receipt or recover an order already committed by Buy&Ship.
+
+
 ## Verifying an order
 
 1. Sign in to the tagged entry with an invited Google account. In a new chat, find an eligible listing, select its variant, and request its UAT quote for Hong Kong or a supported US state.
