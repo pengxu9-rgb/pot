@@ -11,7 +11,7 @@ type PaymentProblem = { payment_issue?: "payment_unavailable" | "payment_refused
 type Receipt = PaymentProblem & { order_id: string; quote_id: string; status?: string; grand_total?: Money; receipt_proof: string;
   payment?: {next_action:{type:"redirect_to_url"; url:string; expires_at:string}} };
 export type SourceListing = Pick<Offer,"native_id" | "title"> & {source:"snkrdunk"|"mercari"};
-export type Recovery = PaymentProblem & {conversation_id?:string;partner_claim?:PartnerOrderClaim;listing?:SourceListing;review: string; quote_id: string; grand_total: Money; order_id?: string; receipt_proof?: string};
+export type Recovery = PaymentProblem & {comparison_checkout?:true;conversation_id?:string;partner_claim?:PartnerOrderClaim;listing?:SourceListing;review: string; quote_id: string; grand_total: Money; order_id?: string; receipt_proof?: string};
 const messages: Record<string, string> = {
   partner_connection_disabled: "Partner checkout is disabled for this release.",
   partner_request_claimed: "This partner request is already bound to another reviewed quote. Reopen the original order in its shopper tab.",
@@ -47,16 +47,16 @@ export function BnsSandboxResume({partition}:{partition:string}) {
   return <OrderForm key={row.review} partition={partition} review={row.review} quoteId={row.quote_id} amount={row.grand_total}/>;
 }
 
-export default function BnsSandboxOrder({partition, review, recipient, quote, selectionExpiresAt, clock, title, listing, partnerSelection, conversationId,buyerBudget}:{
-  conversationId?:string;buyerBudget?:Money; partition:string; review: string; recipient: SandboxRecipient; quote: Quote["buyship"]; selectionExpiresAt?: string; clock: number; title: string; listing?:Pick<Offer,"native_id" | "source" | "title">; partnerSelection?:PartnerSelection;
+export default function BnsSandboxOrder({partition, review, recipient, quote, selectionExpiresAt, clock, title, listing, partnerSelection, independentCheckout,conversationId,buyerBudget}:{
+  independentCheckout?:boolean;conversationId?:string;buyerBudget?:Money; partition:string; review: string; recipient: SandboxRecipient; quote: Quote["buyship"]; selectionExpiresAt?: string; clock: number; title: string; listing?:Pick<Offer,"native_id" | "source" | "title">; partnerSelection?:PartnerSelection;
 }) {
   if (!quote.destination || !["US","HK"].includes(quote.destination.country)) return null;
   const expiresAt = Math.min(Date.parse(quote.expires_at), selectionExpiresAt ? Date.parse(selectionExpiresAt) : Infinity);
   return <OrderForm key={review} partition={partition} review={review} quoteId={quote.quote_id} amount={quote.grand_total}
-    fresh={{title,conversationId,buyerBudget,listing:listingSummary(listing),partnerSelection,recipient,destination:quote.destination,variant:quote.variant_key,expiresAt,clock}}/>;
+    fresh={{title,independentCheckout,conversationId,buyerBudget,listing:listingSummary(listing),partnerSelection,recipient,destination:quote.destination,variant:quote.variant_key,expiresAt,clock}}/>;
 }
 
-type Fresh = {buyerBudget?:Money;conversationId?:string;partnerSelection?:PartnerSelection;title:string;listing?:SourceListing;recipient:SandboxRecipient;destination:{country:string;state?:string};variant?:string;expiresAt:number;clock:number};
+type Fresh = {independentCheckout?:boolean;buyerBudget?:Money;conversationId?:string;partnerSelection?:PartnerSelection;title:string;listing?:SourceListing;recipient:SandboxRecipient;destination:{country:string;state?:string};variant?:string;expiresAt:number;clock:number};
 export function OrderForm({partition,review,quoteId,amount,fresh,lastRead}:{
   partition:string;review:string;quoteId:string;amount:Money;fresh?:Fresh;lastRead?:{status:string;checked_at:number;partner?:{origin:string;requestId:string}};
 }) {
@@ -106,6 +106,7 @@ export function OrderForm({partition,review,quoteId,amount,fresh,lastRead}:{
       if (memory) previous=memory;
       const conversationId=previous ? previous.conversation_id : fresh?.conversationId;
       if(conversationId)basis.conversation_id=conversationId;
+      else if(previous ? previous.comparison_checkout : fresh?.independentCheckout)basis.comparison_checkout=true;
       const listing = previous?.listing ?? fresh?.listing;
       if (listing) basis.listing=listing;
       if (!previous && (!fresh || !confirmed || stale || budgetIssue || Date.now()>=fresh.expiresAt)) return;
@@ -128,7 +129,7 @@ export function OrderForm({partition,review,quoteId,amount,fresh,lastRead}:{
       const orderPayload = lookup ? {review,order_id:previous!.order_id,receipt_proof:previous!.receipt_proof}
         : retryPayment ? {review,confirmed:true,order_id:previous!.order_id,payment_retry_proof:previous!.payment_retry_proof}
         : {review,confirmed:true,...(previous ? {retry:true} : {})};
-      const payload={...orderPayload,...(basis.conversation_id ? {conversation_id:basis.conversation_id}:{}),
+      const payload={...orderPayload,...(basis.comparison_checkout ? {comparison_checkout:true}:{}),...(basis.conversation_id ? {conversation_id:basis.conversation_id}:{}),
         ...(!lookup && basis.partner_claim ? {partner_claim:basis.partner_claim}:{})};
       const response = await fetch("/api/creator-agent/pokemon-collector/commerce/" + operation, {
         method:"POST", cache:"no-store", redirect:"error", credentials:"same-origin",

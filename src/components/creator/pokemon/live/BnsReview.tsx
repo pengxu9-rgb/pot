@@ -10,7 +10,7 @@ const amount=(m?:{currency:string;subunit_amount:number}|null)=>m?`${money(m.sub
 const when=(v:string)=>new Intl.DateTimeFormat("en-GB",{dateStyle:"medium",timeStyle:"short"}).format(new Date(v));
 const fees:Record<string,string>={items:"Item",supplier_fee:"Supplier fee",local_shipping:"Local shipping · seller to BNS warehouse",international_shipping:"International shipping",duties:"Duties",bns_service_fee:"Buy&Ship service fee"};
 const deliveryFees=new Set(["international_shipping","duties"]);
-export default function BnsReview({receipt,selectedOffer,selectionExpiresAt,clock=Date.now(),variantKey="",variantExpired=false,onChooseVariant,onContinue,onRefresh,onFinalCheck,pending=false,allowManual=false,country="HK",region="",manualMercariHandoff=false,bnsSandboxPreview=false,sandboxOrderAvailable=false}:{receipt:Handoff;selectedOffer?:Offer;selectionExpiresAt?:string;clock?:number;variantKey?:string;variantExpired?:boolean;onChooseVariant?:(index:number)=>void;onContinue?:()=>void;onRefresh?:()=>void;onFinalCheck?:()=>void;pending?:boolean;allowManual?:boolean;country?:string;region?:string;manualMercariHandoff?:boolean;bnsSandboxPreview?:boolean;sandboxOrderAvailable?:boolean}){
+export default function BnsReview({receipt,selectedOffer,selectionExpiresAt,clock=Date.now(),variantKey="",variantExpired=false,onChooseVariant,onContinue,onRefresh,onFinalCheck,pending=false,allowManual=false,country="HK",region="",manualMercariHandoff=false,bnsSandboxPreview=false,sandboxOrderAvailable=false,children}:{children?:import("react").ReactNode;receipt:Handoff;selectedOffer?:Offer;selectionExpiresAt?:string;clock?:number;variantKey?:string;variantExpired?:boolean;onChooseVariant?:(index:number)=>void;onContinue?:()=>void;onRefresh?:()=>void;onFinalCheck?:()=>void;pending?:boolean;allowManual?:boolean;country?:string;region?:string;manualMercariHandoff?:boolean;bnsSandboxPreview?:boolean;sandboxOrderAvailable?:boolean}){
   const [copied,setCopied]=useState(false),view=handoffView(receipt,clock,selectionExpiresAt),provider=receipt.provider_result,quote=receipt.quote;
   const totalRef=useRef<HTMLElementTagNameMap["dd"]>(null);
   const displayedQuote=bnsSandboxPreview&&view.kind==="quote"?quote?.buyship.quote_id:null;
@@ -39,7 +39,7 @@ export default function BnsReview({receipt,selectedOffer,selectionExpiresAt,cloc
       {provider.details.field_errors?.map(e=><p key={e.field}>{e.message}</p>)}
       {view.canRetry&&<button type="button" disabled={pending} onClick={onContinue}>Retry quote check</button>}
     </div>}
-    {view.kind==="quote"&&quote&&<div className={s.quote}>
+    {quote&&(view.kind==="quote"||view.kind==="expired"&&children)&&<div className={s.quote}>
       <dl><div className={s.total}><dt>{Object.hasOwn(quote.buyship.components,"supplier_fee")?"Quoted delivered total":"Quote total"}</dt><dd ref={totalRef} tabIndex={-1} aria-label={`${Object.hasOwn(quote.buyship.components,"supplier_fee")?"Quoted delivered total":"Quote total"} ${amount(quote.buyship.grand_total)}`}>{amount(quote.buyship.grand_total)}</dd></div></dl>
       {quote.buyship.destination&&<p>Destination: {quote.buyship.destination.country}{quote.buyship.destination.state?` · ${quote.buyship.destination.state}`:""} · quantity one</p>}
       {!!Object.keys(quote.buyship.variant_options||{}).length&&<p>Quoted option: {Object.entries(quote.buyship.variant_options||{}).map(([k,v])=>`${k}: ${v}`).join(" · ")}</p>}
@@ -47,6 +47,7 @@ export default function BnsReview({receipt,selectedOffer,selectionExpiresAt,cloc
       {!Object.hasOwn(quote.buyship.components,"supplier_fee")&&<p className={s.notice}>This earlier quote omits the supplier fee breakdown. Request a fresh quote for the delivered total.</p>}
       {quote.buyship.resolve_price_differs_from_observation&&<p className={s.notice}>Item price changed from {amount(quote.listing?.ask)} to {amount(quote.buyship.resolve_price)}.</p>}
       {quote.listing?.ask&&quote.buyship.resolve_price&&quote.listing.ask.currency!==quote.buyship.resolve_price.currency&&<p className={s.notice}>The currencies differ. These amounts are not a savings comparison.</p>}
+      {children}
       <details className={s.breakdown}><summary>Price breakdown</summary>
         <dl><div><dt>Marketplace asking price</dt><dd>{amount(quote.listing?.ask)}</dd></div><div><dt>BNS-resolved item ask</dt><dd>{amount(quote.buyship.resolve_price)}</dd></div>
           <div><dt>Unit price in account currency</dt><dd>{amount(quote.buyship.unit_price)}</dd></div></dl>
@@ -56,7 +57,7 @@ export default function BnsReview({receipt,selectedOffer,selectionExpiresAt,cloc
         {quote.buyship.variant_key&&<p>Provider option reference: {quote.buyship.variant_key}</p>}
         <details><summary>Quote reference</summary><small>{quote.buyship.quote_id}</small></details>
       </details>
-      <p className={s.limit}>Seller identity, card authenticity and grade remain unverified.</p>
+
     </div>}
     {view.kind==="expired"&&onRefresh&&<button type="button" disabled={pending} onClick={onRefresh}>Research and choose again</button>}
     {receipt.mode==="synthetic_fixture"&&receipt.review_id&&onFinalCheck&&(view.kind==="manual"||view.kind==="quote")&&<button type="button" disabled={pending} onClick={onFinalCheck}>Recheck this example listing</button>}

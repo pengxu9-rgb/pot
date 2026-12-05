@@ -26,6 +26,11 @@ function validateRow(row) {
       throw Error("Unreadable partner order claim");
     fields.push("partner_claim");
   }
+  if (row?.comparison_checkout !== undefined) {
+    if (row.comparison_checkout !== true || row.conversation_id !== undefined || row.partner_claim !== undefined)
+      throw Error("Unreadable independent checkout");
+    fields.push("comparison_checkout");
+  }
   if (row?.conversation_id !== undefined) {
     if (typeof row.conversation_id !== "string" || !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(row.conversation_id)) throw Error("Unreadable conversation reference");
     fields.push("conversation_id");
@@ -57,7 +62,7 @@ function saveOrder(storage, partition, row) {
   const old = loadOrder(storage, partition);
   if (old && (old.review !== row.review || old.quote_id !== row.quote_id ||
       old.grand_total.subunit_amount !== row.grand_total.subunit_amount || old.grand_total.currency !== row.grand_total.currency ||
-      old.conversation_id && old.conversation_id!==row.conversation_id || old.order_id && old.order_id !== row.order_id)) throw Error("Another order is pending");
+      old.comparison_checkout!==row.comparison_checkout || old.conversation_id!==row.conversation_id || old.order_id && old.order_id !== row.order_id)) throw Error("Another order is pending");
   storage.setItem(key(partition),JSON.stringify(row));
 }
 function clearOrder(storage, partition, review) {

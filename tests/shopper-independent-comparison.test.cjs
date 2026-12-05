@@ -7,7 +7,7 @@ const source=fs.readFileSync(path.join(__dirname,'../src/app/api/creator-agent/p
 const compiled=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020}}).outputText;
 const principal='1'.repeat(64),session=principalSession(principal),card={card_id:sample.research().card_id,name:'ピカチュウ',set_code:'SV2A',collector_number:'173/165'};
 const research=()=>({card_id:card.card_id,query:'Untrusted unrelated Beauty product PSA 10',platforms:['snkrdunk','mercari'],comparison_action:randomUUID()});
-function route({result,preview=true,authenticated=true}={}){
+function route({result,preview=true,authenticated=true,invited=false}={}){
  const calls=[],output={exports:{}},contract=require('../src/lib/pokemon/commerceContract.cjs');
  const posting=async(url,options)=>{
   const operation=new URL(url).pathname.split('/').pop();calls.push({operation,headers:options.headers,body:JSON.parse(options.body)});
@@ -18,7 +18,7 @@ function route({result,preview=true,authenticated=true}={}){
   if(id==='node:crypto')return require(id);
   if(id==='next/server')return {NextResponse:{json:(value,options)=>({value,...options})}};
   if(id==='@/lib/pokemon/demoRuntime')return {requestAllowed:()=>true,demoCookieName:()=>'session',validDemoSession:async()=>authenticated,demoRuntime:()=>({directory:{},chats:new Proxy({},{get(){throw Error('unexpected chat history access');}})})};
-  if(id==='@/lib/pokemon/betaScope.cjs')return {principalSession,betaScope:()=>({bnsSandboxPreview:preview})};
+  if(id==='@/lib/pokemon/betaScope.cjs')return {principalSession,betaScope:()=>({bnsSandboxPreview:preview,invitedSandboxOrders:invited})};
   if(id==='@/lib/pokemon/commerceContract.cjs')return {...contract,commerceConfiguration:()=>({url:'http://127.0.0.1:8766',token:'unit-test'}),publicReadOperationAllowed:()=>true,validateCommerceMode:()=>{}};
   if(id==='@/lib/pokemon/sandboxOrderAccess.cjs')return {sandboxOrderAccess:()=>true};
   if(id==='@/lib/pokemon/liveCatalog.cjs')return {liveCatalog:()=>({card:async id=>{calls.push({operation:'catalog',id});return {card};}})};
@@ -66,4 +66,38 @@ test('transient quotes strip order authorization even on a route where an invite
  assert.equal(Object.hasOwn(r.value,'sandbox_order_review'),false);assert.equal(Object.hasOwn(r.value,'sandbox_order_recipient'),false);
  const bad=route({result:()=>({...sample.research(),offers:[{...sample.offer(),source:'ebay_us'}]})});
  assert.equal((await bad.post('research',research())).status,503);
+});
+
+test('independent checkout redeems its own signed review under the comparison owner only',async()=>{
+ const review='opaque.'+'a'.repeat(43),quoteId=randomUUID(),orderId=randomUUID();
+ const receipt={order_id:orderId,quote_id:quoteId,receipt_proof:'x'.repeat(43),status:'CREATED',
+   grand_total:{currency:'USD',subunit_amount:12345}};
+ const h=route({invited:true,result:()=>receipt});
+ const payload={review,confirmed:true,comparison_checkout:true};
+ const r=await h.post('sandbox-order',payload);
+ assert.equal(r.status,200);
+ assert.deepEqual(h.calls[0].body,{review,confirmed:true});
+ const owner=createHash('sha256').update('pokemon-shopper-comparison:'+session).digest('hex');
+ assert.equal(h.calls[0].headers['X-Commerce-Owner'],owner);
+ const read=await h.post('sandbox-order-status',{review,order_id:orderId,receipt_proof:'x'.repeat(43),comparison_checkout:true});
+ assert.equal(read.status,200);
+ assert.equal(h.calls[1].headers['X-Commerce-Owner'],owner);
+ for(const extra of [{conversation_id:randomUUID()},{comparison_checkout:false}]){
+   assert.equal((await h.post('sandbox-order',{...payload,...extra})).status,403);
+ }
+ assert.equal((await route().post('sandbox-order',payload)).status,403);
+ assert.equal((await h.post('sandbox-order',{review,confirmed:true})).status,409);
+ assert.equal(h.calls.length,2);
+});
+test('invited quote exposes order review only with validated recipient and quote',async()=>{
+ const recipient={country:'HK',city:'Test City',recipient_name:'Pot Test',address_line1:'Demo 1',
+   postal_code:'000000',phone_number:'+85200000000',email:'tester@example.invalid'};
+ const review='opaque.'+'z'.repeat(43);
+ const payload={comparison_action:randomUUID(),selection_id:'server-selection-one',forwarder:'buyship',destination:{country:'HK'}};
+ const h=route({invited:true,result:()=>({...sample.preview(),sandbox_order_recipient:recipient,sandbox_order_review:review})});
+ const response=await h.post('handoff',payload);
+ assert.equal(response.status,200);assert.deepEqual(structuredClone(response.value.sandbox_order_recipient),recipient);
+ assert.equal(response.value.sandbox_order_review,review);
+ const bad=route({invited:true,result:()=>({...sample.preview(),sandbox_order_recipient:{},sandbox_order_review:review})});
+ assert.equal((await bad.post('handoff',payload)).status,503);
 });

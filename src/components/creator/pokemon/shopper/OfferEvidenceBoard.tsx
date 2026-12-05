@@ -81,7 +81,7 @@ function InlineListingPhoto({src,alt}:{src:string;alt:string}) {
     <img src={src} alt={alt} loading="lazy" referrerPolicy="no-referrer"/>
   </button>;
 }
-export default function OfferEvidenceBoard({offers,cardId,cardName,selectedId="",busy=false,clock=Date.now(),onSelect,onCertificate,onReadCertificate,onMercariReview,onSandboxQuote,onShopifyDetail,onShopifyProduct,onShopifyChoose,certificateResults={},research,mode,photoDisplayUrl=(url:string)=>url,controls,about,shopifyFirst=false,shopifyReleased=null,shopifyPending=false,onShopifyReadAgain,shopifyBlockHeight,onShopifyVisibleCountChange,shopifyReturnedCount,onShopifyReveal,requestedPsaGrade="",initialSection="all",filteredMarkets=false,showSnkrdunkFeeEstimate=false,cardLayout=false,referenceArtwork,ebayComparisonSlotRef}:{offers:Offer[];cardId:string;cardName?:string;selectedId?:string;busy?:boolean;clock?:number;onSelect?:(offerId:string)=>void;onCertificate?:(offer:Offer)=>void;onReadCertificate?:(offer:Offer)=>void;onShopifyDetail?:(offer:Offer)=>void;onShopifyProduct?:(offer:Offer)=>void;onShopifyChoose?:(offer:Offer)=>void;onMercariReview?:(offerId:string)=>void;onSandboxQuote?:(offerId:string)=>void;certificateResults?:Record<string,PsaVerification>;research?:Research;mode?:string;photoDisplayUrl?:(url:string)=>string;controls?:React.ReactNode;about?:React.ReactNode;shopifyFirst?:boolean;shopifyReleased?:ShopifyRelease|null;shopifyPending?:boolean;onShopifyReadAgain?:()=>void;shopifyBlockHeight?:{current:number};onShopifyVisibleCountChange?:(count:number)=>void;shopifyReturnedCount?:number;onShopifyReveal?:()=>void;requestedPsaGrade?:string;initialSection?:Section;filteredMarkets?:boolean;showSnkrdunkFeeEstimate?:boolean;cardLayout?:boolean;referenceArtwork?:React.ReactNode;ebayComparisonSlotRef?:React.Ref<HTMLDivElement>}){
+export default function OfferEvidenceBoard({offers,cardId,cardName,selectedId="",busy=false,clock=Date.now(),onSelect,onCertificate,onReadCertificate,onMercariReview,onSandboxQuote,onShopifyDetail,onShopifyProduct,onShopifyChoose,certificateResults={},research,mode,photoDisplayUrl=(url:string)=>url,controls,about,shopifyFirst=false,shopifyReleased=null,shopifyPending=false,onShopifyReadAgain,shopifyBlockHeight,onShopifyVisibleCountChange,shopifyReturnedCount,onShopifyReveal,requestedPsaGrade="",initialSection="all",filteredMarkets=false,showSnkrdunkFeeEstimate=false,cardLayout=false,checkoutEnabled=false,referenceArtwork,ebayComparisonSlotRef}:{offers:Offer[];cardId:string;cardName?:string;selectedId?:string;busy?:boolean;clock?:number;onSelect?:(offerId:string)=>void;onCertificate?:(offer:Offer)=>void;onReadCertificate?:(offer:Offer)=>void;onShopifyDetail?:(offer:Offer)=>void;onShopifyProduct?:(offer:Offer)=>void;onShopifyChoose?:(offer:Offer)=>void;onMercariReview?:(offerId:string)=>void;onSandboxQuote?:(offerId:string)=>void;certificateResults?:Record<string,PsaVerification>;research?:Research;mode?:string;photoDisplayUrl?:(url:string)=>string;controls?:React.ReactNode;about?:React.ReactNode;shopifyFirst?:boolean;shopifyReleased?:ShopifyRelease|null;shopifyPending?:boolean;onShopifyReadAgain?:()=>void;shopifyBlockHeight?:{current:number};onShopifyVisibleCountChange?:(count:number)=>void;shopifyReturnedCount?:number;onShopifyReveal?:()=>void;requestedPsaGrade?:string;initialSection?:Section;filteredMarkets?:boolean;showSnkrdunkFeeEstimate?:boolean;cardLayout?:boolean;checkoutEnabled?:boolean;referenceArtwork?:React.ReactNode;ebayComparisonSlotRef?:React.Ref<HTMLDivElement>}){
   const [section,setSection]=useState<Section>(initialSection),[localSource,setSource]=useState("all"),[sort,setSort]=useState("source"),[pins,setPins]=useState<string[]>([]),[revealRequest,setRevealRequest]=useState(0);
   const source=filteredMarkets?"all":localSource;
   const [expandedPhotos,setExpandedPhotos]=useState<Set<string>>(()=>new Set());
@@ -150,7 +150,20 @@ export default function OfferEvidenceBoard({offers,cardId,cardName,selectedId=""
   const pinned=filteredMarkets?pinCandidates.slice(0,2):pinCandidates.reduce<Offer[]>((kept,o)=>kept.length<2&&allGroups.some(g=>g.priceComparable&&[...kept,o].every(v=>g.offers.some(row=>row.offer_id===v.offer_id)))?[...kept,o]:kept,[]);
   const sources=[...new Set(all.map(o=>o.source==="ebay"?"ebay_us":o.source))];
   const selected=all.find(o=>o.offer_id===selectedId),selectionHidden=!!selected&&!visible.some(o=>o.offer_id===selectedId);
-  const restGroups=groups.filter(g=>channelClass(g.offers[0])!=="shopify"),shopGroups=groups.filter(g=>channelClass(g.offers[0])==="shopify"),shopShownRows=shopGroups.reduce((n,g)=>n+g.offers.length,0),asideShopRows=asideGroups.filter(g=>channelClass(g.offers[0])==="shopify").reduce((n,g)=>n+g.offers.length,0),shopRows=shopShownRows+asideShopRows,shopCoverage=shopifyCoverage(visible,cardId,clock);
+  const priorityIds=new Set<string>();
+  if(cardLayout && onSandboxQuote && sort==="source" && section==="all"){
+    for(const offer of visible){
+      const record=certificateResults[offer.offer_id];
+      if(statusOf(offer)!=="excluded" && sourceReadAllowed(research,offer.source) &&
+        bnsSandboxListingAllowed(offer,cardId,clock,record) && bnsSandboxQuotable(offer,cardId,clock,record)){
+        priorityIds.add(offer.offer_id);
+      }
+    }
+  }
+  const otherGroups=groups.filter(g=>channelClass(g.offers[0])!=="shopify");
+  const quoteGroups=otherGroups.map(g=>({...g,offers:g.offers.filter(o=>priorityIds.has(o.offer_id))})).filter(g=>g.offers.length);
+  const restGroups=priorityIds.size?otherGroups.map(g=>({...g,offers:g.offers.filter(o=>!priorityIds.has(o.offer_id))})).filter(g=>g.offers.length):otherGroups;
+  const shopGroups=groups.filter(g=>channelClass(g.offers[0])==="shopify"),shopShownRows=shopGroups.reduce((n,g)=>n+g.offers.length,0),asideShopRows=asideGroups.filter(g=>channelClass(g.offers[0])==="shopify").reduce((n,g)=>n+g.offers.length,0),shopRows=shopShownRows+asideShopRows,shopCoverage=shopifyCoverage(visible,cardId,clock);
   const returnedShopify=Math.max(shopRows,shopifyReturnedCount??all.filter(o=>o.source==="shopify").length),hiddenShopify=returnedShopify-shopRows;
   // Released Shopify rows leave a data-free placeholder of the same height, so
   // nothing the reader is looking at moves. Only a count and a pixel height remain.
@@ -191,9 +204,10 @@ export default function OfferEvidenceBoard({offers,cardId,cardName,selectedId=""
     if(stale)return <button type="button" disabled={busy} onClick={()=>{if(!busy)onShopifyDetail!(offer);}} className={s.choose}>Recheck price</button>;
     return <button type="button" disabled={busy||!allowed} onClick={()=>{if(!busy&&allowed)onShopifyChoose(offer);}} className={s.choose}>{label}</button>;
   }
+  const quoteAction=checkoutEnabled?"Buy with Pot":"See delivered price with Buy&Ship";
   function listingActions(offer:Offer) {
     const record=certificateResults[offer.offer_id],status=statusOf(offer);
-    const sandboxAction=bnsSandboxQuotable(offer,cardId,clock,record)?"See delivered price with Buy&Ship":"Review Buy&Ship manual handoff";
+    const sandboxAction=bnsSandboxQuotable(offer,cardId,clock,record)?quoteAction:"Review Buy&Ship manual handoff";
     return <>
           {onMercariReview&&mercariManualOfferAllowed(offer,cardId,clock,record)&&status!=="excluded"&&<button type="button" className={s.choose} disabled={busy} onClick={()=>onMercariReview(offer.offer_id)}>Check with Buy&Ship HK</button>}
           {onSandboxQuote&&sourceReadAllowed(research,offer.source)&&bnsSandboxListingAllowed(offer,cardId,clock,record)&&status!=="excluded"&&<button type="button" className={s.choose} disabled={busy} aria-label={`${sandboxAction}: ${sourceName(offer.source)} listing ${offer.native_id}`} onClick={()=>onSandboxQuote(offer.offer_id)}>{sandboxAction}</button>}
@@ -228,6 +242,17 @@ export default function OfferEvidenceBoard({offers,cardId,cardName,selectedId=""
         const cardMatch=versionConflict?"Card details conflict":wrongVersion?"Different card version":e.identityStatus==="exact_match"?"Catalog details match":"Card version needs checking";
         const topReason=versionConflict||wrongVersion?cardMatch:e.identityStatus==="exact_match"?"Catalog printing matches":
           e.catalogCoordinates?.status==="coordinates_match" || identity?.matched_fields?.includes("set_code")&&identity?.matched_fields?.includes("collector_number")?"Set and number match · printing unconfirmed":cardMatch;
+        const issues=qualification.reasons;
+        const shopperReason=status==="sold"?"Choose an available listing.":
+          versionConflict||wrongVersion?"Choose a different printing.":
+          issues.includes("certificate_conflict")?"Check the certificate against the slab.":
+          issues.includes("multiple_cards")?"Check how many cards are included.":
+          issues.includes("grade_mismatch")?"Choose a listing with your selected grade.":
+          e.freshness==="expired"?"Recheck the current price.":
+          issues.includes("printing_unverified")?topReason.startsWith("Set and number")?"Set and number match. Check the finish.":"Check the set and number on the card.":
+          issues.includes("grade_unknown")?"Check the grade on the slab.":
+          issues.includes("raw_condition_unknown")?"Inspect the seller’s condition photos.":
+          issues.includes("quantity_unknown")?"Confirm the card quantity.":topReason;
         const sandbox=!!onSandboxQuote&&sourceReadAllowed(research,offer.source)&&status!=="excluded"&&bnsSandboxListingAllowed(offer,cardId,clock,record);
         const canQuote=sandbox&&bnsSandboxQuotable(offer,cardId,clock,record);
         const originalUrl=isEbay(offer.source)?purchase?.url:offer.url;
@@ -250,15 +275,15 @@ export default function OfferEvidenceBoard({offers,cardId,cardName,selectedId=""
           <button type="button" className={s.listingTitleButton} aria-expanded={photosExpanded} onClick={()=>setPhotoPanel(photoPanelKey,!photosExpanded)}>{offer.title}</button>
           <p className={s.cardPrice}>{e.hasPrice?<><strong>{money(offer.price_minor,offer.currency)}</strong> <small>{offer.currency}</small></>:"Price unavailable"}</p>
           {feeEstimate(offer,showSnkrdunkFeeEstimate)}
-          <p className={s.cardGrade}>{gradeClaim(e)}{e.gradeKind==="slab"&&` · ${certificateLabel(cert.label)}`}</p>
-          <p className={versionConflict||wrongVersion?s.dangerText:s.muted}>{topReason}</p>
+          <p className={s.cardGrade}>{gradeClaim(e)}{e.gradeKind==="slab"&&cert.label!=="Number not reported"&&` · ${certificateLabel(cert.label)}`}</p>
+          <p className={versionConflict||wrongVersion?s.dangerText:s.muted}>{recommended?"Lower item price for the same printing and grade.":shopperReason}</p>
           {status==="sold"?<p className={s.dangerText}>{stockLabel(e)}</p>:e.freshness==="expired"&&<p title={when(offer.observed_at)}>{offer.source==="shopify"?"Last seen "+relativeTime(offer.observed_at,clock):"Price check expired"}</p>}
           </div>
         </div>
           <div className={s.cardActions}>
-            {canQuote?<button type="button" disabled={busy} className={s.choose} aria-label={`See delivered price with Buy&Ship for ${sourceName(offer.source)} listing ${offer.native_id}`} onClick={()=>{if(!busy)onSandboxQuote?.(offer.offer_id);}}>See delivered price</button>:
+            {canQuote?<button type="button" disabled={busy} className={s.choose} aria-label={`${quoteAction} for ${sourceName(offer.source)} listing ${offer.native_id}`} onClick={()=>{if(!busy)onSandboxQuote?.(offer.offer_id);}}>{checkoutEnabled?quoteAction:"See delivered price"}</button>:
               shopifyChoice(offer,"Buying options",true)}
-            {canQuote&&<small className={s.shippingPartner}>Cross-border delivery via Buy&amp;Ship</small>}
+            {canQuote&&<small className={s.shippingPartner}>{checkoutEnabled?"Review the Buy&Ship delivery quote before ordering":"Cross-border delivery via Buy&Ship"}</small>}
             {canOpen&&<a href={originalUrl} target="_blank" rel={purchase?.affiliate?"sponsored noopener noreferrer":"noopener noreferrer"}>View listing ↗</a>}
             {purchase?.disclosure&&<small className={s.affiliateDisclosure}>{purchase.disclosure}</small>}
           </div>
@@ -304,7 +329,7 @@ export default function OfferEvidenceBoard({offers,cardId,cardName,selectedId=""
           {cardLayout&&<><p><strong>{e.seller.label}</strong>{listingRef(offer)&&` · ${listingRef(offer)}`}</p><p>{stockLabel(e)} · {e.lotQuantity===null?"Quantity unknown":e.lotLabel}</p></>}
           <p className={s.reputation}>{summary?.lines.length&&summary.completedTransactions!==null?`${summary.completedTransactions} completed transactions reported by the platform`:e.seller.reputationLabel}</p>
           {printingLabel(e)&&<p>Catalog version {printingLabel(e)}</p>}
-          {qualification.labels.length>0&&<div className={s.qualification}><strong>{!cardLayout&&likely.byId.get(offer.offer_id)?.rank!=null?"Why this listing is only a likely match":"Why this price is not ranked"}</strong><ul>{qualification.labels.map((label:string)=><li key={label}>{label}</li>)}</ul><p>{group.comparisonNote}</p></div>}
+          {qualification.labels.length>0&&!cardLayout&&<div className={s.qualification}><strong>{!cardLayout&&likely.byId.get(offer.offer_id)?.rank!=null?"Why this listing is only a likely match":"Listing checks"}</strong><ul>{qualification.labels.map((label:string)=><li key={label}>{label}</li>)}</ul><p>{group.comparisonNote}</p></div>}
           {offer.source==="shopify"&&(onShopifyProduct||onShopifyDetail)&&<div className={s.detailActions}>
             {onShopifyDetail&&<button type="button" disabled={busy||e.freshness!=="current"&&e.freshness!=="expired"} onClick={()=>onShopifyDetail(offer)}>{e.freshness==="expired"?"Recheck price & photos":"Check listing & photos"}</button>}
             {onShopifyProduct&&<button type="button" disabled={busy||e.freshness!=="current"} onClick={()=>onShopifyProduct(offer)}>Find other stores</button>}
@@ -327,8 +352,8 @@ export default function OfferEvidenceBoard({offers,cardId,cardName,selectedId=""
   const released=shopifyReleased&&shopifyReleased.count>0?shopifyReleased:null,readAgain=onShopifyReadAgain&&<button type="button" disabled={busy||shopifyPending} onClick={onShopifyReadAgain}>{shopifyPending?"Checking Shopify…":"Refresh Shopify"}</button>;
   // A pending read holds the block's last height too, so a recheck never collapses it.
   const holding=!!released||shopifyPending&&shopHeight.current>0;
-  const firstOtherSection=restGroups.length?statusOf(restGroups[0].offers[0]):null;
-  const showOtherListings=restGroups.length>0&&<button type="button" onClick={()=>{const target=otherListings.current;if(target){target.scrollIntoView({block:"start",behavior:"auto"});target.focus({preventScroll:true});}}}>Show other listings</button>;
+  const firstOtherSection=!quoteGroups.length&&restGroups.length?statusOf(restGroups[0].offers[0]):null;
+  const showOtherListings=otherGroups.length>0&&<button type="button" onClick={()=>{const target=otherListings.current;if(target){target.scrollIntoView({block:"start",behavior:"auto"});target.focus({preventScroll:true});}}}>Show other listings</button>;
   const shopifySection=(shopGroups.length>0||asideShopRows>0||holding)&&<section ref={shopBlock} tabIndex={-1} className={s.section+" "+s.channelBlock+(holding&&shopHeight.current>0?" "+s.held:"")} aria-label="Shopify stores listings" aria-busy={shopifyPending||undefined} style={holding&&shopHeight.current?{minHeight:shopHeight.current}:undefined}>
     {!cardLayout&&<h3 className={s.sectionTitle}>Shopify stores {shopRows>0&&<span>{shopRows} {shopRows===1?"listing":"listings"}{shopCoverage.reportedStores>0&&` · ${shopCoverage.reportedStores} ${shopCoverage.reportedStores===1?"store":"stores"}`}</span>}</h3>}
     {asideShopRows>0&&<p className={s.scopeNote}>{asideShopRows} {asideShopRows===1?"listing states":"listings state"} no grade and {asideShopRows===1?"is":"are"} under Grade not stated below.</p>}{sectionOrder.map(status=>{const inSection=shopGroups.filter(g=>statusOf(g.offers[0])===status);return inSection.length>0&&<section className={cardLayout?s.offerCardSection:s.section} key={status} aria-label={`Shopify stores · ${sectionName[status]}`}>{(!cardLayout||status!=="review")&&<h4>{sectionName[status]} · {inSection.reduce((n,g)=>n+g.offers.length,0)}</h4>}{inSection.map(renderGroup)}</section>;})}
@@ -388,6 +413,9 @@ export default function OfferEvidenceBoard({offers,cardId,cardName,selectedId=""
       ["Photos",(o:Offer)=>`${offerEvidence(o,clock).listingPhotos?.length||0} listing ${offerEvidence(o,clock).listingPhotos?.length===1?"photo":"photos"}`],
       ["Checked",(o:Offer)=>when(o.observed_at)],
     ].map(([label,value])=><tr key={String(label)}><th scope="row">{String(label)}</th>{pinned.map(o=><td key={o.offer_id}>{(value as (o:Offer)=>string)(o)}</td>)}</tr>)}<tr><th scope="row">Quote choice</th>{pinned.map(o=><td key={o.offer_id}>{listingActions(o)}</td>)}</tr></tbody></table></div></>}</section>}
+    {quoteGroups.length>0&&<section ref={otherListings} tabIndex={-1} className={s.offerCardSection} aria-label="Listings with delivery quotes">
+      <h3 className={s.sectionTitle}>Available for a delivery quote</h3>{quoteGroups.map(renderGroup)}
+    </section>}
     {shopifyFirst&&shopifySection}
     {sectionOrder.map(status=>{const inSection=restGroups.filter(g=>statusOf(g.offers[0])===status);return inSection.length>0&&<section ref={status===firstOtherSection?otherListings:undefined} tabIndex={status===firstOtherSection?-1:undefined} className={cardLayout?s.offerCardSection:s.section} key={status} aria-label={sectionName[status]}>{(!cardLayout||status!=="review")&&<h3 className={s.sectionTitle}>{sectionName[status]} <span>{inSection.reduce((n,g)=>n+g.offers.length,0)}</span></h3>}{inSection.map(renderGroup)}</section>;})}
     {!shopifyFirst&&shopifySection}
@@ -397,7 +425,7 @@ export default function OfferEvidenceBoard({offers,cardId,cardName,selectedId=""
     {cardLayout&&filterOptions}
     <details className={s.about}><summary>About these prices</summary><div className={s.detailsBody}>
     {cardLayout&&qualitySummary}
-    {cardLayout&&counts.review>0&&<p>Listings that need checking are shown without a price rank.</p>}
+
     <p>Prices are set by sellers. Shipping, taxes and buying service fees come separately.</p>
     <details className={s.details}><summary>How grades and certificate checks affect comparison</summary><div className={s.detailsBody}><p>Pot ranks single cards together when the card version, language, grade, label and currency match. PSA 10, PSA 9, BGS 10 and raw cards belong to separate groups; their scores are not interchangeable.</p><p>A seller grade claim stays a claim. A PSA lookup checks an existing certificate record, not the current condition or authenticity of the physical card or slab. Matching only the grade does not match the card identity. Missing, expired and mismatched evidence stays visible.</p></div></details>
     {channelCoverage&&<aside className={s.coverage} aria-label="Cross-channel search coverage">{channelCoverage.invalid?<strong>Channel coverage could not be verified</strong>:<><strong>{channelCoverage.synthetic?"OFFLINE EXAMPLE · ":""}{channelCoverage.requested} channels requested · {channelCoverage.completed} completed · {channelCoverage.withListings} channels returned listings</strong><span>{channelCoverage.incomplete>0?`${channelCoverage.incomplete} channels are incomplete. Missing results do not mean no listings exist.`:"Connected-source sample only; this is not an exhaustive web search."}</span><div className={s.connections}>{channelCoverage.rows.map((r:any)=><div key={r.source}><strong>{r.label}</strong><span>{r.method} · {r.state} · {r.listings} listings{r.duration_ms!==null?` · ${(r.duration_ms/1000).toFixed(1)}s`:""}</span><p>{r.message}</p></div>)}</div></>}</aside>}

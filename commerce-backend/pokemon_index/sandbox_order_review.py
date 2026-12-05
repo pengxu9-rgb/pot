@@ -61,6 +61,7 @@ class SandboxOrderReviews:
         self.client = client
         self.key = bytes.fromhex(signing_key)
         env = recipient_env if recipient_env is not None else {}
+        self.invited = env.get("POT_BNS_INVITED_SANDBOX_ORDERS") == "true"
         self.recipient_owner = env.get("POT_BNS_TEST_RECIPIENT_OWNER")
         self.recipient = {"email": env.get("POT_BNS_TEST_RECIPIENT_EMAIL", "pot-sandbox@example.invalid"),
                           "phone_us": env.get("POT_BNS_TEST_PHONE_US", "+14155550123"),
@@ -69,7 +70,25 @@ class SandboxOrderReviews:
             ("POT_BNS_TEST_RECIPIENT_EMAIL", "POT_BNS_TEST_PHONE_US", "POT_BNS_TEST_PHONE_HK"))
         self.owner_required = configured_contact or self.recipient_owner is not None
 
+        if self.invited and self.owner_required:
+            raise ValueError("invited sandbox ordering requires generated recipients only")
+
+    def _address(self, owner, destination):
+        if not self.invited:
+            return synthetic_address(destination, **self.recipient)
+        label = hmac.digest(self.key, b"pot.bns.uat.fixture.v1\0" + owner.encode("ascii"), hashlib.sha256).hex()[:24]
+        # UAT-only sink addresses. The HK 5555 block is reserved in the OFCA numbering plan.
+        # The US 555-0100 through 555-0199 block is reserved for fictional use.
+        address = synthetic_address(destination, email=f"pot-{label}@example.invalid",
+                                    phone_us="+14155550123", phone_hk="+85255550000")
+        if address is not None:
+            address["address_line1"] = f"100 Pot Test Street Unit {label}"
+            address["recipient_name"] = f"Pot Tester {label[:8]}"
+        return address
+
     def _authorized(self, owner):
+        if self.invited:
+            return isinstance(owner, str) and re.fullmatch(r"[0-9a-f]{64}", owner) is not None
         return not self.owner_required or (isinstance(self.recipient_owner, str)
             and bool(re.fullmatch(r"[0-9a-f]{64}", self.recipient_owner))
             and hmac.compare_digest(self.recipient_owner, owner))
@@ -93,7 +112,7 @@ class SandboxOrderReviews:
         if source not in {"snkrdunk", "mercari"} or "supplier_fee" not in reviewed["components"]:
             return
         projection = compact_review(reviewed)
-        address = synthetic_address(projection["destination"], **self.recipient)
+        address = self._address(owner, projection["destination"])
         if address is None:
             return
         confirm_until = min(selection_expires, _time(reviewed["expires_at"]), _time(result["offer"]["fresh_until"]))
@@ -135,7 +154,7 @@ class SandboxOrderReviews:
             # Pre-checkout receipts may still be read using their original signed order ID and address.
             address = _legacy_address(quote["destination"])
         else:
-            address = synthetic_address(quote["destination"], **self.recipient)
+            address = self._address(owner, quote["destination"])
             if (len(grant) != 4 or address is None
                     or not hmac.compare_digest(self._address_binding(owner, address), grant[3])):
                 raise _invalid()
