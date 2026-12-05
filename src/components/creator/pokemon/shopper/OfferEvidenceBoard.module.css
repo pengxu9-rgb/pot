@@ -470,4 +470,10 @@
 :global([data-pot-shopper]) .offerCard .cardActions > a {
   justify-self: start;
 }
+:global([data-pot-shopper]) .offerCard .cardActions > .choose ~ a {
+  border-color: transparent;
+  color: var(--pot-muted, #a5afbf);
+  text-decoration: underline;
+  text-underline-offset: 0.18em;
+}
 .shippingPartner { color: var(--pot-muted, #a5afbf); }

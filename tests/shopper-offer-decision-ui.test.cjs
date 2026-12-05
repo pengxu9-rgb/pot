@@ -37,6 +37,8 @@ test("the marketplace comparison shows one price per source and links the recomm
   const [recommended] = recommendedCards(h);
   assert.equal(recommendedCards(h).length, 1);
   assert.match(recommended.props["aria-label"], /SNKRDUNK listing 67890/);
+  assert.match(h.html, /Lower item price for the same printing and grade/);
+  assert.doesNotMatch(h.html, /Why this price is not ranked/);
   const focused = [];
   const element = {focus: () => focused.push("focus"), scrollIntoView: () => focused.push("scroll")};
   recommended.ref(element);
@@ -74,6 +76,28 @@ test("Buy here and the original marketplace listing are both available on the sa
   assert.equal(quotes.length, 0);
   action.props.onClick();
   assert.deepEqual(quotes, [offer.offer_id]);
+
+  h.update({checkoutEnabled: true});
+  const buy = h.find(el => el.type === "button" && el.props.children === "Buy with Pot")[0];
+  assert.ok(buy);
+  assert.match(h.html,/aria-label="Listings with delivery quotes"/);
+  assert.equal(h.find(el=>el.type==="article").length,1);
+  assert.match(h.html, /Buy with Pot<\/button>[\s\S]*Review the Buy&amp;Ship delivery quote before ordering[\s\S]*View listing ↗<\/a>/);
+  buy.props.onClick();
+  assert.deepEqual(quotes, [offer.offer_id, offer.offer_id]);
+
+  const sold = {...offer, offer_id: "old-listing", native_id: "m22222222222",
+    url: "https://jp.mercari.com/item/m22222222222", availability: "sold_out"};
+  h.update({offers: [sold, offer]});
+  const cards=h.find(el=>el.type==="article");
+  assert.equal(cards.length,2);
+  assert.match(cards[0].props["aria-label"],new RegExp(offer.native_id));
+  assert.match(cards[1].props["aria-label"],/m22222222222/);
+  assert.match(h.html,/Choose an available listing/);
+  assert.equal(h.find(el=>el.type==="button"&&el.props.children==="Buy with Pot").length,1);
+
+  h.update({onSandboxQuote: undefined});
+  assert.equal(h.find(el => el.type === "button" && el.props.children === "Buy with Pot").length, 0);
 });
 
 test("the eBay summary mount receives only its parent ref and works without native offers", t => {

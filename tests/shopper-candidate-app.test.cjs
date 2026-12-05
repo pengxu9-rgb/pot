@@ -17,7 +17,7 @@ const account = "b".repeat(64);
 const verifiedInput = Symbol("isolated verifier fixture");
 const namespace = "/api/creator-agent/pokemon-collector/";
 
-async function start(orderUat = false) {
+async function start(orderUat = false, invited = false) {
   const env = {
     POKEMON_CREATOR_DEMO_ORIGIN: origin, K_SERVICE: beta.SERVICE, GOOGLE_CLOUD_PROJECT: beta.PROJECT,
     K_REVISION: revision, POT_SHOPPER_CANDIDATE_ENABLED: "true",
@@ -38,6 +38,11 @@ async function start(orderUat = false) {
     env.POKEMON_POKEINVEST_ENABLED = "true";
     env.POKEINVEST_API_KEY = "synthetic-sold-reference-key";
     env.K_REVISION = "pot-beta-app-bnsuat-0123456789ab";
+  }
+  if (invited) {
+    delete env.POT_SHOPPER_CANDIDATE_UNTIL;
+    env.POT_BNS_INVITED_SANDBOX_ORDERS = "true";
+    env.K_REVISION = "pot-beta-app-shopreg-0123456789ab";
   }
   for (const key of [
     "POKEMON_CREATOR_TEST_MODE", "POKEMON_CREATOR_SYNTHETIC_DEMO", "POKEMON_CREATOR_MANUAL_RESEARCH",
@@ -74,7 +79,10 @@ async function start(orderUat = false) {
     if (name === "node:http") return http;
     if (name === "node:child_process") return { spawn(_cmd, _args, { env: next }) {
       assert.equal(stateConfiguration(next).scope, "beta");
-      if (orderUat) {
+      if (invited) {
+        assert.equal(next.POKEMON_SHOPIFY_CATALOG_ENABLED, "true");
+        assert.equal(next.POKEMON_POKEINVEST_ENABLED, "true");
+      } else if (orderUat) {
         assert.equal(next.POKEMON_SHOPIFY_CATALOG_ENABLED, "false");
         assert.equal(next.POKEMON_SHOPIFY_BUYING_ENABLED, "false");
         assert.equal(next.POKEMON_POKEINVEST_ENABLED, "false");
@@ -96,7 +104,7 @@ async function start(orderUat = false) {
       } };
     } };
     if (orderUat && name.endsWith("/betaQuota.cjs")) return { createBetaQuota: () => ({ admit: async principal => {
-      assert.equal(principal, policy.candidatePrincipal(account, env.K_REVISION));
+      assert.equal(principal, invited ? account : policy.candidatePrincipal(account, env.K_REVISION));
     } }) };
     if (name === "./commerce-sidecar.cjs" || name.endsWith("/ebayInviteOffers.cjs")) {
       throw Error("candidate tried to load a provider");
@@ -107,7 +115,7 @@ async function start(orderUat = false) {
   const handle = await ready;
   return { sent, async call(method, url, { chunks = [], headers = {} } = {}) {
     const req = Object.assign(Readable.from(chunks.map(chunk => Buffer.from(chunk))), { method, url, headers: {
-      host: orderUat ? policy.UAT_APP_HOST : policy.APP_HOST, origin, "content-type": "application/json", "x-collector-intent": "decision",
+      host: invited ? beta.APP_HOST : orderUat ? policy.UAT_APP_HOST : policy.APP_HOST, origin, "content-type": "application/json", "x-collector-intent": "decision",
       "x-pot-beta-iap": verifiedInput, ...headers,
     } });
     const res = Object.assign(new Writable({ write(_chunk, _, done) { done(); } }), {
@@ -164,4 +172,18 @@ test("signed-in order UAT isolates the sandbox shopper and forwards its reviewed
   assert.equal((await call("POST", path, {chunks:[body], headers:{cookie:"browser", "x-pot-beta-principal":account}})).status,200);
   assert.equal(sent.at(-1).body,body);
   assert.equal(sent.at(-1).headers["x-pot-beta-principal"],policy.candidatePrincipal(account,"pot-beta-app-bnsuat-0123456789ab"));
+});
+
+test("regular order proxy binds the invited surface to the verified principal and regular upstream",async()=>{
+  const {call,sent}=await start(true,true);
+  const marker={"x-pot-invited-order-surface":"regular"};
+  for(const op of ["sandbox-order","sandbox-order-status"]){
+    const url=namespace+"commerce/"+op;
+    for(const headers of [{},{...marker,host:"pot-beta-app-gpx4jyrubq-uw.a.run.app"}])
+      assert.equal((await call("POST",url,{headers,chunks:["{}"]})).status,503);
+    assert.equal((await call("POST",url,{headers:{...marker,"x-pot-beta-iap":"unverified"},chunks:["{}"]})).status,401);
+    assert.equal((await call("POST",url,{headers:marker,chunks:["{}"]})).status,200);
+    assert.equal(sent.at(-1).headers["x-pot-beta-principal"],account);
+    assert.equal(sent.at(-1).headers["x-pot-invited-order-surface"],"regular");
+  }
 });

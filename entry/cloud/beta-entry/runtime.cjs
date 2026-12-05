@@ -21,6 +21,8 @@ const shopperCandidate=candidateExpiry!==null;
 const marketCandidate=marketCandidateEnabled(process.env);
 const gradedCandidate=gradedCandidateEnabled(process.env);
 const orderUat=process.env.POT_BNS_SANDBOX_ORDERS_ENABLED==="true";
+const invitedOrders=process.env.POT_BNS_INVITED_SANDBOX_ORDERS==="true";
+if(invitedOrders&&!retainedUpstream)throw Error("invalid_invited_sandbox_configuration");
 const candidateHost=orderUat?UAT_ENTRY_HOST:ENTRY_HOST;
 const regularSearch=!preview&&!shopperCandidate&&retainedUpstream&&process.env.POT_EBAY_SEARCH_ENABLED==="true";
 const retainedOrigins=Array.isArray(config.alternatePublicOrigins)&&config.alternatePublicOrigins.length===1&&
@@ -66,7 +68,8 @@ const server=http.createServer(async(req,res)=>{
   if(!routeAllowed(req)||(preview&&!previewRoute(req))||
      (shopperCandidate&&!candidateRequest(req,candidateHost,candidateExpiry,Date.now(),gradedCandidate,marketCandidate))){fail(res,404,"route_unavailable");return;}
   const pathname=new URL(req.url,regularOrigin).pathname;
-  if(!orderUat&&/^\/api\/creator-agent\/pokemon-collector\/commerce\/sandbox-order(?:-status)?$/.test(pathname)){
+  const invitedOrderSurface=invitedOrders&&req.headers.host===regularHost;
+  if(!shopperCandidate&&!invitedOrderSurface&&/^\/api\/creator-agent\/pokemon-collector\/commerce\/sandbox-order(?:-status)?$/.test(pathname)){
     fail(res,404,"route_unavailable");return;
   }
   const searchRoute=pathname===SEARCH_PAGE||pathname===SEARCH_API;
@@ -86,6 +89,7 @@ const server=http.createServer(async(req,res)=>{
   // No browser cookie, caller identity header or browser-supplied search surface crosses over.
   // The app independently verifies this same signed IAP assertion.
   const headers={Authorization:"Bearer "+auth,Host:upstream.host,"Accept-Encoding":"identity","X-Pot-Beta-Iap":assertion};
+  if(invitedOrderSurface)headers["x-pot-invited-order-surface"]="regular";
   if(preview&&searchRoute)headers[SEARCH_SURFACE]="preview";
   else if(gradedCandidate&&(searchRoute||shopper))headers[SEARCH_SURFACE]="candidate-graded";
   else if(regular&&(searchRoute||shopper))headers[SEARCH_SURFACE]="regular";

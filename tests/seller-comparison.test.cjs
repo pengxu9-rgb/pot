@@ -142,7 +142,7 @@ test("real board shows shopping facts before opening seller diagnostics and quot
     assert.match(summary,/In stock when checked/);
     assert.doesNotMatch(summary,/Rating 4\.8|127 reviews|Seller reputation not reported|Why this price is not ranked/);
     assert.match(details,/^<summary>Listing details &amp; photos/);
-    assert.match(details,/Why this price is not ranked/);
+    assert.match(details,/Listing checks/);
   }
 });
 

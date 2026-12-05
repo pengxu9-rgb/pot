@@ -92,6 +92,15 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ ope
       payload={...payload};
       delete payload.partner_claim;
     }
+    // Independent reviews are issued and redeemed in a distinct, session-bound
+    // sidecar namespace. A saved-chat review still requires its original budget.
+    const independentOrder = isOrder && Object.hasOwn(payload ?? {}, "comparison_checkout");
+    if (independentOrder) {
+      if (!beta?.invitedSandboxOrders || payload.comparison_checkout !== true ||
+          Object.hasOwn(payload,"conversation_id") || hasPartnerClaim)
+        return json(403,{error:"order_scope_unavailable"});
+      payload={...payload};delete payload.comparison_checkout;
+    }
     const buyerConversation=payload?.conversation_id;
     if(isOrder && Object.hasOwn(payload ?? {}, "conversation_id")){
       if(!require("@/lib/pokemon/shopperOrderBudget.cjs").chatId(buyerConversation))
@@ -121,7 +130,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ ope
     const invoke=async(reservation?:{event_id:string;started_at?:number})=>{
     const config = commerceConfiguration();
     let outgoing = payload;
-    if(isOrder){
+    if(isOrder && !independentOrder){
       try {
         if(!buyerConversation)throw Error("order_brief_unavailable");
         await service.chats.checkOrderBudget({demoSession:session},{id:buyerConversation,review:payload.review},
@@ -145,7 +154,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ ope
     }
     const response = await fetch(config.url + "/commerce/" + operation, { method: "POST", redirect: "error", cache: "no-store",
       headers: { "Content-Type": "application/json", Authorization: "Bearer " + config.token,
-        "X-Commerce-Owner": createHash("sha256").update((comparison ? "pokemon-shopper-comparison:" : "pokemon-commerce:") + session).digest("hex"),
+        "X-Commerce-Owner": createHash("sha256").update((comparison || independentOrder ? "pokemon-shopper-comparison:" : "pokemon-commerce:") + session).digest("hex"),
         ...(reservation?{"X-Commerce-Action":reservation.event_id,"X-Commerce-Action-Started":String(reservation.started_at)}:{}) },
       body: JSON.stringify(outgoing), signal: AbortSignal.any([req.signal, AbortSignal.timeout(operation === "research" ? 60000 : isOrder ? 41000 : 25000)]) });
     const bodyReader = response.body?.getReader(); if (!bodyReader) throw Error("commerce_unavailable");
@@ -178,7 +187,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ ope
       return value;
     }
     if (operation==="handoff" && (Object.hasOwn(value,"sandbox_order_review") || Object.hasOwn(value,"sandbox_order_recipient"))) {
-      if (comparison || !sandboxOrderAccess(beta, req.headers)) {
+      if (comparison && !beta?.invitedSandboxOrders || !sandboxOrderAccess(beta, req.headers)) {
         delete value.sandbox_order_review;
         delete value.sandbox_order_recipient;
       }

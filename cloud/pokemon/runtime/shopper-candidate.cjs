@@ -64,6 +64,16 @@ function candidateWindow(env, expectedService, now = Date.now()) {
   const flag = env.POT_SHOPPER_CANDIDATE_ENABLED;
   const until = env.POT_SHOPPER_CANDIDATE_UNTIL;
   const uat = env.POT_BNS_SANDBOX_ORDERS_ENABLED === "true";
+  const invited = env.POT_BNS_INVITED_SANDBOX_ORDERS;
+  if (invited !== undefined && invited !== "false") {
+    const off = v => v === undefined || v === "false";
+    if (invited !== "true" || !uat || !off(flag) || until !== undefined ||
+        !off(env.POT_SHOPPER_CANDIDATE_MARKET_READS) || !off(env.POT_SHOPPER_CANDIDATE_GRADED_SEARCH_ENABLED) ||
+        !off(env.POT_EBAY_INVITE_PREVIEW_HOST_ENABLED) || env.GOOGLE_CLOUD_PROJECT !== "pivota-prod" ||
+        !["pot-beta","pot-beta-app"].includes(expectedService) || env.K_SERVICE !== expectedService)
+      throw Error("invalid_invited_sandbox_configuration");
+    return null;
+  }
   if (!uat && (flag === undefined || flag === "false") && until === undefined) return null;
   const enabled = uat ? flag === undefined || flag === "false" : flag === "true";
   const revisionPrefix = uat ? "-bnsuat-" : "-shopprev-";

@@ -320,3 +320,15 @@ test('a sandbox receipt opens the review with its label instead of the unavailab
   // The manual Mercari mode keeps its notice for a sheet without its own receipt.
   assert.match(page({mode:'manual',sheet:'handoff'}),/Buying service unavailable/);
 });
+
+test('order recovery remains accessible after the listing or quote expires',()=>{
+  const o=snkr(),receipt=quoteReply(o,payload());
+  const recovery=React.createElement('button',null,'Refresh existing order');
+  for(const selectionExpiresAt of [new Date(0).toISOString(),undefined]){
+    const clock=selectionExpiresAt?Date.now():Date.parse(receipt.quote.buyship.expires_at)+1;
+    const html=review({receipt,clock,selectedOffer:o,selectionExpiresAt,bnsSandboxPreview:true,sandboxOrderAvailable:true,children:recovery});
+    assert.match(html,/data-review-state="expired"/);
+    assert.match(html,/Refresh existing order/);
+    assert.ok(html.indexOf('Refresh existing order')<html.indexOf('Selected listing URL'));
+  }
+});

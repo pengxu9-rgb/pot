@@ -62,6 +62,7 @@ function betaScope(env=process.env,now=Date.now()){
       /^pot-beta-app-shopprev-[0-9a-f]{12}$/.test(env.K_REVISION||"") && Date.parse(env.POT_SHOPPER_CANDIDATE_UNTIL)>now &&
       Date.parse(env.POT_SHOPPER_CANDIDATE_UNTIL)-now<=2*60*60_000,
     shopifyBuying:env.POKEMON_SHOPIFY_BUYING_ENABLED==="true",manualMercariHandoff,bnsSandboxPreview,bnsSandboxOrders,
+    invitedSandboxOrders:bnsSandboxOrders && env.POT_BNS_INVITED_SANDBOX_ORDERS==="true",
     researchSources:readOnlyEbay?["ebay_us"]:(manualMercariHandoff||bnsSandboxPreview||env.POKEMON_COMMERCE_BETA_CRAWL==="marketplaces_readonly_v1")?["snkrdunk","mercari"]:["snkrdunk"]};
 }
 function principalSession(principal){

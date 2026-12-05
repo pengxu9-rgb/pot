@@ -106,7 +106,7 @@ const creator = path.join(root, "creator"),
     NEXT_TELEMETRY_DISABLED: "1",
   };
 delete nextEnv.POT_EBAY_INVITE_PREVIEW_HOST_ENABLED;
-if (orderUat) {
+if (orderUat && candidateUntil !== null) {
   // This tagged walkthrough researches marketplace listings and Buy&Ship UAT only.
   nextEnv.POKEMON_SHOPIFY_CATALOG_ENABLED = "false";
   nextEnv.POKEMON_SHOPIFY_BUYING_ENABLED = "false";
@@ -429,6 +429,9 @@ async function sendInviteOffers(req, res, searchSurface, candidate) {
             res.end(JSON.stringify({error:"beta_sign_in_required"}));return;
           }
         }
+        const invitedOrderSurface = beta?.invitedSandboxOrders && req.headers.host === APP_HOST &&
+          req.headers["x-pot-invited-order-surface"] === "regular";
+        if (!invitedOrderSurface) delete req.headers["x-pot-invited-order-surface"];
         if (req.url === "/health" && req.method === "GET") {
           res.writeHead(200, {
             "Content-Type": "application/json",
@@ -465,7 +468,7 @@ async function sendInviteOffers(req, res, searchSurface, candidate) {
           if(req.url.startsWith("/api/creator-agent/pokemon-collector/commerce/")&&
             !(beta.readOnlyCrawl&&["/api/creator-agent/pokemon-collector/commerce/research","/api/creator-agent/pokemon-collector/commerce/read-certificate","/api/creator-agent/pokemon-collector/commerce/reference"].includes(req.url))&&
             !((beta.manualMercariHandoff||beta.bnsSandboxPreview)&&commerce&&["/api/creator-agent/pokemon-collector/commerce/select","/api/creator-agent/pokemon-collector/commerce/handoff"].includes(req.url))&&
-            !(beta.bnsSandboxOrders&&beta.bnsSandboxPreview&&commerce&&["/api/creator-agent/pokemon-collector/commerce/sandbox-order","/api/creator-agent/pokemon-collector/commerce/sandbox-order-status"].includes(req.url))&&
+            !(invitedOrderSurface&&beta.bnsSandboxPreview&&commerce&&["/api/creator-agent/pokemon-collector/commerce/sandbox-order","/api/creator-agent/pokemon-collector/commerce/sandbox-order-status"].includes(req.url))&&
             !(beta.readOnlyEbay&&commerce&&Date.parse(env.POKEMON_COMMERCE_EBAY_READ_UNTIL)>Date.now()&&
               req.url==="/api/creator-agent/pokemon-collector/commerce/research")){
             res.writeHead(503,{"Content-Type":"application/json","Cache-Control":"no-store"});

@@ -436,3 +436,13 @@ test("visible over-budget checkout cannot be submitted; a later reduction also p
   assert.equal(navigations,0);assert.match(active.html,/exceeds this conversation/);
   assert.throws(()=>active.click("Continue to payment"),/No enabled button/);
 });
+
+test("invited checkout is limited to the regular surface and keeps its recovery partition across deployments",()=>{
+  const invited={...scope,invitedSandboxOrders:true};
+  const {sandboxOrderPartition}=require("../src/lib/pokemon/sandboxOrderAccess.cjs");
+  const headers=new Headers({"x-pot-beta-principal":principal,cookie:COOKIE+"="+principalSession(principal)});
+  assert.equal(sandboxOrderAccess(invited,headers),false);
+  headers.set("x-pot-invited-order-surface","regular");
+  assert.ok(sandboxOrderAccess(invited,headers));
+  assert.equal(sandboxOrderPartition(invited,headers,"first"),sandboxOrderPartition(invited,headers,"second"));
+});

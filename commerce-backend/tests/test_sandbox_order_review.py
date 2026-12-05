@@ -75,6 +75,44 @@ class ReviewTests(unittest.TestCase):
         self.assertNotIn("sandbox_order_review", self.result)
 
 
+    def test_invited_recipient_is_buyer_bound_and_stable_across_instances(self):
+        enabled = {"POT_BNS_INVITED_SANDBOX_ORDERS": "true"}
+        for destination in [DESTINATION, {"country": "HK"}]:
+            with self.subTest(destination=destination):
+                issued = {}
+                for owner in (BUYER, "b" * 64):
+                    result = copy.deepcopy(self.result)
+                    result["quote"]["buyship"]["destination"] = destination
+                    reviews = SandboxOrderReviews(self.client, KEY, recipient_env=enabled)
+                    reviews.issue(owner, result, _time(QUOTE["expires_at"]))
+                    issued[owner] = result
+                    fresh = SandboxOrderReviews(self.client, KEY, recipient_env=enabled)
+                    review = result["sandbox_order_review"]
+                    receipt = fresh.run(self.loop, owner, {"review": review, "confirmed": True}, lookup=False)
+                    address = result["sandbox_order_recipient"]
+                    self.assertTrue(address["email"].endswith("@example.invalid"))
+                    self.assertEqual(self.client.create.call_args.args[1], address)
+                    fresh.run(self.loop, owner, {"review": review, **receipt}, lookup=True)
+                    self.assertEqual(self.client.read.call_args.args[1], address)
+                a, b = (result["sandbox_order_recipient"] for result in issued.values())
+                self.assertNotEqual(a["email"], b["email"])
+                self.assertNotEqual(a["address_line1"], b["address_line1"])
+                with self.assertRaises(CommerceError):
+                    fresh.run(self.loop, BUYER, {"review": issued["b" * 64]["sandbox_order_review"],
+                                                "confirmed": True}, lookup=False)
+
+    def test_invited_recipients_reject_custom_contacts_and_missing_owner(self):
+        enabled = {"POT_BNS_INVITED_SANDBOX_ORDERS": "true"}
+        for key in ("POT_BNS_TEST_RECIPIENT_EMAIL", "POT_BNS_TEST_RECIPIENT_OWNER",
+                    "POT_BNS_TEST_PHONE_US", "POT_BNS_TEST_PHONE_HK"):
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                SandboxOrderReviews(self.client, KEY, recipient_env={**enabled, key: "private"})
+        reviews = SandboxOrderReviews(self.client, KEY, recipient_env=enabled)
+        for owner in [None, "", "not-a-principal"]:
+            result = {k: v for k, v in self.result.items() if not k.startswith("sandbox_order_")}
+            reviews.issue(owner, result, _time(QUOTE["expires_at"]))
+            self.assertNotIn("sandbox_order_recipient", result)
+
     def test_displayed_recipient_is_the_only_address_submitted(self):
         contact = {"POT_BNS_TEST_RECIPIENT_OWNER": BUYER, "POT_BNS_TEST_RECIPIENT_EMAIL":"uat@example.invalid"}
         reviews = SandboxOrderReviews(self.client, KEY, recipient_env=contact)

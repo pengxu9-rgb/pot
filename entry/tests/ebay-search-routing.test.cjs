@@ -39,7 +39,7 @@ const loadBetaAccess = loadRetained('beta-entry/access.cjs', '16072f06170728f6fe
 const loadStatic = loadRetained('asset-path.cjs', '17b54f69bdb45b2aa57f0eb43bca03d88618ee8a14a89a4a306fef34bb6b805a');
 const noNetwork = () => assert.fail('Unexpected module or network access');
 
-function harness({ regular, preview, candidate, graded, market, orders, expires, onIdentity, settings = config, service = 'pot-beta',
+function harness({ regular, preview, candidate, graded, market, orders, invited, expires, onIdentity, settings = config, service = 'pot-beta',
   revision = 'pot-beta-shopprev-0123456789ab' } = {}) {
   const forwarded = [];
   const audienceRequests = [];
@@ -83,6 +83,7 @@ function harness({ regular, preview, candidate, graded, market, orders, expires,
     POT_EBAY_SEARCH_ENABLED: regular, POT_EBAY_INVITE_PREVIEW_HOST_ENABLED: preview,
     ...(graded !== undefined && { POT_SHOPPER_CANDIDATE_GRADED_SEARCH_ENABLED: graded }),
     ...(market !== undefined && { POT_SHOPPER_CANDIDATE_MARKET_READS: market }),
+    ...(invited !== undefined && { POT_BNS_INVITED_SANDBOX_ORDERS: invited }),
     ...(orders !== undefined && { POT_BNS_SANDBOX_ORDERS_ENABLED: orders }),
     ...(candidate !== undefined && { POT_SHOPPER_CANDIDATE_ENABLED: candidate }),
     ...(expires !== undefined && { POT_SHOPPER_CANDIDATE_UNTIL: expires }) }, on() {} };
@@ -199,3 +200,18 @@ test('unexpected upstream configuration withholds regular search without disabli
 });
 
 require('./shopper-candidate-cases.cjs')({ harness, config, stable, regional, shopper, signed });
+
+test('invited order endpoints require the regular authenticated host and a gateway-created marker',async()=>{
+  const entry=harness({orders:'true',invited:'true'});
+  for(const path of ['sandbox-order','sandbox-order-status']){
+    const url='/api/creator-agent/pokemon-collector/commerce/'+path;
+    assert.equal(await entry.request(url,'POST',{origin:regional,'x-pot-invited-order-surface':'regular'}),404);
+    assert.equal(await entry.request(url,'POST',{assertion:''}),401);
+    assert.equal(await entry.request(url,'POST'),200);
+  }
+  assert.ok(entry.forwarded.every(row=>row.headers['x-pot-invited-order-surface']==='regular'));
+  assert.equal(await entry.request(shopper,'GET',{origin:regional,'x-pot-invited-order-surface':'regular'}),200);
+  assert.equal(entry.forwarded.at(-1).headers['x-pot-invited-order-surface'],undefined);
+  assert.throws(()=>harness({orders:'true',invited:'true',preview:'true'}));
+  assert.throws(()=>harness({invited:'true'}));
+});
