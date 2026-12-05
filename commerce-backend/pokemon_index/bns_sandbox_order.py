@@ -9,6 +9,7 @@ import hashlib
 import hmac
 import json
 import re
+import sys
 import threading
 import time
 from urllib.request import Request
@@ -23,6 +24,33 @@ class SandboxOrderError(ValueError):
     def __init__(self, code):
         super().__init__(code)
         self.code = code
+
+
+_ADDRESS_FIELDS = {"recipient_name", "address_line1", "address_line2", "district", "city",
+                   "state", "postal_code", "country", "phone_number", "email"}
+_ORDER_ERROR_FIELDS = {"quote_id", "delivery_address"} | _ADDRESS_FIELDS | {
+    "delivery_address." + name for name in _ADDRESS_FIELDS}
+
+
+def _log_order_rejection(status, body):
+    # Only fixed names may appear in logs. Partner messages and unknown keys can contain PII.
+    code, fields = "unknown", set()
+    try:
+        _, payload = _response({"status": 200, "body": body}, 65536)
+        error = payload.get("error")
+        if isinstance(error, dict) and error.get("code") == "invalid_request":
+            code = "invalid_request"
+            details = error.get("details")
+            items = details.get("field_errors") if isinstance(details, dict) else None
+            if isinstance(items, list):
+                for item in items:
+                    name = item.get("field") if isinstance(item, dict) else None
+                    if isinstance(name, str) and name in _ORDER_ERROR_FIELDS:
+                        fields.add(name)
+    except (TypeError, ValueError):
+        pass
+    print(json.dumps({"event": "bns_order_rejected", "status": status, "code": code,
+                      "fields": sorted(fields)}), file=sys.stderr, flush=True)
 
 
 def _quote_id(value):
@@ -176,6 +204,9 @@ class SandboxOrderClient:
             status = raw["status"]
             if type(status) is not int:
                 raise ValueError("invalid status")
+            if (status in (400, 422) and request.get_method() == "POST" and
+                    request.full_url == UAT_ORIGIN + "/v1/orders"):
+                _log_order_rejection(status, raw.get("body"))
             if status in (200, 201, 409, 502, 503):
                 _, payload = _response({"status": 200, "body": raw.get("body")}, 65536)
                 return status, payload

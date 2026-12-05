@@ -101,3 +101,24 @@ test('invited quote exposes order review only with validated recipient and quote
  const bad=route({invited:true,result:()=>({...sample.preview(),sandbox_order_recipient:{},sandbox_order_review:review})});
  assert.equal((await bad.post('handoff',payload)).status,503);
 });
+
+test('silent delivery quote publishes only the bound display fields without creating a saved action',async()=>{
+ const o=sample.offer(),destination={country:'US',state:'CA'};
+ const payload={card_id:card.card_id,offer_id:o.offer_id,expected_observed_at:o.observed_at,expected_price_minor:o.price_minor,currency:o.currency,destination};
+ const summary={card_id:card.card_id,offer_id:o.offer_id,observed_at:o.observed_at,price_minor:o.price_minor,currency:o.currency,
+   destination,grand_total:{currency:'USD',subunit_amount:18470},expires_at:new Date(Date.now()+60_000).toISOString()};
+ for(const [context,prefix] of [[{comparison_action:randomUUID()},'pokemon-shopper-comparison:'],[{conversation_id:randomUUID()},'pokemon-commerce:']]){
+   const h=route({invited:true,result:()=>({...summary,sandbox_order_review:'must not be public',quote_id:'private provider id'})});
+   const response=await h.post('quote-preview',{...payload,...context});
+   assert.equal(response.status,200);assert.deepEqual(structuredClone(response.value),summary);
+   assert.deepEqual(h.calls[0].body,payload);assert.equal(h.calls.length,1);
+   assert.equal(h.calls[0].headers['X-Commerce-Owner'],createHash('sha256').update(prefix+session).digest('hex'));
+   assert.equal(h.calls[0].headers['X-Commerce-Action'],undefined);
+ }
+ assert.equal((await route().post('quote-preview',{...payload,comparison_action:randomUUID()})).status,403);
+ const wrong=route({invited:true,result:()=>({...summary,offer_id:'different'})});
+ assert.equal((await wrong.post('quote-preview',{...payload,comparison_action:randomUUID()})).status,503);
+ for(const fields of [{},{comparison_action:randomUUID(),conversation_id:randomUUID()},{comparison_action:randomUUID(),url:'https://example.org'},{comparison_action:randomUUID(),destination:{country:'US'}}]){
+  const h=route({invited:true});assert.equal((await h.post('quote-preview',{...payload,...fields})).status,400);assert.equal(h.calls.length,0);
+ }
+});

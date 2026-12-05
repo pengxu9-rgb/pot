@@ -74,7 +74,7 @@ export default function ShopperResearch({filterControls,filtersActive,previousOf
         <div className={s.printing}><h3>{card.name}</h3><p>{identity(card)}</p>
           {card.set_name&&<small>{card.set_name}</small>}{card.rarity&&<small>{card.rarity}</small>}
         </div>
-        <button className={s.sellers} disabled={!ready} onClick={()=>onSellers(card)}>Find seller listings</button>
+        <button className={s.sellers} disabled={!ready} onClick={()=>onSellers(card)}>Compare buying options</button>
         <Sales card={card} enabled={soldEnabled&&ready} grade={grade}/>
       </article>)}</div></CurrentCards>
     </> : <>
@@ -84,7 +84,7 @@ export default function ShopperResearch({filterControls,filtersActive,previousOf
       </form>
       {filterControls && <div className={s.filters}>{filterControls}</div>}
       {previousOffers ? <button className={s.matchCount} onClick={previousOffers.open}>
-        {previousOffers.card.name} {previousOffers.card.collector_number} · View seller listings →
+        {previousOffers.card.name} {previousOffers.card.collector_number} · Compare buying options →
       </button> : filtersActive && <p className={s.help}>Filters apply to seller listings.</p>}
       {pending&&<p className={s.help} role="status">Searching…</p>}
       {error&&<p className={s.help} role="alert">{error} <button onClick={()=>void search(submitted)}>Retry search</button></p>}
@@ -100,7 +100,7 @@ export default function ShopperResearch({filterControls,filtersActive,previousOf
             <strong>{card.name}</strong><small>{identity(card)}</small>
           </button>
           <div className={s.actions}>
-            <button className={s.sellers} disabled={!ready} onClick={()=>onSellers(card)}>Find sellers</button>
+            <button className={s.sellers} disabled={!ready} onClick={()=>onSellers(card)}>Compare buying options</button>
             <button className={s.select} aria-pressed={selected} disabled={!selected&&chosen.length===2} onClick={()=>toggle(card)}>
               {selected?<Check size={15}/>:<Columns2 size={15}/>} {selected?"Added":"Compare"}
             </button>

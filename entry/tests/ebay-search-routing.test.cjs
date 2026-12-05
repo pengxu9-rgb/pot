@@ -203,7 +203,7 @@ require('./shopper-candidate-cases.cjs')({ harness, config, stable, regional, sh
 
 test('invited order endpoints require the regular authenticated host and a gateway-created marker',async()=>{
   const entry=harness({orders:'true',invited:'true'});
-  for(const path of ['sandbox-order','sandbox-order-status']){
+  for(const path of ['sandbox-order','sandbox-order-status','quote-preview']){
     const url='/api/creator-agent/pokemon-collector/commerce/'+path;
     assert.equal(await entry.request(url,'POST',{origin:regional,'x-pot-invited-order-surface':'regular'}),404);
     assert.equal(await entry.request(url,'POST',{assertion:''}),401);

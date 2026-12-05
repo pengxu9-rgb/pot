@@ -395,6 +395,9 @@ class CommerceLoop:
             raise ValueError("unsupported forwarder registry key")
         self.freshness_seconds, self.selection_seconds = freshness_seconds, selection_seconds
         self._offers, self._selections, self._lock = {}, {}, threading.RLock()
+        self._delivery_previews = {}
+        self._delivery_flights = {}
+        self._delivery_attempts = []
         if self.deletion_guard is not None and callable(getattr(crawler,'observe_deletions',None)):
             crawler.observe_deletions(self._sweep_records_only)
         # Crawler owns per-call page/robots budgets, so one instance must not be
@@ -497,6 +500,8 @@ class CommerceLoop:
                     del state[key]
                     continue
                 record["offer"] = projected
+                if key in self._delivery_previews and not self.crawler.policies[projected["source"]]["partner_handoff_allowed"]:
+                    self._delivery_previews.pop(key, None)
                 # Photo authorization changes are not seller evidence changes.
                 # Update only a still-matching selection baseline; never bless
                 # unrelated evidence drift by recomputing a stale fingerprint.
@@ -505,6 +510,7 @@ class CommerceLoop:
                         record["fingerprint"] = _fingerprint(projected)
                     if not self.crawler.policies[projected["source"]]["partner_handoff_allowed"]:
                         record.pop("variant_choices", None)
+        self._purge_delivery_previews(_time(self.now()))
         return withheld
 
     def _publish(self, result, *, offer=None, selection=None, contextual_offer=None,
@@ -717,6 +723,13 @@ class CommerceLoop:
             for key in list(state):
                 if state[key]["expires"] <= instant:
                     del state[key]
+
+        self._purge_delivery_previews(instant)
+
+    def _purge_delivery_previews(self, instant):
+        for key, cached in list(self._delivery_previews.items()):
+            if key not in self._offers or cached["expires"] <= instant:
+                del self._delivery_previews[key]
 
     def capabilities(self, offers=()):
         if self.bns_sandbox_preview:
@@ -1043,39 +1056,47 @@ class CommerceLoop:
         return self._publish(result, ebay_unavailable=ebay_unavailable, search_used=any(
             not any(src == source for src, _ in validated) for source in sources))
 
-    def select(self, owner, request):
+    def _checked_offer(self, owner, request):
         owner = self._owner(owner)
         _request(request, ("card_id", "offer_id", "expected_observed_at", "expected_price_minor", "currency"))
         if request["expected_price_minor"] is not None and type(request["expected_price_minor"]) is not int:
             raise CommerceError("invalid_request", "Expected price must be an integer or null.")
-        expected_record=self._preflight_record(owner,_text(request['offer_id'],'offer ID'))
+        record = self._offers.get(_text(request["offer_id"], "offer ID"))
+        if not record or record["owner"] != owner:
+            raise CommerceError("offer_unavailable", "Research this listing again before selecting it.", 409)
+        offer = record["offer"]
+        self._source_allowed(offer["source"])
+        if record["card_id"] != request["card_id"] or any(request[key] != offer[field] for key, field in (
+                ("expected_observed_at", "observed_at"), ("expected_price_minor", "price_minor"), ("currency", "currency"))):
+            raise CommerceError("offer_changed", "The selected listing differs from the displayed evidence. Research again.", 409)
+        if offer["availability"] in {"sold_out", "unavailable"}:
+            raise CommerceError("offer_unavailable", "This listing is not available.", 409)
+        if offer.get("identity_evidence", {}).get("status") == "conflict" or offer.get("catalog_coordinate_match", {}).get("status") == "conflict":
+            raise CommerceError("identity_conflict", "The listing's identity claims conflict. Review another listing.", 409)
+        manual_candidate = self.mercari_manual_handoff and self._mercari_handoff_candidate(offer)
+        # Product owner, 2026-11-21: in the sandbox preview a grade Pot has not verified gets no quote; a Mercari listing
+        # whose seller title claims a slab keeps the manual Buy & Ship link instead.
+        sandbox_manual = (self.bns_sandbox_preview and offer["grade"]["review_required"]
+                          and self._mercari_handoff_candidate(offer))
+        if self.bns_sandbox_preview and not self._sandbox_offer(offer):
+            raise CommerceError("read_only_scope", "Choose a SNKRDUNK or Mercari listing for a Buy & Ship quote.", 403)
+        if offer["grade"]["review_required"] and not (manual_candidate or sandbox_manual):
+            raise CommerceError("grade_review_required", "Review the listing's grading evidence before selecting it.", 409)
+        if self.mercari_manual_handoff and not manual_candidate:
+            raise CommerceError("read_only_scope", "Choose a current Mercari listing with a JPY price for manual handoff.", 403)
+        return record, manual_candidate, sandbox_manual
+
+    def select(self, owner, request):
+        owner = self._owner(owner)
+        key = _text(request.get("offer_id") if isinstance(request, dict) else None, "offer ID")
+        expected_record = self._preflight_record(owner, key)
         instant = _time(self.now())
         with self._lock:
             self._purge(instant)
-            record = self._offers.get(_text(request["offer_id"], "offer ID"))
-            if record is not expected_record:raise CommerceError('offer_changed','The retained listing changed.',409)
-            if not record or record["owner"] != owner:
-                raise CommerceError("offer_unavailable", "Research this listing again before selecting it.", 409)
+            if self._offers.get(key) is not expected_record:
+                raise CommerceError("offer_changed", "The retained listing changed.", 409)
+            record, manual_candidate, sandbox_manual = self._checked_offer(owner, request)
             offer = record["offer"]
-            self._source_allowed(offer["source"])
-            if record["card_id"] != request["card_id"] or any(request[key] != offer[field] for key, field in (
-                    ("expected_observed_at", "observed_at"), ("expected_price_minor", "price_minor"), ("currency", "currency"))):
-                raise CommerceError("offer_changed", "The selected listing differs from the displayed evidence. Research again.", 409)
-            if offer["availability"] in {"sold_out", "unavailable"}:
-                raise CommerceError("offer_unavailable", "This listing is not available.", 409)
-            if offer.get("identity_evidence", {}).get("status") == "conflict" or offer.get("catalog_coordinate_match", {}).get("status") == "conflict":
-                raise CommerceError("identity_conflict", "The listing's identity claims conflict. Review another listing.", 409)
-            manual_candidate = self.mercari_manual_handoff and self._mercari_handoff_candidate(offer)
-            # Product owner, 2026-11-21: in the sandbox preview a grade Pot has not verified gets no quote; a Mercari listing
-            # whose seller title claims a slab keeps the manual Buy & Ship link instead.
-            sandbox_manual = (self.bns_sandbox_preview and offer["grade"]["review_required"]
-                              and self._mercari_handoff_candidate(offer))
-            if self.bns_sandbox_preview and not self._sandbox_offer(offer):
-                raise CommerceError("read_only_scope", "Choose a SNKRDUNK or Mercari listing for a Buy & Ship quote.", 403)
-            if offer["grade"]["review_required"] and not (manual_candidate or sandbox_manual):
-                raise CommerceError("grade_review_required", "Review the listing's grading evidence before selecting it.", 409)
-            if self.mercari_manual_handoff and not manual_candidate:
-                raise CommerceError("read_only_scope", "Choose a current Mercari listing with a JPY price for manual handoff.", 403)
             if sum(row["owner"] == owner for row in self._selections.values()) >= 20:
                 raise CommerceError("selection_capacity", "Too many active selections. Wait for an earlier selection to expire.", 429)
             if len(self._selections) >= MAX_OFFERS:
@@ -1089,6 +1110,86 @@ class CommerceLoop:
                 "manual_only": sandbox_manual}
         result = self._base() | {"selection_id": key, "expires_at": expires.isoformat(), "offer": copy.deepcopy(offer)}
         return self._publish(result, offer=offer, selection=(key, owner),offer_receipt=record.get('deletion_receipt'))
+
+    def quote_preview(self, owner, request):
+        """Read a sandbox delivered total. No selection, variant choice or order authorization."""
+        owner = self._owner(owner)
+        _request(request, ("card_id", "offer_id", "expected_observed_at", "expected_price_minor", "currency", "destination"))
+        destination = request["destination"]
+        if not self.bns_sandbox_preview or not isinstance(destination, dict) or not self._sandbox_destination(destination):
+            raise CommerceError("read_only_scope", "Delivery preview is unavailable for this destination.", 403)
+        selected = {k: v for k, v in request.items() if k != "destination"}
+        with self._lock:
+            now = _time(self.now())
+            self._purge(now)
+            record, _, manual = self._checked_offer(owner, selected)
+            offer = copy.deepcopy(record["offer"])
+            if manual or offer["grade"]["review_required"]:
+                raise CommerceError("grade_review_required", "This listing needs grade review.", 409)
+            self._source_allowed(offer["source"], handoff=True)
+            offer_id = offer["offer_id"]
+            cached = self._delivery_previews.get(offer_id)
+            if cached and cached["destination"] == destination and cached["fingerprint"] == _fingerprint(offer) and cached["expires"] > now:
+                return copy.deepcopy(cached["summary"])
+            # One background provider attempt per observed offer and destination per minute.
+            # A shopper may always explicitly check an offer, including another destination.
+            self._delivery_attempts = [row for row in self._delivery_attempts if row[3] > now]
+            same_owner = [row for row in self._delivery_attempts if row[0] == owner]
+            if (len(self._delivery_attempts) >= 12 or len(same_owner) >= 4 or offer_id in self._delivery_flights or
+                    any(row[1] == offer_id and row[2] == destination for row in same_owner)):
+                raise CommerceError("quote_preview_busy", "Open the listing to check delivery.", 429)
+            self._delivery_attempts.append((owner, offer_id, dict(destination), now + timedelta(minutes=1)))
+            done = threading.Event()
+            self._delivery_flights[offer_id] = (dict(destination), done)
+        try:
+            provider = self.forwarders["buyship"]
+            quoted_offer = self._url_quote_offer(record["card_id"], offer)
+            quote = provider.preview_before(record["card_id"], quoted_offer, dict(destination),
+                                            deadline=self.monotonic() + HANDOFF_SECONDS, variant=None)
+            buyship = quote["buyship"]
+            total = buyship["grand_total"]
+            if (quote.get("status") != "quote_ready_for_review" or quote.get("purchasable") is not False or
+                    quote.get("order_created") is not False or quote.get("purchase_action") is not None or
+                    buyship["destination"] != destination or buyship["canonical_url"] != offer["url"] or
+                    "supplier_fee" not in buyship["components"] or not isinstance(total, dict) or
+                    type(total.get("subunit_amount")) is not int or not 0 <= total["subunit_amount"] <= 2**53-1 or
+                    not re.fullmatch("[A-Z]{3}", total.get("currency", ""))):
+                raise ValueError("invalid delivery quote")
+            with self._lock:
+                self._source_allowed(offer["source"], handoff=True)
+                expires = min(_time(buyship["expires_at"]), record["expires"])
+                if (self._offers.get(offer["offer_id"]) is not record or expires <= _time(self.now()) or
+                        _fingerprint(record["offer"]) != _fingerprint(offer)):
+                    raise CommerceError("offer_changed", "Refresh the listing before checking delivery.", 409)
+                summary = {"card_id": record["card_id"], "offer_id": offer["offer_id"], "observed_at": offer["observed_at"],
+                           "price_minor": offer["price_minor"], "currency": offer["currency"], "destination": dict(destination),
+                           "grand_total": dict(total), "expires_at": expires.isoformat()}
+                self._delivery_previews[offer_id] = {"destination": dict(destination), "expires": expires, "quote": quote,
+                                              "fingerprint": _fingerprint(offer), "summary": summary}
+                return copy.deepcopy(summary)
+        except CommerceError:
+            raise
+        except Exception as exc:
+            raise CommerceError("quote_unavailable", "Open the listing to review delivery options.", 409) from exc
+        finally:
+            with self._lock:
+                self._delivery_flights.pop(offer_id, None)
+                done.set()
+
+    def _consume_delivery_preview(self, owner, offer, destination, deadline):
+        with self._lock:
+            record = self._offers.get(offer["offer_id"])
+            if not record or record["owner"] != owner:
+                return None
+            flight = self._delivery_flights.get(offer["offer_id"])
+        if flight and flight[0] == destination:
+            flight[1].wait(max(0, deadline - self.monotonic()))
+        with self._lock:
+            cached = self._delivery_previews.get(offer["offer_id"])
+            if (self._offers.get(offer["offer_id"]) is record and cached and cached["destination"] == destination and
+                    cached["expires"] > _time(self.now()) and cached["fingerprint"] == _fingerprint(offer)):
+                return self._delivery_previews.pop(offer["offer_id"])["quote"]
+            return None
 
     def read_certificate(self, owner, request):
         owner = self._owner(owner)
@@ -1288,7 +1389,9 @@ class CommerceLoop:
                     self._source_allowed(refreshed["source"], handoff=True)
                     if url_preview:
                         quote_offer = self._url_quote_offer(binding["card_id"], refreshed)
-                        quote = provider.preview_before(binding["card_id"], quote_offer, dict(destination), deadline=deadline, variant=variant)
+                        quote = self._consume_delivery_preview(owner, refreshed, destination, deadline) if self.bns_sandbox_preview and variant is None else None
+                        if quote is None:
+                            quote = provider.preview_before(binding["card_id"], quote_offer, dict(destination), deadline=deadline, variant=variant)
                     elif callable(getattr(provider, "preview_before", None)):
                         quote = provider.preview_before(binding["card_id"], refreshed, dict(destination), deadline=deadline)
                     else:

@@ -72,6 +72,8 @@ def create_server(loop, *, token, host="127.0.0.1", port=8766, research_only=Fal
     if orders and not (research_only and bns_sandbox_preview):
         raise ValueError("sandbox orders require the private sandbox preview")
     research_routes.update(order_routes)
+    if bns_sandbox_preview and getattr(orders, "invited", False) is True:
+        research_routes.add("/commerce/quote-preview")
     if host != "localhost":
         try:
             valid = ipaddress.ip_address(host).is_loopback
@@ -128,6 +130,8 @@ def create_server(loop, *, token, host="127.0.0.1", port=8766, research_only=Fal
                           "/commerce/read-certificate": loop.read_certificate,
                           "/commerce/select": loop.select, "/commerce/handoff": loop.handoff,
                           "/commerce/psa": loop.psa}
+                if "/commerce/quote-preview" in research_routes:
+                    routes["/commerce/quote-preview"] = loop.quote_preview
                 if self.path not in routes and self.path not in order_routes:
                     raise CommerceError("not_found", "Unknown commerce route.", 404)
                 lengths = self.headers.get_all("Content-Length") or []
@@ -148,7 +152,9 @@ def create_server(loop, *, token, host="127.0.0.1", port=8766, research_only=Fal
                     result = orders.run(loop, owner, payload, lookup=order_routes[self.path])
                     return self._send(200, result)
                 budget = getattr(loop.crawler, 'budget', None)
-                if budget is not None and budget.lifecycle is not None:
+                # Delivery preview only contacts the bounded Buy&Ship worker. Save crawler
+                # admission for operations that revalidate the marketplace offer.
+                if self.path != '/commerce/quote-preview' and budget is not None and budget.lifecycle is not None:
                     from .dispatch_budget import DispatchDenied
                     from .source_readiness import MESSAGES
                     actions = self.headers.get_all('X-Commerce-Action') or []

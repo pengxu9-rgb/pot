@@ -145,6 +145,12 @@ function validateUrlQuote(q, productUrl) {
 }
 function validateCommerceRequest(operation, p) {
   if (!p || typeof p !== "object" || Array.isArray(p)) fail("invalid_commerce_request");
+  if (operation === "quote-preview") {
+    const {destination,...selection}=p;
+    if(!require("./bnsChatState.cjs").bnsSandboxDestinationValid(destination))fail("invalid_commerce_request");
+    validateCommerceRequest("select",selection);
+    return p;
+  }
   const fields = { research: ["card_id", "query", "platforms", "product_urls", "shopify_request", "shopify_product_request"],
     select: ["card_id", "offer_id", "expected_observed_at", "expected_price_minor", "currency"],
     'read-certificate': ["card_id", "offer_id", "expected_observed_at", "expected_price_minor", "currency"],
@@ -232,6 +238,7 @@ function validateCommerceMode(mode, env = process.env) {
   return mode;
 }
 function publicReadOperationAllowed(operation,env=process.env){
+  if(operation==="quote-preview")return env.POT_BNS_INVITED_SANDBOX_ORDERS==="true" && env.POKEMON_COMMERCE_BETA_CRAWL==="bns_sandbox_preview_v1" && privateBeta(env);
   if(env.POKEMON_CREATOR_BETA_MODE==="true"&&env.POKEMON_COMMERCE_EBAY_BROWSE_ENABLED==="true")return operation==="research";
   if(["mercari_manual_readonly_v1","bns_sandbox_preview_v1"].includes(env.POKEMON_COMMERCE_BETA_CRAWL)&&["select","handoff"].includes(operation)){
     return privateBeta(env)&&env.POKEMON_COMMERCE_CRAWL_ENABLED==="true"&&env.POKEMON_COMMERCE_MANAGED_SIDECAR==="true";

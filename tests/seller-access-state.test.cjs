@@ -59,7 +59,7 @@ test('beta card and footer describe the off state before an explanation is opene
   const h=harness();assert.equal(h.buttons('Why seller offers are off').length,2);
   assert.equal(h.buttons('Why seller offers are off')[0].props.className,'secondary sellerAccess');
   assert.match(h.html,/Seller offers and BNS quotes off · .*Orders and payments disabled/);
-  assert.doesNotMatch(h.html,/Find seller listings|Check BNS quote|Prepare URL handoff|aria-label="Buying path"/);
+  assert.doesNotMatch(h.html,/Compare buying options|Check BNS quote|Prepare URL handoff|aria-label="Buying path"/);
   assert.deepEqual(h.requests,[]);
 });
 
@@ -96,6 +96,6 @@ test('existing catalog results stay rendered during recovery and no active reque
 });
 
 test('non-beta listing actions retain the existing live-flow contract and copy',()=>{
-  const h=harness({},false);assert.equal(h.buttons('Why seller offers are off').length,0);assert.equal(h.buttons('Find seller listings').length,1);
+  const h=harness({},false);assert.equal(h.buttons('Why seller offers are off').length,0);assert.equal(h.buttons('Compare buying options').length,1);
   assert.match(h.html,/Orders and payments disabled/);assert.doesNotMatch(h.html,/Seller offers and BNS quotes off/);
 });

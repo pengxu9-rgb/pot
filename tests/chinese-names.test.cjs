@@ -93,7 +93,7 @@ test('Traditional Chinese recommendation and compact restart keep the exact prin
     assert.equal(chat.messages.at(-2).text,text);
     assert.deepEqual(chat.messages.at(-1).cards.map(card=>card.card_id).sort(),['ja:SV4A:349/190:holo','ja:SV4A:349/190:normal']);
   }
-  assert.match(chat.messages.at(-1).text,/Find seller listings/);
+  assert.match(chat.messages.at(-1).text,/Compare buying options/);
 });
 
 test('a Chinese recommendation without a printing language includes all matching languages', async () => {

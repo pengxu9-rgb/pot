@@ -1,5 +1,7 @@
 """UAT order contract exercised entirely with in-process server responses."""
+from contextlib import redirect_stderr
 import copy
+import io
 from datetime import datetime, timedelta, timezone
 import json
 import unittest
@@ -62,6 +64,34 @@ class SandboxOrderTests(unittest.TestCase):
         self.assertEqual(self.calls[1].data, self.calls[2].data)
         self.assertEqual(self.calls[3].get_method(), "GET")
         self.assertIsNone(self.calls[3].data)
+
+    def test_order_rejection_logs_only_documented_codes_and_field_names(self):
+        sensitive = [ADDRESS["email"], ADDRESS["phone_number"], QUOTE_ID, "Bearer private"]
+        field_errors = [{"field": name, "message": str(sensitive)}
+                        for name in ["delivery_address.email", "phone_number", "phone_number", *sensitive]]
+        for status, code, expected_code, names in (
+                (400, "invalid_request", "invalid_request", ["delivery_address.email", "phone_number"]),
+                (422, str(sensitive), "unknown", [])):
+            with self.subTest(status=status):
+                client = self.scripted((200, TOKEN), (status, {"error": {"code": code,
+                    "details": {"field_errors": field_errors, "recipient": ADDRESS}, "message": str(sensitive)}}))
+                output = io.StringIO()
+                with redirect_stderr(output), self.assertRaisesRegex(SandboxOrderError, "^order_rejected$"):
+                    client.create(QUOTE, ADDRESS)
+                self.assertEqual(json.loads(output.getvalue()), {"event": "bns_order_rejected", "status": status,
+                                                                "code": expected_code, "fields": names})
+                self.assertEqual(len(self.calls), 2)
+
+    def test_malformed_rejection_body_preserves_known_outcome(self):
+        client = self.scripted((200, TOKEN))
+        transport = client._transport
+        client._transport = lambda req, **kw: (transport(req, **kw) if req.full_url.endswith("/token") else
+                                                {"status": 400, "body": b"bad json"})
+        output = io.StringIO()
+        with redirect_stderr(output), self.assertRaisesRegex(SandboxOrderError, "^order_rejected$"):
+            client.create(QUOTE, ADDRESS)
+        self.assertEqual(json.loads(output.getvalue()), {"event": "bns_order_rejected", "status": 400,
+                                                        "code": "unknown", "fields": []})
 
     def test_compact_grant_contains_no_listing_evidence_or_fee_breakdown(self):
         quote = {**QUOTE, "variant_options": {"finish": "glitter-demo"}}

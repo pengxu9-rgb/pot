@@ -102,7 +102,7 @@ function conversationText(text,result,previousUserText) {
   }
   const request=catalogChatRequest(value);
   // A price question about one complete card: find the card, then say where its prices are. Pot states no price here.
-  const PRICE_NOTICE='I looked up the card in your price question. Choose its printing, then Find seller listings to see seller asks and, where available, recent sold prices. Your original message is kept above. Seller grade and certificate claims remain unverified.';
+  const PRICE_NOTICE='I looked up the card in your price question. Choose its printing, then Compare buying options to see seller asks and, where available, recent sold prices. Your original message is kept above. Seller grade and certificate claims remain unverified.';
   const separationNotice=request?.price?PRICE_NOTICE:(request?.segmented?'I separated the complete card identity from comparison and safety instructions.':'I treated the complete card identity as a new catalog question.')+' Your original message is kept above. Choose the catalog printing separately; seller grade and certificate claims remain unverified.';
   // A localized language prefix is part of the printing identity. Use the parsed
   // language even when the original also fits the loose standalone-title grammar.

@@ -24,7 +24,7 @@ test('a Japanese or Chinese price phrase around one complete card becomes that c
   assert.deepEqual(commerceIntent(text),{kind:'catalog_request'},text);
   const planned=conversationText(text,null);
   assert.deepEqual(planned.action,{type:'ask',question},text);
-  assert.match(planned.notice,/Find seller listings to see seller asks/);assert.doesNotMatch(planned.notice,/\$|¥|\d+\.\d\d/,'states no price');
+  assert.match(planned.notice,/Compare buying options to see seller asks/);assert.doesNotMatch(planned.notice,/\$|¥|\d+\.\d\d/,'states no price');
  }
  // Unchanged: no complete card, or English (which keeps its own research path).
  for(const text of ['ピカチュウ AR 151 いくら？','いくら','値段','Charizard ex SV2a 201/165 price'])assert.equal(catalogChatRequest(text),null,text);
