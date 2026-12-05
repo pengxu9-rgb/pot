@@ -187,13 +187,13 @@ export default function OfferEvidenceBoard({offers,cardId,cardName,selectedId=""
     // A listing older than the 60-second price window stays readable. Its next step is a
     // live re-read of that one variant, after which buying options open as usual.
     const stale=e.freshness==="expired"&&!!onShopifyDetail&&offer.card_id===cardId&&!!offer.shopify_catalog&&section!=="excluded"&&section!=="sold"&&sourceReadAllowed(research,"shopify");
-    if(direct&&(!allowed||!offer.shopify_catalog?.checkout_url))return null;
+    if(direct&&!allowed&&!stale)return null;
     if(stale)return <button type="button" disabled={busy} onClick={()=>{if(!busy)onShopifyDetail!(offer);}} className={s.choose}>Recheck price</button>;
     return <button type="button" disabled={busy||!allowed} onClick={()=>{if(!busy&&allowed)onShopifyChoose(offer);}} className={s.choose}>{label}</button>;
   }
   function listingActions(offer:Offer) {
     const record=certificateResults[offer.offer_id],status=statusOf(offer);
-    const sandboxAction=bnsSandboxQuotable(offer,cardId,clock,record)?"Get a Buy&Ship sandbox quote":"Review Buy&Ship manual handoff";
+    const sandboxAction=bnsSandboxQuotable(offer,cardId,clock,record)?"See delivered price with Buy&Ship":"Review Buy&Ship manual handoff";
     return <>
           {onMercariReview&&mercariManualOfferAllowed(offer,cardId,clock,record)&&status!=="excluded"&&<button type="button" className={s.choose} disabled={busy} onClick={()=>onMercariReview(offer.offer_id)}>Check with Buy&Ship HK</button>}
           {onSandboxQuote&&sourceReadAllowed(research,offer.source)&&bnsSandboxListingAllowed(offer,cardId,clock,record)&&status!=="excluded"&&<button type="button" className={s.choose} disabled={busy} aria-label={`${sandboxAction}: ${sourceName(offer.source)} listing ${offer.native_id}`} onClick={()=>onSandboxQuote(offer.offer_id)}>{sandboxAction}</button>}
@@ -256,8 +256,9 @@ export default function OfferEvidenceBoard({offers,cardId,cardName,selectedId=""
           </div>
         </div>
           <div className={s.cardActions}>
-            {canQuote?<button type="button" disabled={busy} className={s.choose} aria-label={`Buy here · Get a Buy&Ship test quote for ${sourceName(offer.source)} listing ${offer.native_id}`} onClick={()=>{if(!busy)onSandboxQuote?.(offer.offer_id);}}>Buy here <small>Test quote</small></button>:
-              shopifyChoice(offer,"Buy here",true)}
+            {canQuote?<button type="button" disabled={busy} className={s.choose} aria-label={`See delivered price with Buy&Ship for ${sourceName(offer.source)} listing ${offer.native_id}`} onClick={()=>{if(!busy)onSandboxQuote?.(offer.offer_id);}}>See delivered price</button>:
+              shopifyChoice(offer,"Buying options",true)}
+            {canQuote&&<small className={s.shippingPartner}>Cross-border delivery via Buy&amp;Ship</small>}
             {canOpen&&<a href={originalUrl} target="_blank" rel={purchase?.affiliate?"sponsored noopener noreferrer":"noopener noreferrer"}>View listing ↗</a>}
             {purchase?.disclosure&&<small className={s.affiliateDisclosure}>{purchase.disclosure}</small>}
           </div>

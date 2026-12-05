@@ -142,7 +142,7 @@ test("private side-by-side inspection keeps different currencies and uncertain S
   h.click("Compare details");h.click("Compare details");
   const table=h.html.match(/aria-label="Pinned offer comparison"[\s\S]*?<\/table>/)[0];
   assert.match(table,/Compare 2\/2 offers/);assert.match(table,/JPY/);assert.match(table,/USD/);assert.match(table,/Shopify stores/);
-  assert.match(table,/Seller did not specify/);assert.doesNotMatch(table,/Lowest|Convert|Get a Buy&amp;Ship sandbox quote/);
+  assert.match(table,/Seller did not specify/);assert.doesNotMatch(table,/Lowest|Convert|See delivered price with Buy&amp;Ship/);
   h.update({offers:[local,wrong]});assert.doesNotMatch(h.html,/Compare 2\/2 offers|Shopify stores · #/);
 });
 

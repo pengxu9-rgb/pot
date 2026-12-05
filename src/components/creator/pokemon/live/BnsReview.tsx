@@ -24,7 +24,6 @@ export default function BnsReview({receipt,selectedOffer,selectionExpiresAt,cloc
   return <section className={s.review} aria-label="Forwarder review" data-review-state={view.kind}>
     {receipt.mode==="synthetic_fixture"&&<p className={s.notice}><strong>Offline example.</strong> Sample data, no marketplace or provider contacted.</p>}
     <h3 className={view.kind==="quote"&&bnsSandboxPreview?s.screenReader:undefined}>{view.title}</h3>
-    {bnsSandboxPreview&&<p className={s.testLabel} data-sandbox-label="">{sandboxOrderAvailable?"Buy&Ship sandbox test quote.":"Buy&Ship sandbox · test quote, not a real price. No order or payment is made."}</p>}
     {view.kind!=="quote"&&<p role="status">{view.message}</p>}
     {selectedOffer&&<div aria-label="Selected seller listing"><strong>{selectedOffer.title}</strong><p>{sellerView(selectedOffer).label} · {selectedOffer.source} · #{selectedOffer.native_id}<br/>Grade: {selectedGrade}</p>{mercariManual&&<p>Mercari item price <strong>{money(selectedOffer.price_minor,selectedOffer.currency)}</strong><br/>{selectedEvidence?.availabilityLabel}</p>}</div>}
     {view.kind==="variant"&&<div className={s.variants}>

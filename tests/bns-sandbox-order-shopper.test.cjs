@@ -95,16 +95,16 @@ test("shopper confirms the delivered price, recovers a lost outcome using the sa
   assert.match(shop.html,/Pot Sandbox Tester/);
   assert.match(shop.html,/Test City, CA 00000/);
   assert.match(shop.html,/12\.50 HKD/);
-  assert.throws(()=>shop.click("Place sandbox order"),/No enabled button/);
+  assert.throws(()=>shop.click("Place order"),/No enabled button/);
   assert.deepEqual(calls,[]);
   confirm(shop);
-  shop.click("Place sandbox order");
+  shop.click("Place order");
   await settled(shop);
   assert.match(shop.html,/result is unknown/);
   shop.update({clock:Date.now()+100000});
-  shop.click("Retry same sandbox order");
+  shop.click("Retry this order");
   await settled(shop);
-  assert.match(shop.html,/Sandbox order receipt/);
+  assert.match(shop.html,/Order receipt/);
   assert.match(shop.html,new RegExp(orderId));
   shop.click("Refresh order status");
   await settled(shop);
@@ -116,10 +116,10 @@ test("shopper confirms the delivered price, recovers a lost outcome using the sa
 });
 test("expired new confirmations stay disabled, and a mismatched receipt is never announced",async()=>{
   const expired=shopper(()=>assert.fail("unexpected network request"),{clock:Date.now()+150000});
-  assert.throws(()=>expired.click("Place sandbox order"),/No enabled button/);
+  assert.throws(()=>expired.click("Place order"),/No enabled button/);
   const shop=shopper(async()=>response({...receipt,grand_total:{currency:"USD", subunit_amount:1250}}));
-  confirm(shop);shop.click("Place sandbox order");await settled(shop);
-  assert.doesNotMatch(shop.html,/Sandbox order receipt/);assert.match(shop.html,/result is unknown/);
+  confirm(shop);shop.click("Place order");await settled(shop);
+  assert.doesNotMatch(shop.html,/Order receipt/);assert.match(shop.html,/result is unknown/);
 });
 
 function routeHarness({enabled=true,registered=true,sidecarReply=receipt,partnerPolicy,partnerState,checkOrderBudget=async()=>{}}={}) {
@@ -239,13 +239,13 @@ test("the shopper opens the returned test link only upon a buyer click and withh
     const action={type:"redirect_to_url",url:"https://test.adyen.link/PLtest123",expires_at:new Date(Date.now()+(fresh?5500:-10000)).toISOString()};
     const navigated=[],operations=[];
     const shop=shopper(async url=>{operations.push(url);return response({...receipt,payment:{next_action:action}});},{onNavigate:link=>navigated.push(link)});
-    confirm(shop);shop.click("Place sandbox order");await settled(shop);
+    confirm(shop);shop.click("Place order");await settled(shop);
     assert.equal(navigated.length,0);
     if (fresh) {
-      shop.click("Open test checkout");await settled(shop);
+      shop.click("Continue to payment");await settled(shop);
       assert.deepEqual(operations,[endpoint+"sandbox-order",endpoint+"sandbox-order-status"]);
       assert.equal(navigated[0].href,action.url);assert.equal(navigated[0].referrerPolicy,"no-referrer");
-    } else assert.throws(()=>shop.click("Open test checkout"),/No enabled button/);
+    } else assert.throws(()=>shop.click("Continue to payment"),/No enabled button/);
   }
 });
 
@@ -253,7 +253,7 @@ test("the shopper retries payment setup only for the same acknowledged order wit
   const calls=[];
   const ack={order_id:orderId,quote_id:quoteId,receipt_proof:proof,payment_issue:"payment_unavailable",payment_retry_proof:proof};
   const shop=shopper(async(url,options)=>{calls.push([url,JSON.parse(options.body)]);return response(calls.length===1?ack:receipt);});
-  confirm(shop);shop.click("Place sandbox order");await settled(shop);
+  confirm(shop);shop.click("Place order");await settled(shop);
   shop.click("Retry payment link for this order");await settled(shop);
   assert.deepEqual(calls[1],[endpoint+"sandbox-order",{review,confirmed:true,order_id:orderId,payment_retry_proof:proof}]);
   assert.equal(validOrderResult({...ack,payment_issue:"payment_refused"}),false);
@@ -264,7 +264,7 @@ test("the shopper retries payment setup only for the same acknowledged order wit
 test("a verified order remains available in the tab when the receipt cannot be saved",async()=>{
   const operations=[];
   const shop=shopper(async url=>{operations.push(url);return response(receipt);},{failReceiptSave:true});
-  confirm(shop);shop.click("Place sandbox order");await settled(shop);
+  confirm(shop);shop.click("Place order");await settled(shop);
   assert.match(shop.html,new RegExp(orderId));
   assert.match(shop.html,/receipt could not be saved/);
   shop.click("Refresh order status");await settled(shop);
@@ -275,9 +275,9 @@ test("an explicit readback conflict withdraws the formerly valid payment link",a
   const action={type:"redirect_to_url",url:"https://test.adyen.link/PLtest123",expires_at:new Date(Date.now()+20000).toISOString()};
   let reads=0;
   const shop=shopper(async()=>++reads===1?response({...receipt,payment:{next_action:action}}):response({error:"order_conflict"},409));
-  confirm(shop);shop.click("Place sandbox order");await settled(shop);
+  confirm(shop);shop.click("Place order");await settled(shop);
   shop.click("Refresh order status");await settled(shop);
-  assert.throws(()=>shop.click("Open test checkout"),/No enabled button/);
+  assert.throws(()=>shop.click("Continue to payment"),/No enabled button/);
   assert.match(shop.html,new RegExp(orderId));
 });
 
@@ -317,12 +317,12 @@ test("a partner budget rejection leaves the quote unsubmitted; only a verified m
   const verified=[],checks=[];
   const bridge={beforeOrder:(basis,action)=>{checks.push({basis,action});return error;},recordStatus:result=>{verified.push(result);}};
   const shop=shopper(async()=>response(++responses===1?{...receipt,grand_total:{...total,subunit_amount:90000}}:receipt),{bridge});
-  confirm(shop);shop.click("Place sandbox order");await settled(shop);
+  confirm(shop);shop.click("Place order");await settled(shop);
   assert.match(shop.html,/exceeds the partner budget/);assert.equal(responses,0);
   error=null;
-  shop.click("Place sandbox order");await settled(shop);
+  shop.click("Place order");await settled(shop);
   assert.match(shop.html,/result is unknown/);assert.equal(verified.length,0);assert.equal(checks[1].action.recovery,false);
-  shop.click("Retry same sandbox order");await settled(shop);
+  shop.click("Retry this order");await settled(shop);
   assert.equal(checks[2].action.recovery,true);assert.equal(verified.length,1);
   assert.deepEqual(JSON.parse(JSON.stringify(verified[0])),{orderId,quoteId,amount:total,status:"CREATED"});
 });
@@ -337,7 +337,7 @@ test("reopened order uses status readback for the selected listing and archives 
     return response({...receipt,status:calls.length===1?"CREATED":"IN_PROGRESS"});
   };
   const first=shopper(send,{store,listing,bridge});
-  confirm(first);first.click("Place sandbox order");await settled(first);first.dispose();
+  confirm(first);first.click("Place order");await settled(first);first.dispose();
   const reopened=shopper(send,{store,resume:true,bridge});
   assert.match(reopened.html,/53389859/);assert.match(reopened.html,/Shiny Pikachu/);
   assert.equal(calls.length,1);
@@ -358,7 +358,7 @@ test("reopened order uses status readback for the selected listing and archives 
 test("Orders keeps recovery available for an acknowledgement awaiting provider verification",async()=>{
   const ack={order_id:orderId,quote_id:quoteId,receipt_proof:proof,payment_issue:"order_lookup_pending"};
   const shop=shopper(async()=>response(ack));
-  confirm(shop);shop.click("Place sandbox order");await settled(shop);
+  confirm(shop);shop.click("Place order");await settled(shop);
   assert.throws(()=>shop.click("Finish order review"),/No enabled button/);
   assert.match(shop.html,/Refresh order status/);
 });
@@ -422,7 +422,7 @@ test("visible over-budget checkout cannot be submitted; a later reduction also p
   let calls=0,navigations=0;
   const blocked=shopper(async()=>{calls++;return response(receipt);},{buyerBudget:{currency:"HKD",subunit_amount:1200}});
   assert.match(blocked.html,/exceeds this conversation/);confirm(blocked);
-  assert.throws(()=>blocked.click("Place sandbox order"),/No enabled button/);
+  assert.throws(()=>blocked.click("Place order"),/No enabled button/);
   assert.equal(calls,0);
   const action={type:"redirect_to_url",url:"https://test.adyen.link/fresh",expires_at:new Date(Date.now()+60000).toISOString()};
   const active=shopper(async(_url,opt)=>{
@@ -431,8 +431,8 @@ test("visible over-budget checkout cannot be submitted; a later reduction also p
     if(++calls===1)return response({...receipt,payment:{next_action:action}});
     return Response.json(receipt,{headers:{"X-Pot-Checkout-Blocked":"order_budget_exceeded"}});
   },{conversationId:quoteId,onNavigate:()=>{navigations++;}});
-  confirm(active);active.click("Place sandbox order");await settled(active);
-  active.click("Open test checkout");await settled(active);
+  confirm(active);active.click("Place order");await settled(active);
+  active.click("Continue to payment");await settled(active);
   assert.equal(navigations,0);assert.match(active.html,/exceeds this conversation/);
-  assert.throws(()=>active.click("Open test checkout"),/No enabled button/);
+  assert.throws(()=>active.click("Continue to payment"),/No enabled button/);
 });

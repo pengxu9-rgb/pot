@@ -376,7 +376,8 @@
 :global([data-pot-shopper]) .cardBoard .sectionTitle { margin: 0; font-size: 14px; }
 :global([data-pot-shopper]) .cardBoard .offerCard {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
   align-items: start;
   align-content: start;
   gap: 8px;
@@ -397,10 +398,10 @@
   font-size: 12px;
   color: var(--pot-muted, #a5afbf);
 }
-:global([data-pot-shopper]) .offerCard .cardActions { flex-flow: row wrap; align-items: center; }
+
 :global([data-pot-shopper]) .offerCard .cardActions > a,
 :global([data-pot-shopper]) .offerCard .cardActions > button { flex: 1 1 auto; width: auto; }
-:global([data-pot-shopper]) .offerCard > .details { grid-column: 2; align-self: start; margin: 0; }
+:global([data-pot-shopper]) .offerCard > .details { grid-column: 1 / -1; align-self: start; margin: 0; }
 :global([data-pot-shopper]) .offerCard .details > summary { min-height: 44px; }
 :global([data-pot-shopper]) .offerCard > .details[open] { grid-column: 1 / -1; }
 :global([data-pot-shopper]) .offerCard .cardActions { margin: 0; padding: 0; }
@@ -429,7 +430,8 @@
 .cardBoard .decisionRows > li { min-width: 0; }
 .cardBoard .decisionRows .marketRow {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto;
+  grid-template-columns: minmax(0, 1fr) minmax(0, max-content) auto;
+  overflow-wrap: anywhere;
   align-items: center;
   gap: 8px;
   width: 100%;
@@ -454,3 +456,18 @@
 .srOnly { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 .cardBoard .priceCode { font-weight: 400; color: var(--pot-muted, #a5afbf); }
+
+:global([data-pot-shopper]) .offerCard .cardActions {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
+}
+:global([data-pot-shopper]) .offerCard .cardActions > * {
+  min-width: 0;
+  max-width: 100%;
+  white-space: normal;
+}
+:global([data-pot-shopper]) .offerCard .cardActions > a {
+  justify-self: start;
+}
+.shippingPartner { color: var(--pot-muted, #a5afbf); }

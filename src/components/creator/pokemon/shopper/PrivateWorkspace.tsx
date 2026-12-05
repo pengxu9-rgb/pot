@@ -144,7 +144,7 @@ export default function PrivateWorkspace({onMarketResearch,listingFilters,offerC
     {visitedResearch&&<div hidden={view!=="explorer"&&view!=="compare"} key={a.thread?.id||"new"}>
       <ShopperResearch compare={view==="compare"} ready={canAct} cards={a.cards} soldEnabled={soldEnabled} grade={a.flow.grade}
         filterControls={listingFilters?.controls} filtersActive={listingFilters?.customized}
-        previousOffers={a.card && offerCount!==undefined ? {card:a.card,count:offerCount,open:()=>a.setSheet("compare")} : undefined}
+        previousOffers={a.card && offerCount!==undefined ? {card:a.card,open:()=>a.setSheet("compare")} : undefined}
         onCompare={()=>navigate("compare")} onExplore={()=>navigate("explorer")} onSellers={card=>void a.researchCard(card,undefined,listingFilters?.customGrade?"":undefined)}/>
     </div>}
     {view==="offers"&&<section className={shopperStyles.workspace} aria-label="Seller offers">
