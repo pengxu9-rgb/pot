@@ -78,7 +78,7 @@ export default function useCommerceFlow({transport=pokemonApi,canStart=()=>true,
   }
   // A per-listing request (listingId) exists only in the two private-beta modes: the manual Mercari URL, or the
   // Buy&Ship sandbox quote preview. Every other mode continues the listing chosen with Select.
-  async function prepareHandoff(listingId?:string){
+  async function prepareHandoff(listingId?:string, onStarted?:()=>void){
     if(running.current||!config.current.canStart())return;
     if(recheckRequired){setError("Refresh listing research before continuing.");return;}
     const perListing=listingId!==undefined;
@@ -112,6 +112,7 @@ export default function useCommerceFlow({transport=pokemonApi,canStart=()=>true,
     if(perListing){setSelectedOfferId(listing.offer_id);setSelection(retained);}
     setReceipt(null);setVariantChoice(null);setReceivedAt(0);
     await task("handoff",async(signal,current)=>{
+      onStarted?.();
       let selected=retained;
       if(!selected){
         selected=await config.current.transport<Selection>("commerce/select",{card_id:research.card_id,offer_id:listing.offer_id,expected_observed_at:listing.observed_at,expected_price_minor:listing.price_minor,currency:listing.currency},signal);
