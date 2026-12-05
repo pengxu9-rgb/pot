@@ -54,6 +54,41 @@ def _legacy_address(destination):
             "address_line1": "100 Sample Street", "email": "pot-sandbox@example.invalid"}
 
 
+_INVITED_HK_ENV = "POT_BNS_INVITED_HK_FIXTURES"
+_LEGACY_INVITED_HK = ("example.invalid", "+85255550000")
+
+
+def _hk_fixture(value):
+    if not isinstance(value, dict) or set(value) != {"mail_domain", "phone"}:
+        return None
+    domain, phone = value["mail_domain"], value["phone"]
+    if not isinstance(domain, str) or not isinstance(phone, str):
+        return None
+    labels = domain.split(".")
+    if (len(domain) > 225 or len(labels) < 2 or not re.fullmatch(r"[a-z]{2,63}", labels[-1])
+            or labels[-1] in {"example", "invalid", "test", "localhost", "local", "internal", "onion"}
+            or ".".join(labels[-2:]) in {"example.com", "example.org", "example.net"}
+            or not all(re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", label) for label in labels)
+            or not re.fullmatch(r"\+852[2-9][0-9]{7}", phone) or phone.startswith("+8525555")):
+        return None
+    return domain, phone
+
+
+def _hk_fixtures(raw):
+    if not raw:
+        return None, ()
+    try:
+        spec = json.loads(raw)
+    except (TypeError, ValueError):
+        return None, ()
+    if not isinstance(spec, dict) or set(spec) - {"active", "retired"}:
+        return None, ()
+    retired = spec.get("retired", [])
+    if not isinstance(retired, list):
+        return None, ()
+    return _hk_fixture(spec.get("active")), tuple(f for row in retired if (f := _hk_fixture(row)))
+
+
 class SandboxOrderReviews:
     def __init__(self, client, signing_key, *, recipient_env=None):
         if not isinstance(signing_key, str) or not re.fullmatch(r"[a-fA-F0-9]{64}", signing_key):
@@ -73,14 +108,22 @@ class SandboxOrderReviews:
         if self.invited and self.owner_required:
             raise ValueError("invited sandbox ordering requires generated recipients only")
 
-    def _address(self, owner, destination):
+        if _INVITED_HK_ENV in env and not self.invited:
+            raise ValueError("HK invitation fixtures require invited sandbox ordering")
+        self.hk_active, self.hk_retired = _hk_fixtures(env.get(_INVITED_HK_ENV))
+
+    def _address(self, owner, destination, *, hk_fixture=None):
         if not self.invited:
             return synthetic_address(destination, **self.recipient)
         label = hmac.digest(self.key, b"pot.bns.uat.fixture.v1\0" + owner.encode("ascii"), hashlib.sha256).hex()[:24]
-        # UAT-only sink addresses. The HK 5555 block is reserved in the OFCA numbering plan.
-        # The US 555-0100 through 555-0199 block is reserved for fictional use.
-        address = synthetic_address(destination, email=f"pot-{label}@example.invalid",
-                                    phone_us="+14155550123", phone_hk="+85255550000")
+        domain, phone = "example.invalid", None
+        if destination.get("country") == "HK":
+            profile = hk_fixture or self.hk_active
+            if not profile:
+                return None
+            domain, phone = profile
+        address = synthetic_address(destination, email=f"pot-{label}@{domain}",
+                                    phone_us="+14155550123", phone_hk=phone)
         if address is not None:
             address["address_line1"] = f"100 Pot Test Street Unit {label}"
             address["recipient_name"] = f"Pot Tester {label[:8]}"
@@ -103,6 +146,8 @@ class SandboxOrderReviews:
         return _encode(hmac.digest(self.key, b"pot.bns.uat.address.v1\0" + owner.encode("ascii") + b"\0" + body, hashlib.sha256))
 
     def issue(self, owner, result, selection_expires):
+        result.pop("sandbox_order_review", None)
+        result.pop("sandbox_order_recipient", None)
         quote = result.get("quote")
         if (not self._authorized(owner) or not quote or result.get("status") != "quote_ready_for_review"
                 or result.get("forwarder", {}).get("id") != "buyship"):
@@ -150,14 +195,25 @@ class SandboxOrderReviews:
         except (ValueError, TypeError, binascii.Error):
             raise _invalid() from None
         loop._source_allowed(source, handoff=True)
+        retired_fixture = False
         if len(grant) == 3 and lookup:
             # Pre-checkout receipts may still be read using their original signed order ID and address.
             address = _legacy_address(quote["destination"])
         else:
             address = self._address(owner, quote["destination"])
-            if (len(grant) != 4 or address is None
-                    or not hmac.compare_digest(self._address_binding(owner, address), grant[3])):
+            if len(grant) != 4 or not isinstance(grant[3], str):
                 raise _invalid()
+            if address is None or not hmac.compare_digest(self._address_binding(owner, address), grant[3]):
+                if not self.invited or quote["destination"]["country"] != "HK":
+                    raise _invalid()
+                # Existing receipts must continue to match exactly the contact data originally submitted.
+                for profile in (*self.hk_retired, _LEGACY_INVITED_HK):
+                    prior = self._address(owner, quote["destination"], hk_fixture=profile)
+                    if prior and hmac.compare_digest(self._address_binding(owner, prior), grant[3]):
+                        address, retired_fixture = prior, True
+                        break
+                if not retired_fixture or not (lookup or payment_retry or payload.get("retry")):
+                    raise _invalid()
 
         refused = False
         if lookup or payment_retry:
@@ -176,8 +232,8 @@ class SandboxOrderReviews:
                     receipt.pop("payment", None)
                     receipt["payment_issue"] = "payment_refused"
             else:
-                if not payment_retry and (recover_only or _time(confirm_until) <= _time(loop.now())):
-                    if not payload.get("retry"):
+                if retired_fixture or (not payment_retry and (recover_only or _time(confirm_until) <= _time(loop.now()))):
+                    if not (payload.get("retry") or payment_retry):
                         raise CommerceError("quote_expired", "The sandbox review expired before confirmation.", 409)
                     # A stale review may recover an existing order, never start another.
                     self.client.confirm_ordered_quote(quote)

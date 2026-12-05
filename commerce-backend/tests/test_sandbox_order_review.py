@@ -77,6 +77,8 @@ class ReviewTests(unittest.TestCase):
 
     def test_invited_recipient_is_buyer_bound_and_stable_across_instances(self):
         enabled = {"POT_BNS_INVITED_SANDBOX_ORDERS": "true"}
+        profile = {"phone": "+85223456789", "mail_domain": "test-inbox.synthetic-fixtures.dev"}
+        enabled["POT_BNS_INVITED_HK_FIXTURES"] = json.dumps({"active": profile})
         for destination in [DESTINATION, {"country": "HK"}]:
             with self.subTest(destination=destination):
                 issued = {}
@@ -90,7 +92,8 @@ class ReviewTests(unittest.TestCase):
                     review = result["sandbox_order_review"]
                     receipt = fresh.run(self.loop, owner, {"review": review, "confirmed": True}, lookup=False)
                     address = result["sandbox_order_recipient"]
-                    self.assertTrue(address["email"].endswith("@example.invalid"))
+                    expected_domain = profile["mail_domain"] if destination["country"] == "HK" else "example.invalid"
+                    self.assertTrue(address["email"].endswith("@" + expected_domain))
                     self.assertEqual(self.client.create.call_args.args[1], address)
                     fresh.run(self.loop, owner, {"review": review, **receipt}, lookup=True)
                     self.assertEqual(self.client.read.call_args.args[1], address)
@@ -112,6 +115,52 @@ class ReviewTests(unittest.TestCase):
             result = {k: v for k, v in self.result.items() if not k.startswith("sandbox_order_")}
             reviews.issue(owner, result, _time(QUOTE["expires_at"]))
             self.assertNotIn("sandbox_order_recipient", result)
+
+    def test_new_invited_hk_grants_require_configured_test_contact(self):
+        for raw in (None, "not JSON", "{}", '{"active":null}',
+                    json.dumps({"active":{"mail_domain":"user.example.invalid","phone":"+85223456789"}}),
+                    json.dumps({"active":{"mail_domain":"test-inbox.synthetic-fixtures.dev","phone":"+85255550000"}})):
+            env = {"POT_BNS_INVITED_SANDBOX_ORDERS": "true"}
+            if raw is not None:
+                env["POT_BNS_INVITED_HK_FIXTURES"] = raw
+            reviews = SandboxOrderReviews(self.client, KEY, recipient_env=env)
+            result = copy.deepcopy(self.result)  # Includes a grant from an earlier successful issue.
+            result["quote"]["buyship"]["destination"] = {"country":"HK"}
+            reviews.issue(BUYER, result, _time(QUOTE["expires_at"]))
+            self.assertNotIn("sandbox_order_review", result)
+            self.assertNotIn("sandbox_order_recipient", result)
+            self.assertIn("quote", result)
+        with self.assertRaises(ValueError):
+            SandboxOrderReviews(self.client, KEY, recipient_env={"POT_BNS_INVITED_HK_FIXTURES":"{}"})
+
+    def test_retired_and_preconfiguration_invited_hk_grants_are_recovery_only(self):
+        profile = {"phone":"+85223456789","mail_domain":"test-inbox.synthetic-fixtures.dev"}
+        env = {"POT_BNS_INVITED_SANDBOX_ORDERS": "true"}
+        for original in (None, profile):
+            with self.subTest(legacy=original is None):
+                issuer = SandboxOrderReviews(self.client, KEY, recipient_env=env)
+                result = copy.deepcopy(self.result)
+                result["quote"]["buyship"]["destination"] = {"country":"HK"}
+                # Reproduce the former issuer for a pre-migration bind, including the reserved fixture.
+                issuer.hk_active = (original["mail_domain"], original["phone"]) if original else ("example.invalid","+85255550000")
+                issuer.issue(BUYER, result, _time(QUOTE["expires_at"]))
+                review = result["sandbox_order_review"]
+                stale = {"review":review,"confirmed":True}
+                recipient = result["sandbox_order_recipient"]
+                changed = SandboxOrderReviews(self.client, KEY, recipient_env={
+                    **env,"POT_BNS_INVITED_HK_FIXTURES":json.dumps({"active":None,"retired":[profile]})})
+                self.client.reset_mock()
+                with self.assertRaises(CommerceError):
+                    changed.run(self.loop, BUYER, stale, lookup=False)
+                self.client.confirm_ordered_quote.side_effect = SandboxOrderError("order_read_unavailable")
+                with self.assertRaises(CommerceError):
+                    changed.run(self.loop, BUYER, dict(stale,retry=True), lookup=False)
+                self.client.create.assert_not_called()
+                self.client.confirm_ordered_quote.side_effect = None
+                receipt = changed.run(self.loop, BUYER, dict(stale,retry=True), lookup=False)
+                self.assertEqual(self.client.create.call_args.args[1], recipient)
+                changed.run(self.loop, BUYER, {"review":review, **receipt}, lookup=True)
+                self.assertEqual(self.client.read.call_args.args[1], recipient)
 
     def test_displayed_recipient_is_the_only_address_submitted(self):
         contact = {"POT_BNS_TEST_RECIPIENT_OWNER": BUYER, "POT_BNS_TEST_RECIPIENT_EMAIL":"uat@example.invalid"}
