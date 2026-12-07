@@ -1,16 +1,16 @@
 .dock{flex:none;padding:10px 18px 0;background:var(--pot-canvas)}
 .tools{display:flex;flex:none;justify-content:center;flex-wrap:wrap;gap:0 15px;padding:3px 12px max(7px,env(safe-area-inset-bottom))}
 .tools button,.tools a,.tool{display:inline-flex;align-items:center;gap:4px;min-height:34px;color:var(--pot-muted);font-size:12px}
-.tools button:hover,.tools a:hover,.tool:hover{color:var(--pot-mint)}
+.tools button:hover,.tools a:hover,.tool:hover{color:var(--pot-accent)}
 @media(max-width:550px){.dock{padding-inline:12px}}
 .inventory{flex:1;min-height:0;overflow:auto;padding:24px 18px}
 .inventoryInner{max-width:710px;margin:0 auto;line-height:1.55}
-.inventoryInner h2{margin:22px 0 6px;font-family:var(--pot-serif);font-size:clamp(21px,3.8vw,28px)}
+.inventoryInner h2{margin:22px 0 6px;font-size:clamp(20px,3vw,24px);font-weight:600;letter-spacing:-.01em}
 .inventoryInner p,.inventoryInner small{color:var(--pot-muted);overflow-wrap:anywhere}
 .inventoryInner .buyer{width:fit-content;max-width:90%;margin-left:auto;padding:8px 14px;border-radius:12px;background:var(--pot-hover);color:var(--pot-text)}
 .inventoryInner ul{list-style:none;padding:0;margin:12px 0}
 .inventoryInner li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:14px;align-items:baseline;padding:10px 0;border-bottom:1px solid var(--pot-line)}
-.inventoryInner a{color:var(--pot-mint);text-decoration:underline;text-underline-offset:3px;overflow-wrap:anywhere}
+.inventoryInner a{color:var(--pot-accent);text-decoration:underline;text-underline-offset:3px;overflow-wrap:anywhere}
 .inventoryInner .tool{display:block;text-decoration:underline;text-underline-offset:3px;margin-top:8px}
 .inventoryPages{display:flex;gap:18px}
 
@@ -23,7 +23,7 @@
 .printingPicker form{display:flex;align-items:flex-end;flex-wrap:wrap;gap:8px;margin:10px 0}
 .printingPicker label{display:grid;flex:1;gap:4px;font-size:13px}
 .printingPicker input{min-width:130px;background:var(--pot-hover);border:1px solid var(--pot-line);border-radius:7px;color:var(--pot-text);padding:8px}
-.printingPicker button{color:var(--pot-mint);padding:6px 4px;text-align:left}
+.printingPicker button{color:var(--pot-accent);padding:6px 4px;text-align:left}
 .printingPicker li,.printingPicker li button{display:block;width:100%}
 .printingPicker li span{display:block;font-size:13px}
 .printingPicker nav{display:flex;gap:12px}
@@ -64,15 +64,15 @@
   display: flex;
   align-items: center;
   gap: 0.75rem;
-  padding: 0.75rem 0.75rem 0.75rem 1rem;
+  padding: 0.375rem 0.375rem 0.375rem 1.125rem;
   background: var(--pot-panel);
-  border: 1px solid var(--pot-outline);
-  border-radius: 0.875rem;
+  border: 1px solid var(--pot-line);
+  border-radius: 1.5rem;
   transition: border-color 160ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .composer:focus-within {
-  border-color: var(--pot-mint);
+  border-color: var(--pot-accent);
 }
 
 .composer textarea {
@@ -101,12 +101,12 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 2.75rem;
-  height: 2.75rem;
+  width: 2.5rem;
+  height: 2.5rem;
   flex-shrink: 0;
   border: 0;
-  border-radius: 0.5rem;
-  background: var(--pot-mint);
+  border-radius: 50%;
+  background: var(--pot-accent);
   color: var(--pot-ink);
   font-size: 1rem;
   font-weight: 600;
@@ -119,10 +119,10 @@
 }
 
 .composer button:disabled {
-  background: var(--pot-outline);
-  color: var(--pot-muted);
+  background: var(--pot-hover);
+  color: var(--pot-dim);
   cursor: not-allowed;
-  opacity: 0.65;
+  opacity: 1;
 }
 
 .composer button:focus-visible {

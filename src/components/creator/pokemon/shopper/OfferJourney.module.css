@@ -2,7 +2,7 @@
 
 :global([data-pot-shopper]) .journey {background:var(--pot-inset);color:var(--pot-text);border-color:var(--pot-line)}
 :global([data-pot-shopper]) .journey :is(.status,.sources,.limit,.steps li) {color:var(--pot-muted)}
-:global([data-pot-shopper]) .journey .steps [aria-current] {color:var(--pot-mint)}
+:global([data-pot-shopper]) .journey .steps [aria-current] {color:var(--pot-accent)}
 :global([data-pot-shopper]) .journey :is(p,small) {color:var(--pot-muted)}
 :global([data-pot-shopper]) .journey :is(.limit,.steps li>span) {background:var(--pot-hover)}
 :global([data-pot-shopper]) .journey :is(.sources,.sources>div,.steps li,.limit) {border-color:var(--pot-line)}
