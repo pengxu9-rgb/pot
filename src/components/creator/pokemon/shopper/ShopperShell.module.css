@@ -71,8 +71,9 @@
 .iconTool,.mobileTool,.close {display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px;border:0;border-radius:12px;background:transparent;color:var(--pot-muted)}
 .iconTool:hover,.mobileTool:hover,.close:hover {background:var(--pot-hover);color:var(--pot-text)}
 .mobileTool {display:none}
-/* Desktop: the sidebar carries the brand; only chat keeps a bar, for its shortlist button. */
-.top[data-chat="false"] {height:0;overflow:hidden}
+/* Desktop: the sidebar carries the brand and every tool, so the bar is empty and folds away. */
+.top {height:0;overflow:hidden}
+.iconTool {display:none}
 .srOnly {position:absolute;width:1px;height:1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 .main {flex:1;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:var(--pot-outline) transparent}
 .main[data-view=chat] {display:flex;flex-direction:column}
@@ -108,7 +109,8 @@
   .topBrand {display:inline-flex;margin-left:-4px}
   .mobileTool {display:inline-flex}
   .top {height:56px;padding:0 6px 0 10px;gap:4px}
-  .top[data-chat="false"] {height:56px;overflow:visible}
+  .top,.top[data-chat="false"] {height:56px;overflow:visible}
+  .iconTool {display:inline-flex}
   .tabs {display:grid;grid-template-columns:repeat(5,minmax(0,1fr));flex:none;padding:6px 4px max(8px,env(safe-area-inset-bottom));border-top:1px solid var(--pot-line-soft);background:var(--pot-canvas)}
   .tabs button {display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;min-height:52px;padding:0;border:0;border-radius:12px;background:transparent;color:var(--pot-dim);font-family:inherit;font-size:11px;font-weight:500;line-height:1.2}
   .tabs button[aria-current=page] {color:var(--pot-accent);font-weight:600}
