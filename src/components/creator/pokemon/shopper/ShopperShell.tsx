@@ -12,7 +12,7 @@ export { styles as shopperStyles };
 
 // `name` labels the sidebar and the page; `tab` is the short phone tab label.
 const destinations = [
-  { key: "chat", name: "Chat", tab: "Chat", icon: MessageCircle },
+  { key: "chat", name: "Ask Pot", tab: "Chat", icon: MessageCircle },
   { key: "explorer", name: "Card explorer", tab: "Explore", icon: GalleryVerticalEnd },
   { key: "compare", name: "Compare cards", tab: "Compare", icon: ChartNoAxesCombined },
   { key: "offers", name: "Seller offers", tab: "Offers", icon: Tag },
