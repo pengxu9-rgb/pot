@@ -11,16 +11,16 @@
 }
 :global([data-pot-shopper]) .review :is(dt,small,.eyebrow,.hints,.limit) {color:var(--pot-muted)}
 :global([data-pot-shopper]) .review :is(.variant,.link input,select) {color:var(--pot-text);background:var(--pot-panel);border-color:var(--pot-outline)}
-:global([data-pot-shopper]) .review .variant:has(:checked) {color:var(--pot-text);background:var(--pot-selected);border-color:var(--pot-mint)}
+:global([data-pot-shopper]) .review .variant:has(:checked) {color:var(--pot-text);background:var(--pot-selected);border-color:var(--pot-accent)}
 :global([data-pot-shopper]) .review :is(.link,dl>div) {border-color:var(--pot-line)}
 :global([data-pot-shopper]) .review .notice {border-color:var(--pot-warning);color:var(--pot-warning);background:#302b21}
 :global([data-pot-shopper]) .review button:is(:enabled,:disabled),
 :global([data-pot-shopper]) .review>a,
-:global([data-pot-shopper]) .review a.manualEntry {color:var(--pot-ink);background:var(--pot-mint);border-color:var(--pot-mint)}
+:global([data-pot-shopper]) .review a.manualEntry {color:var(--pot-ink);background:var(--pot-accent);border-color:var(--pot-accent)}
 
 .screenReader {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 .testLabel {font-size:.8125rem;font-weight:600}
 .breakdown {border-block:1px solid var(--pot-line,currentColor);margin:12px 0}
 .breakdown>summary {cursor:pointer;padding:10px 0;font-weight:600}
-:global([data-pot-shopper]) .review .testLabel {color:var(--pot-mint)}
+:global([data-pot-shopper]) .review .testLabel {color:var(--pot-accent)}
 :global([data-pot-shopper]) .review .total dd {font-size:1.5rem;line-height:1.2;font-variant-numeric:tabular-nums}
