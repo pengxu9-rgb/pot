@@ -1,14 +1,14 @@
 .page {
   color-scheme: dark;
   font-variant-numeric: tabular-nums;
-  --ink: #f2f4f6;
-  --green: #65e8ba;
-  --muted: #a5afbf;
-  --line: #353c47;
-  --accent: #ffd071;
+  --ink: #f2f3f5;
+  --green: #f5c451;
+  --muted: #9ba1ad;
+  --line: #2a2e37;
+  --accent: #ffe08a;
   min-height: 100svh;
   padding: 24px clamp(16px, 5vw, 48px) 64px;
-  background: #111419;
+  background: #0c0d10;
   color: var(--ink);
   font-family: Arial, Helvetica, sans-serif;
 }
@@ -46,7 +46,7 @@
   padding: clamp(20px, 5vw, 44px);
   border: 1px solid var(--line);
   border-radius: 22px;
-  background: #181c23;
+  background: #15171c;
 }
 
 .intro h1 {
@@ -68,7 +68,7 @@
   padding: 3px 9px;
   border: 1px solid rgba(245, 158, 11, 0.30);
   border-radius: 5px;
-  color: #f3cc84;
+  color: #f0a45a;
   background: rgba(245, 158, 11, 0.10);
   font-size: 13px;
   font-weight: 600;
@@ -96,9 +96,9 @@
   min-width: 0;
   min-height: 48px;
   padding: 11px 13px;
-  border: 1px solid #566473;
+  border: 1px solid #3a3f4a;
   border-radius: 8px;
-  background: #181c23;
+  background: #15171c;
   font-size: 16px;
 }
 
@@ -110,8 +110,8 @@
   gap: 8px;
   padding: 10px 16px;
   border-radius: 8px;
-  background: #65e8ba;
-  color: #0c291f;
+  background: #f5c451;
+  color: #14120a;
   font-size: 14px;
   font-weight: 600;
   white-space: nowrap;
@@ -122,8 +122,8 @@
 }
 
 .formRow button:disabled {
-  background: #353c47;
-  color: #a5afbf;
+  background: #2a2e37;
+  color: #9ba1ad;
   cursor: default;
 }
 
@@ -135,7 +135,7 @@
 }
 
 .error {
-  color: #ffa99d;
+  color: #f28b7d;
 }
 
 .results {
@@ -171,7 +171,7 @@
   padding: 15px 16px;
   border: 1px solid var(--line);
   border-radius: 9px;
-  background: #181c23;
+  background: #15171c;
 }
 
 .offerDetails h3 {
@@ -229,7 +229,7 @@
   padding: 10px;
   border: 1px solid var(--pot-line, var(--line));
   border-radius: 12px;
-  background: var(--pot-panel, #181c23);
+  background: var(--pot-panel, #15171c);
   overflow-wrap: anywhere;
 }
 @media (min-width: 760px) { .printingGrid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
@@ -237,16 +237,16 @@
 
 .printingResults .form { margin-top: 8px; }
 .printingResults .formRow button {
-  background: var(--pot-mint, #65e8ba);
-  color: var(--pot-ink, #0c291f);
+  background: var(--pot-accent, #f5c451);
+  color: var(--pot-ink, #14120a);
 }
 .printingResults .formRow button:hover:not(:disabled) {
-  background: var(--pot-mint, #65e8ba);
+  background: var(--pot-accent, #f5c451);
   text-decoration: underline;
 }
 .printingResults .formRow button:disabled {
-  background: var(--pot-hover, #232a34);
-  color: var(--pot-muted, #a5afbf);
+  background: var(--pot-hover, #1d2027);
+  color: var(--pot-muted, #9ba1ad);
 }
 
 .comparison {
@@ -259,7 +259,7 @@
   border-radius: 8px;
 }
 .comparison .askRange { font-weight: 650; font-variant-numeric: tabular-nums; }
-.comparison small { color: var(--pot-muted, #a5afbf); }
+.comparison small { color: var(--pot-muted, #9ba1ad); }
 .comparison button {
   min-height: 36px;
   padding: 0 4px;

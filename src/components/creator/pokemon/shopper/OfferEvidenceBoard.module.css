@@ -76,7 +76,7 @@
 .gradeAside{margin:20px 0;border:1px solid #e4dccd;border-radius:10px;padding:0 14px 6px;background:#fbf8f2}.gradeAside>summary{cursor:pointer;min-height:44px;padding:12px 0;font-size:13px;font-weight:600}.gradeAside>p{font-size:12px;line-height:1.6;color:#6f6a5c;margin:0 0 12px}
 
 :global([data-pot-shopper]) .board {
-  --ink:var(--pot-text);--muted:var(--pot-muted);--line:var(--pot-line);--accent:var(--pot-mint);
+  --ink:var(--pot-text);--muted:var(--pot-muted);--line:var(--pot-line);--accent:var(--pot-accent);
 }
 :global([data-pot-shopper]) .board :is(.coverage,.group,.pinned,.connections,.filters,.sourceShortcut,.nextStage,.details,.gradeAside) {
   background:var(--pot-inset);border-color:var(--pot-line);color:var(--pot-text);
@@ -84,15 +84,15 @@
 :global([data-pot-shopper]) .board :is(.step,.platform,.qualification,.marketNote,.gradeAside>p,.likelySummary,.gallery,.facts dt,.provenance) {color:var(--pot-muted)}
 :global([data-pot-shopper]) .board :is(.groupHeader,.providerLabel,.columnLabels,.sectionTitle>span,.why>li,.detailsBody,.photoThumb) {background:var(--pot-hover);color:var(--pot-text);border-color:var(--pot-line)}
 :global([data-pot-shopper]) .board :is(.offer,select,button,.actions>a,.detailActions>a,.detailsBody table,.pinned table th) {background:var(--pot-panel);color:var(--pot-text);border-color:var(--pot-line)}
-:global([data-pot-shopper]) .board :is(.lowest,.matched,.why>li.matched,.likelyLowest) {background:var(--pot-selected);color:var(--pot-mint)}
-:global([data-pot-shopper]) .board :is(.choose,.actions>.choose) {background:var(--pot-mint);color:var(--pot-ink)}
-:global([data-pot-shopper]) .board :is(.matchText,.compareNote) {color:var(--pot-mint)}
+:global([data-pot-shopper]) .board :is(.lowest,.matched,.why>li.matched,.likelyLowest) {background:var(--pot-selected);color:var(--pot-accent)}
+:global([data-pot-shopper]) .board :is(.choose,.actions>.choose) {background:var(--pot-accent);color:var(--pot-ink)}
+:global([data-pot-shopper]) .board :is(.matchText,.compareNote) {color:var(--pot-accent)}
 :global([data-pot-shopper]) .board :is(.danger,.why>li.danger,.alert,.caution,.price>span.caution) {background:#352525;color:var(--pot-error)}
 :global([data-pot-shopper]) .board :is(.warning,.why>li.warning,.released) {background:#322c21;color:var(--pot-warning);border-color:#5e5036}
 :global([data-pot-shopper]) .board .dangerText {color:var(--pot-error)}
 :global([data-pot-shopper]) .board .placeholderRow {background:var(--pot-hover)}
 :global([data-pot-shopper]) .board :is(.stats,.gallery img) {background:var(--pot-hover)}
-:global([data-pot-shopper]) .board :is(.offer.selected,button[aria-pressed=true]) {background:var(--pot-selected);color:var(--pot-text);border-color:var(--pot-mint)}
+:global([data-pot-shopper]) .board :is(.offer.selected,button[aria-pressed=true]) {background:var(--pot-selected);color:var(--pot-text);border-color:var(--pot-accent)}
 :global([data-pot-shopper]) .board button:disabled {background:var(--pot-hover);color:var(--pot-muted);border-color:var(--pot-line)}
 
 .board .listingTitleButton{display:block;text-align:left;border:0;padding:0;background:transparent;font-weight:650;font-size:14px;color:inherit;cursor:pointer}
@@ -201,8 +201,8 @@
   gap: 10px;
   min-width: 0;
   padding: 12px;
-  background-color: #181c23;
-  color: #f2f4f6;
+  background-color: #15171c;
+  color: #f2f3f5;
   border: 1px solid #262c36;
   border-radius: 10px;
   transition: border-color 160ms cubic-bezier(0.22, 1, 0.36, 1), transform 160ms cubic-bezier(0.22, 1, 0.36, 1);
@@ -213,7 +213,7 @@
 }
 
 :global([data-pot-shopper]) .offerCard:focus-within {
-  border-color: #ffd071;
+  border-color: #ffe08a;
 }
 
 @media (max-width: 640px) {
@@ -235,7 +235,7 @@
   justify-content: center;
   width: 100%;
   aspect-ratio: 3 / 4;
-  background-color: #111419;
+  background-color: #0c0d10;
   border: 1px solid #232832;
   border-radius: 8px;
   overflow: hidden;
@@ -257,7 +257,7 @@
 
 
 :global([data-pot-shopper]) .cardContent .listingTitleButton {
-  color: #f2f4f6;
+  color: #f2f3f5;
   font-size: 0.9375rem;
   font-weight: 600;
   line-height: 1.35;
@@ -278,7 +278,7 @@
 }
 
 :global([data-pot-shopper]) .cardContent .listingTitleButton a:focus-visible {
-  outline: 2px solid #ffd071;
+  outline: 2px solid #ffe08a;
   outline-offset: 2px;
   border-radius: 3px;
 }
@@ -287,7 +287,7 @@
   display: flex;
   align-items: baseline;
   gap: 5px;
-  color: #f2f4f6;
+  color: #f2f3f5;
   font-size: 1.25rem;
   font-weight: 700;
   line-height: 1.2;
@@ -299,7 +299,7 @@
 :global([data-pot-shopper]) .cardContent .cardPrice small, :global([data-pot-shopper]) .cardContent .cardPrice span {
   font-size: 0.8125rem;
   font-weight: 500;
-  color: #a5afbf;
+  color: #9ba1ad;
 }
 
 :global([data-pot-shopper]) .cardGrade {
@@ -307,7 +307,7 @@
   min-width: 0;
   padding-top: 6px;
   border-top: 1px solid #242a34;
-  color: #f2f4f6;
+  color: #f2f3f5;
   font-size: 0.8125rem;
   font-weight: 500;
   line-height: 1.45;
@@ -315,7 +315,7 @@
 }
 
 :global([data-pot-shopper]) .cardGrade span, :global([data-pot-shopper]) .cardGrade small {
-  color: #a5afbf;
+  color: #9ba1ad;
   font-weight: 400;
 }
 
@@ -338,9 +338,9 @@
   gap: 6px;
   width: 100%;
   padding: 8px 14px;
-  background-color: #65e8ba;
-  color: #0c291f;
-  border: 1px solid #65e8ba;
+  background-color: #f5c451;
+  color: #14120a;
+  border: 1px solid #f5c451;
   border-radius: 8px;
   font-size: 0.875rem;
   font-weight: 600;
@@ -351,12 +351,12 @@
 }
 
 :global([data-pot-shopper]) .cardActions .choose:hover:not(:disabled) {
-  background-color: #7ef0c8;
-  border-color: #7ef0c8;
+  background-color: #ffd36e;
+  border-color: #ffd36e;
 }
 
 :global([data-pot-shopper]) .cardActions .choose:focus-visible {
-  outline: 2px solid #ffd071;
+  outline: 2px solid #ffe08a;
   outline-offset: 2px;
 }
 
@@ -396,7 +396,7 @@
 :global([data-pot-shopper]) .cardCopy .cardGrade { padding: 0; border: 0; }
 :global([data-pot-shopper]) .imageSource {
   font-size: 12px;
-  color: var(--pot-muted, #a5afbf);
+  color: var(--pot-muted, #9ba1ad);
 }
 
 :global([data-pot-shopper]) .offerCard .cardActions > a,
@@ -437,25 +437,25 @@
   width: 100%;
   min-height: 44px;
   padding: 6px 10px;
-  background: var(--pot-inset, #111419);
-  color: var(--pot-text, #f2f4f6);
+  background: var(--pot-inset, #0c0d10);
+  color: var(--pot-text, #f2f3f5);
   border: 1px solid var(--pot-line, #394451);
   border-radius: 8px;
   text-align: left;
 }
 .marketSource { font-weight: 650; overflow-wrap: anywhere; }
-.marketSource small { display: block; color: var(--pot-muted, #a5afbf); font-weight: 400; }
+.marketSource small { display: block; color: var(--pot-muted, #9ba1ad); font-weight: 400; }
 .marketRow > strong { font-variant-numeric: tabular-nums; }
 .cardBoard .decisionRows .marketRow[data-featured],
-:global([data-pot-shopper]) .cardBoard .offerCard[data-featured] { border-color: var(--pot-mint, #65e8ba); }
-.cardBoard .recommendedTag { color: var(--pot-mint, #65e8ba); }
+:global([data-pot-shopper]) .cardBoard .offerCard[data-featured] { border-color: var(--pot-accent, #f5c451); }
+.cardBoard .recommendedTag { color: var(--pot-accent, #f5c451); }
 .cardBoard .marketRow:focus-visible,
-:global([data-pot-shopper]) .cardBoard .offerCard:focus-visible { outline: 2px solid var(--pot-focus, #ffd071); outline-offset: 2px; }
-.cardBoard .priceScope { font-size: 12px; color: var(--pot-muted, #a5afbf); }
+:global([data-pot-shopper]) .cardBoard .offerCard:focus-visible { outline: 2px solid var(--pot-focus, #ffe08a); outline-offset: 2px; }
+.cardBoard .priceScope { font-size: 12px; color: var(--pot-muted, #9ba1ad); }
 .independentComparison:empty { display: none; }
 .srOnly { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
-.cardBoard .priceCode { font-weight: 400; color: var(--pot-muted, #a5afbf); }
+.cardBoard .priceCode { font-weight: 400; color: var(--pot-muted, #9ba1ad); }
 
 :global([data-pot-shopper]) .offerCard .cardActions {
   display: grid;
@@ -472,8 +472,46 @@
 }
 :global([data-pot-shopper]) .offerCard .cardActions > .choose ~ a {
   border-color: transparent;
-  color: var(--pot-muted, #a5afbf);
+  color: var(--pot-muted, #9ba1ad);
   text-decoration: underline;
   text-underline-offset: 0.18em;
 }
-.shippingPartner { color: var(--pot-muted, #a5afbf); }
+.shippingPartner { color: var(--pot-muted, #9ba1ad); }
+
+/* Vault layout (2026-12-08): caveats read as a short checklist, not a wall of tinted boxes;
+   one quiet "Select for review" per listing; checks in green, cautions in amber, problems in red. */
+:global([data-pot-shopper]) .board .group {border-radius:var(--pot-radius,14px);border-color:var(--pot-line-soft,#1d2027);background:var(--pot-panel)}
+:global([data-pot-shopper]) .board .groupHeader {background:transparent;border-color:var(--pot-line-soft,#1d2027)}
+:global([data-pot-shopper]) .board .groupHeader>span {font-family:var(--pot-mono);font-size:11px;color:var(--pot-dim,#7c8290)}
+:global([data-pot-shopper]) .board .sectionTitle {font-size:16px;font-weight:600}
+:global([data-pot-shopper]) .board .sectionTitle>span {font-family:var(--pot-mono);font-weight:500;background:var(--pot-hover);color:var(--pot-muted)}
+:global([data-pot-shopper]) .board .offer {background:transparent;border-color:var(--pot-line-soft,#1d2027)}
+:global([data-pot-shopper]) .board .photoThumb {border-radius:6px;background:var(--pot-inset);color:var(--pot-dim,#7c8290)}
+:global([data-pot-shopper]) .board .listingTitleButton {color:var(--pot-text);font-weight:600}
+:global([data-pot-shopper]) .board .sellerName {font-weight:500;color:var(--pot-muted)}
+:global([data-pot-shopper]) .board .platform {font-family:var(--pot-mono);font-size:11px}
+:global([data-pot-shopper]) .board .price>strong {font-weight:600;letter-spacing:-.01em}
+:global([data-pot-shopper]) .board .price>span {font-size:11px;color:var(--pot-dim,#7c8290)}
+:global([data-pot-shopper]) .board .offer .evidenceCell>span.warning,
+:global([data-pot-shopper]) .board .offer .evidenceCell>span.danger,
+:global([data-pot-shopper]) .board .offer .evidenceCell>span.matched {padding:0;background:transparent;border:0}
+:global([data-pot-shopper]) .board .offer .evidenceCell>span.warning {color:var(--pot-warning)}
+:global([data-pot-shopper]) .board .offer .evidenceCell>span.matched {color:var(--pot-good,#4cc38a)}
+:global([data-pot-shopper]) .board .offer .why {display:grid;gap:4px;padding:10px 12px;border-radius:10px;background:var(--pot-inset);font-size:12.5px;line-height:1.4}
+:global([data-pot-shopper]) .board .offer .why>li {position:relative;padding:0 0 0 16px;border-radius:0;background:transparent;color:var(--pot-muted)}
+:global([data-pot-shopper]) .board .offer .why>li::before {content:"";position:absolute;left:2px;top:.5em;width:6px;height:6px;border-radius:50%;background:var(--pot-dim,#7c8290)}
+:global([data-pot-shopper]) .board .offer .why>li.warning {background:transparent;color:var(--pot-text)}
+:global([data-pot-shopper]) .board .offer .why>li.warning::before {background:var(--pot-warning)}
+:global([data-pot-shopper]) .board .offer .why>li.danger {background:transparent;color:var(--pot-error)}
+:global([data-pot-shopper]) .board .offer .why>li.danger::before {background:var(--pot-error)}
+:global([data-pot-shopper]) .board .offer .why>li.matched {background:transparent;color:var(--pot-text)}
+:global([data-pot-shopper]) .board .offer .why>li.matched::before {background:var(--pot-good,#4cc38a)}
+:global([data-pot-shopper]) .board .offer .actions>.choose {width:auto;min-height:40px;padding:0 18px;border:1px solid var(--pot-line);border-radius:20px;background:transparent;color:var(--pot-accent);font-size:13px;font-weight:600}
+:global([data-pot-shopper]) .board .offer .actions>.choose:hover:enabled {background:var(--pot-selected);border-color:var(--pot-accent)}
+:global([data-pot-shopper]) .board .offer .actions>.choose[aria-pressed=true] {background:var(--pot-accent);border-color:var(--pot-accent);color:var(--pot-ink)}
+:global([data-pot-shopper]) .board .offer .details {border:0;background:transparent}
+:global([data-pot-shopper]) .board .offer .details>summary {color:var(--pot-muted);font-size:13px}
+:global([data-pot-shopper]) .board .offer .details>summary:hover {color:var(--pot-text)}
+:global([data-pot-shopper]) .board .detailsBody {border-radius:10px;background:var(--pot-inset)}
+:global([data-pot-shopper]) .board :is(.filters,.about) {border-radius:12px;border-color:var(--pot-line-soft,#1d2027)}
+:global([data-pot-shopper]) .board .offer .actions>.choose {max-width:280px}

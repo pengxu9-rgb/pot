@@ -13,8 +13,8 @@
 :global([data-pot-shopper]) .panel :is(.scope,.references,.photoEvidence,.eyebrow,dt,small) {color:var(--pot-muted)}
 :global([data-pot-shopper]) .panel :is(.identity,.evidence,.costs,.pathDetail,select,input,.paths button) {color:var(--pot-text);background:var(--pot-panel);border-color:var(--pot-line)}
 :global([data-pot-shopper]) .panel :is(.warning,.changed) {background:#302b21;color:var(--pot-warning)}
-:global([data-pot-shopper]) .panel :is(.continue,.recheck) {color:var(--pot-ink);background:var(--pot-mint)}
-:global([data-pot-shopper]) .panel .textButton {color:var(--pot-mint)}
+:global([data-pot-shopper]) .panel :is(.continue,.recheck) {color:var(--pot-ink);background:var(--pot-accent)}
+:global([data-pot-shopper]) .panel .textButton {color:var(--pot-accent)}
 :global([data-pot-shopper]) .panel :is(.costs div,.photoEvidence img) {background:var(--pot-panel)}
 :global([data-pot-shopper]) .panel button {background:var(--pot-panel);color:var(--pot-text);border-color:var(--pot-outline)}
-:global([data-pot-shopper]) .panel .paths button[aria-pressed=true] {background:var(--pot-selected);border-color:var(--pot-mint)}
+:global([data-pot-shopper]) .panel .paths button[aria-pressed=true] {background:var(--pot-selected);border-color:var(--pot-accent)}
