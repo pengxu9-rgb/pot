@@ -62,7 +62,7 @@ module.exports = function registerCandidateTests({ harness, config, stable, regi
     }
     for (const name of ['bootstrap', 'chat-list', 'bookmark-list']) {
       assert.equal(await entry.request(api + name, 'POST', { origin, body: '{ }',
-        cookie: 'test-only', authorization: 'test-only', 'x-pot-beta-principal': 'test-only' }), 200);
+        cookie: '__Host-pot_session=' + SESSION + '; test=only', authorization: 'test-only', 'x-pot-beta-principal': 'test-only' }), 200);
     }
     assert.equal(entry.forwarded.length, 6);
     assert.equal(entry.forwarded[0].path, shopper);
@@ -105,7 +105,7 @@ module.exports = function registerCandidateTests({ harness, config, stable, regi
       assert.equal(await entry.request(path,'GET',{origin}),404);
     assert.equal(entry.forwarded.length,0);
     for (const path of ['/',shopper]) assert.equal(await entry.request(path,'GET',{origin,[header]:'regular'}),200);
-    assert.equal(await post('ebay-invite-offers',body,{[header]:'regular',cookie:'forged'}),200);
+    assert.equal(await post('ebay-invite-offers',body,{[header]:'regular',cookie:'forged=1; __Host-pot_session='+SESSION}),200);
     for (const [name,payload] of [['bootstrap',{}],['chat-list',{}],['bookmark-list',{}],
       ['catalog/search',{q:'Pikachu',offset:0}],['catalog/card',{artwork_card_ids:['ja:TEST:1/1:normal']}]])
       assert.equal(await post(name,JSON.stringify(payload),{[header]:'candidate-graded'}),200);

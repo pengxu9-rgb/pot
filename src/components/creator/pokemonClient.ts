@@ -20,7 +20,7 @@ const ERRORS: Record<string, string> = {
   shopify_listing_unavailable:"This exact Shopify variant did not resolve. Its availability is unconfirmed; search again.",
   beta_usage_limit: "This beta has reached its usage limit. Please try again later.",
   beta_limit_unavailable: "The beta could not check its usage limit. Please try again shortly.",
-  beta_sign_in_required: "Your Pot session could not be read. Reload the page to continue.",
+  beta_sign_in_required: "You're signed out. Reload the page to sign in again.",
   browsing_beta_only: "This browsing beta supports catalog cards and saved preferences. Live listings, certificates and quotes are not enabled.",
   read_only_scope: "This private test only reads the approved listing. Certificate queries and quotes are disabled.",
   grade_review_required: "This listing's grading evidence needs review. It cannot be selected or quoted.",
