@@ -117,3 +117,15 @@ test('search-limit notices render the applicable wait for provider and local bud
  assert.equal(await ebayRetryNotice(reply('ebay_upstream_usage_limit','75')),'eBay is limiting requests. Try again in 2 minutes.');
  assert.equal(await ebayRetryNotice(reply('beta_usage_limit','7200')),'The eBay search limit was reached. Try again in 2 hours.');
 });
+
+// Live walkthrough (2026-12-08): eBay was the one platform the card hub checked only on request.
+test('in the card hub the printing panel searches eBay once when it opens, with the catalog search terms', async () => {
+ const calls=[];const h=panel(async(url,init)=>{calls.push(JSON.parse(init.body));return Response.json({mode:'live',offers:[],observedAt:new Date().toISOString()});});
+ const child=h.printing({card,grade:'10',autoSearch:true});
+ h.render(child.props);await new Promise(r=>setTimeout(r,0));h.render(child.props);h.render(child.props);
+ assert.equal(calls.length,1,'one search per opened panel, not one per render');
+ assert.match(calls[0].query,/Pikachu/,'the English name the catalog search terms use');assert.match(calls[0].query,/236\/190/);
+ const quiet=[];const g=panel(async(url,init)=>{quiet.push(init);return Response.json({mode:'live',offers:[],observedAt:new Date().toISOString()});});
+ g.render(g.printing({card,grade:'10'}).props);await new Promise(r=>setTimeout(r,0));
+ assert.equal(quiet.length,0,'outside the hub it still waits for Search eBay');
+});

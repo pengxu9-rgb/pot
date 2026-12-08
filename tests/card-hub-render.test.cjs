@@ -148,3 +148,30 @@ test("the shopper page takes the Buy&Ship route from the offer, and hides the ol
   const footer = source.slice(0, source.indexOf("<footer className={s.sheetFooter"));
   assert.match(footer.slice(footer.lastIndexOf("{a.sheet===\"compare\"")), /^\{a\.sheet==="compare"&&!hub&&/);
 });
+
+test("Watch says it is saving while the Watchlist is updated, instead of only dimming", () => {
+  const {h} = hub({watchPending: true});
+  const button = h.find(n => n.type === "button" && n.props["aria-pressed"] === false)[0];
+  assert.equal(button.props.disabled, true);assert.equal(button.props["aria-busy"], true);
+  assert.match(text(h.html), /Adding to Watchlist…/);
+  h.update({watching: true});
+  assert.match(text(h.html), /Removing…/);
+  h.update({watchPending: false});
+  assert.match(text(h.html), /In your Watchlist/);
+});
+
+test("the pin icon stays inside its sentence", () => {
+  const css = require("node:fs").readFileSync(require("node:path").resolve(__dirname, "../src/components/creator/pokemon/shopper/CardHub.module.css"), "utf8");
+  assert.match(css, /\.fine>svg\{display:inline-block;/);
+});
+
+test("reopening the hub for the same card reads Shopify again when closing cleared it; Stop sits with the composer", () => {
+  const fs = require("node:fs"), path = require("node:path");
+  const agent = fs.readFileSync(path.resolve(__dirname, "../src/components/creator/pokemon/shopper/MobileAgent.tsx"), "utf8");
+  const reopen = /function reopenCompare\(\)\{[\s\S]*?\n  \}/.exec(agent)?.[0] || "";
+  assert.match(reopen, /a\.setSheet\("compare"\)/);
+  assert.match(reopen, /a\.shopify\.released\?\.reason==="closed"[^;]*readShopifyAgain\(\)/);
+  assert.ok(agent.includes('onClick={()=>sameAnchor?reopenCompare():void researchSellerListings(card)}'));
+  const dock = fs.readFileSync(path.resolve(__dirname, "../src/components/creator/pokemon/shopper/PrivateWorkspace.module.css"), "utf8");
+  assert.match(dock, /\.dock>\.tool \{ display: flex; width: min\(100%, 710px\); margin-inline: auto; \}/);
+});

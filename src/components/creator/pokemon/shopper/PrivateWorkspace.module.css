@@ -133,4 +133,6 @@
   .composer, .composer button { transition: none; }
 }
 .dock .composer, .context { width: min(100%, 710px); margin-inline: auto; }
+/* "Stop this check" sits with the composer column, not in the gutter at the dock's edge. */
+.dock>.tool { display: flex; width: min(100%, 710px); margin-inline: auto; }
 .context { color: var(--pot-muted); font-size: 12px; margin-block: 0 4px; }

@@ -33,7 +33,7 @@ export default function PrivateShopper({partnerOrigin,...props}:Props) {
       setChoices(current=>({...current,grades:[id]}));
       return true;
     },
-    printingEbayOffers:independentEbay?(card:Card,grade:string,referenceArtwork?:ReactNode,comparisonSlot?:HTMLElement|null)=><PrintingEbayOffers card={card} grade={independentGrade||grade} standalonePage={props.ebayStandalonePage} referenceArtwork={referenceArtwork} comparisonSlot={comparisonSlot}/>:undefined,
+    printingEbayOffers:independentEbay?(card:Card,grade:string,referenceArtwork?:ReactNode,comparisonSlot?:HTMLElement|null)=><PrintingEbayOffers card={card} grade={independentGrade||grade} standalonePage={props.ebayStandalonePage} referenceArtwork={referenceArtwork} comparisonSlot={comparisonSlot} autoSearch={!!props.cardHub}/>:undefined,
     allowsEbayGrade:(grade:string)=>(choices.markets===null || choices.markets.includes("ebay_us")) && (choices.grades===null || choices.grades.includes("PSA:"+grade)),
     showFee:choices.estimateSnkrdunkFee,
     showShopify:choices.markets===null||choices.markets.includes("shopify"),

@@ -2,7 +2,7 @@
 import {useEffect,useRef,useState,type ComponentType} from "react";
 import type {WorkspaceProps, ListingFilters} from "./PrivateWorkspace";
 import Link from "next/link";
-import {ArrowUp,ArrowUpRight,ArrowRight,Bookmark,Check,ChevronDown,Clock3,Columns2,Heart,MessageCircle,Plus,RefreshCw,Search,Settings2,ShieldCheck,Sparkles,X,Square} from "lucide-react";
+import {ArrowUp,ArrowUpRight,ArrowRight,Bookmark,BookmarkCheck,Check,ChevronDown,Clock3,Columns2,Heart,MessageCircle,Plus,RefreshCw,Search,Settings2,ShieldCheck,Sparkles,X,Square} from "lucide-react";
 import type {Research} from "@/lib/pokemon/commerceTypes";
 import type {Card,ChatMessage} from "@/lib/pokemon/types";
 import {CurrentCards,CatalogArtwork} from "../live/LiveCollector";
@@ -34,6 +34,7 @@ const {handoffView,mercariManualHandoffAvailable,bnsSandboxAvailable,bnsSandboxL
 const {sellerView}=require("@/lib/pokemon/sellerEvidence.cjs");
 const {sourceReadAllowed}=require("@/lib/pokemon/sourceReadiness.cjs");
 const {hubQuotable:hubQuotableOffer}=require("@/lib/pokemon/cardHubOffers.cjs");
+const {englishName}=require("@/lib/pokemon/englishName.cjs");
 const {comparisonRecords,canChooseComparison}=require("@/lib/pokemon/comparisonRecords.cjs");
 const {mergeResearch,currencyForView}=require("@/lib/pokemon/shopifyCatalog.cjs");
 const {shopifyCoverage}=require("@/lib/pokemon/shopifyCoverage.cjs");
@@ -107,6 +108,12 @@ export default function MobileAgent({Workspace,listingFilters,marketReadPreview=
   const arrival=useRef<{card:string;first:"shopify"|"primary"}|null>(null),primaryHere=!!a.card&&a.flow.research?.card_id===a.card.card_id,shopifyHere=!!a.card&&liveShopify?.card_id===a.card.card_id;
   if(!primaryHere&&!shopifyHere){if(!shopifyReleased)arrival.current=null;}else if(arrival.current?.card!==a.card!.card_id)arrival.current={card:a.card!.card_id,first:shopifyHere&&!primaryHere?"shopify":"primary"};
   const channelRows:any[]=comparisonChannels(f.research)?.rows||[];
+  // Reopening the card hub for the card already on screen. Closing the sheet clears the Shopify rows by design; read
+  // them again so the hub is whole (live walkthrough 2026-12-08: 21 offers became 4 until "Refresh Shopify").
+  function reopenCompare(){
+    a.setSheet("compare");
+    if(cardHub&&shopifyEnabled&&!a.shopify.research&&a.shopify.released?.reason==="closed")readShopifyAgain();
+  }
   function readShopifyAgain(){if(a.card&&canMutate&&canReadShopify&&!a.shopify.hidden)void a.shopify.check(a.card.card_id,require("@/lib/pokemon/commerceChat.cjs").cardResearchQuery(a.card,!listingFilters?.customGrade&&f.grade?`PSA ${f.grade}`:""));}
   function channelState(source:string):{text:string;detail?:string;note?:string;tone?:"ok"|"warn"}{
     const row=channelRows.find(r=>r.source===source),seconds=row?.duration_ms!=null?` · ${(row.duration_ms/1000).toFixed(1)}s`:"",count=(n:number)=>`${n} ${n===1?"listing":"listings"}`;
@@ -160,14 +167,14 @@ export default function MobileAgent({Workspace,listingFilters,marketReadPreview=
     const saved=a.bookmarks.some(b=>b.card.card_id===card.card_id),current=message?.id===a.latestCatalogMessage?.id&&currentIds.has(card.card_id),
       reasons=message?.reasons?.[card.card_id]||[],blockers=message?.blockers?.[card.card_id]||[],variant=card.card_id.split(":").slice(3).join(":"),sameAnchor=a.card?.card_id===card.card_id&&!!f.research;
     return <article className={s.product} key={card.card_id}>
-      <div className={s.productTop}><span><Sparkles size={13}/>{draft?(a.draft?.catalogOnly?"Catalog search result":"Catalog printing choice"):"Catalog recommendation"}</span><button aria-label={`${saved?"Remove":"Save"} ${card.name} ${card.collector_number} ${saved?"from":"to"} shortlist`} aria-pressed={saved} disabled={!canMutate} onClick={()=>void a.saveCard(card,message?.id)}><Heart size={18} fill={saved?"currentColor":"none"}/></button></div>
-      <div className={s.productBody}><div className={s.catalogArtwork}><CatalogArtwork card={card}/></div><div className={s.productInfo}><span className={s.eyebrow}>{card.language==="ja"?"JAPANESE":card.language==="en"?"ENGLISH":card.language.toUpperCase()}</span><h2>{card.name}</h2><p>{card.set_name||card.set_code}<br/>{card.set_code} · {card.collector_number}</p><small>{card.rarity&&card.rarity!=="None"?card.rarity:"Rarity unreported"}</small><span className={s.grade}>Printing: {variantLabel(variant)}</span></div></div>
+      <div className={s.productTop}><span><Sparkles size={13}/>{draft?(a.draft?.catalogOnly?"Catalog search result":"Catalog printing choice"):"Catalog recommendation"}</span><button aria-label={`${saved?"Remove":cardHub?"Watch":"Save"} ${card.name} ${card.collector_number} ${saved?"from":"to"} ${cardHub?"Watchlist":"shortlist"}`} title={cardHub?(saved?"In your Watchlist":"Watch"):undefined} aria-pressed={saved} disabled={!canMutate} onClick={()=>void a.saveCard(card,message?.id)}>{cardHub?(saved?<BookmarkCheck size={18}/>:<Bookmark size={18}/>):<Heart size={18} fill={saved?"currentColor":"none"}/>}</button></div>
+      <div className={s.productBody}><div className={s.catalogArtwork}><CatalogArtwork card={card}/></div><div className={s.productInfo}><span className={s.eyebrow}>{card.language==="ja"?"JAPANESE":card.language==="en"?"ENGLISH":card.language.toUpperCase()}</span><h2>{card.name}</h2>{englishName(card)&&<span lang="en" className={s.englishName}>{englishName(card)}</span>}<p>{card.set_name||card.set_code}<br/>{card.set_code} · {card.collector_number}</p><small>{card.rarity&&card.rarity!=="None"?card.rarity:"Rarity unreported"}</small><span className={s.grade}>Printing: {variantLabel(variant)}</span></div></div>
       {reasons.length>0&&<div className={s.reasons}>{reasons.slice(0,3).map((reason,i)=><p key={i}><Check size={13}/>{reason}</p>)}</div>}
       {(blockers.length>0||card.title_review||card.identity_review)&&<div className={s.evidenceNotice}><strong>Catalog evidence needs review</strong><p>{result?.next_step?.prompt||"Inspect the record before confirming a catalog target."}</p>{blockers.length>0&&<details><summary>Recorded limitations</summary>{blockers.map(v=><p key={v}>{v.replaceAll("_"," ")}</p>)}</details>}</div>}
       {current&&feedbackAllowed&&<div className={s.cardActions}><button disabled={!canMutate} onClick={()=>void a.catalogAction({type:"feedback",card_id:card.card_id,reaction:"like"})}>More like this</button><button disabled={!canMutate} onClick={()=>void a.catalogAction({type:"feedback",card_id:card.card_id,reaction:"dismiss"})}>Dismiss</button><label><input type="checkbox" checked={a.compareIds.includes(card.card_id)} disabled={!canMutate} onChange={()=>a.toggleCompare(card.card_id)}/>Compare card</label></div>}
       {current&&message?.selectionAllowed&&!blockers.length&&<button className={s.catalogTarget} disabled={!canMutate||a.thread?.target?.card_id===card.card_id} onClick={()=>void a.catalogAction({type:"select",card_id:card.card_id})}>{a.thread?.target?.card_id===card.card_id?"Current catalog target":"Set catalog target"}</button>}
       {browsingBeta&&!readOnlyOffers&&<button className={s.secondary+" "+s.sellerAccess} disabled={busy} onClick={()=>a.setSheet("offers")}><Columns2 size={16}/>Why seller offers are off</button>}
-      {(!browsingBeta||readOnlyOffers)&&<button className={s.compareButton} disabled={sameAnchor?busy:!canMutate} onClick={()=>sameAnchor?a.setSheet("compare"):void researchSellerListings(card)}><Columns2 size={16}/>Compare buying options<ArrowRight size={16}/></button>}
+      {(!browsingBeta||readOnlyOffers)&&<button className={s.compareButton} disabled={sameAnchor?busy:!canMutate} onClick={()=>sameAnchor?reopenCompare():void researchSellerListings(card)}><Columns2 size={16}/>Compare buying options<ArrowRight size={16}/></button>}
       {current&&!result?.recommendation&&!result?.discovery?.comparison&&<Link href={"/creator/pokemon-collector/card/"+encodeURIComponent(card.card_id)+(a.thread?"?conversation="+encodeURIComponent(a.thread.id):"")}>Open current catalog details and credits</Link>}
       {draft&&a.draft?.catalogOnly&&<Link href={"/creator/pokemon-collector/card/"+encodeURIComponent(card.card_id)}>Open catalog details and credits</Link>}
     </article>;
@@ -190,6 +197,7 @@ export default function MobileAgent({Workspace,listingFilters,marketReadPreview=
         {Object.keys(a.feedback).length>0&&<details className={s.feedbackHistory}><summary>Your collecting feedback</summary>{Object.entries(a.feedback).map(([id,reaction])=><p key={id}><span>{reaction==="dismiss"?"Dismissed":"Liked"}: {a.cards.find(c=>c.card_id===id)?.name||id}</span><button disabled={!canMutate||!feedbackAllowed} onClick={()=>void a.catalogAction({type:"feedback",card_id:id,reaction:"clear"})}>Undo</button></p>)}</details>}
         {a.restoredResearchAnchor&&a.card&&<section className={s.evidenceNotice} aria-label="Restored research printing"><strong>{a.card.name} · {a.card.collector_number}</strong><p>Check this card for current seller listings.</p><button className={s.secondary} disabled={!canMutate} onClick={()=>void researchSellerListings(a.card!)}>Check fresh listings</button></section>}
         {a.thread?.target&&<p className={s.evidenceNotice}>Catalog target: {a.thread.target.catalog_target.name}. Physical card, seller price and availability remain unverified.</p>}
+        {a.sending&&a.pending==="agent"&&(a.thread?.messages.length??0)<=a.sending.after&&<div className={s.userMessage} data-sending=""><p>{a.sending.text}</p></div>}
         {busy&&<div className={s.typing} role="status"><Avatar small/><span>{busyText[a.pending]||"Checking…"}</span></div>}
         {a.localTurn&&!busy&&<><div className={s.userMessage}><p>{a.localTurn.asked}</p></div><div className={s.agentMessage}><div className={s.messageByline}><Avatar small/><span>Pot</span><small>{localize("Not saved to this chat",a.localTurn.lang)}</small></div><p>{a.localTurn.answer}</p></div></>}
         {a.notice&&!busy&&<p className={s.evidenceNotice} role="status">{a.notice}</p>}
@@ -236,7 +244,7 @@ export default function MobileAgent({Workspace,listingFilters,marketReadPreview=
   // Not gated on canMutate: that is false while any request runs, which took the Buy&Ship route away mid-quote.
   const hubQuotable=(offer:import("@/lib/pokemon/commerceTypes").Offer)=>hubQuotableOffer(offer,{sandboxReview,ready:a.ready,research:a.flow.research,
     cardId:a.card?.card_id,clock:listingClock,certificateResult:f.certificateResults[offer.offer_id]});
-  const cardIdentity=a.card&&<div className={s.compareIdentity+(listingFilters&&a.sheet==="compare"?" "+s.compactIdentity:"")}><div className={s.miniArtwork}>{syntheticResearch?<div className={s.noArtwork}>No artwork<span>Synthetic fixture</span></div>:<CatalogArtwork card={a.card} thumbnail={!!listingFilters&&a.sheet==="compare"}/>}</div><div>{listingFilters&&a.sheet==="compare"?<h2>{a.card.name}</h2>:<h3>{a.card.name}</h3>}<p>{a.card.collector_number} · {a.card.set_name||a.card.set_code}</p><span className={s.grade}>{a.card.language==="ja"?"Japanese":a.card.language==="en"?"English":a.card.language}</span> <span className={s.grade}>{variantLabel(a.card.card_id.split(":")[3])}</span></div></div>;
+  const cardIdentity=a.card&&<div className={s.compareIdentity+(listingFilters&&a.sheet==="compare"?" "+s.compactIdentity:"")}><div className={s.miniArtwork}>{syntheticResearch?<div className={s.noArtwork}>No artwork<span>Synthetic fixture</span></div>:<CatalogArtwork card={a.card} thumbnail={!!listingFilters&&a.sheet==="compare"}/>}</div><div>{listingFilters&&a.sheet==="compare"?<h2>{a.card.name}</h2>:<h3>{a.card.name}</h3>}{englishName(a.card)&&<span lang="en" className={s.englishName}>{englishName(a.card)}</span>}<p>{a.card.collector_number} · {a.card.set_name||a.card.set_code}</p><span className={s.grade}>{a.card.language==="ja"?"Japanese":a.card.language==="en"?"English":a.card.language}</span> <span className={s.grade}>{variantLabel(a.card.card_id.split(":")[3])}</span></div></div>;
   // The Buy&Ship quote review with its order form, shown in the forwarder sheet or, with the card hub, inside the offer detail.
   const sandboxReviewPanel=(stay:boolean)=>!(f.receipt&&f.chosen&&a.card)?null:<BnsReview key={f.receipt!.product_url} receipt={f.receipt!} selectedOffer={f.chosen!} selectionExpiresAt={f.selection?.expires_at} clock={f.clock} variantKey={f.variantKey} variantExpired={f.variantExpired} onChooseVariant={f.pickVariant} onContinue={()=>void a.prepareHandoff(f.chosen!.offer_id,stay)} onRefresh={()=>void researchSellerListings(a.card!)} pending={busy} allowManual country={f.country} region={f.region} bnsSandboxPreview sandboxOrderAvailable={!!orderReview}>
             {orderReview && f.receipt!.quote && f.receipt!.sandbox_order_recipient && <BnsSandboxOrder independentCheckout={a.temporaryComparison} conversationId={a.thread?.id} buyerBudget={hasBudget(a.budget,a.budgetCurrency)?{subunit_amount:a.budget!,currency:a.budgetCurrency!}:undefined} recipient={f.receipt!.sandbox_order_recipient} key={orderReview} partition={orderPartition!} review={orderReview} quote={f.receipt!.quote.buyship}
@@ -292,7 +300,7 @@ export default function MobileAgent({Workspace,listingFilters,marketReadPreview=
           {hub&&<CardHub identity={null} offers={matchingOffers} research={f.research} cardId={a.card.card_id} clock={listingClock} certificateResults={f.certificateResults}
             requestedPsaGrade={listingFilters?.customGrade?"":f.grade} gradeLabel={listingFilters?.customGrade?"Your filter":f.grade?`PSA ${f.grade}`:"Any grade"}
             shipToLabel={shipToLabel+(f.country==="US"&&f.region?" · "+f.region:"")} budget={hubBudget} budgetLabel={hubBudget?money(hubBudget.minor,hubBudget.currency):"Not set"}
-            watching={a.bookmarks.some(b=>b.card.card_id===a.card!.card_id)} onWatch={canMutate?()=>void a.saveCard(a.card!):undefined} onEditTerms={()=>a.setSheet("preferences")}
+            watching={a.bookmarks.some(b=>b.card.card_id===a.card!.card_id)} watchPending={a.pending==="save"} onWatch={canMutate?()=>void a.saveCard(a.card!):undefined} onEditTerms={()=>a.setSheet("preferences")}
             history={saleRead?(saleRead.reference||saleRead.pending||saleRead.error?saleHistory:<button type="button" className={s.secondary} onClick={()=>saleRead.onRead?.({history_grade:"Ungraded"})}>Check sold prices</button>):undefined}
             filters={listingFilters?.controls} marketChecks={channelStrip||undefined}
             notices={<>{busy&&<p role="status">Checking seller listings…</p>}{hasSandboxOffer&&!quoteReady&&<div><p role="status">Choose where to ship before getting an exact price.</p>{quoteDestination}</div>}</>}

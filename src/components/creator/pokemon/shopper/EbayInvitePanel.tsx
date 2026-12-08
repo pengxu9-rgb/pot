@@ -71,13 +71,15 @@ function errorMessage(status: number) {
   return "eBay search is temporarily unavailable. Try again in a moment.";
 }
 
-export function PrintingEbayOffers({card,grade="",standalonePage=false,referenceArtwork,comparisonSlot}:{card:Card;grade?:string;standalonePage?:boolean;referenceArtwork?:ReactNode;comparisonSlot?:HTMLElement|null}) {
+// autoSearch: search once when the panel opens for a printing (the card hub), instead of waiting for "Search eBay".
+// Live walkthrough (2026-12-08): eBay was the one platform the hub checked only on request.
+export function PrintingEbayOffers({card,grade="",standalonePage=false,referenceArtwork,comparisonSlot,autoSearch=false}:{card:Card;grade?:string;standalonePage?:boolean;referenceArtwork?:ReactNode;comparisonSlot?:HTMLElement|null;autoSearch?:boolean}) {
   const target=printingSearch(card,grade);
   if(!target)return null;
-  return <EbayInvitePanel key={card.card_id+"|"+target.query} mode="live" printing={target} standalonePage={standalonePage} referenceArtwork={referenceArtwork} comparisonSlot={comparisonSlot}/>;
+  return <EbayInvitePanel key={card.card_id+"|"+target.query} mode="live" printing={target} standalonePage={standalonePage} referenceArtwork={referenceArtwork} comparisonSlot={comparisonSlot} autoSearch={autoSearch}/>;
 }
 
-export default function EbayInvitePanel({mode,printing,standalonePage=false,referenceArtwork,comparisonSlot}:{mode:Results["mode"];printing?:ReturnType<typeof printingSearch>;standalonePage?:boolean;referenceArtwork?:ReactNode;comparisonSlot?:HTMLElement|null}) {
+export default function EbayInvitePanel({mode,printing,standalonePage=false,referenceArtwork,comparisonSlot,autoSearch=false}:{mode:Results["mode"];printing?:ReturnType<typeof printingSearch>;standalonePage?:boolean;referenceArtwork?:ReactNode;comparisonSlot?:HTMLElement|null;autoSearch?:boolean}) {
   const [query, setQuery] = useState("");
   const [state, setState] = useState<SearchState>({ status: "ready" });
   const request = useRef<AbortController | null>(null);
@@ -119,6 +121,13 @@ export default function EbayInvitePanel({mode,printing,standalonePage=false,refe
       document.removeEventListener("visibilitychange", checkFreshness);
     };
   }, [state]);
+
+  // One search per opened printing panel (it is keyed by card and query). A page coming back from the back/forward
+  // cache is cleared above and waits for the shopper.
+  useEffect(() => {
+    if (autoSearch && printing?.query) void readPage(printing.query, 0);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   async function search(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
