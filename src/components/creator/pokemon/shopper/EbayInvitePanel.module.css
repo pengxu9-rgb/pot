@@ -266,3 +266,5 @@
   color: inherit;
   text-decoration: underline;
 }
+/* Inside the shopper the links follow the vault accent; the shell's --green is the "check passed" colour. */
+:global([data-pot-shopper]) :is(.back,.listingLink) {color:var(--pot-accent,#f5c451)}
