@@ -102,6 +102,10 @@ const SENTENCES = [
     '要查价格，请写出一张具体的卡：卡名、系列编号和卡号，不要加 AR、SAR 这类稀有度标记，例如“ピカチュウ SV2a 173/165”或“Charizard ex SV2a 201/165”。我找到卡后，“Compare buying options”会显示卖家报价，有数据时也会显示近期成交价。',
     '要查價格，請寫出一張具體的卡：卡名、系列編號和卡號，不要加 AR、SAR 這類稀有度標記，例如「ピカチュウ SV2a 173/165」或「Charizard ex SV2a 201/165」。我找到卡後，「Compare buying options」會顯示賣家報價，有資料時也會顯示近期成交價。',
     '価格を調べるには、カード名・セット記号・カード番号で1枚を指定してください。AR や SAR などのレアリティ表記は付けずに、例えば「ピカチュウ SV2a 173/165」や「Charizard ex SV2a 201/165」のように書いてください。見つかったら「Compare buying options」で出品価格と、ある場合は最近の成約価格を表示します。'],
+  ['Search with the card’s name, set code and number as printed at the bottom of the card, for example “Charizard ex SV4a 349/190” or “ピカチュウ SV2a 173/165”. Leave out rarity marks such as SAR and grades such as PSA 10: you choose the grade when you compare offers. Your next message starts a new search.',
+    '请按卡牌底部印的卡名、系列编号和卡号来搜，例如“Charizard ex SV4a 349/190”或“ピカチュウ SV2a 173/165”。不要加 SAR 这类稀有度标记或 PSA 10 这类评级：评级在比较报价时再选。你的下一条消息会开始新的搜索。',
+    '請按卡牌底部印的卡名、系列編號和卡號來搜，例如「Charizard ex SV4a 349/190」或「ピカチュウ SV2a 173/165」。不要加 SAR 這類稀有度標記或 PSA 10 這類評級：評級在比較報價時再選。你的下一則訊息會開始新的搜尋。',
+    'カード下部に印刷されたカード名・セット記号・カード番号で検索してください（例：「Charizard ex SV4a 349/190」「ピカチュウ SV2a 173/165」）。SAR などのレアリティ表記や PSA 10 などのグレードは付けないでください。グレードは出品を比べるときに選べます。次のメッセージから新しい検索になります。'],
   ['No current catalog record matches all requested card details. Check the name, language, printed release code and collector number, then try again.',
     '目录里没有完全符合这些条件的卡。请检查卡名、语言、系列编号和卡号后再试。', '目錄裡沒有完全符合這些條件的卡。請檢查卡名、語言、系列編號和卡號後再試。',
     '条件をすべて満たすカードがカタログにありません。カード名・言語・セット記号・カード番号を確認して、もう一度お試しください。'],
@@ -244,6 +248,10 @@ const TEMPLATES = [
     'zh-Hans': `我没法用“${k(m[1])}”来缩小当前结果，所以结果没有变。`,
     'zh-Hant': `我沒辦法用「${k(m[1])}」來縮小目前結果，所以結果沒有變。`,
     ja: `「${k(m[1])}」では今の結果を絞り込めなかったので、結果は変わっていません。`})[lang]],
+  [/I couldn’t find “(.+?)” in Pot’s catalog\./gu, (lang, m, k) => ({
+    'zh-Hans': `我在 Pot 的目录里没找到“${k(m[1])}”。`,
+    'zh-Hant': `我在 Pot 的目錄裡沒找到「${k(m[1])}」。`,
+    ja: `Pot のカタログで「${k(m[1])}」が見つかりませんでした。`})[lang]],
   [/Here (?:is one source-backed option|are (\d+) source-backed options) for your collection\. Save any you want to revisit, or tell me what to change\./gu, (lang, m) => {
     const n = m[1] || '1';
     return ({'zh-Hans': `这里有 ${n} 个有来源依据的选项。想之后再看的可以保存，或者告诉我要改什么。`,

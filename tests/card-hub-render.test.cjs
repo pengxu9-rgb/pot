@@ -106,3 +106,45 @@ test("the hub hands the Watchlist one list per settled check, not one per render
   h.update({offers: offers.filter(o => o.offer_id !== "ebay-1035")});
   assert.equal(listed.length, 2);
 });
+
+// Live walkthrough (2026-12-08) follow-ups.
+const snkrCheck = Object.assign(candidate("snkr-check"), {source: "snkrdunk", url: "https://snkrdunk.com/apparels/3", price_minor: 44999, currency: "JPY"});
+
+test("while the exact price is being got, the offer stays on Buy&Ship with the getting step, not the listing link", () => {
+  const panel = offer => offer.offer_id === "snkr-152k" ? {exact: false, node: "PANEL-GETTING"} : null;
+  const {h} = hub({quotePanel: panel});
+  rowFor(h, "snkr-152k").props.onOpen();
+  h.update({busy: true});
+  const page = text(h.html);
+  assert.match(page, /Buy&amp;Ship buys it for you/);
+  assert.match(page, /Estimated price ~¥157,320.*PANEL-GETTING/);
+  assert.doesNotMatch(page, /Buy on SNKRDUNK|Item price/);
+});
+
+test("a list price with SNKRDUNK's fee says so, and the listing's detail gives both prices", () => {
+  const {h} = hub({offers: [snkr, snkrCheck], quotable: o => o.offer_id === "snkr-152k"});
+  assert.match(text(h.html), /~¥157,320 with 3.5% fee · ¥152,000 item/);
+  rowFor(h, "snkr-check").props.onOpen();
+  h.update({});
+  const page = text(h.html);
+  assert.match(page, /Item price ¥44,999/);
+  assert.match(page, /About ¥46,574 with SNKRDUNK’s 3.5% fee \(¥1,575\), as in the list\./);
+});
+
+test("an offer that needs checking says why it has no exact price, instead of promising more forwarders", () => {
+  const {h} = hub({offers: [snkr, snkrCheck], quotable: o => o.offer_id === "snkr-152k"});
+  rowFor(h, "snkr-check").props.onOpen();
+  h.update({});
+  const page = text(h.html);
+  assert.match(page, /No exact price for this one yet: Pot asks Buy&amp;Ship only about listings it can match to your card/);
+  assert.doesNotMatch(page, /More forwarders are on the way|Get exact price/);
+});
+
+test("the shopper page takes the Buy&Ship route from the offer, and hides the old sheet footer under the hub", () => {
+  const source = require("node:fs").readFileSync(require("node:path").resolve(__dirname, "../src/components/creator/pokemon/shopper/MobileAgent.tsx"), "utf8");
+  const quotable = /const hubQuotable=[^;]+;/.exec(source)?.[0] || "";
+  assert.match(quotable, /hubQuotableOffer\(/);
+  assert.doesNotMatch(quotable, /canMutate|busy/, "a running request must not take the route away");
+  const footer = source.slice(0, source.indexOf("<footer className={s.sheetFooter"));
+  assert.match(footer.slice(footer.lastIndexOf("{a.sheet===\"compare\"")), /^\{a\.sheet==="compare"&&!hub&&/);
+});

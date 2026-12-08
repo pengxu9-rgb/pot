@@ -7,6 +7,8 @@ const {comparisonQuality} = require("./comparisonQuality.cjs");
 const {sellerView} = require("./sellerEvidence.cjs");
 const {snkrdunkReferenceEstimate} = require("./shopperOfferFilters.cjs");
 const {money} = require("./mobileAgent.cjs");
+const {bnsSandboxListingAllowed} = require("./bnsChatState.cjs");
+const {sourceReadAllowed} = require("./sourceReadiness.cjs");
 
 const PLATFORMS = {snkrdunk: "SNKRDUNK", mercari: "Mercari JP", shopify: "Shopify", ebay: "eBay", ebay_us: "eBay"};
 const FIELD_NAMES = {language: "language", set_code: "set", collector_number: "number", finish: "finish", edition: "edition"};
@@ -60,6 +62,27 @@ function buyRoute(offer, {quotable, storeCheckout}) {
   return {kind: "link", label: "See listing ↗"};
 }
 
+// Whether the hub offers Buy&Ship's exact price for this offer. It reads the offer and the session, never whether a
+// request is running. Live walkthrough (2026-12-08): the route was gated on "nothing in flight", so pressing Get exact
+// price flipped the offer to the listing link with its bare item price and the "getting" step never showed. The
+// buttons disable themselves while busy, and the quote request keeps its own checks.
+function hubQuotable(offer, {sandboxReview, ready, research, cardId, clock, certificateResult}) {
+  return !!(sandboxReview && ready === true && cardId && sourceReadAllowed(research, offer?.source) &&
+    bnsSandboxListingAllowed(offer, cardId, clock, certificateResult));
+}
+
+// Why a SNKRDUNK or Mercari offer has no Buy&Ship route, or null where it has one (or is not forwarded at all).
+// Live walkthrough (2026-12-08): an offer that needs checking said only "More forwarders are on the way".
+function unquotedReason(row) {
+  if (!row || !FORWARDED.includes(row.offer?.source) || row.route?.kind === "forwarder") return null;
+  if (row.section === "sold") return "This listing is sold, so there is no price to get.";
+  if (row.fresh?.stale) return "No exact price for this one yet: its price and availability were checked too long ago. Refresh offers to check it again.";
+  if (row.section === "excluded") return "No exact price for this one: it isn’t the printing or grade you asked for.";
+  if (row.section === "review")
+    return `No exact price for this one yet: Pot asks Buy&Ship only about listings it can match to your card, and this one needs a check (${row.match?.text || "Needs a check before buying"}). Check the listing yourself, or open an exact match.`;
+  return "Buy&Ship can’t be asked about this listing right now. Refresh offers to check it again.";
+}
+
 function priceOf(offer) {
   return Number.isSafeInteger(offer?.price_minor) && typeof offer?.currency === "string" ? offer.price_minor : null;
 }
@@ -79,7 +102,9 @@ function row(entry, options) {
     seller: seller.label,
     price: minor === null ? null : {minor, currency: offer.currency, label: money(minor, offer.currency)},
     estimate: fee ? {minor: fee.estimatedMinor, currency: fee.currency, label: money(fee.estimatedMinor, fee.currency),
-      note: `Includes SNKRDUNK’s 3.5% fee (${money(fee.feeMinor, fee.currency)}); delivery is priced in the quote`} : null,
+      note: `Includes SNKRDUNK’s 3.5% fee (${money(fee.feeMinor, fee.currency)}); delivery is priced in the quote`,
+      // What the shopper pays SNKRDUNK when they buy on the site themselves.
+      siteNote: `About ${money(fee.estimatedMinor, fee.currency)} with SNKRDUNK’s 3.5% fee (${money(fee.feeMinor, fee.currency)}), as in the list`} : null,
     match: matchLine(offer, section, labels),
     reasons: labels,
     route: buyRoute(offer, {quotable: quotable(offer), storeCheckout}),
@@ -128,4 +153,4 @@ function hubHeadline(result, budget) {
   return lead;
 }
 
-module.exports = {cardHubOffers, hubHeadline, platformLabel, buyRoute};
+module.exports = {cardHubOffers, hubHeadline, platformLabel, buyRoute, hubQuotable, unquotedReason};

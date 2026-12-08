@@ -75,3 +75,41 @@ test("the list never edits the offers it is given", () => {
   cardHubOffers(offers, {cardId, clock, requestedPsaGrade: "10", quotable});
   assert.equal(JSON.stringify(offers), before);
 });
+
+// Live walkthrough (2026-12-08) follow-ups: the quote route, the SNKRDUNK fee label and the reason an offer has no quote.
+const {hubQuotable, unquotedReason} = require("../src/lib/pokemon/cardHubOffers.cjs");
+const {readiness} = require("./sourceReadinessSamples.cjs");
+const enabled = () => ({mode: "on_demand_research", source_readiness: readiness().map(r => r.source === "ebay_us" ? r :
+  {...r, status: "enabled", method: "crawl", listing_read_enabled: true, blocker: null, photo_display: "authorized_only"})});
+
+test("the Buy&Ship route reads the offer and the session, never whether a request is running", () => {
+  const session = {sandboxReview: true, ready: true, research: enabled(), cardId, clock};
+  assert.equal(hubQuotable(snkr, session), true);
+  assert.equal(hubQuotable(snkr, {...session, pending: "handoff", busy: true}), true, "a running quote keeps its route");
+  assert.equal(hubQuotable(snkr, {...session, ready: false}), false);
+  assert.equal(hubQuotable(snkr, {...session, sandboxReview: false}), false);
+  assert.equal(hubQuotable(snkr, {...session, research: {mode: "on_demand_research"}}), false, "a source not reported as read is never quoted");
+  const stale = listing("snkr-stale", {source: "snkrdunk", url: "https://snkrdunk.com/apparels/9", fresh_until: "2026-11-02T23:59:59Z"});
+  assert.equal(hubQuotable(stale, session), false, "a listing whose check has gone stale is not quoted");
+  assert.equal(hubQuotable(shopify, session), false);
+});
+
+test("an unquoted SNKRDUNK or Mercari offer says why; a quoted one and other platforms say nothing", () => {
+  const stale = listing("snkr-stale", {source: "snkrdunk", url: "https://snkrdunk.com/apparels/9", fresh_until: "2026-11-02T23:59:59Z"});
+  const quotedOnly = offer => offer.offer_id === "snkr-152k";
+  const r = cardHubOffers([...offers, stale], {cardId, clock, requestedPsaGrade: "10", quotable: quotedOnly});
+  const by = id => [...r.exact, ...r.check, ...r.other].find(x => x.id === id);
+  assert.equal(unquotedReason(by("snkr-152k")), null);
+  assert.match(unquotedReason(by("mercari-139k")), /only about listings it can match to your card, and this one needs a check \(.+\)/);
+  assert.match(unquotedReason(by("snkr-psa9")), /isn’t the printing or grade you asked for/);
+  assert.match(unquotedReason(by("snkr-stale")), /checked too long ago\. Refresh offers/);
+  assert.equal(unquotedReason(by("shop-1049")), null);
+  assert.equal(unquotedReason(by("ebay-1035")), null);
+  const none = cardHubOffers(offers, {cardId, clock, requestedPsaGrade: "10", quotable: () => false});
+  assert.match(unquotedReason(none.exact.find(x => x.id === "snkr-152k")), /can’t be asked about this listing right now/);
+});
+
+test("the SNKRDUNK fee estimate is said the same way in the list and on the listing's own site", () => {
+  const r = cardHubOffers([snkr], {cardId, clock, requestedPsaGrade: "10", quotable});
+  assert.equal(r.exact[0].estimate.siteNote, "About ¥157,320 with SNKRDUNK’s 3.5% fee (¥5,320), as in the list");
+});

@@ -4,7 +4,7 @@ const commerceHistory=require('./commerceHistory.cjs');
 const {assertBudget}=require('./shopperOrderBudget.cjs');
 const {chatSummary}=require('./conversationNavigation.cjs');
 const {comparisonRecords}=require('./comparisonRecords.cjs');
-const {conversationText,explicitQuestion,titleSpecies}=require('./conversationText.cjs');
+const {conversationText,explicitQuestion,titleSpecies,emptyResult}=require('./conversationText.cjs');
 const {keptGrade,withoutPsaGrade}=require('./chatGrade.cjs');
 const {catalogNames,namesNotice}=require('./chineseNames.cjs');
 const {catalogChatRequest}=require('./catalogChatRequest.cjs');
@@ -102,7 +102,13 @@ function assistantReply(workspace,action,now,shown) {
     :marketQuestion?'To check a price, name one exact card by its name, set code and number, without a rarity mark such as AR or SAR, for example “ピカチュウ SV2a 173/165” or “Charizard ex SV2a 201/165”. I’ll find it, then Compare buying options shows seller asks and, where available, recent sold prices.'
     :r?.next_step?.prompt;
   const comparisonNeedsRefresh=action?.type==='preferences'&&!!r?.discovery?.comparison;
+  // Nothing was found and the catalog asks for scope in its own words (conversationText.cjs emptyResult). Say so in
+  // the shopper's words and how to search; the next message starts a new search.
+  const searched=Array.from(String(shown??(action?.type==='ask'?action.question:action?.text)??'').trim()).slice(0,80).join('');
+  const notFound=!unprovenSuffix&&!marketQuestion&&emptyResult(r)&&['ask','reply'].includes(action?.type)&&searched
+    ?'I couldn’t find “'+searched+'” in Pot’s catalog. '+NOT_FOUND_HINT:null;
   if(!r)text=workspace.next_step?.prompt||'No catalog result was confirmed. Restate your card request to continue.';
+  else if(notFound)text=notFound;
   else if(r.status==='catalog_target_selected')text='You’ve set '+r.selected_catalog_target.name+' as your current catalog target. Physical copy, price and availability remain unverified.';
   // The catalog could not use the reply and returns the earlier results unchanged. Say that, name the text, and say
   // how to look up a different card; the bare prompt beside the same cards read as the message being ignored.
@@ -128,6 +134,7 @@ function assistantReply(workspace,action,now,shown) {
     comparison:copy(r?.discovery?.comparison||null),comparisonNeedsRefresh,coverage:copy(r?.discovery?.coverage||null),
     blockers:copy(r?.card_selection_blockers||{}),selectionAllowed:r?.selection_allowed===true};
 }
+const NOT_FOUND_HINT='Search with the card’s name, set code and number as printed at the bottom of the card, for example “Charizard ex SV4a 349/190” or “ピカチュウ SV2a 173/165”. Leave out rarity marks such as SAR and grades such as PSA 10: you choose the grade when you compare offers. Your next message starts a new search.';
 const NEW_CARD_HINT='To look up a different card, type “New question:” followed by its name, set code and number (for example “New question: Pikachu SV2a 025/165”), or start a new chat.';
 function previousCatalogAnswer(messages){
   return messages.findLast(message=>message.role==='assistant'&&message.status==='accepted'&&!message.commerce);
