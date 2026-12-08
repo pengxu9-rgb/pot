@@ -431,10 +431,9 @@
 :global([data-pot-shopper]) .transcript .productTop>span {font-family:var(--pot-mono);font-size:11px;font-weight:500;letter-spacing:.04em;color:var(--pot-dim)}
 :global([data-pot-shopper]) .transcript .productTop>button {display:inline-flex;align-items:center;justify-content:center;width:40px;height:40px;border-radius:12px;color:var(--pot-muted);background:transparent}
 :global([data-pot-shopper]) .transcript .productTop>button[aria-pressed=true] {color:var(--pot-accent)}
-:global([data-pot-shopper]) .transcript .productBody {grid-template-columns:72px minmax(0,1fr);gap:12px;align-items:center;padding:0}
-:global([data-pot-shopper]) .transcript .product .catalogArtwork>div {height:100px;border-radius:6px;font-size:10px;line-height:1.35;padding:6px;text-align:center;flex-direction:column;gap:4px}
-:global([data-pot-shopper]) .transcript .product .catalogArtwork>div button {padding:0;border:0;background:none;color:var(--pot-accent);font-size:10px;text-decoration:underline}
-:global([data-pot-shopper]) .transcript .product .catalogArtwork img {max-height:88px!important}
+/* Artwork keeps the pre-vault 112x160 box: no-scan, retry and credited-reference states need that room. */
+:global([data-pot-shopper]) .transcript .productBody {grid-template-columns:112px minmax(0,1fr);gap:14px;align-items:start;padding:0}
+:global([data-pot-shopper]) .transcript .product .catalogArtwork>div {border-radius:6px}
 /* Artwork notes (shared finish, still previews) are buyer cautions: keep them readable. */
 :global([data-pot-shopper]) .transcript .product .catalogArtwork>p {margin:6px 0 0!important;font-size:11px!important;line-height:1.4!important;color:var(--pot-muted)!important}
 :global([data-pot-shopper]) .transcript .productInfo .eyebrow {font-family:var(--pot-mono);font-size:10px;font-weight:500;letter-spacing:.06em;color:var(--pot-dim)}
@@ -452,8 +451,10 @@
 :global([data-pot-shopper]) .transcript .product>a {flex:0 0 auto;margin-top:12px;font-size:13px;color:var(--pot-muted);text-decoration:underline;text-underline-offset:3px}
 :global([data-pot-shopper]) .transcript .product>a:hover {color:var(--pot-text)}
 :global([data-pot-shopper]) .transcript .product .evidenceNotice {margin-top:10px}
-:global([data-pot-shopper]) .coverageNote {font-size:12px;color:var(--pot-dim)}
-:global([data-pot-shopper]) :is(.evidenceNotice,.scopeNote,.sessionState) {border-radius:12px;border-color:var(--pot-line-soft)}
+:global([data-pot-shopper]) .coverageNote {font-size:12px!important;color:var(--pot-dim)!important}
+:global([data-pot-shopper]) :is(.evidenceNotice,.scopeNote,.sessionState) {border-radius:12px;border-color:var(--pot-line)}
+:global([data-pot-shopper]) .channelStrip li.channelWarn span {color:var(--pot-warning)}
+:global([data-pot-shopper]) .channelStrip li .secondary {color:var(--pot-text)!important}
 :global([data-pot-shopper]) .messageByline small {color:var(--pot-dim);font-weight:400}
 :global([data-pot-shopper]) .userMessage>p {border-radius:18px 18px 6px 18px;padding:10px 14px}
 :global([data-pot-shopper]) .sheet {border-color:var(--pot-line);border-radius:18px}
