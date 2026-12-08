@@ -31,6 +31,8 @@ export type CardHubProps={
   onListed?:(list:{exact:Row[]})=>void;
   // Called when the shopper leaves to buy on the listing's own site, so Orders can ask whether they bought it.
   onOutside?:(offer:Offer,platform:string,url:string)=>void;
+  // The exact-price step for a forwarder offer once it has started; exact: it shows the delivered total, so the estimate steps aside.
+  quotePanel?:(offer:Offer,back:()=>void)=>{node:ReactNode;exact:boolean}|null;
 };
 
 const ROUTE_TEXT:Record<RouteKind,{title:string;note:(row:Row)=>string}>={
@@ -74,15 +76,16 @@ function OfferRow({row,onOpen,accent}:{row:Row;onOpen:()=>void;accent?:boolean})
   </button></li>;
 }
 
-function OfferDetail({row,research,clock,quotable,storeCheckout,onBack,onQuote,onStoreCheckout,onOutside,deliveryPreview,busy,shipToLabel,onEditTerms}:{
+function OfferDetail({row,research,clock,quotable,storeCheckout,onBack,onQuote,onStoreCheckout,onOutside,quotePanel,deliveryPreview,busy,shipToLabel,onEditTerms}:{
   row:Row;research?:Research|null;clock:number;quotable:boolean;storeCheckout:boolean;onBack:()=>void;
-  onQuote?:(id:string)=>void;onStoreCheckout?:(offer:Offer)=>void;onOutside?:(offer:Offer,platform:string,url:string)=>void;deliveryPreview?:(offer:Offer)=>ReactNode;busy:boolean;
+  onQuote?:(id:string)=>void;onStoreCheckout?:(offer:Offer)=>void;onOutside?:(offer:Offer,platform:string,url:string)=>void;quotePanel?:CardHubProps["quotePanel"];deliveryPreview?:(offer:Offer)=>ReactNode;busy:boolean;
   shipToLabel:string;onEditTerms?:()=>void;
 }){
   const routes=routesFor(row,{quotable,storeCheckout});
   const [picked,setPicked]=useState<RouteKind|null>(null);
   const route=picked&&routes.includes(picked)?picked:routes[0];
   const link=listingLink(row.offer);
+  const panel=route==="forwarder"?quotePanel?.(row.offer,onBack)??null:null;
   const e=offerEvidence(row.offer,clock);
   const photos:{url:string}[]=row.offer.synthetic||!photosAllowed(research,row.offer.source)?[]:(e.listingPhotos||[]).slice(0,2);
   const grade=row.offer.grade;
@@ -121,11 +124,14 @@ function OfferDetail({row,research,clock,quotable,storeCheckout,onBack,onQuote,o
     </div>
 
     <div className={s.priceBox}>
-      <span className={s.priceLabel}>{route==="forwarder"?"Estimated price":"Item price"}</span>
-      <strong className={s.priceBig}>{row.estimate&&route==="forwarder"?`~${row.estimate.label}`:row.price?.label||"Price not reported"}</strong>
-      {route==="forwarder"&&row.estimate&&<p className={s.fine}>{row.estimate.note}.</p>}
-      {route==="forwarder"&&deliveryPreview?.(row.offer)}
-      {route==="forwarder"&&<>
+      {!panel?.exact&&<>
+        <span className={s.priceLabel}>{route==="forwarder"?"Estimated price":"Item price"}</span>
+        <strong className={s.priceBig}>{row.estimate&&route==="forwarder"?`~${row.estimate.label}`:row.price?.label||"Price not reported"}</strong>
+        {route==="forwarder"&&row.estimate&&<p className={s.fine}>{row.estimate.note}.</p>}
+        {route==="forwarder"&&!panel&&deliveryPreview?.(row.offer)}
+      </>}
+      {route==="forwarder"&&panel?.node}
+      {route==="forwarder"&&!panel&&<>
         <button type="button" className={s.primary} disabled={busy||!onQuote} onClick={()=>onQuote?.(row.id)}>Get exact price</button>
         <p className={s.fine}>Buy&amp;Ship answers in about 20 to 45 seconds. The exact price holds about 15 minutes and includes every fee you pay.</p>
       </>}
@@ -152,7 +158,7 @@ export default function CardHub(p:CardHubProps){
   useEffect(()=>{if(listedKey&&p.offers.length)p.onListed?.(list);},[listedKey]);
 
   if(open)return <div className={s.frame}><div className={s.hub}><OfferDetail row={open} research={p.research} clock={p.clock} quotable={p.quotable(open.offer)} storeCheckout={p.storeCheckout}
-    onBack={()=>setOpenId(null)} onQuote={p.onQuote} onStoreCheckout={p.onStoreCheckout} onOutside={p.onOutside} deliveryPreview={p.deliveryPreview} busy={p.busy}
+    onBack={()=>setOpenId(null)} onQuote={p.onQuote} onStoreCheckout={p.onStoreCheckout} onOutside={p.onOutside} quotePanel={p.quotePanel} deliveryPreview={p.deliveryPreview} busy={p.busy}
     shipToLabel={p.shipToLabel} onEditTerms={p.onEditTerms}/></div></div>;
 
   return <div className={s.frame}><div className={s.hub}>
