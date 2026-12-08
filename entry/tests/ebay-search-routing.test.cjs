@@ -288,10 +288,10 @@ test('sign-in endpoints need the same origin, the decision header and JSON; code
   for (const email of ['', 'not-an-email', 'a@b', 'x'.repeat(250) + '@example.com', ['a@example.com']])
     assert.equal(await auth(entry, '/auth/email/start', { email }, { session: '' }), 400);
   assert.equal(entry.emails.length, 0);
-  for (let i = 0; i < 3; i++) assert.equal(await auth(entry, '/auth/email/start', { email: 'same@example.com' }, { 'x-forwarded-for': '198.51.100.' + i }), 200);
-  assert.equal(await auth(entry, '/auth/email/start', { email: 'same@example.com' }, { 'x-forwarded-for': '198.51.100.9' }), 429);
-  for (let i = 0; i < 5; i++) await auth(entry, '/auth/email/start', { email: 'n' + i + '@example.com' }, { 'x-forwarded-for': '203.0.113.5' });
-  assert.equal(await auth(entry, '/auth/email/start', { email: 'n9@example.com' }, { 'x-forwarded-for': 'spoofed, 203.0.113.5' }), 429);
+  for (let i = 0; i < 3; i++) assert.equal(await auth(entry, '/auth/email/start', { email: 'same@example.com' }, { 'x-forwarded-for': '198.51.100.' + i + ', 35.191.0.1' }), 200);
+  assert.equal(await auth(entry, '/auth/email/start', { email: 'same@example.com' }, { 'x-forwarded-for': '198.51.100.9, 35.191.0.1' }), 429);
+  for (let i = 0; i < 5; i++) await auth(entry, '/auth/email/start', { email: 'n' + i + '@example.com' }, { 'x-forwarded-for': '203.0.113.5, 35.191.0.1' });
+  assert.equal(await auth(entry, '/auth/email/start', { email: 'n9@example.com' }, { 'x-forwarded-for': 'spoofed, 203.0.113.5, 35.191.0.1' }), 429);
   assert.equal(entry.emails.length, 8);
 });
 
@@ -303,11 +303,12 @@ test('an email provider failure says so and sets no challenge', async () => {
 
 test('each client address is held to its own POST limit; a spoofed X-Forwarded-For prefix does not escape it', async () => {
   const entry = harness();
-  for (let i = 0; i < 60; i++) assert.equal(await entry.request(existingApi, 'POST', { 'x-forwarded-for': 'spoof-' + i + ', 192.0.2.1' }), 200);
-  assert.equal(await entry.request(existingApi, 'POST', { 'x-forwarded-for': '192.0.2.1' }), 429);
+  // Google's front end appends "<client>, <front-end hop>"; the shared hop must never be the key.
+  for (let i = 0; i < 60; i++) assert.equal(await entry.request(existingApi, 'POST', { 'x-forwarded-for': 'spoof-' + i + ', 192.0.2.1, 35.191.0.1' }), 200);
+  assert.equal(await entry.request(existingApi, 'POST', { 'x-forwarded-for': '192.0.2.1, 35.191.0.1' }), 429);
   assert.match(entry.responses.at(-1).headers['Retry-After'], /^\d+$/);
-  assert.equal(await entry.request(existingApi, 'POST', { 'x-forwarded-for': '192.0.2.2' }), 200);
-  assert.equal(await entry.request(shopper, 'GET', { 'x-forwarded-for': '192.0.2.1' }), 200);
+  assert.equal(await entry.request(existingApi, 'POST', { 'x-forwarded-for': '192.0.2.2, 35.191.0.1' }), 200);
+  assert.equal(await entry.request(shopper, 'GET', { 'x-forwarded-for': '192.0.2.1, 35.191.0.1' }), 200);
 });
 
 test('sign-out clears the session; the sign-out page is served on its own path', async () => {
