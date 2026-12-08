@@ -1,0 +1,187 @@
+"use client";
+import {useState,type ReactNode} from "react";
+import {ArrowLeft,ArrowUpRight,Bookmark,BookmarkCheck,ChevronDown,ChevronUp,MapPin,RefreshCw} from "lucide-react";
+import type {Offer,Research} from "@/lib/pokemon/commerceTypes";
+import type {PsaVerification} from "../live/PsaCertificate";
+import s from "./CardHub.module.css";
+const {cardHubOffers,hubHeadline}=require("@/lib/pokemon/cardHubOffers.cjs");
+const {purchaseDestination}=require("@/lib/pokemon/purchaseLink.cjs");
+const {photosAllowed}=require("@/lib/pokemon/sourceReadiness.cjs");
+const {offerEvidence}=require("@/lib/pokemon/offerEvidence.cjs");
+
+type Money={minor:number;currency:string;label:string};
+type Row={id:string;offer:Offer;section:string;platform:string;seller:string;price:Money|null;estimate:(Money&{note:string})|null;
+  match:{tone:"ok"|"check"|"other";text:string};reasons:string[];route:{kind:"forwarder"|"store"|"link";label:string};
+  fresh:{label:string;stale:boolean};overBudget:boolean};
+type Budget={minor:number;currency:string}|null;
+type RouteKind=Row["route"]["kind"];
+
+export type CardHubProps={
+  identity:ReactNode;
+  offers:Offer[];research?:Research|null;cardId:string;clock:number;
+  certificateResults?:Record<string,PsaVerification>;requestedPsaGrade:string;
+  gradeLabel:string;shipToLabel:string;budget:Budget;budgetLabel:string;
+  watching:boolean;onWatch?:()=>void;onEditTerms?:()=>void;
+  history?:ReactNode;filters?:ReactNode;marketChecks?:ReactNode;notices?:ReactNode;
+  quotable:(offer:Offer)=>boolean;storeCheckout:boolean;
+  onQuote?:(offerId:string)=>void;onStoreCheckout?:(offer:Offer)=>void;
+  deliveryPreview?:(offer:Offer)=>ReactNode;
+  busy:boolean;recheckRequired?:boolean;onRefresh?:()=>void;
+};
+
+const ROUTE_TEXT:Record<RouteKind,{title:string;note:(row:Row)=>string}>={
+  forwarder:{title:"Buy&Ship buys it for you",note:row=>`Buy&Ship buys from ${row.platform} and ships to you.`},
+  store:{title:"Store checkout",note:()=>"You check out with the store, which ships to you."},
+  link:{title:"Buy on the listing’s site ↗",note:row=>`You finish on ${row.platform}. Pot can’t see orders placed there.`},
+};
+
+function listingLink(offer:Offer){
+  const ebay=purchaseDestination(offer);
+  if(ebay)return {url:ebay.url as string,disclosure:ebay.disclosure as string|null};
+  return /^https:\/\//.test(offer.url||"")?{url:offer.url,disclosure:null}:null;
+}
+
+function routesFor(row:Row,{quotable,storeCheckout}:{quotable:boolean;storeCheckout:boolean}):RouteKind[]{
+  const list:RouteKind[]=[];
+  if(quotable)list.push("forwarder");
+  if(storeCheckout&&row.offer.source==="shopify")list.push("store");
+  if(listingLink(row.offer))list.push("link");
+  return list;
+}
+
+function OfferRow({row,onOpen,accent}:{row:Row;onOpen:()=>void;accent?:boolean}){
+  return <li><button type="button" className={s.row} onClick={onOpen} aria-label={`${row.platform} offer, ${row.estimate?.label||row.price?.label||"price not reported"}. Open details`}>
+    <span className={s.rowTop}>
+      <span className={s.rowWho}>
+        <span className={s.platform}>{row.platform}</span>
+        <span className={s.seller}>{row.seller}</span>
+      </span>
+      <span className={s.rowPrice}>
+        <strong className={accent?s.best:undefined}>{row.estimate?`~${row.estimate.label}`:row.price?.label||"Price not reported"}</strong>
+        {row.estimate&&row.price&&<small>{row.price.label} item</small>}
+      </span>
+    </span>
+    <span className={s.match} data-tone={row.match.tone}>{row.match.text}</span>
+    <span className={s.rowFoot}>
+      <span className={s.route} data-kind={row.route.kind}>{row.route.label}</span>
+      {row.overBudget&&<span className={s.over}>Over budget</span>}
+      <span className={s.fresh} data-stale={row.fresh.stale}>{row.fresh.label}{row.fresh.stale?" · recheck":""}</span>
+    </span>
+  </button></li>;
+}
+
+function OfferDetail({row,research,clock,quotable,storeCheckout,onBack,onQuote,onStoreCheckout,deliveryPreview,busy,shipToLabel,onEditTerms}:{
+  row:Row;research?:Research|null;clock:number;quotable:boolean;storeCheckout:boolean;onBack:()=>void;
+  onQuote?:(id:string)=>void;onStoreCheckout?:(offer:Offer)=>void;deliveryPreview?:(offer:Offer)=>ReactNode;busy:boolean;
+  shipToLabel:string;onEditTerms?:()=>void;
+}){
+  const routes=routesFor(row,{quotable,storeCheckout});
+  const [picked,setPicked]=useState<RouteKind|null>(null);
+  const route=picked&&routes.includes(picked)?picked:routes[0];
+  const link=listingLink(row.offer);
+  const e=offerEvidence(row.offer,clock);
+  const photos:{url:string}[]=row.offer.synthetic||!photosAllowed(research,row.offer.source)?[]:(e.listingPhotos||[]).slice(0,2);
+  const grade=row.offer.grade;
+  const gradeText=grade?.kind==="slab"&&grade.company&&grade.value?`${grade.company} ${grade.value} · seller claim`:grade?.kind==="raw"?"Ungraded":"Grade not reported";
+  const cert=row.offer.certificate_number_claim||row.offer.certificate?.number_claim;
+  return <section className={s.detail} aria-label={`${row.platform} offer`}>
+    <button type="button" className={s.back} onClick={onBack}><ArrowLeft size={16} aria-hidden="true"/>All offers</button>
+    {photos.length>0&&<div className={s.photos}>{photos.map((p,i)=><img key={p.url} src={p.url} alt={`Seller photo ${i+1}`} loading="lazy" referrerPolicy="no-referrer"/>)}</div>}
+    <div className={s.detailHead}>
+      <span className={s.rowWho}><span className={s.platform}>{row.platform}</span><span className={s.seller}>{row.seller}</span></span>
+      <h3>{row.offer.title}</h3>
+      <p className={s.fine}>Seller’s title · {row.fresh.label.toLowerCase()}{link&&<> · <a href={link.url} target="_blank" rel="noopener noreferrer">See listing<ArrowUpRight size={12} aria-hidden="true"/></a></>}</p>
+    </div>
+    <div className={s.why}>
+      <h4>Why this is your card</h4>
+      <p className={s.match} data-tone={row.match.tone}>{row.match.text}</p>
+      {row.reasons.slice(row.match.tone==="ok"?0:1).map(r=><p key={r} className={s.fine}>{r}</p>)}
+    </div>
+    <dl className={s.facts}>
+      <div><dt>Grade</dt><dd>{gradeText}</dd></div>
+      <div><dt>PSA certificate</dt><dd>{cert?`#${cert} · not checked`:"Not in the listing"}</dd></div>
+    </dl>
+
+    <fieldset className={s.routes}>
+      <legend>How you buy</legend>
+      {routes.length?routes.map(kind=><label key={kind} className={s.routeOption} data-on={kind===route}>
+        <input type="radio" name={`route-${row.id}`} checked={kind===route} onChange={()=>setPicked(kind)}/>
+        <span><strong>{kind==="link"&&row.offer.source.startsWith("ebay")?"Buy on eBay ↗":ROUTE_TEXT[kind].title}</strong><small>{ROUTE_TEXT[kind].note(row)}</small></span>
+      </label>):<p className={s.fine}>This offer can’t be bought through Pot right now.</p>}
+      {row.offer.source!=="shopify"&&!row.offer.source.startsWith("ebay")&&<p className={s.fine}>More forwarders are on the way.</p>}
+    </fieldset>
+
+    <div className={s.shipTo}>
+      <span><small>Ship to</small><strong>{shipToLabel}</strong></span>
+      {onEditTerms&&<button type="button" onClick={onEditTerms}>Change</button>}
+    </div>
+
+    <div className={s.priceBox}>
+      <span className={s.priceLabel}>{route==="forwarder"?"Estimated price":"Item price"}</span>
+      <strong className={s.priceBig}>{row.estimate&&route==="forwarder"?`~${row.estimate.label}`:row.price?.label||"Price not reported"}</strong>
+      {route==="forwarder"&&row.estimate&&<p className={s.fine}>{row.estimate.note}.</p>}
+      {route==="forwarder"&&deliveryPreview?.(row.offer)}
+      {route==="forwarder"&&<>
+        <button type="button" className={s.primary} disabled={busy||!onQuote} onClick={()=>onQuote?.(row.id)}>Get exact price</button>
+        <p className={s.fine}>Buy&amp;Ship answers in about 20 to 45 seconds. The exact price holds about 15 minutes and includes every fee you pay.</p>
+      </>}
+      {route==="store"&&<button type="button" className={s.primary} disabled={busy||!onStoreCheckout} onClick={()=>onStoreCheckout?.(row.offer)}>Continue to store checkout</button>}
+      {route==="link"&&link&&<>
+        <a className={s.primary} href={link.url} target="_blank" rel="noopener noreferrer">{row.offer.source.startsWith("ebay")?"Buy on eBay":`Buy on ${row.platform}`}<ArrowUpRight size={15} aria-hidden="true"/></a>
+        <p className={s.fine}>{link.disclosure?link.disclosure+" ":""}The site shows the final price, including delivery.</p>
+      </>}
+    </div>
+  </section>;
+}
+
+export default function CardHub(p:CardHubProps){
+  const [openId,setOpenId]=useState<string|null>(null);
+  const [showOther,setShowOther]=useState(false);
+  const list=cardHubOffers(p.offers,{cardId:p.cardId,clock:p.clock,certificateResults:p.certificateResults||{},
+    requestedPsaGrade:p.requestedPsaGrade,budget:p.budget,quotable:p.quotable,storeCheckout:p.storeCheckout});
+  const all:Row[]=[...list.exact,...list.check,...list.other];
+  const open=openId?all.find(r=>r.id===openId):undefined;
+  const cheapestId=list.cheapest?.id;
+
+  if(open)return <div className={s.frame}><div className={s.hub}><OfferDetail row={open} research={p.research} clock={p.clock} quotable={p.quotable(open.offer)} storeCheckout={p.storeCheckout}
+    onBack={()=>setOpenId(null)} onQuote={p.onQuote} onStoreCheckout={p.onStoreCheckout} deliveryPreview={p.deliveryPreview} busy={p.busy}
+    shipToLabel={p.shipToLabel} onEditTerms={p.onEditTerms}/></div></div>;
+
+  return <div className={s.frame}><div className={s.hub}>
+    <div className={s.side}>
+      {p.identity}
+      <div className={s.terms} role="group" aria-label="Your terms">
+        {[["Grade",p.gradeLabel],["Ship to",p.shipToLabel],["Budget",p.budgetLabel]].map(([k,v])=>
+          <button type="button" key={k} onClick={p.onEditTerms} disabled={!p.onEditTerms}><small>{k}</small><strong>{v}</strong></button>)}
+      </div>
+      <div className={s.actions}>
+        <button type="button" className={p.watching?s.watching:s.watch} aria-pressed={p.watching} disabled={!p.onWatch} onClick={p.onWatch}>
+          {p.watching?<BookmarkCheck size={16} aria-hidden="true"/>:<Bookmark size={16} aria-hidden="true"/>}{p.watching?"In your Watchlist":"Watch"}
+        </button>
+        {p.onRefresh&&<button type="button" className={s.secondary} disabled={p.busy} onClick={p.onRefresh}><RefreshCw size={15} aria-hidden="true"/>Refresh offers</button>}
+      </div>
+      {p.history&&<section className={s.history} aria-label="Price history">{p.history}</section>}
+    </div>
+
+    <section className={s.list} aria-labelledby="card-hub-offers">
+      <h3 id="card-hub-offers">{list.total} {list.total===1?"offer":"offers"}</h3>
+      <p className={s.headline}>{hubHeadline(list,p.budget)}</p>
+      {list.currencies.length>1&&<p className={s.fine}>Prices are shown in each seller’s currency and ranked within it. <MapPin size={12} aria-hidden="true"/> Delivered totals come with the exact price.</p>}
+      {p.recheckRequired&&<p className={s.alert} role="alert">Refresh offers before choosing. A price or availability may have changed.</p>}
+      {p.notices}
+      {p.filters&&<details className={s.disclosure}><summary>Filter platforms and grades</summary>{p.filters}</details>}
+      {list.exact.length>0&&<><h4 className={s.group}>Exact match · {list.exact.length}</h4>
+        <ul className={s.rows}>{list.exact.map((r:Row)=><OfferRow key={r.id} row={r} accent={r.id===cheapestId} onOpen={()=>setOpenId(r.id)}/>)}</ul></>}
+      {list.check.length>0&&<><h4 className={s.group}>Needs checking · {list.check.length}</h4>
+        <ul className={s.rows} data-check="">{list.check.map((r:Row)=><OfferRow key={r.id} row={r} onOpen={()=>setOpenId(r.id)}/>)}</ul></>}
+      {list.other.length>0&&<>
+        <button type="button" className={s.fold} aria-expanded={showOther} onClick={()=>setShowOther(v=>!v)}>
+          Other printings and grades · {list.other.length}{showOther?<ChevronUp size={15} aria-hidden="true"/>:<ChevronDown size={15} aria-hidden="true"/>}
+        </button>
+        {showOther&&<ul className={s.rows}>{list.other.map((r:Row)=><OfferRow key={r.id} row={r} onOpen={()=>setOpenId(r.id)}/>)}</ul>}
+      </>}
+      {!list.total&&<div className={s.empty}><p>No offers yet for this card.</p>{p.onRefresh&&<button type="button" className={s.secondary} disabled={p.busy} onClick={p.onRefresh}>Check offers</button>}</div>}
+      {p.marketChecks&&<details className={s.disclosure}><summary>Which platforms were checked</summary>{p.marketChecks}</details>}
+    </section>
+  </div></div>;
+}
