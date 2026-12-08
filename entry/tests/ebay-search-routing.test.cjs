@@ -24,7 +24,8 @@ const api = '/api/creator-agent/pokemon-collector/ebay-invite-offers';
 const existingApi = '/api/creator-agent/pokemon-collector/shopify-choice';
 const staticFile = '/_next/static/chunks/app/creator/pokemon-collector/ebay/page-abcdef.js';
 const header = 'x-pot-ebay-search-surface';
-const signed = 'synthetic-signed-assertion';
+const SESSION = 'A'.repeat(43);
+const principalOf = session => createHash('sha256').update('pot-browser-account-v1:' + session).digest('hex');
 
 function loadRetained(name, digest) {
   const raw = readFileSync(path.resolve(retainedRoot, name));
@@ -42,6 +43,7 @@ const noNetwork = () => assert.fail('Unexpected module or network access');
 function harness({ regular, preview, candidate, graded, market, orders, invited, expires, onIdentity, settings = config, service = 'pot-beta',
   revision = 'pot-beta-shopprev-0123456789ab' } = {}) {
   const forwarded = [];
+  const responses = [];
   const audienceRequests = [];
   const staticPaths = { exports: {} };
   loadStatic(noNetwork, staticPaths);
@@ -75,9 +77,8 @@ function harness({ regular, preview, candidate, graded, market, orders, invited,
     '../asset-path.cjs': staticPaths.exports,
     '../shopper-candidate.cjs': require(existsSync(path.join(candidateRoot, 'shopper-candidate.cjs'))
       ? path.join(candidateRoot, 'shopper-candidate.cjs') : '../../cloud/pokemon/runtime/shopper-candidate.cjs'),
-    './access.cjs': { ...beta.exports, createBetaVerifier: () => async assertion => {
-      if (assertion !== signed) throw Error('fixture_assertion_rejected');
-    } },
+    './access.cjs': { ...beta.exports, createBetaVerifier: () => assert.fail('Pot has no sign-in') },
+    'node:crypto': require('node:crypto'),
   };
   const proc = { env: { K_SERVICE: service, K_REVISION: revision, GOOGLE_CLOUD_PROJECT: 'pivota-prod',
     POT_EBAY_SEARCH_ENABLED: regular, POT_EBAY_INVITE_PREVIEW_HOST_ENABLED: preview,
@@ -96,20 +97,20 @@ function harness({ regular, preview, candidate, graded, market, orders, invited,
     return { ok: true, text: async () => 'synthetic.' + claims + '.signature' };
   });
 
-  async function request(url, method = 'GET', { origin = stable, assertion = signed,
+  async function request(url, method = 'GET', { origin = stable, session = SESSION,
     body = method === 'POST' ? '{"query":"Pikachu 025/165"}' : '', ...overrides } = {}) {
     const req = Object.assign(Readable.from([Buffer.from(body)]), { url, method, headers: {
-      host: new URL(origin).host, origin, 'x-goog-iap-jwt-assertion': assertion, 'x-collector-intent': 'decision',
+      host: new URL(origin).host, origin, ...(session && { cookie: '__Host-pot_session=' + session }), 'x-collector-intent': 'decision',
       'content-type': 'application/json', ...overrides,
     } });
     const response = new Writable({ write(_chunk, _encoding, callback) { callback(); } });
-    response.writeHead = status => { response.statusCode = status; };
+    response.writeHead = (status, headers = {}) => { response.statusCode = status; responses.push({ status, headers }); };
     const finished = once(response, 'finish');
     await handle(req, response);
     await finished;
     return response.statusCode;
   }
-  return { request, forwarded, audienceRequests };
+  return { request, forwarded, responses, audienceRequests };
 }
 
 test('absent, false and malformed regular flags keep eBay off and preserve ordinary routes', async () => {
@@ -129,11 +130,8 @@ test('absent, false and malformed regular flags keep eBay off and preserve ordin
   }
 });
 
-test('regular eBay requests verify IAP and forward only a server-derived surface to the unchanged private app', async () => {
+test('regular eBay requests forward only a server-derived surface and account to the unchanged private app', async () => {
   const entry = harness({ regular: 'true' });
-  assert.equal(await entry.request(page, 'GET', { assertion: '', [header]: 'regular' }), 401);
-  assert.equal(await entry.request(api, 'POST', { assertion: 'forged', [header]: 'regular' }), 401);
-  assert.equal(entry.forwarded.length, 0);
   assert.equal(await entry.request(page, 'GET', { [header]: 'preview' }), 200);
   assert.equal(await entry.request(api, 'POST', { [header]: ['preview', 'forged'], cookie: 'client-supplied',
     'x-pot-beta-principal': 'client-supplied', authorization: 'client-supplied' }), 200);
@@ -141,7 +139,9 @@ test('regular eBay requests verify IAP and forward only a server-derived surface
   for (const row of entry.forwarded) {
     assert.equal(row.hostname, new URL(config.upstream).hostname);
     assert.equal(row.headers.Host, new URL(config.upstream).host);
-    assert.equal(row.headers['X-Pot-Beta-Iap'], signed);
+    assert.equal(row.headers['X-Pot-Beta-Iap'], undefined);
+    assert.match(row.headers['X-Pot-Entry-Principal'], /^[a-f0-9]{64}$/);
+    assert.notEqual(row.headers['X-Pot-Entry-Principal'], 'client-supplied');
     assert.equal(row.headers[header], 'regular');
     assert.equal(row.headers.cookie, undefined);
     assert.equal(row.headers['x-pot-beta-principal'], undefined);
@@ -177,7 +177,6 @@ test('the regular shopper link has the marker only on the custom domain and no m
 
 test('verified exact tagged preview keeps its own upstream and cannot create a regular surface', async () => {
   const entry = harness({ regular: 'true', preview: 'true' });
-  assert.equal(await entry.request(page, 'GET', { origin: previewEntry, assertion: '' }), 401);
   assert.equal(await entry.request(page, 'GET', { origin: stable }), 404);
   assert.equal(await entry.request(page, 'GET', { origin: 'https://other---pot-beta-388293626878.us-west1.run.app' }), 404);
   assert.equal(await entry.request(shopper, 'GET', { origin: previewEntry }), 404);
@@ -199,14 +198,61 @@ test('unexpected upstream configuration withholds regular search without disabli
   assert.throws(() => harness({ regular: 'true', service: 'pot-beta-app' }), /invalid_beta_configuration/);
 });
 
-require('./shopper-candidate-cases.cjs')({ harness, config, stable, regional, shopper, signed });
+require('./shopper-candidate-cases.cjs')({ harness, config, stable, regional, shopper, principalOf, SESSION });
+
+const COOKIE = /^__Host-pot_session=([A-Za-z0-9_-]{43}); Path=\/; Max-Age=31536000; Secure; HttpOnly; SameSite=Lax$/;
+
+test('Pot has no sign-in: a new browser gets a random session cookie and its own account', async () => {
+  const entry = harness({ regular: 'true' });
+  assert.equal(await entry.request(shopper, 'GET', { session: '' }), 200);
+  const minted = COOKIE.exec(entry.responses.at(-1).headers['Set-Cookie'])?.[1];
+  assert.ok(minted, 'a session cookie is set');
+  assert.equal(entry.forwarded.at(-1).headers['X-Pot-Entry-Principal'], principalOf(minted));
+  assert.equal(await entry.request(existingApi, 'POST', { session: minted }), 200);
+  assert.equal(entry.responses.at(-1).headers['Set-Cookie'], undefined);
+  assert.equal(entry.forwarded.at(-1).headers['X-Pot-Entry-Principal'], principalOf(minted));
+  assert.equal(await entry.request(shopper, 'GET', { session: '' }), 200);
+  const other = COOKIE.exec(entry.responses.at(-1).headers['Set-Cookie'])?.[1];
+  assert.ok(other && other !== minted, 'every new browser gets a different session');
+  assert.notEqual(principalOf(other), principalOf(minted));
+});
+
+test('malformed, duplicate and client-named accounts are never used; the browser gets a fresh session', async () => {
+  const entry = harness({ regular: 'true' });
+  const forged = 'a'.repeat(64);
+  for (const cookie of ['__Host-pot_session=short', '__Host-pot_session=' + 'A'.repeat(42) + '!',
+    '__Host-pot_session=' + SESSION + '; __Host-pot_session=' + 'B'.repeat(43), 'pot_session=' + SESSION, 'other=1']) {
+    assert.equal(await entry.request(existingApi, 'POST', { session: '', cookie, 'x-pot-entry-principal': forged,
+      'x-pot-beta-principal': forged, 'x-pot-beta-iap': 'client-supplied', 'x-goog-iap-jwt-assertion': 'client-supplied' }), 200);
+    const minted = COOKIE.exec(entry.responses.at(-1).headers['Set-Cookie'])?.[1];
+    assert.ok(minted, cookie);
+    const row = entry.forwarded.at(-1);
+    assert.equal(row.headers['X-Pot-Entry-Principal'], principalOf(minted));
+    assert.notEqual(row.headers['X-Pot-Entry-Principal'], principalOf(SESSION));
+    for (const name of ['x-pot-entry-principal', 'x-pot-beta-principal', 'x-pot-beta-iap', 'X-Pot-Beta-Iap', 'x-goog-iap-jwt-assertion', 'cookie'])
+      assert.equal(row.headers[name], undefined, name);
+  }
+});
+
+test('a refused route never sets a session cookie or reaches the app', async () => {
+  const entry = harness({ regular: 'true' });
+  assert.equal(await entry.request(api + '/extra', 'POST', { session: '' }), 404);
+  assert.equal(await entry.request(existingApi, 'POST', { session: '', origin: 'https://other.example.invalid', host: new URL(stable).host }), 404);
+  assert.ok(entry.responses.every(row => row.headers['Set-Cookie'] === undefined));
+  assert.deepEqual(entry.forwarded, []);
+});
+
+test('health reports the open browsing mode', async () => {
+  const entry = harness();
+  assert.equal(await entry.request('/health', 'GET', { session: '' }), 200);
+  assert.deepEqual(entry.forwarded, []);
+});
 
 test('invited order endpoints require the regular authenticated host and a gateway-created marker',async()=>{
   const entry=harness({orders:'true',invited:'true'});
   for(const path of ['sandbox-order','sandbox-order-status','quote-preview']){
     const url='/api/creator-agent/pokemon-collector/commerce/'+path;
     assert.equal(await entry.request(url,'POST',{origin:regional,'x-pot-invited-order-surface':'regular'}),404);
-    assert.equal(await entry.request(url,'POST',{assertion:''}),401);
     assert.equal(await entry.request(url,'POST'),200);
   }
   assert.ok(entry.forwarded.every(row=>row.headers['x-pot-invited-order-surface']==='regular'));
