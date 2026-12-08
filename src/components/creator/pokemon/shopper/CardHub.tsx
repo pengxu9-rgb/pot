@@ -4,13 +4,13 @@ import {ArrowLeft,ArrowUpRight,Bookmark,BookmarkCheck,ChevronDown,ChevronUp,MapP
 import type {Offer,Research} from "@/lib/pokemon/commerceTypes";
 import type {PsaVerification} from "../live/PsaCertificate";
 import s from "./CardHub.module.css";
-const {cardHubOffers,hubHeadline}=require("@/lib/pokemon/cardHubOffers.cjs");
+const {cardHubOffers,hubHeadline,unquotedReason}=require("@/lib/pokemon/cardHubOffers.cjs");
 const {purchaseDestination}=require("@/lib/pokemon/purchaseLink.cjs");
 const {photosAllowed}=require("@/lib/pokemon/sourceReadiness.cjs");
 const {offerEvidence}=require("@/lib/pokemon/offerEvidence.cjs");
 
 type Money={minor:number;currency:string;label:string};
-type Row={id:string;offer:Offer;section:string;platform:string;seller:string;price:Money|null;estimate:(Money&{note:string})|null;
+type Row={id:string;offer:Offer;section:string;platform:string;seller:string;price:Money|null;estimate:(Money&{note:string;siteNote:string})|null;
   match:{tone:"ok"|"check"|"other";text:string};reasons:string[];route:{kind:"forwarder"|"store"|"link";label:string};
   fresh:{label:string;stale:boolean};overBudget:boolean};
 type Budget={minor:number;currency:string}|null;
@@ -64,7 +64,7 @@ function OfferRow({row,onOpen,accent}:{row:Row;onOpen:()=>void;accent?:boolean})
       </span>
       <span className={s.rowPrice}>
         <strong className={accent?s.best:undefined}>{row.estimate?`~${row.estimate.label}`:row.price?.label||"Price not reported"}</strong>
-        {row.estimate&&row.price&&<small>{row.price.label} item</small>}
+        {row.estimate&&row.price&&<small>with 3.5% fee · {row.price.label} item</small>}
       </span>
     </span>
     <span className={s.match} data-tone={row.match.tone}>{row.match.text}</span>
@@ -84,6 +84,7 @@ function OfferDetail({row,research,clock,quotable,storeCheckout,onBack,onQuote,o
   const routes=routesFor(row,{quotable,storeCheckout});
   const [picked,setPicked]=useState<RouteKind|null>(null);
   const route=picked&&routes.includes(picked)?picked:routes[0];
+  const unquoted:string|null=quotable?null:unquotedReason(row);
   const link=listingLink(row.offer);
   const panel=route==="forwarder"?quotePanel?.(row.offer,onBack)??null:null;
   const e=offerEvidence(row.offer,clock);
@@ -115,7 +116,8 @@ function OfferDetail({row,research,clock,quotable,storeCheckout,onBack,onQuote,o
         <input type="radio" name={`route-${row.id}`} checked={kind===route} onChange={()=>setPicked(kind)}/>
         <span><strong>{kind==="link"&&row.offer.source.startsWith("ebay")?"Buy on eBay ↗":ROUTE_TEXT[kind].title}</strong><small>{ROUTE_TEXT[kind].note(row)}</small></span>
       </label>):<p className={s.fine}>This offer can’t be bought through Pot right now.</p>}
-      {row.offer.source!=="shopify"&&!row.offer.source.startsWith("ebay")&&<p className={s.fine}>More forwarders are on the way.</p>}
+      {unquoted?<p className={s.fine} role="note">{unquoted}</p>
+        :routes.includes("forwarder")&&<p className={s.fine}>More forwarders are on the way.</p>}
     </fieldset>
 
     <div className={s.shipTo}>
@@ -128,6 +130,7 @@ function OfferDetail({row,research,clock,quotable,storeCheckout,onBack,onQuote,o
         <span className={s.priceLabel}>{route==="forwarder"?"Estimated price":"Item price"}</span>
         <strong className={s.priceBig}>{row.estimate&&route==="forwarder"?`~${row.estimate.label}`:row.price?.label||"Price not reported"}</strong>
         {route==="forwarder"&&row.estimate&&<p className={s.fine}>{row.estimate.note}.</p>}
+        {route!=="forwarder"&&row.estimate&&<p className={s.fine}>{row.estimate.siteNote}.</p>}
         {route==="forwarder"&&!panel&&deliveryPreview?.(row.offer)}
       </>}
       {route==="forwarder"&&panel?.node}

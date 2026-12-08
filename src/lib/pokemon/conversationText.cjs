@@ -83,6 +83,31 @@ function missingSubject(result) {
     && ['collection_evidence','collection_scope','scope_or_new_question'].includes(result.next_step?.field);
 }
 
+// A refinement already in force (a filter, a comparison) is scope a restart would drop.
+function refinedScope(result){
+  return [result?.scope_filters,result?.requested_scope,result?.discovery?.scope_filters,result?.discovery?.requested_scope]
+    .some(scope=>scope!=null&&(typeof scope!=='object'||Array.isArray(scope)||Object.keys(scope).length>0))||!!result?.comparison||!!result?.discovery?.comparison;
+}
+
+// Live walkthrough (2026-12-08): "PSA 10 Charizard ex SAR from Shiny Treasure ex" found no card, and the catalog had no
+// question of its own to ask, so it answered with its generic fallback (CATALOG_SCOPE_FALLBACK, collector_journey.py).
+// The next message, "Charizard ex Shiny Treasure ex", went to the catalog as a reply that narrows the earlier results;
+// there were none, so the chat stayed stuck. Such an answer has nothing to narrow and asks nothing a reply could
+// answer: the chat says it found nothing and how to search (conversations.cjs), and the next message is a new question.
+// Where the catalog asks something specific (which character, which base printing, which grade copy), the shopper's
+// next message is the answer and keeps its reply handling.
+const CATALOG_SCOPE_FALLBACK='Clarify the requested exclusions, referenced checklist or unresolved collection scope before choosing a target.';
+function emptyResult(result){
+  return !!result&&Array.isArray(result.candidate_cards)&&result.candidate_cards.length===0&&!result.inventory
+    &&!(Array.isArray(result.discovery?.cards)&&result.discovery.cards.length>0)
+    &&Array.isArray(result.selection_blockers)&&result.selection_blockers.length>0
+    &&result.selection_blockers.every(value=>value==='supported_catalog_scope_needed')
+    &&['evidence_or_scope_needed','no_candidates'].includes(result.status)
+    &&result.next_step?.prompt===CATALOG_SCOPE_FALLBACK
+    &&!['need_character_or_coordinates','market_evidence_needed'].includes(result.discovery?.task)
+    &&!refinedScope(result);
+}
+
 function explicitQuestion(value) {
   const match=/^[“"'‘]?(?:new\s+(?:collection\s+)?question)(?:\s*[:：]\s*[”"'’]?\s*|[”"'’]?\s+)(.+)$/i.exec(value);
   return match?.[1].trim();
@@ -137,13 +162,17 @@ function conversationText(text,result,previousUserText) {
   const plainGoal=/^(?:(?:please\s+)?(?:recommend|find|show(?:\s+me)?|search(?:\s+for)?)\s+)?(?:(?:some|any)\s+)?(?:(Japanese|English)\s+)?(?:pok[eé]mon\s+)?cards?[.!?]?$|^update my collection preferences\.?$|^$/iu.exec(goal);
   const goalLanguage=plainGoal?.[1]?plainGoal[1][0].toUpperCase()+plainGoal[1].slice(1).toLowerCase():'';
   const subjectLanguage=subject?(/\b(Japanese|English)\b/iu.exec(subject)?.[1]||'').toLowerCase():'';
-  // A refinement already in force (a filter, a comparison) is scope a restart would drop.
-  const refinedScope=[result?.scope_filters,result?.requested_scope,result?.discovery?.scope_filters,result?.discovery?.requested_scope]
-    .some(scope=>scope!=null&&(typeof scope!=='object'||Array.isArray(scope)||Object.keys(scope).length>0))||!!result?.comparison||!!result?.discovery?.comparison;
-  if(bounded&&!question&&subject&&missingSubject(result)&&plainGoal&&!refinedScope&&!(goalLanguage&&subjectLanguage&&goalLanguage.toLowerCase()!==subjectLanguage)){
+  if(bounded&&!question&&subject&&missingSubject(result)&&plainGoal&&!refinedScope(result)&&!(goalLanguage&&subjectLanguage&&goalLanguage.toLowerCase()!==subjectLanguage)){
     const subjectGoal=(goalLanguage&&!subjectLanguage?goalLanguage+' ':'')+subject+' cards';
     if(standaloneCardGoal(subjectGoal))
       return {action:{type:'ask',question:subjectGoal},notice:[interpreted.notice,`I searched for “${subjectGoal}”. Your original message is kept above.`].filter(Boolean).join('\n\n')};
+  }
+  // Nothing was found, so nothing can be narrowed: the message is a new question, read as a first one is.
+  if(bounded&&!question&&emptyResult(result)){
+    const separated=!!request&&(request.segmented||!standaloneCardGoal(value));
+    const dropped='Nothing from the earlier question in this chat was carried over; add a language to the card if you need one.';
+    return {action:{type:'ask',question:separated?request.question:goalText},
+      notice:[interpreted.notice,separated?separationNotice:'',dropped].filter(Boolean).join('\n\n')};
   }
   if(bounded&&request){
     let question=request.question;
@@ -185,4 +214,4 @@ function conversationText(text,result,previousUserText) {
   return {action:{type:'reply',text:value},notice:interpreted.notice};
 }
 
-module.exports={conversationText,explicitQuestion,titleSpecies};
+module.exports={conversationText,explicitQuestion,titleSpecies,emptyResult,CATALOG_SCOPE_FALLBACK};
