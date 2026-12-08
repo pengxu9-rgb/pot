@@ -16,6 +16,7 @@ import useMobileAgent from "./useMobileAgent";
 import type {GradedIntent} from "./GradedListingSearch";
 const {gradedOfferScope}=require("@/lib/pokemon/gradedOfferScope.cjs");
 const {lastCheckFrom,writeCheck}=require("@/lib/pokemon/watchlist.cjs");
+const {recordOutside}=require("@/lib/pokemon/orderTimeline.cjs");
 import OfferEvidenceBoard from "./OfferEvidenceBoard";
 import CardHub from "./CardHub";
 import Watchlist from "./Watchlist";
@@ -291,6 +292,7 @@ export default function MobileAgent({Workspace,listingFilters,marketReadPreview=
             deliveryPreview={invitedCheckout && checkoutEnabled && previewDestination && (a.thread?.id || a.temporaryComparison) ?
               offer=><DeliveredPricePreview readPreview={a.readQuotePreview} offer={offer} cardId={a.card!.card_id} destination={previewDestination} conversationId={a.temporaryComparison?null:a.thread!.id}/> : undefined}
             busy={busy} recheckRequired={f.recheckRequired} onRefresh={selectedSources.length?()=>void researchSellerListings(a.card!):undefined}
+            onOutside={(offer,platform,url)=>{try{recordOutside(window.sessionStorage,{offer,platform,url});}catch{/* Orders simply won't ask about this one. */}}}
             onListed={list=>{const now=Date.now(),check=lastCheckFrom(list,a.card!.card_id,now);if(!check)return;try{writeCheck(window.localStorage,check,now);}catch{/* storage blocked: the Watchlist shows no last price */}}}/>}
           {a.sheet==="compare"&&!hub&&!(manualEbay&&!selectedSources.length)&&(f.research?<>{f.recheckRequired&&<div className={s.evidenceNotice} role="alert">Refresh listings before choosing. The price or availability may have changed.</div>}{!listingFilters&&hasSandboxOffer&&quoteDestination}<OfferEvidenceBoard renderDeliveryPreview={invitedCheckout && checkoutEnabled && previewDestination && (a.thread?.id || a.temporaryComparison) ?
               offer=><DeliveredPricePreview readPreview={a.readQuotePreview} offer={offer} cardId={a.card!.card_id} destination={previewDestination} conversationId={a.temporaryComparison?null:a.thread!.id}/> : undefined}
@@ -324,7 +326,7 @@ export default function MobileAgent({Workspace,listingFilters,marketReadPreview=
       </div>
       {a.sheet==="compare"&&!filteredSelection&&f.research&&(!readOnlyOffers||f.chosen)&&!(priceOnly&&shopifyBuyingEnabled&&(!!shopifyChoice?.result?.choice||!!shopifyChoice?.pending))&&<footer className={s.sheetFooter+(priceOnly?" "+s.priceOnlyFooter:"")}><div><span>{readOnlyOffers?"Read-only seller observations":f.chosen?"Selected item ask · before delivery":"Choose a seller listing"}</span><strong>{f.chosen?money(f.chosen.price_minor,f.chosen.currency):readOnlyOffers?"Compare item asks":"No selection"}</strong>{f.chosen&&<small className={s.selectedListing}>{sourceName(f.chosen.source)} · {sellerView(f.chosen).label} · {f.chosen.grade.company||"Raw / unknown"} {f.chosen.grade.value||""} · #{f.chosen.native_id}</small>}</div>{priceOnly?<>{f.chosen&&<div className={s.selectedReview}><strong role="status">{f.selectionExpired?"Selection expired · refresh listings":f.selection?mercariReceipt?"Listing checked for Buy&Ship HK":sandboxReceipt?"Ready for a delivery quote":"Selected for price review":"Listing marked for review"}</strong><label>Listing link<input aria-label="Listing link" readOnly value={f.chosen.url}/></label></div>}</>:<><button className={s.primary} disabled={busy||!f.chosen||!sourceReadAllowed(f.research,f.chosen?.source)||f.selectionExpired||!f.forwarder} onClick={()=>void a.prepareHandoff()}>{busy?"Checking…":f.research.forwarders.find(p=>p.id===f.forwarder)?.quote_available?"Check BNS quote":"Prepare URL handoff"}<ArrowRight size={16}/></button><p>The original observation is rechecked. No order or payment is created.</p></>}</footer>}
     </dialog>;
-  if(Workspace)return <CurrentCards cards={a.cards}><Workspace onMarketResearch={researchMarketCard} listingFilters={listingFilters} offerCount={combined?.card_id===a.card?.card_id && combined ? matchingOffers.length : undefined} agent={a} watchlist={cardHub} conversation={conversation} dialog={sheet}
+  if(Workspace)return <CurrentCards cards={a.cards}><Workspace onMarketResearch={researchMarketCard} listingFilters={listingFilters} offerCount={combined?.card_id===a.card?.card_id && combined ? matchingOffers.length : undefined} agent={a} cardHub={cardHub} conversation={conversation} dialog={sheet}
     resume={bnsSandboxOrders && orderPartition && !a.sheet ? <BnsSandboxResume key={orderPartition} partition={orderPartition}/> : null}
     input={input} onInput={setInput} onSubmit={text=>void submit(text)} onStop={stopChecks} busy={busy} canAct={canMutate}
     soldEnabled={soldReferenceEnabled} canFindSellers={!browsingBeta||readOnlyOffers} orderPartition={bnsSandboxOrders?orderPartition:null}
