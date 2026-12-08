@@ -31,6 +31,15 @@ const orderUat = env.POT_BNS_SANDBOX_ORDERS_ENABLED === "true";
 const candidateHost = orderUat ? UAT_APP_HOST : startupCandidateHost;
 if (candidateUntil !== null && !beta) throw new Error("shopper_candidate_requires_private_beta");
 const verifyBeta = beta ? require("./beta-entry/access.cjs").createBetaVerifier() : null;
+// Pot has no sign-in: the entry derives the shopper account from its browser session cookie and sends it here. Only
+// the entry's service account may invoke this service (Cloud Run IAM), so that header is trusted. A signed IAP
+// assertion from the earlier entry is still accepted, so the entry can be rolled back on its own.
+async function shopperPrincipal(headers) {
+  const derived = headers["x-pot-entry-principal"];
+  if (derived === undefined) return verifyBeta(headers["x-pot-beta-iap"]);
+  if (typeof derived !== "string" || !/^[a-f0-9]{64}$/.test(derived)) throw new Error("beta_sign_in_required");
+  return derived;
+}
 const ebayPolicy = beta ? regularEbaySearchPolicy(env) : null;
 const marketCandidate = marketCandidateEnabled(env);
 const gradedCandidate = gradedCandidateEnabled(env);
@@ -328,7 +337,7 @@ async function serveCandidate(req, res) {
   const headers = { host: origin.host, "accept-encoding": "identity" };
   let verified;
   try {
-    verified = await verifyBeta(req.headers["x-pot-beta-iap"]);
+    verified = await shopperPrincipal(req.headers);
     bindPrincipalHeaders(headers, candidatePrincipal(verified, env.K_REVISION));
   } catch { return deny(401); }
   const search = gradedCandidate && req.method === "POST" && req.url === INVITE_OFFERS_API;
@@ -421,7 +430,7 @@ async function sendInviteOffers(req, res, searchSurface, candidate) {
         }
         if (beta) {
           try {
-            const principal=await verifyBeta(req.headers["x-pot-beta-iap"]);
+            const principal=await shopperPrincipal(req.headers);
             bindPrincipalHeaders(req.headers,principal);
             searchSurface = gatewayEbaySearchSurface(req.headers, env, ebayPolicy);
           } catch {

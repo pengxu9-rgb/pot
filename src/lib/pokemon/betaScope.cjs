@@ -74,6 +74,7 @@ function principalSession(principal){
 function bindPrincipalHeaders(headers,principal){
   const session=principalSession(principal);
   delete headers["x-pot-beta-iap"];
+  delete headers["x-pot-entry-principal"];
   headers["x-pot-beta-principal"]=principal;
   headers.cookie=COOKIE+"="+session;
 }
