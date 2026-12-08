@@ -128,3 +128,11 @@ test("the Orders page lists the cards and lets the shopper mark an outside purch
   await flush(none);
   assert.match(text(none.html), /No orders yet.*ordering isn’t open for this account/);
 });
+
+test("on desktop the Orders list starts under its page title, like the Watchlist, instead of centring in the page", () => {
+  const fs = require("node:fs"), path = require("node:path");
+  const css = fs.readFileSync(path.resolve(__dirname, "../src/components/creator/pokemon/shopper/OrderTimeline.module.css"), "utf8");
+  const rule = css.match(/\.timeline\{([^}]*)\}/)[1];
+  assert.match(rule, /max-width:760px/, "the reading width stays capped");
+  assert.doesNotMatch(rule, /margin(-inline|-left)?:[^;]*auto/, "an auto margin centres the list away from the title");
+});
