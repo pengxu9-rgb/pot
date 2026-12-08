@@ -1,5 +1,5 @@
 "use client";
-import {useState,type ReactNode} from "react";
+import {useEffect,useState,type ReactNode} from "react";
 import {ArrowLeft,ArrowUpRight,Bookmark,BookmarkCheck,ChevronDown,ChevronUp,MapPin,RefreshCw} from "lucide-react";
 import type {Offer,Research} from "@/lib/pokemon/commerceTypes";
 import type {PsaVerification} from "../live/PsaCertificate";
@@ -27,6 +27,8 @@ export type CardHubProps={
   onQuote?:(offerId:string)=>void;onStoreCheckout?:(offer:Offer)=>void;
   deliveryPreview?:(offer:Offer)=>ReactNode;
   busy:boolean;recheckRequired?:boolean;onRefresh?:()=>void;
+  // Called with the list once a check settles, so the Watchlist can keep the last price seen.
+  onListed?:(list:{exact:Row[]})=>void;
 };
 
 const ROUTE_TEXT:Record<RouteKind,{title:string;note:(row:Row)=>string}>={
@@ -142,6 +144,10 @@ export default function CardHub(p:CardHubProps){
   const all:Row[]=[...list.exact,...list.check,...list.other];
   const open=openId?all.find(r=>r.id===openId):undefined;
   const cheapestId=list.cheapest?.id;
+  // Runs when a check settles: keyed on what the offers say, since the caller builds a new array each render.
+  const listedKey=p.busy?"":p.cardId+"|"+p.offers.map(o=>`${o.offer_id}:${o.price_minor}:${o.observed_at}`).join("|");
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(()=>{if(listedKey&&p.offers.length)p.onListed?.(list);},[listedKey]);
 
   if(open)return <div className={s.frame}><div className={s.hub}><OfferDetail row={open} research={p.research} clock={p.clock} quotable={p.quotable(open.offer)} storeCheckout={p.storeCheckout}
     onBack={()=>setOpenId(null)} onQuote={p.onQuote} onStoreCheckout={p.onStoreCheckout} deliveryPreview={p.deliveryPreview} busy={p.busy}

@@ -94,3 +94,15 @@ test("an empty check says so and offers to check again", () => {
   assert.match(page, /No offers yet for this card\./);
   assert.match(page, /Check offers/);
 });
+
+test("the hub hands the Watchlist one list per settled check, not one per render or while checking", () => {
+  const listed = [];
+  const {h} = hub({busy: true, onListed: list => listed.push(list.exact.map(r => r.id))});
+  assert.equal(listed.length, 0, "nothing is recorded while a check is still running");
+  h.update({busy: false});
+  h.update({offers: [...offers]});
+  assert.equal(listed.length, 1, "a new array with the same offers is not a new check");
+  assert.deepEqual([...listed[0]], ["snkr-152k", "ebay-1035", "shop-1049"]);
+  h.update({offers: offers.filter(o => o.offer_id !== "ebay-1035")});
+  assert.equal(listed.length, 2);
+});

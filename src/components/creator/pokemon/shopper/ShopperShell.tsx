@@ -25,6 +25,8 @@ type ShellProps = {
   onNewChat: () => void;
   onHistory: () => void;
   onShortlist: () => void;
+  // The saved-cards panel is the Watchlist when the card hub is on.
+  shortlistLabel?: string;
   onPreferences: () => void;
   busy?: boolean;
   children: ReactNode;
@@ -37,7 +39,7 @@ function Brand({ onClick }: { onClick: () => void }) {
 }
 
 export default function ShopperShell({
-  view, onNavigate, onNewChat, onHistory, onShortlist, onPreferences, busy = false, children,
+  view, onNavigate, onNewChat, onHistory, onShortlist, onPreferences, busy = false, children, shortlistLabel = "Shortlist",
 }: ShellProps) {
   const drawer = useRef<HTMLDialogElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -68,7 +70,7 @@ export default function ShopperShell({
   }
 
   const tools = <>
-    <button type="button" disabled={busy} onClick={() => act(onShortlist)}><Bookmark size={17} aria-hidden="true"/>Shortlist</button>
+    <button type="button" disabled={busy} onClick={() => act(onShortlist)}><Bookmark size={17} aria-hidden="true"/>{shortlistLabel}</button>
     <button type="button" disabled={busy} onClick={() => act(onHistory)}><History size={17} aria-hidden="true"/>Conversation history</button>
     <button type="button" disabled={busy} onClick={() => act(onPreferences)}><Settings2 size={17} aria-hidden="true"/>Shopping preferences</button>
     {/* Email sign-in lives in the entry, which serves this page. */}
@@ -109,7 +111,7 @@ export default function ShopperShell({
         {/* Each page shows its own title; the bar keeps one focusable heading for screen readers. */}
         <h1 ref={heading} tabIndex={-1} className={styles.srOnly}>{active.name}</h1>
         <div className={styles.topTools}>
-          {view === "chat" && <button type="button" className={styles.iconTool} aria-label="Shortlist" title="Shortlist" onClick={onShortlist} disabled={busy}>
+          {view === "chat" && <button type="button" className={styles.iconTool} aria-label={shortlistLabel} title={shortlistLabel} onClick={onShortlist} disabled={busy}>
             <Bookmark size={18} aria-hidden="true"/>
           </button>}
           <button type="button" className={styles.mobileTool} aria-label="More" aria-haspopup="dialog" aria-controls={drawerId} aria-expanded={menuOpen}
