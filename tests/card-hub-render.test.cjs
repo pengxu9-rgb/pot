@@ -1,0 +1,96 @@
+"use strict";
+const test = require("node:test"), assert = require("node:assert/strict");
+const harness = require("./helpers/shopifyBuyingUiHarness.cjs");
+const {cardId, clock, listing, candidate} = require("./comparisonQualitySamples.cjs");
+
+// The same labeled synthetic Charizard ex SAR listings as card-hub-offers, rendered
+// as a shopper in Hong Kong with a PSA 10 search would see them.
+const snkr = listing("snkr-152k", {source: "snkrdunk", url: "https://snkrdunk.com/apparels/1", price_minor: 152000, currency: "JPY"});
+const mercariCheck = Object.assign(candidate("mercari-139k"), {price_minor: 139000});
+const shopify = listing("shop-1049", {source: "shopify", url: "https://kanto-breaks.example/products/charizard", price_minor: 104900, currency: "USD"});
+const ebay = listing("ebay-1035", {source: "ebay_us", url: "https://www.ebay.com/itm/1", price_minor: 103500, currency: "USD"});
+const psa9 = listing("snkr-psa9", {source: "snkrdunk", price_minor: 62000, grade: {kind: "slab", company: "PSA", value: "9", certificate_verified: false}});
+const offers = [ebay, mercariCheck, psa9, shopify, snkr];
+
+function hub(extra = {}) {
+  const calls = {quote: [], store: [], watch: 0, terms: 0};
+  const h = harness("CardHub.tsx", {identity: null, offers, cardId, clock, requestedPsaGrade: "10",
+    gradeLabel: "PSA 10", shipToLabel: "Hong Kong", budget: null, budgetLabel: "Not set", watching: false,
+    onWatch: () => calls.watch++, onEditTerms: () => calls.terms++, quotable: o => o.source === "snkrdunk",
+    storeCheckout: true, onQuote: id => calls.quote.push(id), onStoreCheckout: o => calls.store.push(o.offer_id),
+    busy: false, ...extra});
+  return {h, calls};
+}
+const rowFor = (h, id) => h.find(n => typeof n.props?.onOpen === "function" && n.props.row?.id === id)[0];
+const text = html => html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+
+test("the hub lists every platform's offers in one place, grouped, with the cheapest exact match marked", () => {
+  const {h} = hub();
+  const page = text(h.html);
+  assert.match(page, /5 offers/);
+  assert.match(page, /Cheapest exact match about ¥157,320 on SNKRDUNK\./);
+  assert.match(page, /Exact match · 3/);
+  assert.match(page, /Needs checking · 1/);
+  assert.match(page, /Other printings and grades · 1/);
+  assert.doesNotMatch(page, /¥62,000/, "other grades stay folded until asked for");
+  assert.match(page, /ranked within it/, "mixed currencies are said, never converted");
+  for (const route of ["Buy&amp;Ship buys it", "Store checkout", "Buy on eBay ↗"]) assert.ok(h.html.includes(route), route);
+  assert.equal(rowFor(h, "snkr-152k").props.accent, true);
+  assert.equal(rowFor(h, "ebay-1035").props.accent, false);
+  h.find(n => n.type === "button" && n.props["aria-expanded"] === false)[0].props.onClick();
+  h.update({});
+  assert.match(text(h.html), /¥62,000/);
+});
+
+test("the shopper's terms and Watch are one tap away", () => {
+  const {h, calls} = hub();
+  assert.match(text(h.html), /Grade PSA 10 Ship to Hong Kong Budget Not set/);
+  h.find(n => n.type === "button" && n.props["aria-pressed"] === false)[0].props.onClick();
+  assert.equal(calls.watch, 1);
+  h.update({watching: true});
+  assert.match(text(h.html), /In your Watchlist/);
+});
+
+test("opening a forwarder offer shows why it matches, the route, the ship-to and the exact-price step", () => {
+  const {h, calls} = hub();
+  rowFor(h, "snkr-152k").props.onOpen();
+  h.update({});
+  const page = text(h.html);
+  assert.match(page, /All offers/);
+  assert.match(page, /Why this is your card/);
+  assert.match(page, /Buy&amp;Ship buys it for you/);
+  assert.match(page, /More forwarders are on the way\./);
+  assert.match(page, /Ship to Hong Kong/);
+  assert.match(page, /Estimated price ~¥157,320/);
+  assert.match(page, /Get exact price/);
+  const detail = h.find(n => typeof n.props?.onQuote === "function")[0];
+  detail.props.onQuote(detail.props.row.id);
+  assert.deepEqual(calls.quote, ["snkr-152k"]);
+  detail.props.onBack();
+  h.update({});
+  assert.match(text(h.html), /5 offers/);
+});
+
+test("store and eBay offers send the shopper to the right place, never to a forwarder", () => {
+  const {h} = hub();
+  rowFor(h, "shop-1049").props.onOpen();
+  h.update({});
+  assert.match(text(h.html), /Continue to store checkout/);
+  assert.doesNotMatch(text(h.html), /Get exact price|More forwarders/);
+  h.find(n => typeof n.props?.onBack === "function")[0].props.onBack();
+  h.update({});
+  rowFor(h, "ebay-1035").props.onOpen();
+  h.update({});
+  const page = text(h.html);
+  assert.match(page, /Buy on eBay/);
+  assert.match(page, /The site shows the final price, including delivery\./);
+  assert.doesNotMatch(page, /Get exact price/);
+});
+
+test("an empty check says so and offers to check again", () => {
+  const {h} = hub({offers: [], onRefresh: () => {}});
+  const page = text(h.html);
+  assert.match(page, /0 offers/);
+  assert.match(page, /No offers yet for this card\./);
+  assert.match(page, /Check offers/);
+});
