@@ -9,6 +9,7 @@ import ShopifyGradedListings from "./ShopifyGradedListings";
 import type {Card} from "@/lib/pokemon/types";
 import type {GradedIntent} from "./GradedListingSearch";
 import ShopperOrders from "./ShopperOrders";
+import OrderTimeline from "./OrderTimeline";
 import {PartnerRequestBanner} from "./PartnerHandoff";
 import type {Offer} from "@/lib/pokemon/commerceTypes";
 import type useMobileAgent from "./useMobileAgent";
@@ -22,7 +23,7 @@ export type ListingFilters={
 };
 export type WorkspaceProps={
   onMarketResearch:(card:Card,intent?:GradedIntent)=>void;listingFilters?:ListingFilters; offerCount?:number;
-  agent:Agent; watchlist?:boolean; conversation:ReactNode; dialog:ReactNode; resume:ReactNode;
+  agent:Agent; cardHub?:boolean; conversation:ReactNode; dialog:ReactNode; resume:ReactNode;
   input:string; onInput:(text:string)=>void; onSubmit:(text:string)=>void; onStop:()=>void;
   busy:boolean; canAct:boolean; soldEnabled:boolean; canFindSellers:boolean; orderPartition:string|null; ebaySearch:boolean; ebayStandalonePage?:boolean;
 };
@@ -32,7 +33,7 @@ function currentView():ShopperView {
   return value==="explorer"||value==="compare"||value==="offers"||value==="orders"?value:"chat";
 }
 
-export default function PrivateWorkspace({onMarketResearch,listingFilters,offerCount,agent:a,watchlist=false,conversation,dialog,resume,input,onInput,onSubmit,onStop,busy,canAct,soldEnabled,canFindSellers,orderPartition,ebaySearch,ebayStandalonePage=true}:WorkspaceProps) {
+export default function PrivateWorkspace({onMarketResearch,listingFilters,offerCount,agent:a,cardHub=false,conversation,dialog,resume,input,onInput,onSubmit,onStop,busy,canAct,soldEnabled,canFindSellers,orderPartition,ebaySearch,ebayStandalonePage=true}:WorkspaceProps) {
   const [view,setView]=useState<ShopperView>("chat"), [visitedResearch,setVisitedResearch]=useState(false);
   const labels:Record<string,string>={snkrdunk:"SNKRDUNK",mercari:"Mercari",shopify:"Shopify stores",ebay:"eBay US",ebay_us:"eBay US"};
   const markets=listingFilters?.marketSources?.map(id=>labels[id]||id) || [];
@@ -117,7 +118,7 @@ export default function PrivateWorkspace({onMarketResearch,listingFilters,offerC
     <button type="submit" aria-label="Send message" disabled={!canAct || !input.trim()}><ArrowUp size={19}/></button>
   </form>;
   return <ShopperShell view={view} busy={busy} onNavigate={navigate} onNewChat={()=>{if(a.newChat()){clearGraded();onInput("");setVisitedResearch(false);navigate("chat");}}}
-    onShortlist={()=>a.setSheet("saved")} shortlistLabel={watchlist?"Watchlist":"Shortlist"} onHistory={()=>{navigate("chat");a.setSheet("history");}} onPreferences={()=>a.setSheet("preferences")}>
+    onShortlist={()=>a.setSheet("saved")} shortlistLabel={cardHub?"Watchlist":"Shortlist"} onHistory={()=>{navigate("chat");a.setSheet("history");}} onPreferences={()=>a.setSheet("preferences")}>
     <PartnerRequestBanner disabled={!canAct} onSearch={searchPartner}/>
     {view==="chat"&&<section className={shopperStyles.chat} aria-label="Chat with Pot">
       {!turn && resume}
@@ -153,7 +154,7 @@ export default function PrivateWorkspace({onMarketResearch,listingFilters,offerC
       {marketPicker() || <p role="status">{canFindSellers?"Choose a marketplace to check offers for a catalog printing.":"Seller checks are unavailable in this workspace."}</p>}
       {ebaySearch&&ebayStandalonePage&&<a href="/creator/pokemon-collector/ebay">Search eBay US listings</a>}
     </section>}
-    {view==="orders"&&<section className={shopperStyles.workspace}><h2 className={shopperStyles.workspaceTitle}>Orders</h2><ShopperOrders partition={orderPartition}/></section>}
+    {view==="orders"&&<section className={shopperStyles.workspace}><h2 className={shopperStyles.workspaceTitle}>Orders</h2>{cardHub?<OrderTimeline partition={orderPartition}/>:<ShopperOrders partition={orderPartition}/>}</section>}
     {dialog}
   </ShopperShell>;
 }

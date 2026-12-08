@@ -29,6 +29,8 @@ export type CardHubProps={
   busy:boolean;recheckRequired?:boolean;onRefresh?:()=>void;
   // Called with the list once a check settles, so the Watchlist can keep the last price seen.
   onListed?:(list:{exact:Row[]})=>void;
+  // Called when the shopper leaves to buy on the listing's own site, so Orders can ask whether they bought it.
+  onOutside?:(offer:Offer,platform:string,url:string)=>void;
 };
 
 const ROUTE_TEXT:Record<RouteKind,{title:string;note:(row:Row)=>string}>={
@@ -72,9 +74,9 @@ function OfferRow({row,onOpen,accent}:{row:Row;onOpen:()=>void;accent?:boolean})
   </button></li>;
 }
 
-function OfferDetail({row,research,clock,quotable,storeCheckout,onBack,onQuote,onStoreCheckout,deliveryPreview,busy,shipToLabel,onEditTerms}:{
+function OfferDetail({row,research,clock,quotable,storeCheckout,onBack,onQuote,onStoreCheckout,onOutside,deliveryPreview,busy,shipToLabel,onEditTerms}:{
   row:Row;research?:Research|null;clock:number;quotable:boolean;storeCheckout:boolean;onBack:()=>void;
-  onQuote?:(id:string)=>void;onStoreCheckout?:(offer:Offer)=>void;deliveryPreview?:(offer:Offer)=>ReactNode;busy:boolean;
+  onQuote?:(id:string)=>void;onStoreCheckout?:(offer:Offer)=>void;onOutside?:(offer:Offer,platform:string,url:string)=>void;deliveryPreview?:(offer:Offer)=>ReactNode;busy:boolean;
   shipToLabel:string;onEditTerms?:()=>void;
 }){
   const routes=routesFor(row,{quotable,storeCheckout});
@@ -129,7 +131,7 @@ function OfferDetail({row,research,clock,quotable,storeCheckout,onBack,onQuote,o
       </>}
       {route==="store"&&<button type="button" className={s.primary} disabled={busy||!onStoreCheckout} onClick={()=>onStoreCheckout?.(row.offer)}>Continue to store checkout</button>}
       {route==="link"&&link&&<>
-        <a className={s.primary} href={link.url} target="_blank" rel="noopener noreferrer">{row.offer.source.startsWith("ebay")?"Buy on eBay":`Buy on ${row.platform}`}<ArrowUpRight size={15} aria-hidden="true"/></a>
+        <a className={s.primary} href={link.url} target="_blank" rel="noopener noreferrer" onClick={()=>onOutside?.(row.offer,row.platform,link.url)}>{row.offer.source.startsWith("ebay")?"Buy on eBay":`Buy on ${row.platform}`}<ArrowUpRight size={15} aria-hidden="true"/></a>
         <p className={s.fine}>{link.disclosure?link.disclosure+" ":""}The site shows the final price, including delivery.</p>
       </>}
     </div>
@@ -150,7 +152,7 @@ export default function CardHub(p:CardHubProps){
   useEffect(()=>{if(listedKey&&p.offers.length)p.onListed?.(list);},[listedKey]);
 
   if(open)return <div className={s.frame}><div className={s.hub}><OfferDetail row={open} research={p.research} clock={p.clock} quotable={p.quotable(open.offer)} storeCheckout={p.storeCheckout}
-    onBack={()=>setOpenId(null)} onQuote={p.onQuote} onStoreCheckout={p.onStoreCheckout} deliveryPreview={p.deliveryPreview} busy={p.busy}
+    onBack={()=>setOpenId(null)} onQuote={p.onQuote} onStoreCheckout={p.onStoreCheckout} onOutside={p.onOutside} deliveryPreview={p.deliveryPreview} busy={p.busy}
     shipToLabel={p.shipToLabel} onEditTerms={p.onEditTerms}/></div></div>;
 
   return <div className={s.frame}><div className={s.hub}>

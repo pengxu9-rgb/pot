@@ -7,6 +7,7 @@ import {usePartnerHandoff,type PartnerSelection,type PartnerOrderClaim} from "./
 const { money } = require("@/lib/pokemon/mobileAgent.cjs");
 const { validOrderResult } = require("@/lib/pokemon/sandboxOrderContract.cjs");
 const {loadOrder, saveOrder, clearOrder, eventName, listingSummary, recordReceipt} = require("@/lib/pokemon/sandboxOrderRecovery.cjs");
+const {recordDeclined} = require("@/lib/pokemon/orderTimeline.cjs");
 type PaymentProblem = { payment_issue?: "payment_unavailable" | "payment_refused" | "order_lookup_pending"; payment_retry_proof?: string };
 type Receipt = PaymentProblem & { order_id: string; quote_id: string; status?: string; grand_total?: Money; receipt_proof: string;
   payment?: {next_action:{type:"redirect_to_url"; url:string; expires_at:string}} };
@@ -156,6 +157,11 @@ export function OrderForm({partition,review,quoteId,amount,fresh,lastRead}:{
         }
         if (!previous?.order_id && !lookup && (value.error==="order_rejected" || value.error==="quote_expired")) {
           setTerminal(true);retire();
+          // No order exists after a refusal, so nothing was charged; Orders keeps the attempt so the shopper sees what happened.
+          if (value.error==="order_rejected") {
+            try { if (recordDeclined(window.sessionStorage,partition,{title:fresh?.title,total:amount,listing:basis.listing})) window.dispatchEvent(new Event(eventName)); }
+            catch { /* Orders simply won't list this attempt. */ }
+          }
         }
         return;
       }

@@ -1,0 +1,30 @@
+/* Orders timeline: one card per order. Mobile first. */
+.timeline{display:flex;flex-direction:column;gap:14px;max-width:760px;margin-inline:auto;color:var(--pot-text)}
+.lede{margin:0;font-size:14px;color:var(--pot-muted)}
+.notice{margin:0;padding:6px 10px;border-left:2px solid var(--pot-focus);font-size:13px}
+.cards{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:10px}
+.card{border-radius:var(--pot-radius);border:1px solid var(--pot-line);background:var(--pot-panel);padding:14px;display:flex;flex-direction:column;gap:10px}
+.card[data-kind="declined"]{border-color:#4a2a22}
+.top{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}
+.who{display:flex;flex-direction:column;gap:3px;min-width:0}
+.who strong{font-size:15px;font-weight:600;line-height:1.35;overflow-wrap:anywhere}
+.who small{font-size:12px;color:var(--pot-muted);overflow-wrap:anywhere}
+.side{display:flex;flex-direction:column;align-items:flex-end;gap:6px;flex-shrink:0}
+.total{font:600 16px/1.2 var(--pot-mono)}
+.status{height:24px;padding:0 9px;border-radius:12px;font-size:12px;font-weight:600;display:inline-flex;align-items:center;white-space:nowrap;background:var(--pot-hover);color:var(--pot-muted)}
+.status[data-tone="active"]{background:#1e2a3d;color:#9cc3ff}
+.status[data-tone="wait"]{background:#2a2113;color:#f5d9a0}
+.status[data-tone="done"]{background:#173326;color:var(--pot-good)}
+.status[data-tone="ask"]{background:#2a2113;color:#f5d9a0}
+.status[data-tone="declined"]{background:#3a1d18;color:#f5a08a}
+.next{margin:0;font-size:13px;line-height:1.5}
+.actions{display:flex;flex-wrap:wrap;gap:8px}
+.primary,.secondary{min-height:44px;border-radius:12px;font-family:inherit;font-weight:600;font-size:14px;line-height:1.2;display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:0 14px;cursor:pointer;text-decoration:none}
+.primary{border:1px solid var(--pot-accent);background:transparent;color:var(--pot-accent)}
+.primary:hover{background:var(--pot-selected)}
+.secondary{border:1px solid var(--pot-line);background:transparent;color:var(--pot-text)}
+.secondary:hover{background:var(--pot-hover)}
+.empty{padding:24px 20px;border-radius:var(--pot-radius);border:1px dashed var(--pot-line);display:flex;flex-direction:column;gap:8px}
+.empty h3{margin:0;font-size:16px}
+.empty p,.fine{margin:0;font-size:13px;line-height:1.45;color:var(--pot-muted)}
+.fine{font-size:12px}
