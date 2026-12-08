@@ -295,9 +295,10 @@ export default function useMobileAgent({selectedMarketSources,customGradeFilter,
   function openCertificateEvidence(offer:Offer){if(!canAct())return;setCertificateEvidenceOffer(offer);setSheet("certificate-evidence");}
   function useCertificateNumber(number:string){if(!certificateEvidenceOffer||readOnlyOffers)return;setCertificateOfferId(certificateEvidenceOffer.offer_id);setCertificate(number);setSheet("psa");}
   function openCertificate(offer:Offer){setCertificateOfferId(offer.offer_id);setCertificate(offer.certificate?.number_claim||offer.certificate_number_claim||"");setSheet("psa");}
-  async function prepareHandoff(listingId?:string){
+  // stay: the card hub shows the quote in place, so the sheet does not switch to the forwarder review.
+  async function prepareHandoff(listingId?:string,stay=false){
     setError("");
-    await flow.prepareHandoff(listingId, bnsSandboxPreview ? ()=>setSheet("handoff") : undefined);
+    await flow.prepareHandoff(listingId, bnsSandboxPreview&&!stay ? ()=>setSheet("handoff") : undefined);
   }
   useEffect(()=>{
     if(!bnsSandboxPreview && flow.receipt)setSheet(current=>current==="compare"||current==="handoff"?"handoff":current);
