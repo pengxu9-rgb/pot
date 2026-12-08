@@ -217,11 +217,25 @@ function createConversationService({workspace,authenticate,store,now=Date.now,re
       messages:commerceHistory.publicMessages(copy(doc.messages)),busy,workspace:current,requiresRestart:!busy&&!current?.result&&!!doc.workspaceId,
       target:!busy&&!doc.pending&&!doc.requiresReconfirmation?copy(current?.saved_decision||null):null};
   }
+  async function storedChat(user,id){try{const doc=await store.get(user,'chats',id);return doc&&doc.id===id?doc:null;}catch{return null;}}
+  function retirable(doc){
+    if(!doc||doc.pending||doc.commercePending)return false;
+    return !doc.commerceAnchor||doc.commerceAnchor.expiresAt<=now();
+  }
+  // Removes a chat and its workspace, as delete does, so neither list fills with records nobody can open.
+  async function dropChat(context,user,doc){
+    if(doc.workspaceId){try{await workspace.delete(context,doc.workspaceId);}catch(error){if(error?.code!=='workspace_not_found')throw error;}}
+    await store.delete(user,'chats',doc.id);
+  }
   async function create(context){
     const user=await owner(context),held=lock(user,null);
     try{
-      const records=await navigation(user);let count=0;
-      for(const r of records){if(r.unavailable)count++;else if(r.expiresAt<=now())await store.delete(user,'chats',r.id);else count++;}
+      const records=await navigation(user),kept=[];let count=0;
+      for(const r of records){if(r.unavailable)count++;else if(r.expiresAt<=now())await dropChat(context,user,await storedChat(user,r.id)||{id:r.id});else{count++;kept.push(r);}}
+      // A full list makes room instead of refusing: an empty chat goes first, then the one used least recently. A chat
+      // with a turn, a check or a live offer selection in progress is never dropped; orders are kept apart from chats.
+      const order=kept.sort((a,b)=>(a.hasMessages?1:0)-(b.hasMessages?1:0)||a.updatedAt-b.updatedAt);
+      for(const r of order){if(count<50)break;const doc=await storedChat(user,r.id);if(!retirable(doc))continue;await dropChat(context,user,doc);count--;}
       if(count>=50)fail('workspace_retention_limit');
       const time=now(),doc={id:randomUUID(),version:0,title:'New chat',createdAt:time,updatedAt:time,expiresAt:time+retentionMs,messages:[],workspaceId:null,pending:null,requiresReconfirmation:true};
       await putCatalogChat(user,doc);return view(await read(user,doc.id),null);
