@@ -2,12 +2,12 @@
 
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import {
-  Bookmark, ChartNoAxesCombined, GalleryVerticalEnd, History, LogOut, MessageCircle,
-  MoreHorizontal, Plus, ReceiptText, Settings2, SquarePen, Tag, X,
+  Bell, Bookmark, ChartNoAxesCombined, GalleryVerticalEnd, History, LogOut, MessageCircle,
+  MoreHorizontal, Plus, ReceiptText, Search, Settings2, ShoppingBag, SquarePen, Tag, X,
 } from "lucide-react";
 import styles from "./ShopperShell.module.css";
 
-export type ShopperView = "chat" | "explorer" | "compare" | "offers" | "orders";
+export type ShopperView = "chat" | "explorer" | "compare" | "offers" | "orders" | "watchlist";
 export { styles as shopperStyles };
 
 // `name` labels the sidebar and the page; `tab` is the short phone tab label.
@@ -19,6 +19,21 @@ const destinations = [
   { key: "orders", name: "Orders", tab: "Orders", icon: ReceiptText },
 ] as const;
 
+// With the card hub on, the shopper has three jobs: find a card and its offers,
+// watch it, and follow what was ordered. The research pages stay one tap away
+// under the tools, never removed.
+const hubSections = [
+  { key: "chat", name: "Find", tab: "Find", icon: Search },
+  { key: "watchlist", name: "Watchlist", tab: "Watchlist", icon: Bell },
+  { key: "orders", name: "Orders", tab: "Orders", icon: ShoppingBag },
+] as const;
+const hubMore = destinations.filter(item => item.key === "explorer" || item.key === "compare" || item.key === "offers");
+
+type Destination = { key: ShopperView; name: string; tab: string; icon: typeof Search };
+export function shellSections(cardHub: boolean): { main: readonly Destination[]; more: readonly Destination[] } {
+  return cardHub ? { main: hubSections, more: hubMore } : { main: destinations, more: [] };
+}
+
 type ShellProps = {
   view: ShopperView;
   onNavigate: (view: ShopperView) => void;
@@ -28,6 +43,8 @@ type ShellProps = {
   // The saved-cards panel is the Watchlist when the card hub is on.
   shortlistLabel?: string;
   onPreferences: () => void;
+  // Find, Watchlist and Orders as the sections; the Watchlist is a page, not a sheet.
+  cardHub?: boolean;
   busy?: boolean;
   children: ReactNode;
 };
@@ -39,14 +56,15 @@ function Brand({ onClick }: { onClick: () => void }) {
 }
 
 export default function ShopperShell({
-  view, onNavigate, onNewChat, onHistory, onShortlist, onPreferences, busy = false, children, shortlistLabel = "Shortlist",
+  view, onNavigate, onNewChat, onHistory, onShortlist, onPreferences, busy = false, children, shortlistLabel = "Shortlist", cardHub = false,
 }: ShellProps) {
+  const { main: sections, more } = shellSections(cardHub);
   const drawer = useRef<HTMLDialogElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const priorView = useRef(view);
   const drawerId = useId();
   const [menuOpen, setMenuOpen] = useState(false);
-  const active = destinations.find((item) => item.key === view)!;
+  const active = [...sections, ...more].find((item) => item.key === view) ?? sections[0];
 
   useEffect(() => {
     if (view !== priorView.current) {
@@ -70,7 +88,10 @@ export default function ShopperShell({
   }
 
   const tools = <>
-    <button type="button" disabled={busy} onClick={() => act(onShortlist)}><Bookmark size={17} aria-hidden="true"/>{shortlistLabel}</button>
+    {more.map(({ key, name, icon: Icon }) => (
+      <button type="button" key={key} aria-current={key === view ? "page" : undefined} onClick={() => act(() => onNavigate(key))}><Icon size={17} aria-hidden="true"/>{name}</button>
+    ))}
+    {!cardHub && <button type="button" disabled={busy} onClick={() => act(onShortlist)}><Bookmark size={17} aria-hidden="true"/>{shortlistLabel}</button>}
     <button type="button" disabled={busy} onClick={() => act(onHistory)}><History size={17} aria-hidden="true"/>Conversation history</button>
     <button type="button" disabled={busy} onClick={() => act(onPreferences)}><Settings2 size={17} aria-hidden="true"/>Shopping preferences</button>
     {/* Email sign-in lives in the entry, which serves this page. */}
@@ -84,7 +105,7 @@ export default function ShopperShell({
         <Plus size={16} aria-hidden="true"/> New chat
       </button>
       <nav className={styles.nav} aria-label="Shopper workspace">
-        {destinations.map(({ key, name, icon: Icon }) => (
+        {sections.map(({ key, name, icon: Icon }) => (
           <button type="button" key={key} aria-current={key === view ? "page" : undefined} onClick={() => onNavigate(key)}>
             <Icon size={17} aria-hidden="true"/>{name}
           </button>
@@ -111,7 +132,7 @@ export default function ShopperShell({
         {/* Each page shows its own title; the bar keeps one focusable heading for screen readers. */}
         <h1 ref={heading} tabIndex={-1} className={styles.srOnly}>{active.name}</h1>
         <div className={styles.topTools}>
-          {view === "chat" && <button type="button" className={styles.iconTool} aria-label={shortlistLabel} title={shortlistLabel} onClick={onShortlist} disabled={busy}>
+          {view === "chat" && !cardHub && <button type="button" className={styles.iconTool} aria-label={shortlistLabel} title={shortlistLabel} onClick={onShortlist} disabled={busy}>
             <Bookmark size={18} aria-hidden="true"/>
           </button>}
           <button type="button" className={styles.mobileTool} aria-label="More" aria-haspopup="dialog" aria-controls={drawerId} aria-expanded={menuOpen}
@@ -123,7 +144,7 @@ export default function ShopperShell({
       </header>
       <main className={styles.main} data-view={view} aria-label={active.name}>{children}</main>
       <nav className={styles.tabs} aria-label="Shopper sections">
-        {destinations.map(({ key, tab, icon: Icon }) => (
+        {sections.map(({ key, tab, icon: Icon }) => (
           <button type="button" key={key} aria-current={key === view ? "page" : undefined} onClick={() => onNavigate(key)}>
             <Icon size={20} aria-hidden="true"/><span>{tab}</span>
           </button>
