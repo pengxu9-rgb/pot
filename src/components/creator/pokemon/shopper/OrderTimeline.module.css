@@ -1,5 +1,6 @@
 /* Orders timeline: one card per order. Mobile first. */
-.timeline{display:flex;flex-direction:column;gap:14px;max-width:760px;margin-inline:auto;color:var(--pot-text)}
+/* Starts under the page title like the Watchlist; only the reading width is capped. */
+.timeline{display:flex;flex-direction:column;gap:14px;max-width:760px;color:var(--pot-text)}
 .lede{margin:0;font-size:14px;color:var(--pot-muted)}
 .notice{margin:0;padding:6px 10px;border-left:2px solid var(--pot-focus);font-size:13px}
 .cards{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:10px}
