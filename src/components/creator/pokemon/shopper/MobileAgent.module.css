@@ -390,8 +390,14 @@
   height: auto;
 }
 :global([data-pot-shopper]) .compactIdentity .miniArtwork > [data-reference-artwork]:has(> small) {
+  /* Stays a grid (art above its credit); the flex tile rule further down is for plain thumbnails. */
+  display: grid;
+  align-items: stretch;
+  justify-content: stretch;
   width: 100%;
   height: auto;
+  padding: 0;
+  overflow: visible;
   grid-template-rows: 52px auto;
 }
 :global([data-pot-shopper]) .compactIdentity h2 { margin: 0 0 2px; }
