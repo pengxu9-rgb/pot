@@ -9,7 +9,6 @@ import type {Card} from "@/lib/pokemon/types";
 const { listingPhotoUrl } = require("@/lib/pokemon/listingEvidence.cjs");
 const {printingSearch,matchesPrinting}=require("@/lib/pokemon/ebayPrintingMatch.cjs");
 import styles from "./EbayInvitePanel.module.css";
-import pot from "./MobileAgent.module.css";
 
 const {ebayRetryNotice} = require("@/lib/pokemon/ebayRetryNotice.cjs");
 const endpoint = "/api/creator-agent/pokemon-collector/ebay-invite-offers";
@@ -190,8 +189,8 @@ export default function EbayInvitePanel({mode,printing,standalonePage=false,refe
   return (
     <main className={styles.page}>
       <header className={styles.header}>
-        <span className={pot.wordmark}>
-          <span className={pot.dot} aria-hidden="true"><span /><span /></span>
+        <span className={styles.brand}>
+          <span className={styles.mark} aria-hidden="true">P</span>
           Pot
         </span>
         <Link className={styles.back} href="/creator/pokemon-collector/shopper" prefetch={false}>
