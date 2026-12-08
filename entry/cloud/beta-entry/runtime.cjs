@@ -1,5 +1,6 @@
 "use strict";
 const http=require("node:http"),https=require("node:https"),{randomBytes,randomInt,createHash,createHmac,timingSafeEqual}=require("node:crypto");
+const zlib=require("node:zlib"),{pipeline}=require("node:stream");
 const {createBetaRouteGuard,config}=require("./access.cjs");
 const {pagePathAllowed}=require("../page-path.cjs");
 const {ENTRY_HOST,APP_HOST,UAT_ENTRY_HOST,UAT_APP_HOST,marketCandidateEnabled,gradedCandidateEnabled,candidateBodyLimit,candidateWindow,candidateRequest,candidateBody}=require("../shopper-candidate.cjs");
@@ -197,6 +198,41 @@ async function identity(){
     token=raw;until=claims.exp*1000-120000;return token;
   })().finally(()=>{inFlight=null;});return inFlight;
 }
+// Next's build files under /_next/static/ sit at paths that carry the build id or a content hash, so a path's bytes never
+// change. A signed-in browser may keep them for a year ("private": no shared cache). Only an exact build-file path (no
+// query, no escapes, no dot segments, no doubled slashes) that the app answered 200 and marked immutable itself qualifies;
+// every other reply, HTML and API included, stays "private, no-store" and uncompressed as before.
+const IMMUTABLE_ASSET=/^\/_next\/static\/(?:[A-Za-z0-9_\[\]-]+\/)+[A-Za-z0-9_\[\]-][A-Za-z0-9_.\[\]-]*\.(?:js|css|woff2?|ttf|otf|svg|png|jpe?g|gif|webp|avif|ico)$/;
+const COMPRESSIBLE=/^(?:text\/(?:javascript|css)|application\/(?:javascript|json)|image\/svg\+xml|font\/(?:ttf|otf))\s*(?:;|$)/i;
+const immutableAsset=(req,reply)=>req.method==="GET"&&typeof req.url==="string"&&IMMUTABLE_ASSET.test(req.url)&&
+  reply.statusCode===200&&String(reply.headers["cache-control"]||"").split(",").some(s=>s.trim().toLowerCase()==="immutable");
+function assetEncoding(accept){
+  const weight=new Map();
+  for(const part of (typeof accept==="string"?accept:"").toLowerCase().split(",")){
+    const [name,...params]=part.split(";").map(s=>s.trim());
+    if(!name)continue;
+    const q=params.find(s=>/^q=/.test(s));
+    weight.set(name,q===undefined?1:/^q=(?:0(?:\.\d{0,3})?|1(?:\.0{0,3})?)$/.test(q)?Number(q.slice(2)):0);
+  }
+  const allowed=name=>(weight.get(name)??weight.get("*")??0)>0;
+  return allowed("br")?"br":allowed("gzip")?"gzip":null;
+}
+function sendAsset(req,res,reply,output){
+  output["Cache-Control"]="private, max-age=31536000, immutable";
+  const vary=(output.vary||"").split(",").map(s=>s.trim()).filter(Boolean);
+  if(!vary.some(s=>s.toLowerCase()==="accept-encoding"))vary.push("Accept-Encoding");
+  output.vary=vary.join(", ");
+  const encoding=!reply.headers["content-encoding"]&&COMPRESSIBLE.test(reply.headers["content-type"]||"")?assetEncoding(req.headers["accept-encoding"]):null;
+  if(!encoding){res.writeHead(reply.statusCode,output);reply.pipe(res);reply.on("error",()=>fail(res,502,"beta_unavailable"));return;}
+  const size=Number(reply.headers["content-length"]);
+  const encoder=encoding==="br"?zlib.createBrotliCompress({params:{[zlib.constants.BROTLI_PARAM_QUALITY]:5,
+    [zlib.constants.BROTLI_PARAM_MODE]:zlib.constants.BROTLI_MODE_TEXT,...(Number.isSafeInteger(size)&&size>0&&{[zlib.constants.BROTLI_PARAM_SIZE_HINT]:size})}}):
+    zlib.createGzip({level:6});
+  delete output["content-length"];
+  output["content-encoding"]=encoding;
+  res.writeHead(reply.statusCode,output);
+  pipeline(reply,encoder,res,error=>{if(error)res.destroy();});
+}
 function fail(res,status,error){if(res.headersSent){res.destroy();return;}res.writeHead(status,{"Content-Type":"application/json","Cache-Control":"no-store","X-Content-Type-Options":"nosniff"});res.end(JSON.stringify({error}));}
 const server=http.createServer(async(req,res)=>{
   if(req.method==="POST"){const retry=ipPosts(clientIp(req));if(retry){limited(res,retry);return;}}
@@ -241,6 +277,7 @@ const server=http.createServer(async(req,res)=>{
     const output={"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff","Referrer-Policy":"same-origin","X-Frame-Options":"DENY"};
     for(const key of ["content-type","content-encoding","content-length","vary","retry-after"])if(reply.headers[key])output[key]=reply.headers[key];
     if(reply.headers.location){const value=reply.headers.location;if(value.startsWith("/")&&!value.startsWith("//"))output.Location=value;else{reply.resume();fail(res,502,"beta_unavailable");return;}}
+    if(immutableAsset(req,reply)){sendAsset(req,res,reply,output);return;}
     res.writeHead(reply.statusCode,output);reply.pipe(res);reply.on("error",()=>fail(res,502,"beta_unavailable"));
   });
   const timer=setTimeout(()=>{target.destroy();fail(res,504,"beta_timeout");},55000);
