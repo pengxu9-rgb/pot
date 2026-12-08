@@ -1,7 +1,7 @@
 export const POKEMON_CHAT_PATH = "/creator/pokemon-collector";
 const { withReadRetry } = require("@/lib/pokemon/readRetry.cjs");
 const ERRORS: Record<string, string> = {
-  workspace_retention_limit:"Your saved chat limit has been reached. Open an existing conversation to continue there.",
+  workspace_retention_limit:"Every saved chat has a check or order in progress. Finish one in an existing chat, then start a new one.",
   shopify_buying_disabled:"Buying paths are not enabled for this private preview.",
   shopify_choice_version_conflict:"Your selected listing changed in another request. Restore the current choice before continuing.",
   shopify_choice_busy:"A selected-listing check is still running. Wait, or clear the choice before starting another check.",
