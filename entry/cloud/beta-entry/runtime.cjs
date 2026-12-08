@@ -60,8 +60,9 @@ function normalEmail(value){
   const email=value.trim().toLowerCase();
   return email.length<=254&&/^[a-z0-9.!#$%&'*+/=?^_`{|}~-]{1,64}@[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/.test(email)?email:null;
 }
-// Fixed-window limits kept in memory per instance (pot-beta runs at most two). The client address is the last
-// X-Forwarded-For entry, the one Google's front end appends; earlier entries are client-supplied.
+// Fixed-window limits kept in memory per instance (pot-beta runs at most two). Google's front end appends
+// "<client>, <front-end hop>" to X-Forwarded-For, so the client is the second-to-last entry (checked live 12-08:
+// the last entry was the same for two different clients); anything earlier is client-supplied.
 function limiter(rules){
   const hits=new Map();
   return key=>{
@@ -81,7 +82,7 @@ const ipChecks=limiter([{name:"ten",ms:10*MINUTE,max:10},{name:"day",ms:DAY,max:
 const codeChecks=limiter([{name:"challenge",ms:CHALLENGE_SECONDS*1000,max:5}]);
 function clientIp(req){
   const chain=String(req.headers["x-forwarded-for"]||"").split(",").map(s=>s.trim()).filter(Boolean);
-  return chain.at(-1)||req.socket?.remoteAddress||"unknown";
+  return (chain.length>=2?chain.at(-2):chain[0])||req.socket?.remoteAddress||"unknown";
 }
 function limited(res,retry){if(res.headersSent){res.destroy();return;}res.writeHead(429,{"Content-Type":"application/json","Cache-Control":"no-store","Retry-After":String(retry)});res.end(JSON.stringify({error:"rate_limited"}));}
 async function sendCode(email,code){
