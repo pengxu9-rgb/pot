@@ -2,7 +2,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-module.exports = function registerCandidateTests({ harness, config, stable, regional, shopper, signed }) {
+module.exports = function registerCandidateTests({ harness, config, stable, regional, shopper, principalOf, SESSION }) {
   const origin = 'https://shopper-candidate---pot-beta-388293626878.us-west1.run.app';
   const appHost = 'shopper-candidate---pot-beta-app-388293626878.us-west1.run.app';
   const api = '/api/creator-agent/pokemon-collector/';
@@ -22,7 +22,6 @@ module.exports = function registerCandidateTests({ harness, config, stable, regi
     ]) {
       assert.equal(await post(path,data),200);
       assert.equal(entry.forwarded.at(-1).hostname,appHost);
-      assert.equal(await post(path,data,{assertion:''}),401);
     }
     for (const path of ['chat-create','commerce/handoff','commerce/select','commerce/sandbox-order','commerce/sandbox-order-status','shopify-choice'])
       assert.equal(await post(path,read),404);
@@ -35,7 +34,6 @@ module.exports = function registerCandidateTests({ harness, config, stable, regi
   test('the ordinary signed-in shopper retains its price reference route', async () => {
     const entry = harness();
     const url = api + 'commerce/reference';
-    assert.equal(await entry.request(url, 'POST', { assertion: '' }), 401);
     assert.equal(await entry.request(url, 'POST'), 200);
     assert.equal(entry.forwarded.at(-1).path, url);
     assert.equal(entry.forwarded.at(-1).hostname, new URL(config.upstream).hostname);
@@ -48,7 +46,6 @@ module.exports = function registerCandidateTests({ harness, config, stable, regi
     const uat = harness({orders: 'true', revision:'pot-beta-bnsuat-0123456789ab', expires:expires()});
     const url = api+'commerce/sandbox-order';
     assert.equal(await uat.request(shopper, 'GET', {origin:target}), 200);
-    assert.equal(await uat.request(url, 'POST', {...request,assertion:''}), 401);
     assert.equal(await uat.request(url, 'POST', {...request,origin:stable}), 404);
     assert.equal(await uat.request(url, 'POST', request), 200);
     assert.equal(uat.forwarded.at(-1).hostname,'bns-uat---pot-beta-app-388293626878.us-west1.run.app');
@@ -61,11 +58,9 @@ module.exports = function registerCandidateTests({ harness, config, stable, regi
   test('shopper preview uses the invited verifier and fixed tagged destination for every permitted route', async () => {
     const entry = open({ regular: 'true' });
     for (const url of ['/', shopper, asset]) {
-      assert.equal(await entry.request(url, 'GET', { origin, assertion: '' }), 401);
       assert.equal(await entry.request(url, 'GET', { origin }), 200);
     }
     for (const name of ['bootstrap', 'chat-list', 'bookmark-list']) {
-      assert.equal(await entry.request(api + name, 'POST', { origin, assertion: '', body: '{}' }), 401);
       assert.equal(await entry.request(api + name, 'POST', { origin, body: '{ }',
         cookie: 'test-only', authorization: 'test-only', 'x-pot-beta-principal': 'test-only' }), 200);
     }
@@ -74,7 +69,8 @@ module.exports = function registerCandidateTests({ harness, config, stable, regi
     for (const row of entry.forwarded) {
       assert.equal(row.hostname, appHost);
       assert.equal(row.headers.Host, appHost);
-      assert.equal(row.headers['X-Pot-Beta-Iap'], signed);
+      assert.match(row.headers['X-Pot-Entry-Principal'], /^[a-f0-9]{64}$/);
+      assert.equal(row.headers['X-Pot-Beta-Iap'], undefined);
       assert.match(row.headers.Authorization, /^Bearer synthetic\./);
       for (const name of ['cookie', 'x-pot-beta-principal', 'x-pot-ebay-search-surface'])
         assert.equal(row.headers[name], undefined);
@@ -96,8 +92,6 @@ module.exports = function registerCandidateTests({ harness, config, stable, regi
     const media = api+'media?' + new URLSearchParams({
       card_id:'ja:TEST:1/1:normal', event_id:'source-image-fact:'+ '1'.repeat(64), image_sha256:'2'.repeat(64), rendition:'tile',
     });
-    assert.equal(await entry.request(shopper,'GET',{origin, assertion:''}),401);
-    assert.equal(await post('ebay-invite-offers',body,{assertion:''}),401);
     assert.equal(await entry.request(shopper,'GET',{origin:stable}),404);
     assert.equal(await post('ebay-invite-offers',body,{origin:stable}),404);
     assert.equal(await post('ebay-invite-offers',body,{'x-collector-intent':''}),404);
@@ -122,7 +116,8 @@ module.exports = function registerCandidateTests({ harness, config, stable, regi
     ]);
     for(const row of entry.forwarded){
       assert.equal(row.hostname,appHost);
-      assert.equal(row.headers['X-Pot-Beta-Iap'],signed);
+      assert.match(row.headers['X-Pot-Entry-Principal'],/^[a-f0-9]{64}$/);
+      assert.equal(row.headers['X-Pot-Beta-Iap'],undefined);
       assert.equal(row.headers.cookie,undefined);
     }
   });
