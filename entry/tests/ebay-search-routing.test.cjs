@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { createHash } = require('node:crypto');
+const { createHash, createHmac } = require('node:crypto');
 const { existsSync, readFileSync } = require('node:fs');
 const { EventEmitter, once } = require('node:events');
 const { Readable, Writable } = require('node:stream');
@@ -24,8 +24,15 @@ const api = '/api/creator-agent/pokemon-collector/ebay-invite-offers';
 const existingApi = '/api/creator-agent/pokemon-collector/shopify-choice';
 const staticFile = '/_next/static/chunks/app/creator/pokemon-collector/ebay/page-abcdef.js';
 const header = 'x-pot-ebay-search-surface';
-const SESSION = 'A'.repeat(43);
-const principalOf = session => createHash('sha256').update('pot-browser-account-v1:' + session).digest('hex');
+const KEY = Buffer.alloc(32, 7);
+const SIGN_IN_ENV = { POT_SESSION_KEY: KEY.toString('base64url'), RESEND_API_KEY: 're_fixture_only_key', POT_SIGN_IN_FROM: 'Pot <no-reply@pivota.cc>' };
+const mac = text => createHmac('sha256', KEY).update(text).digest('base64url');
+const accountOf = email => createHash('sha256').update('pot-email-account-v1:' + email).digest('hex');
+const ACCOUNT = accountOf('shopper@example.com');
+const signed = (account = ACCOUNT, exp = Math.floor(Date.now() / 1000) + 3600) =>
+  'v1.' + account + '.' + exp + '.' + mac('pot-session-v1|' + account + '|' + exp);
+const SESSION = signed();
+const principalOf = () => ACCOUNT;
 
 function loadRetained(name, digest) {
   const raw = readFileSync(path.resolve(retainedRoot, name));
@@ -41,9 +48,10 @@ const loadStatic = loadRetained('asset-path.cjs', '17b54f69bdb45b2aa57f0eb43bca0
 const noNetwork = () => assert.fail('Unexpected module or network access');
 
 function harness({ regular, preview, candidate, graded, market, orders, invited, expires, onIdentity, settings = config, service = 'pot-beta',
-  revision = 'pot-beta-shopprev-0123456789ab' } = {}) {
+  revision = 'pot-beta-shopprev-0123456789ab', signIn = SIGN_IN_ENV, resendOk = true } = {}) {
   const forwarded = [];
   const responses = [];
+  const emails = [];
   const audienceRequests = [];
   const staticPaths = { exports: {} };
   loadStatic(noNetwork, staticPaths);
@@ -79,8 +87,9 @@ function harness({ regular, preview, candidate, graded, market, orders, invited,
       ? path.join(candidateRoot, 'shopper-candidate.cjs') : '../../cloud/pokemon/runtime/shopper-candidate.cjs'),
     './access.cjs': { ...beta.exports, createBetaVerifier: () => assert.fail('Pot has no sign-in') },
     'node:crypto': require('node:crypto'),
+    '../page-path.cjs': require(path.join(candidateRoot, 'page-path.cjs')),
   };
-  const proc = { env: { K_SERVICE: service, K_REVISION: revision, GOOGLE_CLOUD_PROJECT: 'pivota-prod',
+  const proc = { env: { ...signIn, K_SERVICE: service, K_REVISION: revision, GOOGLE_CLOUD_PROJECT: 'pivota-prod',
     POT_EBAY_SEARCH_ENABLED: regular, POT_EBAY_INVITE_PREVIEW_HOST_ENABLED: preview,
     ...(graded !== undefined && { POT_SHOPPER_CANDIDATE_GRADED_SEARCH_ENABLED: graded }),
     ...(market !== undefined && { POT_SHOPPER_CANDIDATE_MARKET_READS: market }),
@@ -88,7 +97,11 @@ function harness({ regular, preview, candidate, graded, market, orders, invited,
     ...(orders !== undefined && { POT_BNS_SANDBOX_ORDERS_ENABLED: orders }),
     ...(candidate !== undefined && { POT_SHOPPER_CANDIDATE_ENABLED: candidate }),
     ...(expires !== undefined && { POT_SHOPPER_CANDIDATE_UNTIL: expires }) }, on() {} };
-  entryRuntime(name => Object.hasOwn(modules, name) ? modules[name] : noNetwork(), proc, async request => {
+  entryRuntime(name => Object.hasOwn(modules, name) ? modules[name] : noNetwork(), proc, async (request, options = {}) => {
+    if (request.host === 'api.resend.com') {
+      emails.push({ url: request.href, headers: options.headers, body: JSON.parse(options.body) });
+      return { ok: resendOk };
+    }
     assert.equal(request.host, 'metadata.google.internal');
     const aud = request.searchParams.get('audience');
     audienceRequests.push(aud);
@@ -104,13 +117,15 @@ function harness({ regular, preview, candidate, graded, market, orders, invited,
       'content-type': 'application/json', ...overrides,
     } });
     const response = new Writable({ write(_chunk, _encoding, callback) { callback(); } });
-    response.writeHead = (status, headers = {}) => { response.statusCode = status; responses.push({ status, headers }); };
+    let text = '';
+    response._write = (chunk, _encoding, callback) => { text += chunk; callback(); };
+    response.writeHead = (status, headers = {}) => { response.statusCode = status; responses.push({ status, headers, get body() { return text; } }); };
     const finished = once(response, 'finish');
     await handle(req, response);
     await finished;
     return response.statusCode;
   }
-  return { request, forwarded, responses, audienceRequests };
+  return { request, forwarded, responses, emails, audienceRequests };
 }
 
 test('absent, false and malformed regular flags keep eBay off and preserve ordinary routes', async () => {
@@ -133,7 +148,7 @@ test('absent, false and malformed regular flags keep eBay off and preserve ordin
 test('regular eBay requests forward only a server-derived surface and account to the unchanged private app', async () => {
   const entry = harness({ regular: 'true' });
   assert.equal(await entry.request(page, 'GET', { [header]: 'preview' }), 200);
-  assert.equal(await entry.request(api, 'POST', { [header]: ['preview', 'forged'], cookie: 'client-supplied',
+  assert.equal(await entry.request(api, 'POST', { [header]: ['preview', 'forged'], cookie: 'client=supplied; __Host-pot_session=' + SESSION,
     'x-pot-beta-principal': 'client-supplied', authorization: 'client-supplied' }), 200);
   assert.deepEqual(entry.audienceRequests, [config.upstreamAudience]);
   for (const row of entry.forwarded) {
@@ -200,51 +215,120 @@ test('unexpected upstream configuration withholds regular search without disabli
 
 require('./shopper-candidate-cases.cjs')({ harness, config, stable, regional, shopper, principalOf, SESSION });
 
-const COOKIE = /^__Host-pot_session=([A-Za-z0-9_-]{43}); Path=\/; Max-Age=31536000; Secure; HttpOnly; SameSite=Lax$/;
+const cookies = row => [].concat(row.headers['Set-Cookie'] || []);
+const cookieOf = (row, name) => cookies(row).map(c => new RegExp('^' + name + '=([^;]*)').exec(c)?.[1]).find(v => v !== undefined);
+const auth = (entry, path, body, extra = {}) => entry.request(path, 'POST', { body: JSON.stringify(body), ...extra });
+async function signIn(entry, email, extra = {}) {
+  assert.equal(await auth(entry, '/auth/email/start', { email }, { session: '', ...extra }), 200);
+  const challenge = cookieOf(entry.responses.at(-1), '__Host-pot_challenge');
+  const code = /\b(\d{6})\b/.exec(entry.emails.at(-1).body.text)[1];
+  return { challenge, code };
+}
 
-test('Pot has no sign-in: a new browser gets a random session cookie and its own account', async () => {
+test('without a signed-in session pages show the email sign-in page and nothing reaches the app', async () => {
   const entry = harness({ regular: 'true' });
-  assert.equal(await entry.request(shopper, 'GET', { session: '' }), 200);
-  const minted = COOKIE.exec(entry.responses.at(-1).headers['Set-Cookie'])?.[1];
-  assert.ok(minted, 'a session cookie is set');
-  assert.equal(entry.forwarded.at(-1).headers['X-Pot-Entry-Principal'], principalOf(minted));
-  assert.equal(await entry.request(existingApi, 'POST', { session: minted }), 200);
-  assert.equal(entry.responses.at(-1).headers['Set-Cookie'], undefined);
-  assert.equal(entry.forwarded.at(-1).headers['X-Pot-Entry-Principal'], principalOf(minted));
-  assert.equal(await entry.request(shopper, 'GET', { session: '' }), 200);
-  const other = COOKIE.exec(entry.responses.at(-1).headers['Set-Cookie'])?.[1];
-  assert.ok(other && other !== minted, 'every new browser gets a different session');
-  assert.notEqual(principalOf(other), principalOf(minted));
-});
-
-test('malformed, duplicate and client-named accounts are never used; the browser gets a fresh session', async () => {
-  const entry = harness({ regular: 'true' });
-  const forged = 'a'.repeat(64);
-  for (const cookie of ['__Host-pot_session=short', '__Host-pot_session=' + 'A'.repeat(42) + '!',
-    '__Host-pot_session=' + SESSION + '; __Host-pot_session=' + 'B'.repeat(43), 'pot_session=' + SESSION, 'other=1']) {
-    assert.equal(await entry.request(existingApi, 'POST', { session: '', cookie, 'x-pot-entry-principal': forged,
-      'x-pot-beta-principal': forged, 'x-pot-beta-iap': 'client-supplied', 'x-goog-iap-jwt-assertion': 'client-supplied' }), 200);
-    const minted = COOKIE.exec(entry.responses.at(-1).headers['Set-Cookie'])?.[1];
-    assert.ok(minted, cookie);
-    const row = entry.forwarded.at(-1);
-    assert.equal(row.headers['X-Pot-Entry-Principal'], principalOf(minted));
-    assert.notEqual(row.headers['X-Pot-Entry-Principal'], principalOf(SESSION));
-    for (const name of ['x-pot-entry-principal', 'x-pot-beta-principal', 'x-pot-beta-iap', 'X-Pot-Beta-Iap', 'x-goog-iap-jwt-assertion', 'cookie'])
-      assert.equal(row.headers[name], undefined, name);
+  for (const url of ['/', shopper, shopper + '?decision=fixture', page]) {
+    assert.equal(await entry.request(url, 'GET', { session: '' }), 200);
+    const row = entry.responses.at(-1);
+    assert.match(row.headers['Content-Type'], /^text\/html/);
+    assert.match(row.headers['Content-Security-Policy'], /default-src 'none'.*frame-ancestors 'none'/);
+    assert.match(row.body, /Sign in to Pot/);
   }
+  assert.equal(await entry.request(existingApi, 'POST', { session: '' }), 401);
+  assert.equal(await entry.request(staticFile, 'GET', { session: '' }), 401);
+  for (const session of ['A'.repeat(43), signed(ACCOUNT, Math.floor(Date.now() / 1000) - 1),
+    signed().replace(ACCOUNT, accountOf('other@example.com')), signed().slice(0, -2) + 'AA'])
+    assert.equal(await entry.request(existingApi, 'POST', { session }), 401);
+  assert.deepEqual(entry.forwarded, []);
+  assert.equal(await entry.request('/health', 'GET', { session: '' }), 200);
 });
 
-test('a refused route never sets a session cookie or reaches the app', async () => {
+test('a shopper signs in with the emailed code and the app gets only the email account', async () => {
   const entry = harness({ regular: 'true' });
-  assert.equal(await entry.request(api + '/extra', 'POST', { session: '' }), 404);
-  assert.equal(await entry.request(existingApi, 'POST', { session: '', origin: 'https://other.example.invalid', host: new URL(stable).host }), 404);
-  assert.ok(entry.responses.every(row => row.headers['Set-Cookie'] === undefined));
+  const { challenge, code } = await signIn(entry, '  Shopper@Example.COM ');
+  const sent = entry.emails.at(-1);
+  assert.equal(sent.url, 'https://api.resend.com/emails');
+  assert.equal(sent.headers.Authorization, 'Bearer re_fixture_only_key');
+  assert.deepEqual(sent.body.to, ['shopper@example.com']);
+  assert.equal(sent.body.from, 'Pot <no-reply@pivota.cc>');
+  assert.match(cookies(entry.responses.at(-1))[0], /; Path=\/; Max-Age=600; Secure; HttpOnly; SameSite=Lax$/);
+  assert.equal(await auth(entry, '/auth/email/verify', { code }, { session: '', cookie: '__Host-pot_challenge=' + challenge }), 200);
+  const session = cookieOf(entry.responses.at(-1), '__Host-pot_session');
+  assert.match(session, /^v1\.[a-f0-9]{64}\.\d{10}\.[A-Za-z0-9_-]{43}$/);
+  assert.match(cookies(entry.responses.at(-1))[0], /; Max-Age=2592000; Secure; HttpOnly; SameSite=Lax$/);
+  assert.equal(cookieOf(entry.responses.at(-1), '__Host-pot_challenge'), '');
+  assert.equal(await entry.request(existingApi, 'POST', { session, 'x-pot-entry-principal': 'a'.repeat(64) }), 200);
+  const row = entry.forwarded.at(-1);
+  assert.equal(row.headers['X-Pot-Entry-Principal'], accountOf('shopper@example.com'));
+  for (const name of ['x-pot-entry-principal', 'cookie', 'x-pot-beta-iap']) assert.equal(row.headers[name], undefined);
+});
+
+test('a wrong, expired or replayed-for-another-account code never signs in, and guesses are capped', async () => {
+  const entry = harness();
+  const { challenge, code } = await signIn(entry, 'shopper@example.com');
+  const wrong = code === '000000' ? '111111' : '000000';
+  const verify = (c, ch = challenge, extra = {}) => auth(entry, '/auth/email/verify', { code: c }, { session: '', cookie: '__Host-pot_challenge=' + ch, ...extra });
+  assert.equal(await verify(wrong), 401);
+  assert.equal(await verify('12345'), 400);
+  const [v, acct, exp, nonce, sig] = challenge.split('.');
+  assert.equal(await verify(code, [v, accountOf('victim@example.com'), exp, nonce, sig].join('.')), 401);
+  assert.equal(await verify(code, [v, acct, String(Math.floor(Date.now() / 1000) - 1), nonce, sig].join('.')), 401);
+  for (let i = 0; i < 3; i++) await verify(wrong);
+  assert.equal(await verify(code), 429);
+  assert.equal(await auth(entry, '/auth/email/verify', { code }, { session: '' }), 401);
   assert.deepEqual(entry.forwarded, []);
 });
 
-test('health reports the open browsing mode', async () => {
+test('sign-in endpoints need the same origin, the decision header and JSON; codes are limited per email and per address', async () => {
+  const entry = harness();
+  for (const extra of [{ origin: 'https://other.example.invalid', host: new URL(stable).host }, { 'x-collector-intent': '' }, { 'content-type': 'text/plain' }])
+    assert.equal(await auth(entry, '/auth/email/start', { email: 'a@example.com' }, { session: '', ...extra }), 404);
+  assert.equal(await entry.request('/auth/email/start?x=1', 'POST', { body: '{"email":"a@example.com"}' }), 404);
+  assert.equal(await entry.request('/auth/email/start', 'GET'), 404);
+  for (const email of ['', 'not-an-email', 'a@b', 'x'.repeat(250) + '@example.com', ['a@example.com']])
+    assert.equal(await auth(entry, '/auth/email/start', { email }, { session: '' }), 400);
+  assert.equal(entry.emails.length, 0);
+  for (let i = 0; i < 3; i++) assert.equal(await auth(entry, '/auth/email/start', { email: 'same@example.com' }, { 'x-forwarded-for': '198.51.100.' + i }), 200);
+  assert.equal(await auth(entry, '/auth/email/start', { email: 'same@example.com' }, { 'x-forwarded-for': '198.51.100.9' }), 429);
+  for (let i = 0; i < 5; i++) await auth(entry, '/auth/email/start', { email: 'n' + i + '@example.com' }, { 'x-forwarded-for': '203.0.113.5' });
+  assert.equal(await auth(entry, '/auth/email/start', { email: 'n9@example.com' }, { 'x-forwarded-for': 'spoofed, 203.0.113.5' }), 429);
+  assert.equal(entry.emails.length, 8);
+});
+
+test('an email provider failure says so and sets no challenge', async () => {
+  const entry = harness({ resendOk: false });
+  assert.equal(await auth(entry, '/auth/email/start', { email: 'a@example.com' }, { session: '' }), 502);
+  assert.deepEqual(cookies(entry.responses.at(-1)), []);
+});
+
+test('each client address is held to its own POST limit; a spoofed X-Forwarded-For prefix does not escape it', async () => {
+  const entry = harness();
+  for (let i = 0; i < 60; i++) assert.equal(await entry.request(existingApi, 'POST', { 'x-forwarded-for': 'spoof-' + i + ', 192.0.2.1' }), 200);
+  assert.equal(await entry.request(existingApi, 'POST', { 'x-forwarded-for': '192.0.2.1' }), 429);
+  assert.match(entry.responses.at(-1).headers['Retry-After'], /^\d+$/);
+  assert.equal(await entry.request(existingApi, 'POST', { 'x-forwarded-for': '192.0.2.2' }), 200);
+  assert.equal(await entry.request(shopper, 'GET', { 'x-forwarded-for': '192.0.2.1' }), 200);
+});
+
+test('sign-out clears the session; the sign-out page is served on its own path', async () => {
+  const entry = harness();
+  assert.equal(await entry.request('/auth/sign-out', 'GET', { session: '' }), 200);
+  assert.match(entry.responses.at(-1).body, /Sign out of Pot/);
+  assert.equal(await auth(entry, '/auth/sign-out', {}), 200);
+  assert.equal(cookieOf(entry.responses.at(-1), '__Host-pot_session'), '');
+  assert.match(cookies(entry.responses.at(-1))[0], /Max-Age=0/);
+});
+
+test('the entry refuses to start without a session key, an email key or a pivota.cc sender', () => {
+  for (const change of [{ POT_SESSION_KEY: Buffer.alloc(16, 1).toString('base64url') }, { POT_SESSION_KEY: '' }, { RESEND_API_KEY: '' },
+    { POT_SIGN_IN_FROM: 'Pot <no-reply@example.com>' }, { POT_SIGN_IN_FROM: '' }])
+    assert.throws(() => harness({ signIn: { ...SIGN_IN_ENV, ...change } }), /invalid_sign_in_configuration/);
+});
+
+test('health reports the email sign-in mode', async () => {
   const entry = harness();
   assert.equal(await entry.request('/health', 'GET', { session: '' }), 200);
+  assert.match(entry.responses.at(-1).body, /"mode":"email_sign_in_beta"/);
   assert.deepEqual(entry.forwarded, []);
 });
 

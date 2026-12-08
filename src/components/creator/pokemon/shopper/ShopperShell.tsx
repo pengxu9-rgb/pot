@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import {
-  Bookmark, ChartNoAxesCombined, GalleryVerticalEnd, History, MessageCircle,
+  Bookmark, ChartNoAxesCombined, GalleryVerticalEnd, History, LogOut, MessageCircle,
   MoreHorizontal, Plus, ReceiptText, Settings2, SquarePen, Tag, X,
 } from "lucide-react";
 import styles from "./ShopperShell.module.css";
@@ -71,6 +71,8 @@ export default function ShopperShell({
     <button type="button" disabled={busy} onClick={() => act(onShortlist)}><Bookmark size={17} aria-hidden="true"/>Shortlist</button>
     <button type="button" disabled={busy} onClick={() => act(onHistory)}><History size={17} aria-hidden="true"/>Conversation history</button>
     <button type="button" disabled={busy} onClick={() => act(onPreferences)}><Settings2 size={17} aria-hidden="true"/>Shopping preferences</button>
+    {/* Email sign-in lives in the entry, which serves this page. */}
+    <button type="button" disabled={busy} onClick={() => act(() => window.location.assign("/auth/sign-out"))}><LogOut size={17} aria-hidden="true"/>Sign out</button>
   </>;
 
   return <div className={styles.shell} data-pot-shopper="">
