@@ -7,7 +7,7 @@ const ROOT=path.resolve(__dirname,'..');
 const localRequire=createRequire(path.resolve(ROOT,'package.json')),ts=localRequire('typescript');
 const samples=require(path.resolve(ROOT,'tests/commerceSamples.cjs'));
 const CARD={card_id:'ja:SV2A:173/165:holo',language:'ja',set_code:'SV2A',collector_number:'173/165',variant:'holo',name:'ピカチュウ',rarity:'AR'};
-function harness({getDelays=[],researchDelay=30,busyAfter=false,researchError=null,stallSend=false,stallGet=false,otherWriter=0,stallGets=0,recordOnSend=true,stallAction=false,workspace=null,sendError=null}={}){
+function harness({getDelays=[],researchDelay=30,busyAfter=false,researchError=null,stallSend=false,stallGet=false,otherWriter=0,stallGets=0,recordOnSend=true,stallAction=false,workspace=null,sendError=null,answerCards=false}={}){
   const cells=[],effects=[],requests=[],modules=new Map();let cursor=0,dirty=true,value,desired=null,version=1,recorded=false,gets=0;
   const React={
     useState(initial){const i=cursor++;if(!cells[i])cells[i]={value:typeof initial==='function'?initial():initial};return[cells[i].value,next=>{cells[i].value=typeof next==='function'?next(cells[i].value):next;dirty=true;}];},
@@ -18,16 +18,17 @@ function harness({getDelays=[],researchDelay=30,busyAfter=false,researchError=nu
   const conv=()=>({id:'new-chat',version,title:'PSA 10',createdAt:1,updatedAt:2,expiresAt:Date.now()+60000,busy:false,messages:[],workspace});
   const wait=(ms,signal)=>new Promise((resolve,reject)=>{const t=setTimeout(resolve,ms);signal?.addEventListener('abort',()=>{clearTimeout(t);reject(signal.reason||Error('aborted'));},{once:true});});
   async function api(operation,payload,signal){
-    requests.push({operation,at:Date.now(),version:payload?.conversation?.version});
+    requests.push({operation,at:Date.now(),version:payload?.conversation?.version,payload});
     if(signal?.aborted)throw signal.reason||Error('Request aborted');
     if(operation==='bootstrap')return{synthetic_demo:false};
     if(['bookmark-list','chat-list'].includes(operation))return[];
+    if(operation==='bookmark-add')return{};
     if(operation==='chat-create')return conv();
     if(operation==='chat-cancel')return{cancellation_requested:true};
     if(operation==='chat-send'&&sendError)throw sendError;
     if(operation==='chat-action'&&stallAction)return new Promise((_,rej)=>signal.addEventListener('abort',()=>rej(signal.reason),{once:true}));
     if(operation==='chat-send'&&stallSend){if(recordOnSend){version+=2;recorded=true;}return new Promise((_,rej)=>signal.addEventListener('abort',()=>rej(signal.reason),{once:true}));}
-    if(operation==='chat-send'){if(payload.version!==version)throw Object.assign(Error('This chat changed. Resume it before continuing.'),{code:'chat_version_conflict'});version++;return {...conv(),messages:[{id:'answer',role:'assistant',status:'accepted',text:'Catalog answer',createdAt:3}]};}
+    if(operation==='chat-send'){if(payload.version!==version)throw Object.assign(Error('This chat changed. Resume it before continuing.'),{code:'chat_version_conflict'});version++;return {...conv(),messages:[{id:'answer',role:'assistant',status:'accepted',text:'Catalog answer',createdAt:3,...(answerCards?{cards:[CARD]}:{})}]};}
     if(operation==='chat-get'){if(stallGet||stallGets-->0)return new Promise((_,rej)=>signal.addEventListener('abort',()=>rej(signal.reason),{once:true}));await wait(getDelays.length?getDelays.shift():0,signal);gets++;
       // otherWriter: another tab's turn is in the chat; for the first `otherWriter` reads it is the only new turn.
       const theirs=otherWriter?[{id:'bu',role:'user',status:'accepted',text:'Charizard from another tab',createdAt:2},{id:'ba',role:'assistant',status:'accepted',text:'Answer to the other tab',createdAt:2}]:[];
@@ -137,4 +138,25 @@ test('a send refused at once keeps the usual time to read the chat back, so the 
   const p=h.value.send('Recommend Japanese Pikachu cards');await h.settle(9000);await p;await h.settle();
   assert.equal(h.value.pending,'');assert.equal(h.value.ready,true,'the read finished and was adopted');
   assert.equal(h.value.error,'Another turn is in progress.');
+});
+
+// Live walkthrough (2026-12-08) follow-ups.
+test('the message being sent shows in the chat while Pot thinks, and goes once the turn ends',async()=>{
+  const h=harness({stallSend:true});await h.settle();
+  const p=h.value.send('Recommend Japanese Pikachu cards');await h.settle(200);
+  assert.equal(h.value.pending,'agent');
+  assert.equal(h.value.sending?.text,'Recommend Japanese Pikachu cards');
+  await h.settle(13500);await p;
+  assert.equal(h.value.pending,'');assert.equal(h.value.sending,null);
+});
+
+test('Watch on a card from an answer in this chat saves it from that answer, without asking the catalog again',async()=>{
+  const h=harness({answerCards:true});await h.settle();
+  await h.value.send('Recommend Japanese Pikachu cards');await h.settle();
+  const before=h.requests.length;
+  await h.value.saveCard(CARD);await h.settle();
+  const after=h.requests.slice(before).map(r=>r.operation);
+  assert.ok(!after.includes('chat-send'),'no second catalog turn: '+after.join(','));
+  const add=h.requests.slice(before).find(r=>r.operation==='bookmark-add');
+  assert.deepEqual(JSON.parse(JSON.stringify(add.payload)),{conversation_id:'new-chat',message_id:'answer',card_id:CARD.card_id});
 });

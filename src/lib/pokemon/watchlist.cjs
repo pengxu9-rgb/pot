@@ -28,7 +28,8 @@ function ago(at, clock) {
 function validPrice(p) {
   return !!p && typeof p === "object" && Number.isSafeInteger(p.minor) && p.minor > 0 &&
     typeof p.currency === "string" && /^[A-Z]{3}$/.test(p.currency) &&
-    typeof p.platform === "string" && p.platform.length > 0 && p.platform.length <= 40;
+    typeof p.platform === "string" && p.platform.length > 0 && p.platform.length <= 40 &&
+    (p.check === undefined || p.check === true);
 }
 
 function validCheck(c, clock) {
@@ -41,13 +42,20 @@ function validCheck(c, clock) {
 // prices only: a target is compared with the ask, as the server stores it.
 // The check is dated by when the listings were observed (the oldest of the
 // prices kept), so offers restored from an earlier conversation never read as new.
+// Live walkthrough (2026-12-08): real cards rarely have an exact match, so the Watchlist kept saying "Not checked yet"
+// after a check. With no priced exact match, the cheapest listings that need checking are kept instead, marked
+// check: true; they are shown as such and never mark a target as reached.
 function lastCheckFrom(list, cardId, clock) {
+  // A listing whose observation has gone stale is no last check, exact or not.
+  const priced = rows => (rows || []).filter(row => row.price && !row.fresh?.stale && Number.isFinite(Date.parse(row.offer?.observed_at || "")));
+  const exact = priced(list?.exact), check = exact.length ? [] : priced(list?.check);
   const best = new Map();
-  for (const row of list?.exact || []) {
+  for (const row of exact.length ? exact : check) {
     const seen = Date.parse(row.offer?.observed_at || "");
     if (!row.price || !Number.isFinite(seen)) continue;
     const held = best.get(row.price.currency);
-    if (!held || row.price.minor < held.minor) best.set(row.price.currency, {minor: row.price.minor, currency: row.price.currency, platform: row.platform, seen});
+    if (!held || row.price.minor < held.minor) best.set(row.price.currency, {minor: row.price.minor, currency: row.price.currency, platform: row.platform, seen,
+      ...(exact.length ? {} : {check: true})});
   }
   if (!best.size || !CARD_ID.test(cardId || "")) return null;
   const kept = [...best.values()].slice(0, 8);
@@ -121,12 +129,13 @@ function watchRows({bookmarks = [], alerts = [], checks = {}, clock = Date.now()
     const prices = check ? check.prices.map(p => ({...p, label: money(p.minor, p.currency)})) : [];
     const shown = (target && prices.find(p => p.currency === target.currency)) || prices[0] || null;
     const comparable = !!(target && shown && shown.currency === target.currency);
-    const hit = comparable && shown.minor <= target.minor;
+    const hit = comparable && !shown.check && shown.minor <= target.minor;
     let status;
     if (!target) status = {tone: "none", text: "Set a target"};
     else if (!check) status = {tone: "none", text: `Target ${target.label}`};
     else if (!comparable) status = {tone: "none", text: `Target ${target.label} · no ${target.currency} offer in your last check`};
     else if (hit) status = {tone: "hit", text: `Target ${target.label} · reached`};
+    else if (shown.check && shown.minor <= target.minor) status = {tone: "none", text: `Target ${target.label} · a listing to check is under it`};
     else status = {tone: "none", text: `Target ${target.label} · ${money(shown.minor - target.minor, target.currency)} to go`};
     return {id: b.id, card: b.card, savedAt: b.savedAt, target, checked: check ? ago(check.at, clock) : null, shown, others: prices.filter(p => p !== shown), hit, status};
   });

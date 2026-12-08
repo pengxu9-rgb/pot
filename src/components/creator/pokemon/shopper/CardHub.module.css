@@ -53,6 +53,8 @@
 .empty{padding:20px;border-radius:var(--pot-radius);border:1px dashed var(--pot-line);display:flex;flex-direction:column;gap:10px;align-items:flex-start}
 .empty p{margin:0;color:var(--pot-muted)}
 .fine{margin:0;font-size:12px;line-height:1.45;color:var(--pot-muted)}
+/* Tailwind's preflight makes every svg a block; an icon inside a sentence stays on its line. */
+.fine>svg{display:inline-block;vertical-align:-2px;margin-right:2px}
 .fine a{color:var(--pot-accent);font-weight:600;display:inline-flex;align-items:center;gap:2px}
 /* Offer detail */
 .detail{display:flex;flex-direction:column;gap:16px;max-width:640px}

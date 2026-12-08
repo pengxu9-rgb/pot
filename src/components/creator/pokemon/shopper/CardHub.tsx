@@ -22,13 +22,15 @@ export type CardHubProps={
   certificateResults?:Record<string,PsaVerification>;requestedPsaGrade:string;
   gradeLabel:string;shipToLabel:string;budget:Budget;budgetLabel:string;
   watching:boolean;onWatch?:()=>void;onEditTerms?:()=>void;
+  // A Watch or un-Watch is being saved: the button says so instead of only dimming.
+  watchPending?:boolean;
   history?:ReactNode;filters?:ReactNode;marketChecks?:ReactNode;notices?:ReactNode;
   quotable:(offer:Offer)=>boolean;storeCheckout:boolean;
   onQuote?:(offerId:string)=>void;onStoreCheckout?:(offer:Offer)=>void;
   deliveryPreview?:(offer:Offer)=>ReactNode;
   busy:boolean;recheckRequired?:boolean;onRefresh?:()=>void;
   // Called with the list once a check settles, so the Watchlist can keep the last price seen.
-  onListed?:(list:{exact:Row[]})=>void;
+  onListed?:(list:{exact:Row[];check:Row[]})=>void;
   // Called when the shopper leaves to buy on the listing's own site, so Orders can ask whether they bought it.
   onOutside?:(offer:Offer,platform:string,url:string)=>void;
   // The exact-price step for a forwarder offer once it has started; exact: it shows the delivered total, so the estimate steps aside.
@@ -172,8 +174,9 @@ export default function CardHub(p:CardHubProps){
           <button type="button" key={k} onClick={p.onEditTerms} disabled={!p.onEditTerms}><small>{k}</small><strong>{v}</strong></button>)}
       </div>
       <div className={s.actions}>
-        <button type="button" className={p.watching?s.watching:s.watch} aria-pressed={p.watching} disabled={!p.onWatch} onClick={p.onWatch}>
-          {p.watching?<BookmarkCheck size={16} aria-hidden="true"/>:<Bookmark size={16} aria-hidden="true"/>}{p.watching?"In your Watchlist":"Watch"}
+        <button type="button" className={p.watching?s.watching:s.watch} aria-pressed={p.watching} aria-busy={p.watchPending||undefined} disabled={!p.onWatch||p.watchPending} onClick={p.onWatch}>
+          {p.watching?<BookmarkCheck size={16} aria-hidden="true"/>:<Bookmark size={16} aria-hidden="true"/>}
+          {p.watchPending?(p.watching?"Removing…":"Adding to Watchlist…"):p.watching?"In your Watchlist":"Watch"}
         </button>
         {p.onRefresh&&<button type="button" className={s.secondary} disabled={p.busy} onClick={p.onRefresh}><RefreshCw size={15} aria-hidden="true"/>Refresh offers</button>}
       </div>

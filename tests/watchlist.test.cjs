@@ -29,15 +29,16 @@ function storage() {
   return {getItem: k => data.has(k) ? data.get(k) : null, setItem: (k, v) => data.set(k, String(v)), data};
 }
 
-test("the last check keeps the cheapest exact match per currency, never a listing that still needs checking or another grade", () => {
+test("the last check keeps the cheapest exact match per currency, never another grade, and a listing to check only when nothing is exact", () => {
   const list = cardHubOffers(offers, {cardId, clock, requestedPsaGrade: "10"});
   const check = W.lastCheckFrom(list, cardId, clock);
   assert.deepEqual(check.prices, [
     {minor: 152000, currency: "JPY", platform: "SNKRDUNK"},
     {minor: 103500, currency: "USD", platform: "eBay"},
   ]);
-  assert.equal(W.lastCheckFrom(cardHubOffers([offers[2]], {cardId, clock, requestedPsaGrade: "10"}), cardId, clock), null,
-    "a Mercari listing that needs checking is not a price the shopper can count on");
+  // A listing that needs checking is not a price the shopper can count on: with no exact match it is kept, marked, and
+  // never reaches a target (see the walkthrough test below).
+  assert.equal(W.lastCheckFrom(cardHubOffers([offers[2]], {cardId, clock, requestedPsaGrade: "10"}), cardId, clock).prices[0].check, true);
   const earlier = [listing("snkr-seen-earlier", {source: "snkrdunk", price_minor: 152000, currency: "JPY", observed_at: "2026-11-02T23:20:00Z"})];
   const restored = W.lastCheckFrom(cardHubOffers(earlier, {cardId, clock, requestedPsaGrade: "10"}), cardId, clock);
   assert.equal(restored.at, Date.parse("2026-11-02T23:20:00Z"), "offers reopened later keep the time they were seen");
@@ -131,4 +132,30 @@ test("a target outside what the server keeps is refused before it is sent", () =
   for (const bad of [{minor: 0, currency: "JPY"}, {minor: 100, currency: "KRW"}, {minor: 1.5, currency: "USD"}, {minor: 2e9, currency: "JPY"}])
     assert.throws(() => W.targetPayload({id: randomUUID(), cardId, grade: "10", ...bad}), /invalid_target/, JSON.stringify(bad));
   assert.deepEqual(W.gradeCondition(""), {kind: "unspecified", description: null, grade_company: null, grade: null});
+});
+
+// Live walkthrough (2026-12-08): real cards rarely have an exact match, so the last check stayed "Not checked yet".
+test("a check with no exact match keeps the cheapest listing that needs checking, marked, and never as a reached target", () => {
+  const check1 = Object.assign(candidate("mercari-check-a"), {price_minor: 41000, currency: "JPY"});
+  const check2 = Object.assign(candidate("mercari-check-b"), {price_minor: 39000, currency: "JPY"});
+  const list = cardHubOffers([check1, check2], {cardId, clock, requestedPsaGrade: "10"});
+  assert.equal(list.exact.length, 0);
+  const last = W.lastCheckFrom(list, cardId, clock);
+  assert.deepEqual(JSON.parse(JSON.stringify(last.prices)), [{minor: 39000, currency: "JPY", platform: "Mercari JP", check: true}]);
+  const store = new Map(), storage = {getItem: k => store.get(k) ?? null, setItem: (k, v) => store.set(k, v)};
+  const checks = W.writeCheck(storage, last, clock);
+  assert.ok(checks[cardId], "a marked price is a valid stored check");
+  const bookmark = {id: "b1", card: charizard, savedAt: 1};
+  const alert = {id: "a1", version: 1, card_id: cardId, currency: "JPY", threshold_minor: 40000, condition: {kind: "unspecified"}};
+  const [row] = W.watchRows({bookmarks: [bookmark], alerts: [alert], checks, clock});
+  assert.equal(row.hit, false, "a listing that needs checking never reaches a target");
+  assert.match(row.status.text, /a listing to check is under it/);
+  assert.equal(row.shown.check, true);
+  // An exact match, when there is one, is the only kind kept.
+  const mixed = cardHubOffers([check2, listing("snkr-exact", {source: "snkrdunk", price_minor: 50000})], {cardId, clock, requestedPsaGrade: "10"});
+  const exactOnly = W.lastCheckFrom(mixed, cardId, clock);
+  assert.equal(exactOnly.prices.length, 1);assert.equal(exactOnly.prices[0].check, undefined);
+  // A stored mark other than true is tampering and reads as no check.
+  store.set(W.KEY, JSON.stringify([{...last, prices: [{...last.prices[0], check: "yes"}]}]));
+  assert.deepEqual(W.readChecks(storage, clock), {});
 });

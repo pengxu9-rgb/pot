@@ -85,7 +85,7 @@ export default function PrivateWorkspace({onMarketResearch,listingFilters,offerC
   }
   const broadScope=turn ? JSON.stringify([turn.intent.language,turn.intent.grader,turn.intent.grade,turn.intent.currency,turn.intent.priceMinor,turn.intent.comparison]) : "";
   const marketPicker=(intent?:GradedIntent)=>{
-    const sources=!intent && listingFilters?.printingEbayOffers ? [...markets,"eBay US (on request)"] : markets;
+    const sources=!intent && listingFilters?.printingEbayOffers ? [...markets,cardHub?"eBay US":"eBay US (on request)"] : markets;
     return canFindSellers && sources.length>0 && (!intent || listingFilters?.allowsGrade?.(intent.grade)!==false) &&
     <SellerPrintingPicker key={intent?.language||"all"} language={intent?.language} seed={intent && printingSeed?.scope===broadScope?printingSeed:undefined} sources={sources} ready={canAct} activeCard={a.card}
       onChoose={card=>{acquiringComparisonChat.current=intent||null;onMarketResearch(card,intent);}}/>;

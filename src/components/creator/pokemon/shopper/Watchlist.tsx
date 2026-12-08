@@ -4,10 +4,11 @@ import {Bell,X} from "lucide-react";
 import type {Bookmark,Card} from "@/lib/pokemon/types";
 import s from "./Watchlist.module.css";
 const {watchRows,readChecks,targetPayload,TARGET_CURRENCIES}=require("@/lib/pokemon/watchlist.cjs");
+const {englishName}=require("@/lib/pokemon/englishName.cjs");
 const {changePersonal,recordMatches}=require("@/lib/pokemon/personalChange.cjs");
 const {budgetMinorFromDraft}=require("@/lib/pokemon/mobileAgent.cjs");
 
-type Price={minor:number;currency:string;platform:string;label:string};
+type Price={minor:number;currency:string;platform:string;label:string;check?:true};
 type Target={id:string;version:number;condition:unknown;minor:number;currency:string;label:string;grade:string|null};
 type Row={id:string;card:Card;target:Target|null;checked:string|null;shown:Price|null;others:Price[];hit:boolean;status:{tone:"hit"|"none";text:string}};
 type Alert={id:string;card_id:string;version:number;updatedAt:number;currency:string;threshold_minor:number;condition:unknown};
@@ -99,15 +100,16 @@ export default function Watchlist({api,bookmarks,canMutate,canCheck=true,grade,d
           <div className={s.art}>{art(r.card)}</div>
           <div className={s.who}>
             <strong>{r.card.name}</strong>
+            {englishName(r.card)&&<small lang="en">{englishName(r.card)}</small>}
             <small>{r.card.collector_number} · {r.card.set_name||r.card.set_code}{r.target?.grade?` · ${r.target.grade}`:""}</small>
             <span className={s.status} data-tone={r.status.tone}>{r.status.text}</span>
           </div>
           <div className={s.price}>
-            {r.shown?<><strong data-hit={r.hit}>{r.shown.label}</strong><small>{r.shown.platform}</small><small>{r.checked}</small></>:<small>Not checked yet</small>}
+            {r.shown?<><strong data-hit={r.hit}>{r.shown.label}</strong><small>{r.shown.platform}{r.shown.check?" · needs checking":""}</small><small>{r.checked}</small></>:<small>Not checked yet</small>}
           </div>
           <button type="button" className={s.remove} aria-label={`Stop watching ${r.card.name}`} disabled={!canMutate} onClick={()=>void unwatch(r)}><X size={16} aria-hidden="true"/></button>
         </div>
-        {r.others.length>0&&<p className={s.fine}>Also {r.others.map(p=>`${p.label} on ${p.platform}`).join(", ")}.</p>}
+        {r.others.length>0&&<p className={s.fine}>Also {r.others.map(p=>`${p.label} on ${p.platform}${p.check?" (needs checking)":""}`).join(", ")}.</p>}
         {editing===r.id?<TargetForm api={api} row={r} grade={grade} defaultCurrency={currency} onDone={(records,error)=>{if(records)setAlerts(records);if(!error)setEditing(null);}}/>:
           <div className={s.rowActions}>
             <button type="button" className={s.secondary} disabled={!canMutate||!canCheck} onClick={()=>onCheck(r.card)}>Check now</button>

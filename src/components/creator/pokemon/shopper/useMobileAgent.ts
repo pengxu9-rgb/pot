@@ -30,7 +30,9 @@ export default function useMobileAgent({selectedMarketSources,customGradeFilter,
     [draft,setDraft]=useState<CatalogDraft|null>(null),[card,setCard]=useState<Card|null>(null),[sheet,setSheet]=useState<Sheet>(null),[restoredResearchAnchor,setRestoredResearchAnchor]=useState(false),[certificate,setCertificate]=useState(""),[certificateOfferId,setCertificateOfferId]=useState(""),
     [certificateEvidenceOffer,setCertificateEvidenceOffer]=useState<Offer|null>(null),[budget,setBudget]=useState<number|null>(null),[boot,setBoot]=useState(0),[budgetCurrency,setBudgetCurrency]=useState<string|null>(null),[gradePreference,setGradePreference]=useState(""),[compareIds,setCompareIds]=useState<string[]>([]),[notice,setNotice]=useState(""),[typedGradeShown,setTypedGradeShown]=useState<string|null>(null),
     // A request Pot cannot do yet, and its answer: shown as a pair of chat lines until the next message. Not saved.
-    [localTurn,setLocalTurn]=useState<{asked:string;answer:string;lang:string}|null>(null);
+    [localTurn,setLocalTurn]=useState<{asked:string;answer:string;lang:string}|null>(null),
+    // The message being sent, shown until the chat records it (live walkthrough 2026-12-08: nothing showed while Pot thought).
+    [sending,setSending]=useState<{text:string;after:number}|null>(null);
   const generation=useRef(0),refreshRead=useRef(0),flight=useRef<AbortController|null>(null),running=useRef(false),nativeGrade=useRef(""),typedGrade=useRef<string|null>(null),lastLanguage=useRef("unknown"),researchUrlContext=useRef<{cardId:string;urls:string[]}|null>(null),threadRef=useRef(thread);threadRef.current=thread;
   const transportRunning=useRef(false);
   const transport=useConversationCommerce(thread,adopt,()=>setReady(false),busy=>{transportRunning.current=busy;setTransportPending(busy);},readOnlyOffers&&bnsSandboxPreview,marketReadPreview);
@@ -175,7 +177,8 @@ export default function useMobileAgent({selectedMarketSources,customGradeFilter,
   }
   async function agentTurn(text:string,gradeKept=false):Promise<boolean>{
     clearCurrent();let answered=false;
-    await task("agent",async(signal,current)=>{
+    if(canAct())setSending({text,after:threadRef.current?.messages.length??0});
+    try{await task("agent",async(signal,current)=>{
       let active=threadRef.current;
       try{const sent:Conversation=active??await shared.boundedTurn({send:(s:AbortSignal)=>api<Conversation>("chat-create",{},s),signal});
         active=sent;
@@ -194,7 +197,7 @@ export default function useMobileAgent({selectedMarketSources,customGradeFilter,
             if(ambiguous&&!latest.busy&&shared.recordsOwnTurn(before,text,{acceptedOnly:true})(latest)){answered=true;return;}
             if(stalled&&!latest.busy&&!shared.recordsOwnTurn(before,text)(latest))throw Object.assign(new Error(shared.TURN_NOT_RECORDED_TEXT),{code:"turn_not_recorded"});}
         }catch(f){if((f as {code?:string})?.code==="turn_not_recorded")throw f;if(current())setReady(false);}}throw e;}
-    });
+    });}finally{setSending(null);}
     return answered;
   }
   async function catalogAction(action:CollectorAction){
@@ -376,6 +379,10 @@ export default function useMobileAgent({selectedMarketSources,customGradeFilter,
     const existing=bookmarks.find(b=>b.card.card_id===value.card_id);
     await task("save",async(signal,current)=>{
       let active=threadRef.current,sourceMessage=messageId;
+      // Watch from the card hub names no message. The card is usually on an answer already in this chat, which the
+      // bookmark accepts as its source; asking the catalog again first took ~8 s (live walkthrough 2026-12-08).
+      if(!existing&&!sourceMessage&&active)sourceMessage=[...active.messages].reverse().find(m=>m.role==="assistant"&&m.status==="accepted"&&
+        (m.cards||[]).some(c=>c.card_id===value.card_id))?.id;
       if(!existing&&!sourceMessage){if(!active)active=await api<Conversation>("chat-create",{},signal);active=await api<Conversation>("chat-send",{id:active.id,version:active.version,text:"Inspect catalog record "+value.card_id},signal);sourceMessage=[...active.messages].reverse().find(m=>m.status==="accepted"&&m.cards?.some(c=>c.card_id===value.card_id))?.id;}
       if(!existing&&(!active||!sourceMessage))throw Error("The catalog agent could not confirm this record for saving.");
       const result=await changeBookmark({api,cardId:value.card_id,existingId:existing?.id,signal,payload:existing?{id:existing.id}:{conversation_id:active!.id,message_id:sourceMessage,card_id:value.card_id}});
@@ -415,6 +422,6 @@ export default function useMobileAgent({selectedMarketSources,customGradeFilter,
   const gradeBrief=typedGradeShown===null?(thread?.workspace?gradePreference||"Any grade":"Your brief")
     : typedGradeShown?`PSA ${typedGradeShown} · this chat`:"Any grade · this chat";
   // personalApi: the owner-state API, for panels that read and save the shopper's own records (Watchlist targets).
-  return {personalApi:api,readQuotePreview,notice,localTurn,selectedSources,requestedMarkets,temporaryComparison:transport.isTemporaryComparison?.()===true,gradedOfferSearch,gradeBrief,typedGrade:typedGradeShown??"",ready,restoringConversation,error:error||flow.error,pending:pending||flow.pending||(shopify.pending?"shopify":"")||(transportPending?"commerce":"")||(psaPending?"psa":""),thread,history,bookmarks,bookmarkUnverified,messages,cards,draft,card,sheet,restoredResearchAnchor,certificate,certificateOfferId,openCertificate,certificateEvidenceOffer,openCertificateEvidence,useCertificateNumber,budget,budgetCurrency,gradePreference,compareIds,feedback,latestCatalogMessage,flow,shopify,soldReference,
+  return {personalApi:api,readQuotePreview,notice,localTurn,sending,selectedSources,requestedMarkets,temporaryComparison:transport.isTemporaryComparison?.()===true,gradedOfferSearch,gradeBrief,typedGrade:typedGradeShown??"",ready,restoringConversation,error:error||flow.error,pending:pending||flow.pending||(shopify.pending?"shopify":"")||(transportPending?"commerce":"")||(psaPending?"psa":""),thread,history,bookmarks,bookmarkUnverified,messages,cards,draft,card,sheet,restoredResearchAnchor,certificate,certificateOfferId,openCertificate,certificateEvidenceOffer,openCertificateEvidence,useCertificateNumber,budget,budgetCurrency,gradePreference,compareIds,feedback,latestCatalogMessage,flow,shopify,soldReference,
     transport,setPsaPending,setSheet,setError,setCertificate,send,searchCatalog,researchCard,researchPsa10,historicalResearch,prepareHandoff,saveCard,updatePreferences,newChat,resume,toggleCompare,catalogAction,refreshConversation,stop};
 }
