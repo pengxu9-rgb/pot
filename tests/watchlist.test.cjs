@@ -176,3 +176,18 @@ test('the last check keeps the ask for targets and the fee-included price the hu
     assert.deepEqual(W.readChecks(storage, now), {}, String(fee_minor));
   }
 });
+
+// Walkthrough 3 (2026-12-09): the check was saved again a minute later; the Shopify rows had passed their buying window,
+// so the Watchlist kept only SNKRDUNK ¥190,000 of a check that also found $277 on Shopify.
+test("a later save of the same check keeps prices whose buying window closed minutes ago", () => {
+  const seen = "2026-11-03T00:00:00Z", t0 = Date.parse(seen);
+  const offers = [listing("snkr-190k", {source: "snkrdunk", price_minor: 190000, currency: "JPY", observed_at: seen, fresh_until: new Date(t0 + 2 * 3600000).toISOString()}),
+    listing("shop-277", {source: "shopify", url: "https://kanto-breaks.example/p", price_minor: 27700, currency: "USD", observed_at: seen, fresh_until: new Date(t0 + 60000).toISOString()})];
+  const later = t0 + 5 * 60000;
+  const check = W.lastCheckFrom(cardHubOffers(offers, {cardId, clock: later, requestedPsaGrade: "10"}), cardId, later);
+  assert.deepEqual(check.prices.map(p => p.currency).sort(), ["JPY", "USD"]);
+  assert.equal(check.at, t0, "dated by when the prices were seen");
+  // An hour on, a stale price is no longer this check.
+  const hour = t0 + 3600000;
+  assert.deepEqual(W.lastCheckFrom(cardHubOffers(offers, {cardId, clock: hour, requestedPsaGrade: "10"}), cardId, hour).prices.map(p => p.currency), ["JPY"]);
+});

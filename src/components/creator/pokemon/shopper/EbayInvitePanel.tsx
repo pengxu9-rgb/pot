@@ -268,6 +268,9 @@ function OfferResults({ query, results, printing=false, referenceArtwork }: { qu
           printing?"No seller title in this search matched the selected card’s details.":"No listings found. Try adding a set name or collector number."}
         {!synthetic && offers.length > 0 && <> · Checked <time dateTime={observedAt}>{checkedAt.format(new Date(observedAt))} UTC</time></>}
       </p>
+      {/* Walkthrough 3 (2026-12-09): a listing titled "#205/165" showed the gold 208/165 in its photo. Pot matches eBay
+          listings by the seller's title only. */}
+      {printing && offers.length > 0 && <p className={styles.resultMeta} role="note">Matched by the seller’s title only. Check each photo before buying: a photo can show a different printing.</p>}
       {offers.length > 0 && <ul className={printing?styles.printingGrid:styles.list}>
         {offers.map((offer, index) => {
           const url = synthetic ? undefined : listingUrl(offer.url);

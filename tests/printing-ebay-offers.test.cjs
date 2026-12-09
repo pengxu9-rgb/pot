@@ -175,3 +175,19 @@ test('in the card hub the eBay grid opens from the summary, and outside it stays
  const markup=renderToStaticMarkup(find(view,'test-portal').props.children);
  assert.match(markup,/>See eBay listings</);assert.doesNotMatch(markup,/aria-expanded/);
 });
+
+// Walkthrough 3 (2026-12-09): a listing titled "#205/165" showed the gold 208/165 in its photo.
+test('the printing grid says its listings matched by title only and asks for a photo check; a manual search does not',async()=>{
+ const offers=[{title:'Japanese Pikachu S SV4a 236/190',priceMinor:100,url:'https://www.ebay.com/itm/123456789001'}];
+ const endpoint=async()=>Response.json({mode:'live',offers,observedAt:new Date().toISOString()});
+ const all=(node,out=[])=>{if(node&&typeof node==='object'){out.push(node);for(const c of [node.props?.children].flat(Infinity))all(c,out);}return out;};
+ const textOf=node=>all(node).flatMap(n=>[n.props?.children].flat(Infinity).filter(c=>typeof c==='string')).join(' ');
+ const grid=view=>{const el=all(view).find(n=>typeof n.type==='function'&&n.props?.results&&'printing' in n.props);return el.type(el.props);};
+ const h=panel(endpoint),child=h.printing({card,standalonePage:true});
+ await find(h.render(child.props),'form').props.onSubmit({preventDefault(){}});
+ assert.match(textOf(grid(h.render(child.props))),/Matched by the seller’s title only\. Check each photo before buying: a photo can show a different printing\./);
+ const m=panel(endpoint),props={mode:'live'};
+ find(m.render(props),'input').props.onChange({target:{value:'Pikachu'}});
+ await find(m.render(props),'form').props.onSubmit({preventDefault(){}});
+ assert.doesNotMatch(textOf(grid(m.render(props))),/Matched by the seller’s title only/);
+});

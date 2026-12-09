@@ -132,3 +132,19 @@ test("the shopper passes whether the saved cards have arrived, set only when a b
   assert.equal((hook.match(/setBookmarksLoaded\(true\)/g) || []).length, 2);
   assert.match(hook, /setBookmarks\(saved\);setBookmarksLoaded\(true\);/);
 });
+
+// Walkthrough 3 (2026-12-09): every row said "Set a target" for a moment before the alert list arrived.
+test("while targets are being read, rows say so instead of asking for a target", async () => {
+  let answer;
+  const api = {pokemonApi: operation => { assert.equal(operation, "alert-list"); return new Promise(r => { answer = r; }); }};
+  const h = harness("Watchlist.tsx", {bookmarks: [bookmark(mew, clock)], canMutate: true, grade: "10", defaultCurrency: "JPY", art: () => null,
+    onCheck: () => {}, onRemove: () => {}, clock: clock + 3600000, api: api.pokemonApi, storage: storage()});
+  await flush(); h.update({});
+  let page = text(h.html);
+  assert.match(page, /Mew ex .*Reading your target…/);
+  assert.doesNotMatch(page, /Set a target/);
+  answer([]); await flush(); h.update({});
+  page = text(h.html);
+  assert.match(page, /Mew ex .*Set a target/);
+  assert.doesNotMatch(page, /Reading your target/);
+});

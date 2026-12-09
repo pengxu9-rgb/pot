@@ -195,6 +195,9 @@ test("an open offer takes the whole sheet: listing and buying column side by sid
   const css = require("node:fs").readFileSync(require("node:path").resolve(__dirname, "../src/components/creator/pokemon/shopper/CardHub.module.css"), "utf8");
   assert.match(css, /\.hub\.solo\{grid-template-columns:minmax\(0,1fr\)\}/);
   assert.match(css, /\.solo \.detailBody\{display:grid;grid-template-columns:minmax\(0,1fr\) minmax\(340px,420px\)/);
+  // Walkthrough 3: the listing stays in view beside a long order review, and never hides its own end.
+  assert.match(css, /\.solo \.detailMain\{position:sticky;top:16px;max-height:calc\(100dvh - 32px\);overflow-y:auto/);
+  assert.match(css, /\.solo \.photos\{grid-template-columns:none;grid-auto-flow:column/);
   const {h} = hub();
   rowFor(h, "snkr-152k").props.onOpen();
   h.update({});
@@ -212,4 +215,13 @@ test("other checks can put their summary under the hub headline", () => {
   assert.equal(typeof slot[0].ref, "function");
   const none = hub().h.find(n => n.props?.className === "summary");
   assert.equal(none.length, 0);
+});
+
+// Walkthrough 3 (2026-12-09): the cheapest SNKRDUNK PSA 10 was ¥190,000 against $200 to $359 on eBay; Pot reads a few
+// SNKRDUNK copies per check, so the hub says so.
+test("the hub says how many SNKRDUNK listings it read, and that a cheaper one may exist", () => {
+  const page = text(hub().h.html);
+  assert.match(page, /Pot read 2 SNKRDUNK listings, not every one: a cheaper copy may be listed there\./);
+  const none = text(hub({offers: [shopify, ebay]}).h.html);
+  assert.doesNotMatch(none, /SNKRDUNK listing/);
 });
