@@ -70,14 +70,19 @@ test("the private comparison intersects marketplace and grade choices with Shopi
   h.filters({markets:["snkrdunk","shopify"],grades:["PSA:9"],estimateSnkrdunkFee:true});
   assert.deepEqual(h.board().offers.map(o=>o.offer_id),["53002",h.shop9.offer_id]);
   assert.equal(h.board().shopifyReturnedCount,1);
-  assert.equal(h.board().requestedPsaGrade,"");
-  assert.equal(h.choiceArgs().requestedGrade,"");
+  // PSA 9 alone is still a PSA 9 search (walkthrough 6, 2026-12-09: a one-grade filter searched with no grade).
+  assert.equal(h.board().requestedPsaGrade,"9");
+  assert.equal(h.choiceArgs().requestedGrade,"9");
+  assert.equal(h.activeGradeFilter().researchGrade,"9");
   assert.equal(h.board().showSnkrdunkFeeEstimate,true);
   assert.equal(h.workspace().offerCount,2);
   h.shopChoice.result.choice=h.shop10.shopify_catalog;h.render();
   assert.equal(h.sheet(ShopifyPaths).length,0,"the pre-filter Shopify variant may not continue");
   h.shopChoice.result.choice=h.shop9.shopify_catalog;h.render();
   assert.equal(h.sheet(ShopifyPaths).length,1,"the matching Shopify variant keeps its buying path");
+  h.filters({markets:["snkrdunk","shopify"],grades:["PSA:9","PSA:10"]});
+  assert.equal(h.board().requestedPsaGrade,"","two grades search with no grade");
+  assert.equal(h.choiceArgs().requestedGrade,"");
   h.filters({markets:["snkrdunk"],grades:["PSA:9"]});
   assert.deepEqual(h.board().offers.map(o=>o.offer_id),["53002"]);
   assert.equal(h.board().shopifyReturnedCount,0);
