@@ -155,6 +155,11 @@ export default function MobileAgent({Workspace,listingFilters,marketReadPreview=
   useEffect(()=>{if(a.sheet)dialog.current?.showModal();else dialog.current?.close();},[a.sheet]);
   useEffect(()=>{if(follow.current)end.current?.scrollIntoView({behavior:"smooth",block:"end"});},[a.messages.length,a.draft,a.pending,a.localTurn,a.notice]);
   useEffect(()=>{if(a.sheet==="preferences"){const draft=budgetFormDraft(a.budget,a.budgetCurrency);setBudgetDraft(draft.amount);setCurrencyDraft(draft.currency);setGradeDraft(a.gradePreference);setCountryDraft(f.country);setRegionDraft(f.region);}},[a.sheet,a.budget,a.budgetCurrency,a.gradePreference,f.country,f.region]);
+  // Walkthrough 9 (2026-12-09): a reopened chat restores its card but not its offers (prices expire), and its hub
+  // opened on "0 offers · No offers yet for this card" until Check offers was pressed. Opening it checks once.
+  const autoChecked=useRef("");
+  const restoredEmpty=cardHub&&a.sheet==="compare"&&a.restoredResearchAnchor&&!!a.card&&!f.research?.offers.length&&!a.shopify.research&&!busy&&canMutate;
+  useEffect(()=>{if(restoredEmpty&&a.card&&autoChecked.current!==a.card.card_id){autoChecked.current=a.card.card_id;void researchSellerListings(a.card);}},[restoredEmpty]);// eslint-disable-line react-hooks/exhaustive-deps
   function researchSellerListings(card:Card,urls?:string[]){
     return a.researchCard(card,urls,scope?.grade ?? (listingFilters?.customGrade?listingFilters.researchGrade||"":undefined),undefined,a.gradedOfferSearch?.cardId===card.card_id?scope:undefined);
   }
