@@ -104,7 +104,10 @@ export default function MobileAgent({Workspace,listingFilters,marketReadPreview=
   const [shownShopifyCount,setShownShopifyCount]=useState<number|null>(null);
   const liveShopify:Research|null=shopifyEnabled?a.shopify?.research||null:null,shopifyReleased=shopifyEnabled?a.shopify?.released||null:null;
   const returnedShopifyStores=shopifyCoverage(liveShopify?.offers||[],a.card?.card_id,f.clock).reportedStores;
-  const returnedShopifyCount=liveShopify?.offers.length||0,visibleShopifyCount=liveShopify?Math.min(returnedShopifyCount,shownShopifyCount??0):0;
+  // The offer board reports how many Shopify rows it shows; the card hub lists every matching row, so on the hub that
+  // is the count (journey harness, 2026-12-09: the hub showed 5 Shopify rows under "Shopify stores 5 listings · 0 shown").
+  const hubListsOffers=cardHub&&!!listingFilters&&a.sheet==="compare"&&!!a.card;
+  const returnedShopifyCount=liveShopify?.offers.length||0,visibleShopifyCount=liveShopify?Math.min(returnedShopifyCount,hubListsOffers?matchingOffers.filter(o=>o.source==="shopify").length:shownShopifyCount??0):0;
   useEffect(()=>{if(!liveShopify)setShownShopifyCount(null);},[liveShopify]);
   // Channels keep the order they answered in: a later channel is appended below
   // rows already on screen, never inserted above them.

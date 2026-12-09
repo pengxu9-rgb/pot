@@ -1,0 +1,95 @@
+"use strict";
+// Shopper journeys: the real shopper page (PrivateShopper with the live flags), its real hooks, the real conversation
+// service, catalog workspace, commerce contract and Shopify reader, offline. A shopper types, taps and reloads; the
+// assertions read the page's words. These replace source-pinning checks for the walkthrough findings they cover
+// (architecture review 2026-12-09): a fix that is wired in the source but lost between send, hub and reload fails here.
+const test = require("node:test"), assert = require("node:assert/strict");
+const {createBackend} = require("./helpers/journey/backend.cjs");
+const {openShopper} = require("./helpers/journey/shopper.cjs");
+const scenes = require("./helpers/journey/scenes.cjs");
+
+function shop() {
+  const backend = createBackend({catalog: scenes.catalog(), offers: scenes.offers()});
+  return {backend, page: openShopper(backend)};
+}
+const sends = backend => backend.requests.filter(r => r.route === "chat-send").length;
+function nothingUnscripted(backend) { assert.deepEqual(backend.unscripted, [], "every request the page made has a scripted answer"); }
+
+test("walkthroughs 7–9: a budget typed in chat, the alt art first, and a hub that survives a reload", async () => {
+  const {backend, page} = shop();
+  try {
+    await page.settle();
+    await page.say("Umbreon VMAX alt art Evolving Skies PSA 9 under $1500");
+    // Walkthrough 7: the printing the shopper asked for ("alt art") is the first card, and says so.
+    assert.match(page.text, /Here are 5 source-backed options/);
+    const first = page.text.indexOf("ENGLISH Umbreon");
+    assert.match(page.text.slice(first, first + 120), /^ENGLISH Umbreon VMAX Evolving Skies SWSH7 · 215\/203 Secret Rare · Alternate art/);
+
+    await page.tapIn("215/203 Secret Rare · Alternate art", "Compare buying options");
+    let hub = page.hub;
+    assert.match(hub, /Umbreon VMAX 215\/203 · Evolving Skies English Holo Alt art/);
+    assert.match(hub, /GradePSA 9/);
+    assert.match(hub, /Budget\$1,500\.00 · this chat/, "walkthrough 7: the budget typed in chat is the hub's budget");
+    assert.match(hub, /5 offers/);
+    assert.match(hub, /Needs checking · 3/);
+    // Walkthrough 8: "#094" and "SWSH203" listings are other printings, never a 215/203 to check.
+    assert.match(hub, /Other printings and grades · 2/);
+    assert.doesNotMatch(hub, /\$329\.99|\$450\.00/, "other printings stay folded");
+    // Walkthrough 9: an over-budget copy that names no grade says both.
+    assert.match(hub, /\$1,899\.00Check the language, set, finish and edition · the seller’s text names no gradeStore checkoutOver budget/);
+    // Journey harness, 2026-12-09: the platform list counts the Shopify rows the hub shows.
+    assert.match(page.text, /Shopify stores5 listings(?! ·)/);
+    assert.doesNotMatch(page.text, /0 shown/);
+
+    // Walkthrough 9: after a reload, the chat keeps its budget, and the hub its set name and its offers.
+    const after = await page.reload();
+    try {
+      assert.match(after.browser.url, /\?conversation=[0-9a-f-]{36}$/);
+      assert.match(after.text, /Umbreon VMAX alt art Evolving Skies PSA 9 under \$1500/, "the chat came back");
+      const openers = after.buttons("Compare buying options");
+      await after.tap("Compare buying options", {index: openers.length - 1}); // the card the chat was researching
+      hub = after.hub;
+      assert.match(hub, /Umbreon VMAX 215\/203 · Evolving Skies/, "the set name, not SWSH7");
+      assert.match(hub, /Budget\$1,500\.00 · this chat/, "the typed budget survived the reload");
+      assert.match(hub, /5 offers/, "the hub checked again instead of opening on 0 offers");
+      assert.doesNotMatch(hub, /No offers yet/);
+      nothingUnscripted(backend);
+    } finally { after.close(); }
+  } finally { page.close(); }
+});
+
+test("walkthrough 9: \"which one is the alt art?\" is answered from the cards shown, and an ungraded row says so", async () => {
+  const {backend, page} = shop();
+  try {
+    await page.settle();
+    await page.say("Giratina V alt art Lost Origin PSA 10 under $800");
+    assert.match(page.text, /Here are 5 source-backed options/);
+    const before = sends(backend);
+    await page.say("Which one is the alt art?");
+    assert.equal(sends(backend), before, "answered on the page, not sent to the catalog");
+    assert.match(page.text, /Pot’s card data doesn’t mark which of these is an alternate art: Giratina V 185\/196 and Giratina V 186\/196 are both listed as “Ultra Rare”\./);
+    assert.doesNotMatch(page.text, /couldn’t find “Which one is the alt art\?”/);
+
+    await page.tapIn("186/196 Ultra Rare", "Compare buying options");
+    const hub = page.hub;
+    assert.match(hub, /GradePSA 10/);
+    assert.match(hub, /Budget\$800\.00 · this chat/);
+    assert.match(hub, /\$784\.00Check the language, set, finish and edition · the seller’s text names no grade/, "the only row under budget is not a PSA 10 as far as its title says");
+    assert.doesNotMatch(hub, /every USD listing to check is above your budget/, "one row to check is under budget");
+    nothingUnscripted(backend);
+  } finally { page.close(); }
+});
+
+test("walkthrough 7: a budget typed in one chat is that chat's alone; a new chat starts without it", async () => {
+  const {backend, page} = shop();
+  try {
+    await page.settle();
+    await page.say("Umbreon VMAX alt art Evolving Skies PSA 9 under $1500");
+    await page.tap("New chat", {index: 0});
+    await page.say("Umbreon VMAX Evolving Skies PSA 9");
+    await page.tapIn("215/203 Secret Rare · Alternate art", "Compare buying options");
+    assert.match(page.hub, /GradePSA 9/);
+    assert.doesNotMatch(page.hub, /\$1,500\.00|this chat/, "the other chat's budget stays with it");
+    nothingUnscripted(backend);
+  } finally { page.close(); }
+});
