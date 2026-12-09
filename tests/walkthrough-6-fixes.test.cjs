@@ -51,15 +51,19 @@ test("a grade filter of PSA 10 alone keeps the research a PSA 10 search", () => 
   assert.equal(singlePsaGrade(["PSA:10", "PSA:9"]), null, "two grades");
   assert.equal(singlePsaGrade(["BGS:10"]), null);
   assert.equal(singlePsaGrade([]), null, "nothing ticked");
-  const shopper = src("PrivateShopper.tsx"), agent = src("MobileAgent.tsx"), hook = src("useMobileAgent.ts");
+  // One rule for the grade the listings are for (shopperOfferFilters.cjs requestedGrade): the filter's single PSA grade
+  // when the shopper set a Grade filter, "" when it names none, else the chat's.
+  const {requestedGrade} = require("../src/lib/pokemon/shopperOfferFilters.cjs");
+  assert.equal(requestedGrade({customGrade: true, researchGrade: "9"}, "10"), "9");
+  assert.equal(requestedGrade({customGrade: true, researchGrade: ""}, "10"), "", "a filter naming no single PSA grade");
+  assert.equal(requestedGrade({customGrade: false, researchGrade: "9"}, "10"), "10");
+  assert.equal(requestedGrade(undefined, undefined), undefined, "no filters: the caller's own rule");
+  const shopper = src("PrivateShopper.tsx");
   assert.match(shopper, /researchGrade:independentGrade\|\|""/);
   assert.match(shopper, /const independentGrade=singlePsaGrade\(choices\.grades\);/);
-  assert.doesNotMatch(agent, /customGrade\?"":/, "no call site drops the grade for a custom filter");
-  assert.equal((agent.match(/listingFilters\?\.customGrade\?listingFilters\.researchGrade\|\|"":undefined/g) || []).length, 2);
-  assert.match(agent, /const g=listingFilters\?\.customGrade\?listingFilters\.researchGrade:f\.grade;return g\?`PSA \$\{g\}`:"";/, "a Shopify re-read");
-  assert.match(hook, /customGradeFilter\?customGradeFilter\.researchGrade\|\|"":shared\.gradeForResearch/);
-  assert.doesNotMatch(src("PrivateWorkspace.tsx"), /customGrade\?"":/, "the Seller offers page too");
-  assert.match(agent, /requestedGrade:listingFilters\?\.customGrade\?listingFilters\.researchGrade\|\|"":a\.flow\.grade/, "a Shopify choice");
+  // No call site writes the rule out again.
+  for (const file of ["MobileAgent.tsx", "useMobileAgent.ts", "PrivateWorkspace.tsx"])
+    assert.doesNotMatch(src(file), /customGrade(?:Filter)?\?(?:listingFilters|customGradeFilter)\.researchGrade(?:\|\||:)/, file);
   // The walkthrough's PSA 10 Shopify copies pass the PSA 10 filter once the search reads them.
   const g = s.gradeClaim("2024 Pikachu ex 132 SV8 Japanese PSA 10 105988558");
   assert.equal(matchesOfferFilters({source: "shopify", grade: g}, {markets: null, grades: ["PSA:10"]}, ["snkrdunk", "shopify"]), true);

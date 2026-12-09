@@ -16,6 +16,7 @@ import type useMobileAgent from "./useMobileAgent";
 import s from "./PrivateWorkspace.module.css";
 
 const { catalogLanguageQuery } = require("@/lib/pokemon/commerceChat.cjs");
+const { requestedGrade } = require("@/lib/pokemon/shopperOfferFilters.cjs");
 
 type Agent=ReturnType<typeof useMobileAgent>;
 export type ListingFilters={
@@ -143,7 +144,7 @@ export default function PrivateWorkspace({onMarketResearch,listingFilters,offerC
       <ShopperResearch compare={view==="compare"} ready={canAct} cards={a.cards} soldEnabled={soldEnabled} grade={a.flow.grade}
         filterControls={listingFilters?.controls} filtersActive={listingFilters?.customized}
         previousOffers={a.card && offerCount!==undefined ? {card:a.card,open:()=>a.setSheet("compare")} : undefined}
-        onCompare={()=>navigate("compare")} onExplore={()=>navigate("explorer")} onSellers={card=>void a.researchCard(card,undefined,listingFilters?.customGrade?listingFilters.researchGrade||"":undefined)}/>
+        onCompare={()=>navigate("compare")} onExplore={()=>navigate("explorer")} onSellers={card=>void a.researchCard(card,undefined,requestedGrade(listingFilters,undefined))}/>
     </div>}
     {view==="offers"&&<section className={shopperStyles.workspace} aria-label="Seller offers">
       <h2 className={shopperStyles.workspaceTitle}>Seller offers</h2>

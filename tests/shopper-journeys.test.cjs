@@ -120,3 +120,24 @@ test("eBay US listings are rows of the hub, each with its buying option, not a s
     nothingUnscripted(backend);
   } finally { page.close(); }
 });
+
+test("walkthrough 10: a limit typed in another currency is the chat's budget, kept with the chat across a reload", async () => {
+  const {backend, page} = shop();
+  try {
+    await page.settle();
+    await page.say("Umbreon VMAX alt art Evolving Skies PSA 9 under HK$12,000");
+    await page.tapIn("215/203 Secret Rare · Alternate art", "Compare buying options");
+    assert.match(page.hub, /BudgetHK\$12,000\.00 · this chat/, "not dropped as \"Not set\"");
+    // Listings in US dollars are never compared with a Hong Kong dollar limit.
+    assert.doesNotMatch(page.hub, /Over budget/);
+    const sent = backend.requests.find(r => r.route === "chat-send");
+    assert.ok(!/budget|minor|currency/.test(Object.keys(sent.payload).join()), "the page sends the words; the server reads the limit");
+    const after = await page.reload();
+    try {
+      const openers = after.buttons("Compare buying options");
+      await after.tap("Compare buying options", {index: openers.length - 1});
+      assert.match(after.hub, /BudgetHK\$12,000\.00 · this chat/, "kept with the chat");
+    } finally { after.close(); }
+    nothingUnscripted(backend);
+  } finally { page.close(); }
+});

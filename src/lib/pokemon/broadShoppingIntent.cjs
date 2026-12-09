@@ -79,23 +79,4 @@ function refineBroadShoppingIntent(input, previous) {
   }
   return parseBroadShoppingIntent(language+" PSA "+previous.grade+" "+phrase);
 }
-// Walkthrough 7 (2026-12-09): "Umbreon VMAX alt art Evolving Skies PSA 9 under $1500" names a card, so it is not a
-// broad search, and the "$1500" was dropped without a word: the card's offers read "Budget · Not set". One US dollar
-// amount with a bound beside it ("under $1500", "up to 1,500 USD", "$1500 or less", "budget $1500") is the shopper's
-// limit for this chat, kept as a typed grade is. Two amounts, another currency, or an amount with no bound give none.
-function typedPriceCap(input) {
-  if (typeof input !== "string" || input.length > 2000) return null;
-  let text = input.normalize("NFKC").toLowerCase().replace(/\s+/gu, " ");
-  const amounts = [...text.matchAll(new RegExp(usd.source, "gu"))];
-  if (amounts.length !== 1 || /(?:hk|ca|a|au|nz|s|sg|nt)\$|[€£¥₩]|\b(?:hkd|cad|aud|nzd|sgd|eur|gbp|jpy|krw|twd|cny|rmb)\b/u.test(text)) return null;
-  const [amount] = amounts;
-  const [whole, fraction = ""] = (amount[1] || amount[2]).replaceAll(",", "").split(".");
-  const priceMinor = Number(whole + fraction.padEnd(2, "0"));
-  if (!Number.isSafeInteger(priceMinor) || priceMinor <= 0 || priceMinor > 1e12) return null;
-  text = text.slice(0, amount.index) + "M" + text.slice(amount.index + amount[0].length);
-  const bounded = priceBounds.some(([, pattern]) => pattern.test(text)) ||
-    /(?:\bbudget(?: is| of)?|\bmax(?:imum)?|预算|預算)\s*:?\s*M/u.test(text) || /M\s*(?:max(?:imum)?|budget)\b/u.test(text);
-  return bounded ? {minor: priceMinor, currency: "USD"} : null;
-}
-
-module.exports = {parseBroadShoppingIntent,refineBroadShoppingIntent,typedPriceCap};
+module.exports = {parseBroadShoppingIntent,refineBroadShoppingIntent};
