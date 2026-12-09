@@ -24,7 +24,7 @@ test("a price limit in any common currency, in that currency's own units (walkth
   // pot#117 review: an amount whose currency the text contradicts or scales is no limit, never a wrong one. "$800 HKD"
   // read as US$800 would let an order through at about 7.8 times the shopper's limit.
   for (const text of ["under $800 HKD", "under $800hkd", "under $800 (HKD)", "under $1500 CAD", "budget $50 SGD", "under 500 dollars HKD",
-    "不超过¥5万", "under ¥5万", "under $1.5k", "港币800元以下", "美金500元以下", "预算¥500",
+    "不超过¥5万", "港币800元以下", "美金500元以下", "预算¥500",
     // Second review: a dollar place named apart from the "$", more of the number after it, a weight.
     "under $800 Canadian", "under $800 (HK)", "under 800 dollars Canadian", "HK $800 or less", "S $300 or below", "港$800以下",
     "under $1 500", "under $2 000 total", "under $1.500", "under €1.500,00", "under $1500.999", "under $1,5000", "under $3 grand",
@@ -44,6 +44,24 @@ test("a price limit in any common currency, in that currency's own units (walkth
   for (const text of ["PSA 8 or below", "PSA 9以下", "up to 3 copies", "no more than 3 cards", "3枚まで", "最多3张", "2016年まで", "PSA 10s under $300"])
     assert.equal(R.limitUnread(text), false, text);
   for (const text of ["forget the budget", "no budget", "不要预算"]) assert.equal(R.limitWithdrawn(text), true, text);
+  // Fourth review: 万/만/k amounts read at their value; a card number before the price is fine; more ways to state a cap.
+  for (const [text, minor, currency = "USD"] of [["ブラッキー VMAX HR PSA 10 5万円以下", 50000, "JPY"], ["3万円まで", 30000, "JPY"],
+    ["리자몽 PSA 10 50万원 이하", 500000, "KRW"], ["예산 50만원 이하", 500000, "KRW"], ["under $1.5k", 150000], ["Umbreon VMAX 215 $1500 max", 150000],
+    ["ピカチュウ 151 5000円以下", 5000, "JPY"], ["I don't want to pay more than $500", 50000], ["Nothing more than $800 please", 80000],
+    ["My budget is around $1200", 120000], ["under ¥5万", 50000, "JPY"]])
+    assert.deepEqual(R.typedBudget(text), {minor, currency}, text);
+  // A grade just before a grouped amount may be PSA 10 and $300: none, and Pot says so.
+  for (const text of ["月亮伊布 PSA 10,300美元以下", "Umbreon PSA 9,500 USD or less"]) {
+    assert.equal(R.typedBudget(text), null, text); assert.equal(R.limitUnread(text), true, text);
+  }
+  // Questions about prices set no limit and clear none.
+  for (const text of ["Is it worth over $1000?", "Umbreon VMAX alt art Evolving Skies PSA 9, is it worth more than $1200?",
+    "sold for over $1000 last week", "Any listing lower than the $900 one?", "What's the max price paid for Umbreon PSA 10, around $3000?",
+    "Kalos cap Pikachu PSA 10 $500", "Show me PSA 10 Charizard over $500", "Is there no limit on quantity?", "cancel my limit order"]) {
+    assert.equal(R.limitUnread(text), false, text); assert.equal(R.limitWithdrawn(text), false, text);
+    const before = R.foldShopperRequest(R.EMPTY, "Umbreon PSA 9 under $1500");
+    assert.deepEqual(R.foldShopperRequest(before, text).budget, before.budget, text);
+  }
 });
 
 test("each message folds into the chat's request: the latest grade and limit win; a withdrawal clears the grade", () => {
@@ -64,7 +82,7 @@ test("each message folds into the chat's request: the latest grade and limit win
   assert.equal(R.currentShopperRequest({schema: R.SCHEMA, grade: "11", budget: null, from_message: null}), R.EMPTY, "a bad record is none");
   // A new limit that cannot be read replaces the old one with none, never keeps a looser one (second review).
   const usd = R.foldShopperRequest(R.EMPTY, "Umbreon PSA 9 under $1500");
-  for (const text of ["actually under $800 HKD", "make it under ¥5万", "ok under $1.2k", "PSA 10 under 1500"]) {
+  for (const text of ["actually under $800 HKD", "make it under $2-3k", "ok under $1.2 million", "PSA 10 under 1500"]) {
     assert.equal(R.foldShopperRequest(usd, text).budget, null, text); assert.equal(R.limitUnread(text), true, text);
   }
   for (const text of ["Umbreon VMAX 215/203", "What about the Umbreon V 189/203?", "Pikachu $20"]) {
