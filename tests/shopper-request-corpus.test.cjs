@@ -225,6 +225,29 @@ maximum of $500 | USD 500
 预算是500美元 | USD 500
 under 1 500 dollars | keep
 under $800 in Hong Kong dollars | keep
+// Seventh review: 万/만 only against the digits; "1万5" unread; floors and exclusions; "yuan" is renminbi.
+포켓몬 151 만원 이하 | keep
+PSA 10 만원 이하 | keep
+ポケモン151 万円以下 | keep
+预算1万5港币 | keep
+1万5日元以下 | keep
+2万3日元以内 | keep
+1万5000円以下 | JPY 15000
+不低于500美元 | keep
+不低於500美元 | keep
+不要500美元以下的 | keep
+500美元以下的不要 | keep
+5万円以下じゃないやつ | keep
+50만원 이하 말고 | keep
+50만원 이하는 빼고 | keep
+under ¥500 yuan | CNY 500
+budget ¥3000 yuan | CNY 3000
+nothing under $100, those are fake | keep
+avoid anything below $100 | keep
+don't show anything under $500 | keep
+I don't want under $500 ones | keep
+no cards under $50 | keep
+none under $500 | keep
 `;
 
 const expected = line => {

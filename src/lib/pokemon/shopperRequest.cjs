@@ -22,7 +22,7 @@ const CURRENCIES = [
   ["TWD", String.raw`nt\$|twd\s*\$?`, String.raw`twd|台币|台幣`],
   ["USD", String.raw`us\$|usd\s*\$?|\$`, String.raw`us dollars?|dollars?|usd|美元|美金`],
   ["JPY", String.raw`jpy\s*[¥￥]?|[¥￥]`, String.raw`jpy|yen|円|日元|日圓|日圆`],
-  ["CNY", String.raw`cny|rmb`, String.raw`cny|rmb|人民币|人民幣|元`],
+  ["CNY", String.raw`cny|rmb`, String.raw`cny|rmb|(?:chinese )?yuan|人民币|人民幣|元`],
   ["EUR", String.raw`eur\s*€?|€`, String.raw`eur|euros?`],
   // Not "pounds" (a weight) or "won" (a verb): the code or the sign only.
   ["GBP", String.raw`gbp\s*£?|£`, String.raw`gbp`],
@@ -30,7 +30,7 @@ const CURRENCIES = [
 ];
 // The amount must stand alone: "PSA10，300美元" is not 10,300 (third review).
 const AMOUNT = new RegExp(CURRENCIES.map(([code, pre, post]) =>
-  String.raw`(?<![a-z])(?<${code}_a>(?:${pre}))\s*(?<${code}_n>${number})|(?<![\d.,/a-z])(?<${code}_m>${number})\s*(?<${code}_b>${post})(?![a-z'’])`).join("|"), "gu");
+  String.raw`(?<![a-z])(?<${code}_a>(?:${pre}))\s*(?<${code}_n>${number})|(?<![\d.,/a-z万萬만千])(?<${code}_m>${number})\s*(?<${code}_b>${post})(?![a-z'’])`).join("|"), "gu");
 const tokens = code => { const [, pre, post] = CURRENCIES.find(c => c[0] === code); return new RegExp(String.raw`(?<![a-z])(?:${pre}|${post})(?![a-z'’])`, "gu"); };
 // Money Pot does not read, named as such: no limit rather than a guess.
 const OTHER = String.raw`mxn|pesos?|mop|patacas?|myr|ringgit|rm(?=\s?\d)|thb|baht|php|idr|rupiah|inr|rupees?|vnd|chf|francs?`;
@@ -49,15 +49,19 @@ const PLACE_AFTER = new RegExp(String.raw`^\s*,?\s*(?:\(\s*)?(?:in\s+)?(?:dollar
 const LIMIT_BEFORE = /(?:(?<![a-z])(?:under|below|less than|up to|at most|no more than|not more than|max(?:imum)?(?: of)?|price limit(?: of| is)?|budget(?: of| is)?(?: now)?)|(?:预算|預算)(?:是|为|為)?|予算|不超[过過]|最多|低[于於]|예산|최대)\s*:?\s*$/u;
 const LIMIT_AFTER = /^\s*(?:or less|or under|or below|max(?:imum)?(?![a-z])|at most|以下|以[内內]|まで|未満|이하|이내|미만|까지)/u;
 // "no less than $500", "not under $500": a floor; "$500+", "$500 or more": a floor.
-const NEGATED = /(?<![a-z])(?:no|not|never)\s+$/u;
+// "nothing under $100", "avoid anything below $100", "不低于500美元": a floor or an exclusion, no cap.
+const NEGATED = /(?:(?<![a-z])(?:no|not|never|nothing|none|avoid|without|isn['’]?t|don['’]?t(?: \w+){0,2}|no \w+)\s+(?:\w+\s+)?$|不$|不要$|別$|别$)/u;
+const EXCLUDED_AFTER = /^\s*(?:的|の|은|는|을|를)?\s*(?:不要|别|別|除外|じゃない|以外|말고|빼고|제외)/u;
 const FLOOR_AFTER = /^\s*(?:\+(?!\s*(?:shipping|ship|tax|postage))|or more|or above|or higher|and up|以上)/u;
 const digits = currency => new Intl.NumberFormat("en-US", {style: "currency", currency}).resolvedOptions().maximumFractionDigits;
 // A full-width comma separates words ("PSA10，300美元以下" is PSA 10 and US$300), never digit groups. "5万円", "1万5000円",
 // "50만원" and "$1.5k" are written out, so they read at their value; a "k" counts only against the number ("$800 k" is not).
-const MAN = /(?<![\d.,])(\d{1,8})(?:\.(\d{1,4}))?\s*[万萬만](?:\s*(\d{1,4})(?![\d.,]))?/gu;
+// "151 만원" is set 151 and ₩10,000, not ₩1,510,000: 万/만 count only against the digits. "1万5" (15,000) and "1万5000" are
+// both said; a tail of fewer than four digits is left unread (no limit).
+const MAN = /(?<![\d.,])(\d{1,8})(?:\.(\d{1,4}))?[万萬만](?:\s*(\d{1,4})(?![\d.,]))?/gu;
 const KILO = /(?<![\d.,])(\d{1,9})(?:\.(\d{1,3}))?k(?![a-z\d])/gu;
 const normal = input => input.replace(/[，、]/gu, ", ").normalize("NFKC").toLowerCase().replace(/\s+/gu, " ")
-  .replace(MAN, (all, whole, part, rest) => part !== undefined && rest !== undefined ? all :
+  .replace(MAN, (all, whole, part, rest) => part !== undefined && rest !== undefined || rest !== undefined && rest.length < 4 ? all :
     String(Number(whole) * 10000 + Number((part || "").padEnd(4, "0")) + Number(rest || 0)))
   .replace(KILO, (all, whole, part = "") => String(Number(whole) * 1000 + Number(part.padEnd(3, "0"))));
 const chineseOnly = text => /\p{Script=Han}/u.test(text) && !/[\p{Script=Hiragana}\p{Script=Katakana}]/u.test(text);
@@ -83,12 +87,12 @@ function typedBudget(input) {
   if (/(?:psa|bgs|cgc|grade)\s*$/u.test(before) && amount.includes(",")) return null;
   // A bare "$", "¥" or "元" in Chinese text may be local money (HK$, NT$, yuan): none, unless the currency is named.
   if (/^[$¥￥]/u.test(said) || /^\d[\d,.]*\s*元$/u.test(said)) {
-    if (currency === "JPY" && /人民币|人民幣|(?<![a-z])(?:rmb|cny)(?![a-z])/u.test(before + after)) currency = "CNY";
+    if (currency === "JPY" && /人民币|人民幣|(?<![a-z])(?:rmb|cny|yuan)(?![a-z])/u.test(before + after)) currency = "CNY";
     else if (chineseOnly(text) && !tokens(currency).test((before + after).replace(/[$¥￥]/gu, " "))) return null;
   }
   if (currency === "USD" && !/^(?:us\$|usd)/u.test(said) && !/(?:us dollars?|usd|美元|美金)$/u.test(said) &&
       (PLACE_BEFORE.test(before) || PLACE_AFTER.test(after))) return null;
-  const rest = (before + " " + after).replace(tokens(currency), " ").replace(currency === "CNY" ? /人民币|人民幣/gu : /$^/u, " ");
+  const rest = (before + " " + after).replace(tokens(currency), " ").replace(currency === "CNY" ? /人民币|人民幣|(?<![a-z])(?:chinese )?yuan(?![a-z])/gu : /$^/u, " ");
   NAMED.lastIndex = 0;
   if (NAMED.test(rest)) return null;
   const [whole, fraction = ""] = amount.replaceAll(",", "").split(".");
@@ -101,7 +105,8 @@ function typedBudget(input) {
   const near = plain(before).trimEnd(), far = plain(after);
   const word = near.match(LIMIT_BEFORE);
   if (word && NEGATED.test(near.slice(0, word.index))) return null;
-  if (FLOOR_AFTER.test(far)) return null;
+  if (FLOOR_AFTER.test(far) || EXCLUDED_AFTER.test(far.replace(LIMIT_AFTER, ""))) return null;
+  if (/不要\s*$/u.test(near.replace(/\s*$/u, "").slice(0, word ? word.index : undefined))) return null;
   return word || LIMIT_AFTER.test(far) ? {minor, currency} : null;
 }
 
