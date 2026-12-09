@@ -510,10 +510,12 @@ function createDurableState({
         const latest = await backend.read(key, held.deadline);
         if (!latest || latest.value.id !== held.id) fail("state_lease_lost");
         if (latest.value.cancelled) fail("catalog_cancelled");
-        // The committed mark only settles a race with cancel(). An operation that wrote nothing and that
-        // cancel() can never target (not cancellable, or no conversation to match) has no race to settle,
-        // and skipping the mark saves one paced write of the lease object (about a second, L5).
-        if (!held.dirty && (!cancellable || held.conversationId === null)) {
+        // The committed mark only settles a race with cancel(). An operation cancel() can never target (not
+        // cancellable), or one that wrote nothing and names no conversation to match, has no race to settle,
+        // and skipping the mark saves one paced write of the lease object (about a second, L5). Nothing else
+        // reads the phase: a leftover lease is repaired the same way whether it says working or committed.
+        // Walkthrough 4 (2026-12-09): a Watch (a saved-card write, now not cancellable) took 2.5 s on the server.
+        if (!cancellable || (!held.dirty && held.conversationId === null)) {
           clean = true;
           return result;
         }
@@ -779,7 +781,8 @@ function createDurableState({
             (signal) => fn(ctx, payload, { signal }),
             options.signal,
             options.deadline,
-            !['beginCommerce','finishCommerce','get','checkOrderBudget'].includes(name),
+            // Saving or removing a card is not part of a chat turn: stopping a turn in that chat must not undo a Watch.
+            !['beginCommerce','finishCommerce','get','checkOrderBudget','bookmarkAdd','bookmarkRemove'].includes(name),
           );
         },
       ]),

@@ -54,8 +54,22 @@ function printingSearch(card,grade=''){
  if(query.length>120)return null;
  return {query,names:[...new Set([name,translation].filter(Boolean))],language:card.language,number:numberKey(number),code:setKey(code),
   setNames:[...new Set([normalized(card.set_name),alias].filter(Boolean))],finish,
-  rarity:normalized(card.rarity).toUpperCase(),grade:wantedGrade};
+  rarity:normalized(card.rarity),grade:wantedGrade};
 }
+// Japanese rarity codes, from the catalog's code or its English name for the rarity. "Ultra Rare" is the English name
+// of the Japanese SR tier; "Mega Hyper Rare" is a gold card (UR) whatever the era.
+const RARITY_NAMES=[[/^special (?:illustration|art) rare$/,'SAR'],[/^(?:illustration|art) rare$/,'AR'],[/^(?:super|ultra) rare$/,'SR'],
+ [/^double rare$/,'RR'],[/^(?:mega )?hyper rare$/,'UR']];
+function rarityCode(value){
+ const text=normalized(value);
+ if(/^(?:S|AR|SAR|SR|RR|RRR|HR|UR|SSR)$/.test(text.toUpperCase()))return text.toUpperCase();
+ const hit=RARITY_NAMES.find(([pattern])=>pattern.test(text.toLowerCase()));
+ return hit?hit[1]:null;
+}
+// Rarity words a seller writes, and the codes each can mean. "Ultra Rare" and "Secret Rare" mean different tiers
+// across languages and eras, so they are not read.
+const RARITY_WORDS=[[/\bspecial\s+(?:illustration|art)\s+rare\b/iu,['SAR']],[/(?<!special\s)\b(?:illustration|art)\s+rare\b/iu,['AR']],
+ [/\bhyper\s+rare\b/iu,['UR','HR']],[/\bdouble\s+rare\b/iu,['RR']],[/\bsuper\s+rare\b/iu,['SR']]];
 function matchesPrinting(target,title){
  const text=normalized(title);
  if(!target||!text||text.length>2000||languages.other.test(text)||languages[target.language==='ja'?'en':'ja'].test(text))return false;
@@ -102,9 +116,13 @@ function matchesPrinting(target,title){
   if(pattern.test(text)&&!target.finish.includes(finish))return false;
  }
  if(target.finish.startsWith('normal')&&/\b(?:holo(?:graphic)?|foil)\b/iu.test(text)&&!finishes[3][0].test(text))return false;
- if(target.language==='ja'&&/^(?:S|AR|SAR|SR|RR|RRR|HR|UR|SSR)$/.test(target.rarity)){
-  const rarities=[...text.matchAll(/\b(AR|SAR|SR|RR|RRR|HR|UR|SSR)\b/g)].map(hit=>hit[1]);
-  if(rarities.some(rarity=>rarity!==target.rarity))return false;
+ const rarity=target.language==='ja'?rarityCode(target.rarity):null;
+ if(rarity){
+  const rarities=[...text.matchAll(/\b(AR|SAR|SR|RR|RRR|HR|UR|SSR)\b/g)].map(hit=>[hit[1]]);
+  // Walkthrough 4 (2026-12-09): "Mew ex Hyper Rare … 205/165" was the gold 208/165, and the catalog names 205/165's
+  // rarity in words, so the code check above never ran. Rarity words in a title count as their codes.
+  for(const [pattern,codes] of RARITY_WORDS)if(pattern.test(text))rarities.push(codes);
+  if(rarities.some(codes=>!codes.includes(rarity)))return false;
  }
  if(target.grade){
   const grade=gradeClaim(text.replace(/\bPSA[ -]+(?:graded[ -]+)?(?:gem[ -]?(?:mint|mt)|mint)[ -]+/giu,'PSA '));

@@ -225,3 +225,22 @@ test("the hub says how many SNKRDUNK listings it read, and that a cheaper one ma
   const none = text(hub({offers: [shopify, ebay]}).h.html);
   assert.doesNotMatch(none, /SNKRDUNK listing/);
 });
+
+// Walkthrough 4 (2026-12-09): a $40 "PSA10 Mew ex SAR" against asks of $172 and up.
+test("an ask far below the rest says so in its row and in its detail", () => {
+  const {shop} = require("./helpers/shopifyAskSamples.cjs");
+  const {h} = hub({offers: [shop("too-cheap", 40), shop("a", 172), shop("b", 277), shop("c", 360)]});
+  assert.match(text(h.html), /\$40\.00 .*Far below the other 3 USD asks · check it’s genuine and the same card/);
+});
+
+// Walkthrough 4 (2026-12-09): a slab photo showed a readable certificate while the detail said "Not in the listing".
+test("with no certificate in the seller's text, the detail says so and doesn't claim the listing has none", () => {
+  const {h} = hub();
+  rowFor(h, "snkr-152k").props.onOpen();
+  h.update({});
+  const page = text(h.html);
+  assert.match(page, /PSA certificate (?:Not in the seller’s text · it may be on the slab in the photos|Not in the seller’s text)/);
+  assert.doesNotMatch(page, /Not in the listing/);
+  const src = require("node:fs").readFileSync(require("node:path").resolve(__dirname, "../src/components/creator/pokemon/shopper/CardHub.tsx"), "utf8");
+  assert.match(src, /photos\.length\?"Not in the seller’s text · it may be on the slab in the photos":"Not in the seller’s text"/);
+});

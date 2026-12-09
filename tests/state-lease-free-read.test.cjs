@@ -207,3 +207,24 @@ test('a lease that appears after the object checks is not overlooked (the absent
   return generation(key);};
  await assert.rejects(durable.runRead(owner,null,()=>durable.conversationStore.list(owner,'bookmarks')),{code:'logical_turn_in_progress'});
 });
+
+// Walkthrough 4 (2026-12-09): a Watch took 2.5 s on the server. Saving or removing a card names a conversation, but it
+// is not part of a chat turn: it runs not cancellable, writes the lease once (no committed mark), and cancel() of that
+// conversation cannot reach it.
+test('wrap() runs bookmarkAdd and bookmarkRemove not cancellable, with one lease write, out of cancel()\'s reach',async()=>{
+ const state=await seeded(),durable=durableFor(state);
+ const session='00000000-0000-4000-8000-0000000000aa';
+ await state.write('beta-v1/sessions/'+require('node:crypto').createHash('sha256').update(session).digest('hex')+'.json',{expiresAt:NOW+3600000},'0');
+ const who=durable.ownerFor(session),key='beta-v1/owners/'+who+'/lease.json';
+ let release;const gate=new Promise(r=>{release=r;});
+ const service=durable.wrap({bookmarkAdd:async()=>{await gate;return 'added';},bookmarkRemove:async()=>'removed'});
+ const adding=service.bookmarkAdd({demoSession:session},{conversation_id:uuid,message_id:SECOND,card_id:'ja:SV2A:205/165:holo'});
+ for(let i=0;i<20&&!(await state.read(key));i++)await new Promise(r=>setImmediate(r));
+ assert.equal((await state.read(key)).value.cancellable,false);
+ assert.deepEqual(await durable.cancel(session,uuid),{cancellation_requested:false});
+ release();assert.equal(await adding,'added');
+ const before=state.operations.filter(([op,k])=>k===key&&op==='write').length;
+ assert.equal(await service.bookmarkRemove({demoSession:session},{id:SECOND}),'removed');
+ assert.equal(state.operations.filter(([op,k])=>k===key&&op==='write').length-before,1,'remove: one lease write');
+ assert.equal(before,1,'add: one lease write');
+});

@@ -10,6 +10,7 @@ import s from "./ShopperResearch.module.css";
 
 const {catalogLanguageQuery} = require("@/lib/pokemon/commerceChat.cjs");
 const {variantLabel} = require("@/lib/pokemon/variantLabel.cjs");
+const {rarityLabel} = require("@/lib/pokemon/rarityLabel.cjs");
 type Page = {cards: Card[]; total: number; offset: number; query: string;needs_set_code?:boolean};
 type Props = {
   filterControls?:ReactNode; filtersActive?:boolean; previousOffers?:{card:Card;open:()=>void};
@@ -72,7 +73,7 @@ export default function ShopperResearch({filterControls,filtersActive,previousOf
           <button className={s.remove} aria-label={"Remove "+card.name+" "+card.collector_number+" from comparison"} onClick={()=>toggle(card)}><X size={16}/></button>
         </div>
         <div className={s.printing}><h3>{card.name}</h3><p>{identity(card)}</p>
-          {card.set_name&&<small>{card.set_name}</small>}{card.rarity&&<small>{card.rarity}</small>}
+          {card.set_name&&<small>{card.set_name}</small>}{card.rarity&&<small>{rarityLabel(card)}</small>}
         </div>
         <button className={s.sellers} disabled={!ready} onClick={()=>onSellers(card)}>Compare buying options</button>
         <Sales card={card} enabled={soldEnabled&&ready} grade={grade}/>
@@ -105,7 +106,7 @@ export default function ShopperResearch({filterControls,filtersActive,previousOf
               {selected?<Check size={15}/>:<Columns2 size={15}/>} {selected?"Added":"Compare"}
             </button>
           </div>
-          {expanded&&<div className={s.inspect}><h3>{card.set_name||card.set_code}</h3>{card.rarity&&<small>{card.rarity}</small>}<Sales card={card} enabled={soldEnabled&&ready} grade={grade}/></div>}
+          {expanded&&<div className={s.inspect}><h3>{card.set_name||card.set_code}</h3>{card.rarity&&<small>{rarityLabel(card)}</small>}<Sales card={card} enabled={soldEnabled&&ready} grade={grade}/></div>}
         </article>;
       })}</div></CurrentCards>
       {result&&(result.offset>0||result.total>result.cards.length)&&<nav className={s.pagination} aria-label="Catalog result pages">
