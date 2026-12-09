@@ -35,33 +35,9 @@ test("a price limit in any common currency, in that currency's own units (walkth
     assert.equal(R.typedBudget(text), null, text);
   assert.deepEqual(R.typedBudget("Charizard's PSA 10 under $500"), {minor: 50000, currency: "USD"});
   assert.deepEqual(R.typedBudget("under 800 US dollars"), {minor: 80000, currency: "USD"});
-  for (const [text, minor, currency = "USD"] of [["帮我找日版PSA10，300美元以下的卡", 30000], ["Pikachu 025/165，500美元以内", 50000],
-    ["PSA 10s under $300", 30000], ["can I get a Charizard PSA 10 under $500", 50000], ["looking for 90s Charizard under $500", 50000],
-    ["under $500 USD", 50000], ["¥50000 JPY or less", 50000, "JPY"], ["under €500 EUR", 50000, "EUR"], ["lower it to $1000", 100000],
-    ["change my budget to $1000", 100000], ["$1000 at most", 100000], ["nothing over $1000", 100000], ["预算改成1000美元", 100000],
-    ["PSA 10 $500 max", 50000], ["Mew no more than ₩300,000", 300000, "KRW"]])
-    assert.deepEqual(R.typedBudget(text), {minor, currency}, text);
-  for (const text of ["PSA 8 or below", "PSA 9以下", "up to 3 copies", "no more than 3 cards", "3枚まで", "最多3张", "2016年まで", "PSA 10s under $300"])
-    assert.equal(R.limitUnread(text), false, text);
-  for (const text of ["forget the budget", "no budget", "不要预算"]) assert.equal(R.limitWithdrawn(text), true, text);
-  // Fourth review: 万/만/k amounts read at their value; a card number before the price is fine; more ways to state a cap.
-  for (const [text, minor, currency = "USD"] of [["ブラッキー VMAX HR PSA 10 5万円以下", 50000, "JPY"], ["3万円まで", 30000, "JPY"],
-    ["리자몽 PSA 10 50万원 이하", 500000, "KRW"], ["예산 50만원 이하", 500000, "KRW"], ["under $1.5k", 150000], ["Umbreon VMAX 215 $1500 max", 150000],
-    ["ピカチュウ 151 5000円以下", 5000, "JPY"], ["I don't want to pay more than $500", 50000], ["Nothing more than $800 please", 80000],
-    ["My budget is around $1200", 120000], ["under ¥5万", 50000, "JPY"]])
-    assert.deepEqual(R.typedBudget(text), {minor, currency}, text);
-  // A grade just before a grouped amount may be PSA 10 and $300: none, and Pot says so.
-  for (const text of ["月亮伊布 PSA 10,300美元以下", "Umbreon PSA 9,500 USD or less"]) {
-    assert.equal(R.typedBudget(text), null, text); assert.equal(R.limitUnread(text), true, text);
-  }
-  // Questions about prices set no limit and clear none.
-  for (const text of ["Is it worth over $1000?", "Umbreon VMAX alt art Evolving Skies PSA 9, is it worth more than $1200?",
-    "sold for over $1000 last week", "Any listing lower than the $900 one?", "What's the max price paid for Umbreon PSA 10, around $3000?",
-    "Kalos cap Pikachu PSA 10 $500", "Show me PSA 10 Charizard over $500", "Is there no limit on quantity?", "cancel my limit order"]) {
-    assert.equal(R.limitUnread(text), false, text); assert.equal(R.limitWithdrawn(text), false, text);
-    const before = R.foldShopperRequest(R.EMPTY, "Umbreon PSA 9 under $1500");
-    assert.deepEqual(R.foldShopperRequest(before, text).budget, before.budget, text);
-  }
+  // Everything the six reviews raised is in tests/shopper-request-corpus.test.cjs.
+  for (const text of ["月亮伊布 PSA 10,300美元以下", "lower it to $1000", "Is it worth over $1000?", "Kalos cap Pikachu PSA 10 $500"])
+    assert.equal(R.typedBudget(text), null, text);
 });
 
 test("each message folds into the chat's request: the latest grade and limit win; a withdrawal clears the grade", () => {
@@ -80,14 +56,11 @@ test("each message folds into the chat's request: the latest grade and limit win
   assert.deepEqual(R.afterPreferences(r), {...R.EMPTY, from_message: "m"}, "saved preferences applied in the chat replace both");
   assert.equal(R.foldShopperRequest(R.EMPTY, "not PSA 9", {savedGrade: "9"}).grade, "", "a withdrawal of the saved grade");
   assert.equal(R.currentShopperRequest({schema: R.SCHEMA, grade: "11", budget: null, from_message: null}), R.EMPTY, "a bad record is none");
-  // A new limit that cannot be read replaces the old one with none, never keeps a looser one (second review).
+  // Only a limit word beside an amount with its currency changes the limit; any other message leaves it (pot#117, slice 1).
   const usd = R.foldShopperRequest(R.EMPTY, "Umbreon PSA 9 under $1500");
-  for (const text of ["actually under $800 HKD", "make it under $2-3k", "ok under $1.2 million", "PSA 10 under 1500"]) {
-    assert.equal(R.foldShopperRequest(usd, text).budget, null, text); assert.equal(R.limitUnread(text), true, text);
-  }
-  for (const text of ["Umbreon VMAX 215/203", "What about the Umbreon V 189/203?", "Pikachu $20"]) {
-    assert.deepEqual(R.foldShopperRequest(usd, text).budget, usd.budget, text); assert.equal(R.limitUnread(text), false, text);
-  }
+  for (const text of ["actually under $800 HKD", "lower it to $1000", "PSA 10 under 1500", "forget the budget", "Umbreon VMAX 215/203",
+    "What about the Umbreon V 189/203?", "Pikachu $20", "Is it worth more than $1200?"])
+    assert.deepEqual(R.foldShopperRequest(usd, text).budget, usd.budget, text);
 });
 
 test("the server keeps the request with the chat and returns it; saved preferences applied in the chat clear it", async () => {
@@ -101,9 +74,8 @@ test("the server keeps the request with the chat and returns it; saved preferenc
   assert.deepEqual([chat.shopper_request.grade, chat.shopper_request.budget], ["9", {minor: 200000, currency: "JPY"}]);
   assert.equal(chat.shopper_request.from_message, chat.messages.find(m => m.role === "user").id, "it names the message it came from");
   const unread = await call("chat-send", {id: chat.id, version: chat.version, text: "Umbreon VMAX alt art Evolving Skies under $800 Canadian"});
-  assert.equal(unread.shopper_request.budget, null, "an unreadable limit leaves none");
-  assert.ok(unread.messages.at(-1).text.startsWith(R.LIMIT_UNREAD_NOTICE), "and Pot says so");
-  chat = await call("chat-send", {id: unread.id, version: unread.version, text: "Umbreon VMAX alt art Evolving Skies under ¥200,000"});
+  assert.deepEqual(unread.shopper_request.budget, {minor: 200000, currency: "JPY"}, "a limit Pot cannot read safely changes nothing");
+  chat = unread;
   chat = await call("chat-get", {id: chat.id});
   assert.deepEqual(chat.shopper_request.budget, {minor: 200000, currency: "JPY"}, "kept with the chat");
   chat = await call("chat-action", {id: chat.id, version: chat.version, action: {type: "preferences", preferences: {grade_company: "PSA", grade_value: "10", budget_minor: null, currency: "USD", destination: "HK"}}});
