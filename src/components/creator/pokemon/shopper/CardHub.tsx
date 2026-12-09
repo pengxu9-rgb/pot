@@ -24,7 +24,13 @@ export type CardHubProps={
   watching:boolean;onWatch?:()=>void;onEditTerms?:()=>void;
   // A Watch or un-Watch is being saved: the button says so instead of only dimming.
   watchPending?:boolean;
+  // The action the last click asked for. The list confirms it before the save task ends; from then the button shows
+  // the result, not the opposite action (it read "Removing…" while adding, walkthrough 2026-12-09).
+  watchIntent?:"add"|"remove";
   history?:ReactNode;filters?:ReactNode;marketChecks?:ReactNode;notices?:ReactNode;
+  // Where other checks put their own summary in the list, under the headline: eBay US title matches, which are not hub
+  // rows. Live walkthrough (2026-12-09): eBay sat in its own panel under the list, out of sight of the offer count.
+  summarySlot?:(element:HTMLDivElement|null)=>void;
   quotable:(offer:Offer)=>boolean;storeCheckout:boolean;
   onQuote?:(offerId:string)=>void;onStoreCheckout?:(offer:Offer)=>void;
   deliveryPreview?:(offer:Offer)=>ReactNode;
@@ -96,6 +102,9 @@ function OfferDetail({row,research,clock,quotable,storeCheckout,onBack,onQuote,o
   const cert=row.offer.certificate_number_claim||row.offer.certificate?.number_claim;
   return <section className={s.detail} aria-label={`${row.platform} offer`}>
     <button type="button" className={s.back} onClick={onBack}><ArrowLeft size={16} aria-hidden="true"/>All offers</button>
+    {/* Wide screens: the listing on the left, how to buy and the price on the right. Live walkthrough (2026-12-09): the
+        detail sat in the 340px side column with the rest of the sheet empty. */}
+    <div className={s.detailBody}><div className={s.detailMain}>
     {photos.length>0&&<div className={s.photos}>{photos.map((p,i)=><img key={p.url} src={p.url} alt={`Seller photo ${i+1}`} loading="lazy" referrerPolicy="no-referrer"/>)}</div>}
     <div className={s.detailHead}>
       <span className={s.rowWho}><span className={s.platform}>{row.platform}</span><span className={s.seller}>{row.seller}</span></span>
@@ -111,6 +120,7 @@ function OfferDetail({row,research,clock,quotable,storeCheckout,onBack,onQuote,o
       <div><dt>Grade</dt><dd>{gradeText}</dd></div>
       <div><dt>PSA certificate</dt><dd>{cert?`#${cert} · not checked`:"Not in the listing"}</dd></div>
     </dl>
+    </div><div className={s.detailBuy}>
 
     <fieldset className={s.routes}>
       <legend>How you buy</legend>
@@ -118,8 +128,7 @@ function OfferDetail({row,research,clock,quotable,storeCheckout,onBack,onQuote,o
         <input type="radio" name={`route-${row.id}`} checked={kind===route} onChange={()=>setPicked(kind)}/>
         <span><strong>{kind==="link"&&row.offer.source.startsWith("ebay")?"Buy on eBay ↗":ROUTE_TEXT[kind].title}</strong><small>{ROUTE_TEXT[kind].note(row)}</small></span>
       </label>):<p className={s.fine}>This offer can’t be bought through Pot right now.</p>}
-      {unquoted?<p className={s.fine} role="note">{unquoted}</p>
-        :routes.includes("forwarder")&&<p className={s.fine}>More forwarders are on the way.</p>}
+      {unquoted&&<p className={s.fine} role="note">{unquoted}</p>}
     </fieldset>
 
     <div className={s.shipTo}>
@@ -146,12 +155,15 @@ function OfferDetail({row,research,clock,quotable,storeCheckout,onBack,onQuote,o
         <p className={s.fine}>{link.disclosure?link.disclosure+" ":""}The site shows the final price, including delivery.</p>
       </>}
     </div>
+    </div></div>
   </section>;
 }
 
 export default function CardHub(p:CardHubProps){
   const [openId,setOpenId]=useState<string|null>(null);
   const [showOther,setShowOther]=useState(false);
+  const adding=p.watchIntent?p.watchIntent==="add":!p.watching;
+  const settling=!!p.watchPending&&(p.watchIntent?(adding?!p.watching:p.watching):true);
   const list=cardHubOffers(p.offers,{cardId:p.cardId,clock:p.clock,certificateResults:p.certificateResults||{},
     requestedPsaGrade:p.requestedPsaGrade,budget:p.budget,quotable:p.quotable,storeCheckout:p.storeCheckout});
   const all:Row[]=[...list.exact,...list.check,...list.other];
@@ -162,7 +174,7 @@ export default function CardHub(p:CardHubProps){
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(()=>{if(listedKey&&p.offers.length)p.onListed?.(list);},[listedKey]);
 
-  if(open)return <div className={s.frame}><div className={s.hub}><OfferDetail row={open} research={p.research} clock={p.clock} quotable={p.quotable(open.offer)} storeCheckout={p.storeCheckout}
+  if(open)return <div className={s.frame}><div className={s.hub+" "+s.solo}><OfferDetail row={open} research={p.research} clock={p.clock} quotable={p.quotable(open.offer)} storeCheckout={p.storeCheckout}
     onBack={()=>setOpenId(null)} onQuote={p.onQuote} onStoreCheckout={p.onStoreCheckout} onOutside={p.onOutside} quotePanel={p.quotePanel} deliveryPreview={p.deliveryPreview} busy={p.busy}
     shipToLabel={p.shipToLabel} onEditTerms={p.onEditTerms}/></div></div>;
 
@@ -174,9 +186,9 @@ export default function CardHub(p:CardHubProps){
           <button type="button" key={k} onClick={p.onEditTerms} disabled={!p.onEditTerms}><small>{k}</small><strong>{v}</strong></button>)}
       </div>
       <div className={s.actions}>
-        <button type="button" className={p.watching?s.watching:s.watch} aria-pressed={p.watching} aria-busy={p.watchPending||undefined} disabled={!p.onWatch||p.watchPending} onClick={p.onWatch}>
+        <button type="button" className={p.watching?s.watching:s.watch} aria-pressed={p.watching} aria-busy={settling||undefined} disabled={!p.onWatch||p.watchPending} onClick={p.onWatch}>
           {p.watching?<BookmarkCheck size={16} aria-hidden="true"/>:<Bookmark size={16} aria-hidden="true"/>}
-          {p.watchPending?(p.watching?"Removing…":"Adding to Watchlist…"):p.watching?"In your Watchlist":"Watch"}
+          {settling?(adding?"Adding to Watchlist…":"Removing…"):p.watching?"In your Watchlist":"Watch"}
         </button>
         {p.onRefresh&&<button type="button" className={s.secondary} disabled={p.busy} onClick={p.onRefresh}><RefreshCw size={15} aria-hidden="true"/>Refresh offers</button>}
       </div>
@@ -186,6 +198,7 @@ export default function CardHub(p:CardHubProps){
     <section className={s.list} aria-labelledby="card-hub-offers">
       <h3 id="card-hub-offers">{list.total} {list.total===1?"offer":"offers"}</h3>
       <p className={s.headline}>{hubHeadline(list,p.budget)}</p>
+      {p.summarySlot&&<div ref={p.summarySlot} className={s.summary}/>}
       {list.currencies.length>1&&<p className={s.fine}>Prices are shown in each seller’s currency and ranked within it. <MapPin size={12} aria-hidden="true"/> Delivered totals come with the exact price.</p>}
       {p.recheckRequired&&<p className={s.alert} role="alert">Refresh offers before choosing. A price or availability may have changed.</p>}
       {p.notices}

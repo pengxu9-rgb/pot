@@ -8,7 +8,7 @@ const {englishName}=require("@/lib/pokemon/englishName.cjs");
 const {changePersonal,recordMatches}=require("@/lib/pokemon/personalChange.cjs");
 const {budgetMinorFromDraft}=require("@/lib/pokemon/mobileAgent.cjs");
 
-type Price={minor:number;currency:string;platform:string;label:string;check?:true};
+type Price={minor:number;currency:string;platform:string;label:string;check?:true;feeLabel?:string};
 type Target={id:string;version:number;condition:unknown;minor:number;currency:string;label:string;grade:string|null};
 type Row={id:string;card:Card;target:Target|null;checked:string|null;shown:Price|null;others:Price[];hit:boolean;status:{tone:"hit"|"none";text:string}};
 type Alert={id:string;card_id:string;version:number;updatedAt:number;currency:string;threshold_minor:number;condition:unknown};
@@ -105,7 +105,7 @@ export default function Watchlist({api,bookmarks,canMutate,canCheck=true,grade,d
             <span className={s.status} data-tone={r.status.tone}>{r.status.text}</span>
           </div>
           <div className={s.price}>
-            {r.shown?<><strong data-hit={r.hit}>{r.shown.label}</strong><small>{r.shown.platform}{r.shown.check?" · needs checking":""}</small><small>{r.checked}</small></>:<small>Not checked yet</small>}
+            {r.shown?<><strong data-hit={r.hit}>{r.shown.label}</strong><small>{r.shown.platform}{r.shown.feeLabel?" · "+r.shown.feeLabel:""}{r.shown.check?" · needs checking":""}</small><small>{r.checked}</small></>:<small>Not checked yet</small>}
           </div>
           <button type="button" className={s.remove} aria-label={`Stop watching ${r.card.name}`} disabled={!canMutate} onClick={()=>void unwatch(r)}><X size={16} aria-hidden="true"/></button>
         </div>

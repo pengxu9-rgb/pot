@@ -59,7 +59,8 @@ test("opening a forwarder offer shows why it matches, the route, the ship-to and
   assert.match(page, /All offers/);
   assert.match(page, /Why this is your card/);
   assert.match(page, /Buy&amp;Ship buys it for you/);
-  assert.match(page, /More forwarders are on the way\./);
+  // A filler promise, gone after the 2026-12-09 walkthrough.
+  assert.doesNotMatch(page, /More forwarders/);
   assert.match(page, /Ship to Hong Kong/);
   assert.match(page, /Estimated price ~¥157,320/);
   assert.match(page, /Get exact price/);
@@ -160,6 +161,20 @@ test("Watch says it is saving while the Watchlist is updated, instead of only di
   assert.match(text(h.html), /In your Watchlist/);
 });
 
+test("Watch never names the opposite action while its save settles", () => {
+  // Live walkthrough 2026-12-09: the list confirmed the add before the save task ended, so the button read "Removing…".
+  const {h} = hub({watchPending: true, watchIntent: "add", watching: false});
+  assert.match(text(h.html), /Adding to Watchlist…/);
+  h.update({watching: true});
+  assert.doesNotMatch(text(h.html), /Removing…|Adding/);assert.match(text(h.html), /In your Watchlist/);
+  const button = h.find(n => n.type === "button" && n.props["aria-pressed"] === true)[0];
+  assert.equal(button.props.disabled, true);assert.equal(button.props["aria-busy"], undefined);
+  h.update({watchIntent: "remove", watching: true});
+  assert.match(text(h.html), /Removing…/);
+  h.update({watching: false});
+  assert.doesNotMatch(text(h.html), /Removing…|Adding/);assert.match(text(h.html), /\bWatch\b/);
+});
+
 test("the pin icon stays inside its sentence", () => {
   const css = require("node:fs").readFileSync(require("node:path").resolve(__dirname, "../src/components/creator/pokemon/shopper/CardHub.module.css"), "utf8");
   assert.match(css, /\.fine>svg\{display:inline-block;/);
@@ -174,4 +189,27 @@ test("reopening the hub for the same card reads Shopify again when closing clear
   assert.ok(agent.includes('onClick={()=>sameAnchor?reopenCompare():void researchSellerListings(card)}'));
   const dock = fs.readFileSync(path.resolve(__dirname, "../src/components/creator/pokemon/shopper/PrivateWorkspace.module.css"), "utf8");
   assert.match(dock, /\.dock>\.tool \{ display: flex; width: min\(100%, 710px\); margin-inline: auto; \}/);
+});
+
+test("an open offer takes the whole sheet: listing and buying column side by side on a wide one", () => {
+  const css = require("node:fs").readFileSync(require("node:path").resolve(__dirname, "../src/components/creator/pokemon/shopper/CardHub.module.css"), "utf8");
+  assert.match(css, /\.hub\.solo\{grid-template-columns:minmax\(0,1fr\)\}/);
+  assert.match(css, /\.solo \.detailBody\{display:grid;grid-template-columns:minmax\(0,1fr\) minmax\(340px,420px\)/);
+  const {h} = hub();
+  rowFor(h, "snkr-152k").props.onOpen();
+  h.update({});
+  const frame = h.find(n => typeof n.props?.className === "string" && n.props.className.includes("solo"));
+  assert.equal(frame.length, 1);
+  assert.match(h.html, /class="detailBody"><div class="detailMain">/);
+  assert.match(h.html, /<div class="detailBuy">.*How you buy/s);
+});
+
+test("other checks can put their summary under the hub headline", () => {
+  let element = "unset";
+  const {h} = hub({summarySlot: el => { element = el; }});
+  const slot = h.find(n => n.props?.className === "summary");
+  assert.equal(slot.length, 1);
+  assert.equal(typeof slot[0].ref, "function");
+  const none = hub().h.find(n => n.props?.className === "summary");
+  assert.equal(none.length, 0);
 });

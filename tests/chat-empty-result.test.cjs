@@ -53,7 +53,8 @@ test('the next message after a search that found nothing is a new search, and fi
   const reply=c.messages.at(-1);
   assert.equal(reply.cards.length,1);assert.equal(reply.cards[0].card_id,CARD.card_id);
   assert.doesNotMatch(reply.text,/couldn’t use|narrow the current results/);
-  assert.match(reply.text,/Nothing from the earlier question in this chat was carried over/);
+  // The earlier question named no language, so there is nothing to say about what was not kept (walkthrough 12-09).
+  assert.doesNotMatch(reply.text,/carried over|named a language/);
   // A complete identity typed there is a new question too, in the catalog's request form.
   const h2=harness();let d=await h2.chats.create(h2.ctx,{});
   d=await send(h2,d,'Charizard ex SAR from Shiny Treasure ex');d=await send(h2,d,'Charizard ex SV4a 349/190');

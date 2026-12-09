@@ -197,7 +197,7 @@ export default function MobileAgent({Workspace,listingFilters,marketReadPreview=
         {Object.keys(a.feedback).length>0&&<details className={s.feedbackHistory}><summary>Your collecting feedback</summary>{Object.entries(a.feedback).map(([id,reaction])=><p key={id}><span>{reaction==="dismiss"?"Dismissed":"Liked"}: {a.cards.find(c=>c.card_id===id)?.name||id}</span><button disabled={!canMutate||!feedbackAllowed} onClick={()=>void a.catalogAction({type:"feedback",card_id:id,reaction:"clear"})}>Undo</button></p>)}</details>}
         {a.restoredResearchAnchor&&a.card&&<section className={s.evidenceNotice} aria-label="Restored research printing"><strong>{a.card.name} · {a.card.collector_number}</strong><p>Check this card for current seller listings.</p><button className={s.secondary} disabled={!canMutate} onClick={()=>void researchSellerListings(a.card!)}>Check fresh listings</button></section>}
         {a.thread?.target&&<p className={s.evidenceNotice}>Catalog target: {a.thread.target.catalog_target.name}. Physical card, seller price and availability remain unverified.</p>}
-        {a.sending&&a.pending==="agent"&&(a.thread?.messages.length??0)<=a.sending.after&&<div className={s.userMessage} data-sending=""><p>{a.sending.text}</p></div>}
+        {a.sending&&(a.pending==="agent"||a.pending==="catalog")&&(a.thread?.messages.length??0)<=a.sending.after&&<div className={s.userMessage} data-sending=""><p>{a.sending.text}</p></div>}
         {busy&&<div className={s.typing} role="status"><Avatar small/><span>{busyText[a.pending]||"Checking…"}</span></div>}
         {a.localTurn&&!busy&&<><div className={s.userMessage}><p>{a.localTurn.asked}</p></div><div className={s.agentMessage}><div className={s.messageByline}><Avatar small/><span>Pot</span><small>{localize("Not saved to this chat",a.localTurn.lang)}</small></div><p>{a.localTurn.answer}</p></div></>}
         {a.notice&&!busy&&<p className={s.evidenceNotice} role="status">{a.notice}</p>}
@@ -300,9 +300,9 @@ export default function MobileAgent({Workspace,listingFilters,marketReadPreview=
           {hub&&<CardHub identity={null} offers={matchingOffers} research={f.research} cardId={a.card.card_id} clock={listingClock} certificateResults={f.certificateResults}
             requestedPsaGrade={listingFilters?.customGrade?"":f.grade} gradeLabel={listingFilters?.customGrade?"Your filter":f.grade?`PSA ${f.grade}`:"Any grade"}
             shipToLabel={shipToLabel+(f.country==="US"&&f.region?" · "+f.region:"")} budget={hubBudget} budgetLabel={hubBudget?money(hubBudget.minor,hubBudget.currency):"Not set"}
-            watching={a.bookmarks.some(b=>b.card.card_id===a.card!.card_id)} watchPending={a.pending==="save"} onWatch={canMutate?()=>void a.saveCard(a.card!):undefined} onEditTerms={()=>a.setSheet("preferences")}
+            watching={a.bookmarks.some(b=>b.card.card_id===a.card!.card_id)} watchPending={a.pending==="save"} watchIntent={a.watchIntent?.cardId===a.card!.card_id?(a.watchIntent.add?"add":"remove"):undefined} onWatch={canMutate?()=>void a.saveCard(a.card!):undefined} onEditTerms={()=>a.setSheet("preferences")}
             history={saleRead?(saleRead.reference||saleRead.pending||saleRead.error?saleHistory:<button type="button" className={s.secondary} onClick={()=>saleRead.onRead?.({history_grade:"Ungraded"})}>Check sold prices</button>):undefined}
-            filters={listingFilters?.controls} marketChecks={channelStrip||undefined}
+            filters={listingFilters?.controls} marketChecks={channelStrip||undefined} summarySlot={manualEbay?setEbayComparisonSlot:undefined}
             notices={<>{busy&&<p role="status">Checking seller listings…</p>}{hasSandboxOffer&&!quoteReady&&<div><p role="status">Choose where to ship before getting an exact price.</p>{quoteDestination}</div>}</>}
             quotable={hubQuotable} storeCheckout={!!(shopifyBuyingEnabled&&canMutate&&a.thread?.id&&!a.shopify.hidden)}
             onQuote={id=>{if(quoteReady)void a.prepareHandoff(id,true);}} onStoreCheckout={offer=>shopifyChoice.choose(offer)}
@@ -332,7 +332,7 @@ export default function MobileAgent({Workspace,listingFilters,marketReadPreview=
             <button className={s.secondary} disabled={busy} onClick={()=>a.setSheet("psa")}>Look up a PSA certificate record</button></>}
           </>:shopifyEnabled&&!listingFilters?.customized&&shopifyReleased?.count?<OfferEvidenceBoard offers={[]} cardId={a.card.card_id} clock={listingClock} busy={busy} shopifyReleased={listingFilters?.customized ? undefined : shopifyReleased} shopifyPending={a.shopify.pending} shopifyBlockHeight={a.shopify.blockHeight} onShopifyReadAgain={!canReadShopify||a.shopify.hidden?undefined:readShopifyAgain} onShopifyVisibleCountChange={setShownShopifyCount}/>:<div className={s.empty} hidden={manualEbay&&!selectedSources.length}><RefreshCw size={28}/><h3>{busy?"Checking seller listings…":"Ready to check listings"}</h3>{!busy&&<button className={s.secondary} disabled={!selectedSources.length} onClick={()=>void researchSellerListings(a.card!)}>Refresh listings</button>}</div>)}
           {a.sheet==="compare"&&manualEbay&&<>
-            {(!f.research || !selectedSources.length)&&<div ref={setEbayComparisonSlot}/>}
+            {!hub&&(!f.research || !selectedSources.length)&&<div ref={setEbayComparisonSlot}/>}
             <div ref={ebaySection} tabIndex={-1}>{listingFilters?.printingEbayOffers?.(a.card,f.grade,<CatalogArtwork card={a.card} thumbnail/>,
               !selectedSources.length||effectiveComparisonCurrency==="all"||effectiveComparisonCurrency==="USD"?ebayComparisonSlot:null)}</div>
           </>}

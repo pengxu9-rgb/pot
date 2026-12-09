@@ -33,7 +33,7 @@ test("the last check keeps the cheapest exact match per currency, never another 
   const list = cardHubOffers(offers, {cardId, clock, requestedPsaGrade: "10"});
   const check = W.lastCheckFrom(list, cardId, clock);
   assert.deepEqual(check.prices, [
-    {minor: 152000, currency: "JPY", platform: "SNKRDUNK"},
+    {minor: 152000, currency: "JPY", platform: "SNKRDUNK", fee_minor: 157320},
     {minor: 103500, currency: "USD", platform: "eBay"},
   ]);
   // A listing that needs checking is not a price the shopper can count on: with no exact match it is kept, marked, and
@@ -158,4 +158,21 @@ test("a check with no exact match keeps the cheapest listing that needs checking
   // A stored mark other than true is tampering and reads as no check.
   store.set(W.KEY, JSON.stringify([{...last, prices: [{...last.prices[0], check: "yes"}]}]));
   assert.deepEqual(W.readChecks(storage, clock), {});
+});
+
+// Live walkthrough (2026-12-09): the hub row read ~¥103,397 (SNKRDUNK's price with its 3.5% fee), the Watchlist ¥99,900.
+test('the last check keeps the ask for targets and the fee-included price the hub row shows beside it', () => {
+  const now = Date.parse('2026-12-09T02:45:00Z'), at = new Date(now - 30000).toISOString();
+  const row = {price: {minor: 99900, currency: 'JPY'}, estimate: {minor: 103397, currency: 'JPY'}, platform: 'SNKRDUNK', offer: {observed_at: at}, fresh: {stale: false}};
+  const check = W.lastCheckFrom({exact: [], check: [row]}, 'ja:SV4A:349/190:holo', now);
+  assert.deepEqual(check.prices, [{minor: 99900, currency: 'JPY', platform: 'SNKRDUNK', fee_minor: 103397, check: true}]);
+  const store = new Map(), storage = {getItem: k => store.get(k) ?? null, setItem: (k, v) => store.set(k, v)};
+  W.writeCheck(storage, check, now);
+  const [shown] = W.watchRows({bookmarks: [{id: 'b', card: {card_id: 'ja:SV4A:349/190:holo'}, savedAt: now}], checks: W.readChecks(storage, now), clock: now}).map(r => r.shown);
+  assert.equal(shown.label, '¥99,900');assert.equal(shown.feeLabel, '~¥103,397 with fee');
+  // A tampered fee is not a price.
+  for (const fee_minor of ['103397', 99000, 1.5]) {
+    storage.setItem(W.KEY, JSON.stringify([{...check, prices: [{...check.prices[0], fee_minor}]}]));
+    assert.deepEqual(W.readChecks(storage, now), {}, String(fee_minor));
+  }
 });

@@ -189,9 +189,11 @@ export default function EbayInvitePanel({mode,printing,standalonePage=false,refe
       <EbayComparison results={state.results} onReview={()=>{panel.current?.focus();panel.current?.scrollIntoView({block:"start"});}}/>,comparisonSlot)}
     <h3>eBay US</h3>
     {state.status==="ready"&&<p className={styles.resultMeta}>Not checked yet</p>}
-    <form className={styles.form} method="post" onSubmit={search}>
-      <div className={styles.formRow}><button type="submit" disabled={searching}>{searching?"Checking eBay US…":state.status==="failed"?"Retry eBay listings":"Check eBay listings"}</button></div>
-    </form>
+    {/* Searched on open: the button is only for a retry or an expired check, not beside results already shown
+        (live walkthrough 2026-12-09). */}
+    {!(autoSearch&&(state.status==="results"||searching))&&<form className={styles.form} method="post" onSubmit={search}>
+      <div className={styles.formRow}><button type="submit" disabled={searching}>{searching?"Checking eBay US…":state.status==="failed"?"Retry eBay listings":state.status==="expired"?"Check eBay again":"Check eBay listings"}</button></div>
+    </form>}
     {responseContent}
     {state.status==="results" && standalonePage && <a className={styles.back} href="/creator/pokemon-collector/ebay">Search eBay US manually</a>}
   </section>;
@@ -238,8 +240,8 @@ function EbayComparison({results,onReview}:{results:Results;onReview:()=>void}) 
     <strong>eBay US</strong>
     {prices.length>0 ? <>
       <span className={styles.askRange}>{usd.format(low/100)}{low!==high && `–${usd.format(high/100)}`} USD</span>
-      <small>{prices.length} title {prices.length===1?"match":"matches"} · item {prices.length===1?"ask":"asks"} · finish and edition unverified</small>
-      <button type="button" onClick={onReview}>Review eBay listings</button>
+      <small>{prices.length} {prices.length===1?"listing":"listings"} matched by title · item {prices.length===1?"price":"prices"} · finish and edition unverified</small>
+      <button type="button" onClick={onReview}>See eBay listings</button>
     </> : <small>No matching listing with a public price in this check.</small>}
   </section>;
 }

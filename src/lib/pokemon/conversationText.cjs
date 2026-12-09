@@ -97,6 +97,14 @@ function refinedScope(result){
 // Where the catalog asks something specific (which character, which base printing, which grade copy), the shopper's
 // next message is the answer and keeps its reply handling.
 const CATALOG_SCOPE_FALLBACK='Clarify the requested exclusions, referenced checklist or unresolved collection scope before choosing a target.';
+// A new search keeps nothing from the earlier question. Saying so matters only when that question named a language
+// (or ruled one out): the new search is not limited by it. Otherwise the note read as jargon after every follow-up
+// (live walkthrough 2026-12-09).
+const DROPPED_LANGUAGE_NOTE='Your earlier question named a language; this search doesn’t keep it. Add the language to the card if you need it.';
+const NAMES_LANGUAGE=/\b(?:japanese|english|jp|jpn|eng)\b|日本語|日本|日版|日文|英語|英语|英版|英文/iu;
+function droppedLanguageNote(goal){
+  return typeof goal==='string'&&NAMES_LANGUAGE.test(goal.normalize('NFKC'))?DROPPED_LANGUAGE_NOTE:'';
+}
 function emptyResult(result){
   return !!result&&Array.isArray(result.candidate_cards)&&result.candidate_cards.length===0&&!result.inventory
     &&!(Array.isArray(result.discovery?.cards)&&result.discovery.cards.length>0)
@@ -170,7 +178,7 @@ function conversationText(text,result,previousUserText) {
   // Nothing was found, so nothing can be narrowed: the message is a new question, read as a first one is.
   if(bounded&&!question&&emptyResult(result)){
     const separated=!!request&&(request.segmented||!standaloneCardGoal(value));
-    const dropped='Nothing from the earlier question in this chat was carried over; add a language to the card if you need one.';
+    const dropped=droppedLanguageNote(result?.goal_question);
     return {action:{type:'ask',question:separated?request.question:goalText},
       notice:[interpreted.notice,separated?separationNotice:'',dropped].filter(Boolean).join('\n\n')};
   }
@@ -208,10 +216,10 @@ function conversationText(text,result,previousUserText) {
     const language=/^(Japanese|English)\s/u.exec(previous?.question||'')?.[1]||/^(Japanese|English)\s/u.exec(prior?.question||'')?.[1];
     if(language&&!/^(?:Japanese|English)\s/u.test(question))question=language+' '+question;
     // Nothing from a loose first question is carried, including a language it may have named. Say so.
-    const dropped=!prior?'Nothing from the earlier question in this chat was carried over; add a language to the card if you need one.':'';
+    const dropped=!prior?droppedLanguageNote(result.goal_question):'';
     return {action:{type:'ask',question},notice:[interpreted.notice,separationNotice,dropped].filter(Boolean).join('\n\n')};
   }
   return {action:{type:'reply',text:value},notice:interpreted.notice};
 }
 
-module.exports={conversationText,explicitQuestion,titleSpecies,emptyResult,CATALOG_SCOPE_FALLBACK};
+module.exports={conversationText,explicitQuestion,titleSpecies,emptyResult,CATALOG_SCOPE_FALLBACK,DROPPED_LANGUAGE_NOTE};

@@ -6,6 +6,8 @@ const test=require('node:test'),assert=require('node:assert/strict'),fs=require(
 const localRequire=createRequire(path.resolve(__dirname,'../package.json')),ts=localRequire('typescript');
 const shared=require('../src/lib/pokemon/mobileAgent.cjs');
 const AR={card_id:'ja:SV2A:173/165:holo',language:'ja',set_code:'SV2A',collector_number:'173/165',variant:'holo',name:'ピカチュウ',rarity:'Illustration rare'};
+// Cards the catalog agent's reply carries (none unless a test sets them).
+let replyCards=[];
 const conversation=()=>({id:'current-chat',version:1,title:'Pikachu',createdAt:1,updatedAt:2,expiresAt:Date.now()+60000,busy:false,messages:[],workspace:null});
 
 function harness(catalog,extra={},savedThread=null,onChatAction=null,firstWorkspace=null){
@@ -24,7 +26,7 @@ function harness(catalog,extra={},savedThread=null,onChatAction=null,firstWorksp
     if(operation==='chat-create'||operation==='chat-get')return thread??conversation();
     // The catalog agent answers every message it is sent; the harness records the text it received.
     if(operation==='chat-send'){const before=thread??conversation();thread={...before,workspace:before.workspace??firstWorkspace,version:before.version+1,messages:[...before.messages,
-      {id:'u'+before.version,role:'user',text:payload.text,createdAt:3},{id:'a'+before.version,role:'assistant',status:'accepted',text:'ok',createdAt:4,cards:[]}]};return thread;}
+      {id:'u'+before.version,role:'user',text:payload.text,createdAt:3},{id:'a'+before.version,role:'assistant',status:'accepted',text:'ok',createdAt:4,cards:structuredClone(replyCards)}]};return thread;}
     if(operation==='chat-action' && onChatAction){thread=onChatAction(thread,payload);return thread;}
     if(operation==='catalog/search')return{cards:structuredClone(catalog[payload.q]||[]),total:(catalog[payload.q]||[]).length};
     // A seller check is recorded and then fails, so the next question can be asked.
@@ -119,9 +121,17 @@ test('a first message with a grade that the catalog search cannot match goes to 
     assert.equal(shared.withoutPsaGrade(text),agent,text);assert.equal(h.value.draft,null,text+': no "No catalog match" box');
     assert.equal(h.value.typedGrade,shared.typedPsaGrade(text),text+': the header shows the grade');
     assert.equal(h.value.flow.grade,shared.typedPsaGrade(text),text+': the grade is kept for the listing check');
-    // In the shopper's language: Chinese and Japanese messages get the note in Chinese or Japanese.
-    assert.equal(h.value.notice,shared.localize(shared.gradeNotice(shared.typedPsaGrade(text)),shared.messageLanguage(text)),text);
+    // The answer showed no cards, so there is nothing to choose and no grade note (live walkthrough 2026-12-09).
+    assert.equal(h.value.notice||null,null,text+': no grade note after an answer without cards');
   }
+  // An answer with cards gets the note, in the shopper's language: Chinese and Japanese messages get it in Chinese or Japanese.
+  replyCards=[AR];
+  try{
+    for(const text of ['Japanese Gengar PSA 9 under $1500, any art is fine','推荐一张1500美元以内的PSA 9日版耿鬼','リザードン ex SAR 151 PSA10 いくら']){
+      const h=harness({});await h.settle();await h.value.send(text);await h.settle();
+      assert.equal(h.value.notice,shared.localize(shared.gradeNotice(shared.typedPsaGrade(text)),shared.messageLanguage(text)),text);
+    }
+  }finally{replyCards=[];}
 });
 test('the kept grade is used when the shopper then checks seller listings for a card',async()=>{
   const h=harness({});await h.settle();

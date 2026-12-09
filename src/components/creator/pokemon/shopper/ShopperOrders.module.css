@@ -12,7 +12,7 @@
 .eyebrow,.summaryCopy small {color:var(--pot-muted,#9ba1ad);font-size:12px}
 .review dl,.saved dl {margin:12px 0}
 .review dl>div,.saved dl>div {display:flex;justify-content:space-between;align-items:baseline;gap:12px;padding:8px 0;border-bottom:1px solid var(--pot-line,#2a2e37)}
-.review dt,.saved dt {color:var(--pot-muted,#9ba1ad)}
+.review dt,.saved dt {color:var(--pot-muted,#9ba1ad);white-space:nowrap;flex-shrink:0}
 .review dd,.saved dd,.amount {margin:0;text-align:right;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
 .review .total {font-size:17px}
 .review .total dd {font-weight:650}

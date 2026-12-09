@@ -161,7 +161,9 @@ test('nothing from a loose first question is carried into the new question, and 
  const base={...results(),scope_filters:{},trace:[{action:'ask',clarification_needed:false}]},turn=(text,goal)=>conversationText(text,{...base,goal_question:goal},goal);
  for(const goal of ['Japanese Pikachu','non-Japanese Pikachu','Pikachu (Japanese)','日本語 ピカチュウ','Pikachu']){
   const t=turn('Charizard ex SV4A 349/190',goal);assert.deepEqual(JSON.parse(JSON.stringify(t.action)),{type:'ask',question:'Charizard ex SV4A 349/190'},goal);
-  assert.match(t.notice,/Nothing from the earlier question in this chat was carried over; add a language to the card if you need one\.$/);}
+  // Only a first question that named (or ruled out) a language gets the note; a plain one gets none (walkthrough 12-09).
+  if(goal==='Pikachu')assert.doesNotMatch(t.notice||'',/language/,goal);
+  else assert.match(t.notice,/Your earlier question named a language; this search doesn’t keep it\. Add the language to the card if you need it\.$/,goal);}
  // A language typed with the identity is the collector's own and is kept.
  assert.equal(turn('English Charizard ex SV4A 349/190','Japanese Pikachu').action.question,'English Charizard ex SV4A 349/190');
 });

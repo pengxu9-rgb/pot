@@ -47,7 +47,7 @@ test('the in-app comparison reuses only the fresh, title-matched eBay asks and c
  await find(render(),'form').props.onSubmit({preventDefault(){}});
  let portal=find(render(),'test-portal');
  assert.equal(portal.props.container,slot);const markup=renderToStaticMarkup(portal.props.children);
- assert.match(markup,/eBay US/);assert.match(markup,/2 title matches/);assert.match(markup,/\$30\.00–\$80\.00 USD/);
+ assert.match(markup,/eBay US/);assert.match(markup,/2 listings matched by title/);assert.match(markup,/\$30\.00–\$80\.00 USD/);
  assert.match(markup,/unverified/);assert.doesNotMatch(markup,/1234567890|Japanese Pikachu|Buy here/);
  assert.equal(find(h.render({...props,comparisonSlot:null}),'test-portal'),null);assert.equal(reads,1);
  h.expire();assert.equal(find(render(),'test-portal'),null);
@@ -128,4 +128,17 @@ test('in the card hub the printing panel searches eBay once when it opens, with 
  const quiet=[];const g=panel(async(url,init)=>{quiet.push(init);return Response.json({mode:'live',offers:[],observedAt:new Date().toISOString()});});
  g.render(g.printing({card,grade:'10'}).props);await new Promise(r=>setTimeout(r,0));
  assert.equal(quiet.length,0,'outside the hub it still waits for Search eBay');
+});
+
+// Live walkthrough (2026-12-09): the hub searched eBay on open, yet a yellow "Check eBay listings" button stayed beside
+// the results it had already shown.
+test('after the hub search on open, no search button sits beside the results', async () => {
+ const h=panel(async()=>Response.json({mode:'live',offers:[],observedAt:new Date().toISOString()}));
+ const child=h.printing({card,grade:'10',autoSearch:true});
+ h.render(child.props);await new Promise(r=>setTimeout(r,0));
+ assert.equal(find(h.render(child.props),'form'),null,'results shown: no button');
+ const manual=panel(async()=>Response.json({mode:'live',offers:[],observedAt:new Date().toISOString()}));
+ const props=manual.printing({card,grade:'10'}).props;
+ await find(manual.render(props),'form').props.onSubmit({preventDefault(){}});
+ assert.ok(find(manual.render(props),'form'),'outside the hub the search button stays');
 });

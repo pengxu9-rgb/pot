@@ -173,9 +173,9 @@ const SENTENCES = [
   ['Your original message is kept above. Choose the catalog printing separately; seller grade and certificate claims remain unverified.',
     '你的原话保留在上面。请单独选择版本；卖家标注的评级和证书都未经核实。', '你的原話保留在上面。請另行選擇版本；賣家標註的評級和證書都未經核實。',
     '元のメッセージは上に残っています。バージョンはこのあと個別に選んでください。出品者の鑑定や証明書の記載は未確認です。'],
-  ['Nothing from the earlier question in this chat was carried over; add a language to the card if you need one.',
-    '之前问题里的条件都没有带过来；如果需要，请为这张卡注明语言（如日版）。', '之前問題裡的條件都沒有帶過來；如果需要，請為這張卡註明語言（如日版）。',
-    'このチャットの前の質問の条件は引き継いでいません。必要なら言語を付けてください。'],
+  ['Your earlier question named a language; this search doesn’t keep it. Add the language to the card if you need it.',
+    '你之前的问题注明了语言；这次搜索没有沿用。如果需要，请为这张卡加上语言（如日版）。', '你之前的問題註明了語言；這次搜尋沒有沿用。如有需要，請為這張卡加上語言（如日版）。',
+    '前の質問で指定した言語は、今回の検索には引き継いでいません。必要ならカードに言語を付けてください。'],
   // The phone chat's own answers (mobileAgent.cjs).
   ['For this printing, compare listings in the same grade and check the seller’s photos and description before deciding.',
     '比较这个版本的卖家报价时，请选择评级相同的卡，并在决定前查看卖家的照片和说明。',
