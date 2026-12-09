@@ -19,7 +19,7 @@ const { catalogLanguageQuery } = require("@/lib/pokemon/commerceChat.cjs");
 
 type Agent=ReturnType<typeof useMobileAgent>;
 export type ListingFilters={
-  marketSources?:string[];printingEbayOffers?:(card:Card,grade:string,referenceArtwork?:ReactNode,comparisonSlot?:HTMLElement|null)=>ReactNode;allowsGrade?:(grade:string)=>boolean;controls:ReactNode; matches:(offer:Offer)=>boolean; customized:boolean; customGrade:boolean; selectPsaGrade:(grade:string)=>boolean; showFee:boolean; showShopify:boolean; allowsEbayGrade?:(grade:string)=>boolean;
+  marketSources?:string[];printingEbayOffers?:(card:Card,grade:string,referenceArtwork?:ReactNode,comparisonSlot?:HTMLElement|null)=>ReactNode;allowsGrade?:(grade:string)=>boolean;controls:ReactNode; matches:(offer:Offer)=>boolean; customized:boolean; customGrade:boolean; researchGrade?:string; showAll?:()=>void; selectPsaGrade:(grade:string)=>boolean; showFee:boolean; showShopify:boolean; allowsEbayGrade?:(grade:string)=>boolean;
 };
 export type WorkspaceProps={
   onMarketResearch:(card:Card,intent?:GradedIntent)=>void;listingFilters?:ListingFilters; offerCount?:number;
@@ -143,7 +143,7 @@ export default function PrivateWorkspace({onMarketResearch,listingFilters,offerC
       <ShopperResearch compare={view==="compare"} ready={canAct} cards={a.cards} soldEnabled={soldEnabled} grade={a.flow.grade}
         filterControls={listingFilters?.controls} filtersActive={listingFilters?.customized}
         previousOffers={a.card && offerCount!==undefined ? {card:a.card,open:()=>a.setSheet("compare")} : undefined}
-        onCompare={()=>navigate("compare")} onExplore={()=>navigate("explorer")} onSellers={card=>void a.researchCard(card,undefined,listingFilters?.customGrade?"":undefined)}/>
+        onCompare={()=>navigate("compare")} onExplore={()=>navigate("explorer")} onSellers={card=>void a.researchCard(card,undefined,listingFilters?.customGrade?listingFilters.researchGrade||"":undefined)}/>
     </div>}
     {view==="offers"&&<section className={shopperStyles.workspace} aria-label="Seller offers">
       <h2 className={shopperStyles.workspaceTitle}>Seller offers</h2>

@@ -76,6 +76,11 @@ function gradeForOffer(offer) {
   const id=gradeId(company,String(value));
   return knownGrades.has(id)?id:"unknown";
 }
+// The one PSA grade a grade filter names ("10" for PSA 10 alone); null for any other selection, "" for no filter.
+function singlePsaGrade(grades) {
+  if(grades===null)return "";
+  return Array.isArray(grades)&&grades.length===1&&/^PSA:\d+(?:\.5)?$/.test(grades[0])?grades[0].slice(4):null;
+}
 function matchesOfferFilters(offer,filters,sources) {
   const available=availableMarketIds(sources),id=marketId(offer?.source);
   if(!available.includes(id)||filters.markets!==null&&!filters.markets.includes(id))return false;
@@ -92,4 +97,4 @@ function snkrdunkReferenceEstimate(offer,enabled) {
   if(estimated>BigInt(Number.MAX_SAFE_INTEGER))return null;
   return {currency,originalMinor,feeMinor:Number(fee),estimatedMinor:Number(estimated)};
 }
-module.exports={markets,groups,gradeChoices,defaultOfferFilters,availableMarketIds,selectionFor,toggleSelection,lowerGradeIds,toggleGradeGroup,gradeForOffer,matchesOfferFilters,snkrdunkReferenceEstimate};
+module.exports={markets,groups,gradeChoices,defaultOfferFilters,availableMarketIds,selectionFor,toggleSelection,lowerGradeIds,toggleGradeGroup,gradeForOffer,matchesOfferFilters,singlePsaGrade,snkrdunkReferenceEstimate};

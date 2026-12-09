@@ -2,7 +2,7 @@
 import {useState,type ComponentProps,type ReactNode} from "react";
 import type {Offer} from "@/lib/pokemon/commerceTypes";
 import ShopperOfferFilters,{type ShopperOfferFilterValue} from "./ShopperOfferFilters";
-const {defaultOfferFilters,matchesOfferFilters,gradeChoices}=require("@/lib/pokemon/shopperOfferFilters.cjs");
+const {defaultOfferFilters,matchesOfferFilters,gradeChoices,singlePsaGrade}=require("@/lib/pokemon/shopperOfferFilters.cjs");
 import MobileAgent from "./MobileAgent";
 import {PrintingEbayOffers} from "./EbayInvitePanel";
 import type {Card} from "@/lib/pokemon/types";
@@ -18,7 +18,7 @@ export default function PrivateShopper({partnerOrigin,...props}:Props) {
   const enabled=[...new Set([...sources,...(props.shopifyEnabled?["shopify"]:[])])];
   const crossCardEbayOnly=!!props.ebayInviteOffersAvailable && !enabled.some(id=>id==="ebay_us" || id==="ebay");
   const marketChoices=crossCardEbayOnly ? [...enabled,"ebay_us"] : enabled;
-  const independentGrade=choices.grades===null?"":choices.grades.length===1 && choices.grades[0].startsWith("PSA:") ? choices.grades[0].slice(4) : null;
+  const independentGrade=singlePsaGrade(choices.grades);
   const independentEbay=crossCardEbayOnly && (choices.markets===null || choices.markets.includes("ebay_us")) && independentGrade!==null;
   const listingFilters={
     marketSources:enabled.filter(id=>choices.markets===null || choices.markets.includes(id==="ebay"?"ebay_us":id)),
@@ -27,6 +27,10 @@ export default function PrivateShopper({partnerOrigin,...props}:Props) {
     matches:(offer:Offer)=>matchesOfferFilters(offer,choices,enabled),
     customized:choices.markets!==null||choices.grades!==null,
     customGrade:choices.grades!==null,
+    // A filter of exactly one PSA grade is still a graded search (walkthrough 6, 2026-12-09: PSA 10 alone re-read
+    // Shopify with no grade, and only raw copies came back).
+    researchGrade:independentGrade||"",
+    showAll:()=>setChoices(defaultOfferFilters()),
     selectPsaGrade:(grade:string)=>{
       const id="PSA:"+grade;
       if(!gradeChoices.includes(id))return false;

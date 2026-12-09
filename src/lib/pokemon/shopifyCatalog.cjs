@@ -50,6 +50,15 @@ function claimsFromTitle(title){
  const ja=/\b(?:Japanese|JPN|JP)\b|日本語|日文/i.test(s),en=/\b(?:English|ENG)\b|英文/i.test(s),negated=/\b(?:not|no|non|except|excluding|without)\s+(?:Japanese|JPN|JP|English|ENG)\b|非日文|不是日文|日本語ではない|非英文/i.test(s),coordinateNegated=/\b(?:not|except|excluding|without)\s+(?:SV\d|S\d|XY\d|CP\d|[0-9]+\/)/i.test(s);
  return {language:negated?null:ja&&!en?"ja":en&&!ja?"en":null,set_code:!coordinateNegated&&sets.length===1?sets[0]:null,collector_number:!coordinateNegated&&numbers.length===1?numbers[0]:null,finish:null,edition:null};
 }
+// A certificate number the seller wrote right after the grade ("PSA 10 105988558", "PSA 10 #105988558", "PSA 10 Cert
+// 105988558"). Walkthrough 6 (2026-12-09) showed that title as "Not in the seller's text". One grade and one such
+// number only; it stays a seller claim, not a checked certificate.
+function titleCertificate(title){
+ const s=String(title||"").normalize("NFKC"),grade=gradeClaim(s);
+ if(grade.kind!=="slab"||grade.company!=="PSA")return null;
+ const found=[...new Set([...s.matchAll(/\bPSA\s*(?:10|[1-9](?:\.5)?)\s+(?:#\s*|cert(?:ificate)?\s*(?:no\.?|number|#)?\s*)?([0-9]{8,10})\b/gi)].map(m=>m[1]))];
+ return found.length===1&&[...s.matchAll(/\b[0-9]{8,10}\b/g)].length===1?found[0]:null;
+}
 function gradeClaim(title){
  const found=[...title.normalize("NFKC").matchAll(/\b(PSA|BGS|CGC|ARS)\s*(10|[1-9](?:\.5)?)\b(?![.\d])/gi)].map(m=>[m[1].toUpperCase(),m[2]]),unique=[...new Set(found.map(v=>v.join(":")))];
  const qualified=found.length>0&&(/\b(?:not|no|non|ungraded|raw|potential|candidate|possible|regrade|submit|submission|expected|equivalent|estimate|chance)\b|未鑑定|未鉴定|不是|非PSA|ではありません|相当/i.test(title.normalize('NFKC'))||/\b(?:PSA|BGS|CGC|ARS)\s*\d+(?:\.\d+)?\s*(?:\/|or\b|[-–])\s*(?:(?:PSA|BGS|CGC|ARS)\s*)?\d/i.test(title.normalize('NFKC')));
@@ -117,7 +126,7 @@ function normalizeCatalog(sc,card,{now=Date.now(),detail=null,product=null,cardN
    const description=typeof v.description?.plain==="string"?v.description.plain:typeof p.description?.plain==="string"?p.description.plain:"";
    const varies=/certific(?:ate|ation)\s+number.{0,120}(?:vary|differ)|(?:vary|differ).{0,80}certific(?:ate|ation)\s+number/is.test(description),stock=/stock\s+photo|representative\s+(?:photo|image)|sample\s+(?:photo|image)/i.test(description);
    const certOptions=(Array.isArray(v.options)?v.options:[]).filter(o=>/certif(?:icate|cate|ication)\s*(?:number|no\.?|#)/i.test(o.name||""));
-   const nums=[...new Set(certOptions.map(o=>o.label).filter(n=>typeof n==="string"&&/^[0-9]{7,12}$/.test(n)))],cert=nums.length===1?nums[0]:null;
+   const nums=[...new Set(certOptions.map(o=>o.label).filter(n=>typeof n==="string"&&/^[0-9]{7,12}$/.test(n)))],cert=nums.length===1?nums[0]:nums.length?null:titleCertificate(title);
    const price=v.price;if(price!==undefined&&(!Number.isSafeInteger(price.amount)||price.amount<0||typeof price.currency!=="string"||!/^[A-Z]{3}$/.test(price.currency)))fail();
    const media=Array.isArray(v.media)?v.media:[],photos=[];
    for(const m of media){if(m?.type!=="image"||!publicUrl(m.url,{image:true})||photos.some(a=>a.url===m.url))continue;photos.push({url:m.url,role:"listing_photo",listing_url:v.url,evidence_ref:ref,observed_at:stamp});if(photos.length===8)break;}

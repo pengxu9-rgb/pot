@@ -27,6 +27,7 @@ export type CardHubProps={
   // The action the last click asked for. The list confirms it before the save task ends; from then the button shows
   // the result, not the opposite action (it read "Removing…" while adding, walkthrough 2026-12-09).
   watchIntent?:"add"|"remove";
+  filterHidden?:number;onShowAll?:()=>void;
   history?:ReactNode;filters?:ReactNode;marketChecks?:ReactNode;notices?:ReactNode;
   // Where other checks put their own summary in the list, under the headline: eBay US title matches, which are not hub
   // rows. Live walkthrough (2026-12-09): eBay sat in its own panel under the list, out of sight of the offer count.
@@ -203,7 +204,7 @@ export default function CardHub(p:CardHubProps){
 
     <section className={s.list} aria-labelledby="card-hub-offers">
       <h3 id="card-hub-offers">{list.total} {list.total===1?"offer":"offers"}</h3>
-      <p className={s.headline}>{hubHeadline(list,p.budget)}</p>
+      <p className={s.headline}>{!list.total&&p.filterHidden?`Your filters hide all ${p.filterHidden} offers.`:hubHeadline(list,p.budget)}</p>
       {p.summarySlot&&<div ref={p.summarySlot} className={s.summary}/>}
       {list.currencies.length>1&&<p className={s.fine}>Prices are shown in each seller’s currency and ranked within it. <MapPin size={12} aria-hidden="true"/> Delivered totals come with the exact price.</p>}
       {/* Pot reads a few SNKRDUNK copies per check, in the order the product page lists them, not the cheapest first.
@@ -222,7 +223,8 @@ export default function CardHub(p:CardHubProps){
         </button>
         {showOther&&<ul className={s.rows}>{list.other.map((r:Row)=><OfferRow key={r.id} row={r} onOpen={()=>setOpenId(r.id)}/>)}</ul>}
       </>}
-      {!list.total&&<div className={s.empty}><p>No offers yet for this card.</p>{p.onRefresh&&<button type="button" className={s.secondary} disabled={p.busy} onClick={p.onRefresh}>Check offers</button>}</div>}
+      {!list.total&&!!p.filterHidden&&<div className={s.empty}><p>Nothing here matches the platforms and grades you chose.</p>{p.onShowAll&&<button type="button" className={s.secondary} onClick={p.onShowAll}>Show all platforms and grades</button>}</div>}
+      {!list.total&&!p.filterHidden&&<div className={s.empty}><p>No offers yet for this card.</p>{p.onRefresh&&<button type="button" className={s.secondary} disabled={p.busy} onClick={p.onRefresh}>Check offers</button>}</div>}
       {p.marketChecks&&<details className={s.disclosure}><summary>Which platforms were checked</summary>{p.marketChecks}</details>}
     </section>
   </div></div>;

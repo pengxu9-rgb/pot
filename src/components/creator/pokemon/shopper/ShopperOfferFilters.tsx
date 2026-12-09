@@ -35,9 +35,10 @@ export default function ShopperOfferFilters({value,sources,crossCardEbayOnly=fal
       setOpen(null);button?.focus();
     }
     document.addEventListener("pointerdown",outside);
-    root.current?.addEventListener("keydown",escape);
-    const element=root.current;
-    return ()=>{document.removeEventListener("pointerdown",outside);element?.removeEventListener("keydown",escape);};
+    // Captured at the document: after "Clear all" focus can leave the menu, and the hub dialog then took the Escape and
+    // closed (walkthrough 6, 2026-12-09). An open menu closes first; the next Escape closes the hub.
+    document.addEventListener("keydown",escape,true);
+    return ()=>{document.removeEventListener("pointerdown",outside);document.removeEventListener("keydown",escape,true);};
   },[open]);
 
   function tick(kind:Kind,id:string){
