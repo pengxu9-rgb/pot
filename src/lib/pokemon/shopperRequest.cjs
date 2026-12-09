@@ -24,15 +24,24 @@ const CURRENCIES = [
   ["JPY", String.raw`jpy\s*[¥￥]?|[¥￥]`, String.raw`jpy|yen|円|日元|日圓|日圆`],
   ["CNY", String.raw`cny|rmb`, String.raw`cny|rmb|人民币|人民幣|元`],
   ["EUR", String.raw`eur\s*€?|€`, String.raw`eur|euros?`],
-  ["GBP", String.raw`gbp\s*£?|£`, String.raw`gbp|pounds?`],
-  ["KRW", String.raw`krw\s*₩?|₩`, String.raw`krw|won|원`],
+  // Not "pounds" (a weight) or "won" (a verb): the code or the sign only.
+  ["GBP", String.raw`gbp\s*£?|£`, String.raw`gbp`],
+  ["KRW", String.raw`krw\s*₩?|₩`, String.raw`krw|원(?!\p{Script=Hangul})`],
 ];
 const AMOUNT = new RegExp(CURRENCIES.map(([code, pre, post]) =>
   String.raw`(?<![a-z])(?<${code}_a>(?:${pre}))\s*(?<${code}_n>${number})|(?<![\d.,])(?<${code}_m>${number})\s*(?<${code}_b>${post})(?![a-z'’])`).join("|"), "gu");
 // Any currency named anywhere else in the text: "$800 HKD" is not US$800 (pot#117 review).
 const NAMED = new RegExp(String.raw`(?<![a-z])(?:${CURRENCIES.map(([, pre, post]) => `${pre}|${post}`).join("|")})(?![a-z'’])`, "gu");
-// "¥5万", "$1.5k": an amount the parser would read short.
-const SCALED = /^\s*(?:[万萬千亿億]|k(?![a-z])|m(?![a-z])|mil(?:lion)?(?![a-z]))/u;
+// "¥5万", "$1.5k", "$3 grand": an amount the parser would read short.
+const SCALED = /^\s*(?:[万萬千亿億]|k(?![a-z])|m(?![a-z])|mil(?:lion)?(?![a-z])|thousand|grand|bn(?![a-z])|billion|lakh)/u;
+// "$1 500", "€1.500", "$1500.999", "$1e3": more of the number follows what was read.
+const NUMBER_GOES_ON = /^(?:\d|[.,]\d|\s\d{3}(?!\d)|e\d)/u;
+// A place whose money is also "$" or "dollars", named anywhere ("HK $800", "$800 Canadian"): not US dollars.
+const DOLLAR_PLACE = /(?<![a-z'’])(?:hk|hong ?kong|ca|can|canad[a-z]*|au|aus|aussie|australi[a-z]*|sg|s|sing|singapor[a-z]*|nz|new ?zealand|kiwi|nt|taiwan[a-z]*)(?![a-z])|港|台|新加坡|加拿大|澳|纽|紐/u;
+// The shopper meant a price limit: a limit word with a number beside it, read or not.
+const LIMIT_WORDS = String.raw`(?:under|below|less than|lower than|up to|at most|no more than|no higher than|max(?:imum)?|budget(?: is| of)?|预算|預算|予算|最多|不超[过過]|低[于於]|不到)`;
+const CURRENCY_MARK = String.raw`(?:(?:us|hk|ca|au|nz|sg|nt|[sac])?\s?[$¥￥€£₩]|(?:usd|hkd|jpy|eur|gbp|krw|cad|aud|sgd|nzd|twd|cny|rmb)\s?)`;
+const MEANT_LIMIT = new RegExp(String.raw`(?<![a-z])${LIMIT_WORDS}\s*:?\s*${CURRENCY_MARK}?\s*\d|\d[\d,.]*\s*[^\s\d]{0,6}\s*(?:以下|以内|以內|まで|이하|미만|or less|or under|or below)`, "u");
 const BOUNDS = [
   /(?:at or below|no more than|no higher than|at most|up to|不超[过過]|不高[于於]|最多|<=|≤)\s*M/u,
   /M\s*(?:or less|or lower|or below|or under|及以下|以下|以[内內]|まで)/u,
@@ -53,8 +62,10 @@ function typedBudget(input) {
   const [m] = found, groups = Object.entries(m.groups).filter(([, v]) => v !== undefined);
   let currency = groups[0][0].slice(0, 3);
   const amount = groups.find(([k]) => k.endsWith("_n") || k.endsWith("_m"))[1];
-  const rest = text.slice(0, m.index) + " " + text.slice(m.index + m[0].length);
-  if (SCALED.test(text.slice(m.index + m[0].length))) return null;
+  const rest = text.slice(0, m.index) + " " + text.slice(m.index + m[0].length), after = text.slice(m.index + m[0].length);
+  if (SCALED.test(after) || /\d[\s.,]?$/u.test(text.slice(0, m.index))) return null;
+  if ((groups.some(([k]) => k.endsWith("_n"))) && NUMBER_GOES_ON.test(after)) return null;
+  if (currency === "USD" && !/^(?:us\$|usd)/u.test(m[0].trim()) && !/(?:us dollars?|usd|美元|美金)$/u.test(m[0].trim()) && DOLLAR_PLACE.test(text)) return null;
   // A bare "¥" in Chinese text with no kana may be yuan or yen: none. Renminbi named with it is yuan.
   if (currency === "JPY" && /^[¥￥]/u.test(m[0].trim())) {
     if (/人民币|人民幣|(?<![a-z])(?:rmb|cny)(?![a-z])/u.test(rest)) currency = "CNY";
@@ -69,6 +80,14 @@ function typedBudget(input) {
   text = text.slice(0, m.index) + "M" + text.slice(m.index + m[0].length);
   return BOUNDS.some(pattern => pattern.test(text)) ? {minor, currency} : null;
 }
+
+// A price limit the shopper wrote that could not be read safely ("under $800 Canadian", "under 1500"): Pot says so and
+// the chat keeps no limit of its own, rather than an older one or a wrong one (pot#117 review).
+function limitUnread(input) {
+  if (typeof input !== "string" || input.length > 2000 || typedBudget(input)) return false;
+  return MEANT_LIMIT.test(input.normalize("NFKC").toLowerCase().replace(/\s+/gu, " "));
+}
+const LIMIT_UNREAD_NOTICE = "I couldn’t read a price limit from that, so this chat has no limit of its own now. Write it with its currency, like “under $800” or “under HK$800”.";
 
 // The grade this message asks for, given the grade in force before it: a kept PSA grade replaces it; a withdrawal, a range
 // or an exclusion clears it (""); anything else leaves it. Same rules as the phone chat's own reading of a message.
@@ -97,9 +116,9 @@ const current = request => valid(request) ? request : EMPTY;
 function foldShopperRequest(previous, text, {messageId = null, savedGrade = ""} = {}) {
   const before = current(previous);
   const grade = gradeAfter(text, before.grade ?? savedGrade);
-  const budget = typedBudget(text);
-  if (grade === undefined && !budget) return before;
-  return {schema: SCHEMA, grade: grade === undefined ? before.grade : grade, budget: budget || before.budget, from_message: messageId};
+  const budget = typedBudget(text), unread = !budget && limitUnread(text);
+  if (grade === undefined && !budget && !(unread && before.budget)) return before;
+  return {schema: SCHEMA, grade: grade === undefined ? before.grade : grade, budget: budget || (unread ? null : before.budget), from_message: messageId};
 }
 // Saved preferences applied in the chat replace what was typed before them, as they do in an open chat.
 const afterPreferences = previous => current(previous).budget === null && current(previous).grade === null ? current(previous) :
@@ -108,12 +127,17 @@ const afterPreferences = previous => current(previous).budget === null && curren
 // The chat's request; a chat from before it was kept is read back from its messages, as the page used to.
 function chatShopperRequest(doc) {
   if (doc?.shopperRequest !== undefined) return current(doc.shopperRequest);
+  // As the page read them then: US dollar limits only, and saved preferences applied (their action's own message, followed
+  // by a reply that did not fail) replace them.
   let request = EMPTY;
-  for (const m of Array.isArray(doc?.messages) ? doc.messages : []) {
-    if (m?.role === "user" && typeof m.text === "string" && !m.commerce) request = foldShopperRequest(request, m.text, {messageId: typeof m.id === "string" ? m.id : null});
-    else if (m?.role === "assistant" && typeof m.text === "string" && m.text.startsWith("I’ve updated your preferences")) request = afterPreferences(request);
-  }
+  const messages = Array.isArray(doc?.messages) ? doc.messages : [];
+  messages.forEach((m, i) => {
+    if (m?.role !== "user" || typeof m.text !== "string" || m.commerce) return;
+    if (m.text === "Update my collection preferences.") { if (messages[i + 1]?.role === "assistant" && messages[i + 1].status !== "failed") request = afterPreferences(request); return; }
+    const next = foldShopperRequest(request, m.text, {messageId: typeof m.id === "string" ? m.id : null});
+    request = next.budget && next.budget.currency !== "USD" ? {...next, budget: request.budget} : next;
+  });
   return request;
 }
 
-module.exports = {SCHEMA, EMPTY, chatShopperRequest, typedBudget, gradeAfter, foldShopperRequest, afterPreferences, validShopperRequest: valid, currentShopperRequest: current};
+module.exports = {SCHEMA, EMPTY, LIMIT_UNREAD_NOTICE, limitUnread, chatShopperRequest, typedBudget, gradeAfter, foldShopperRequest, afterPreferences, validShopperRequest: valid, currentShopperRequest: current};

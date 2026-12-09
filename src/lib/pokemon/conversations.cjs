@@ -11,7 +11,7 @@ const {chatSummary}=require('./conversationNavigation.cjs');
 const {comparisonRecords}=require('./comparisonRecords.cjs');
 const {conversationText,explicitQuestion,titleSpecies,emptyResult}=require('./conversationText.cjs');
 const {keptGrade,withoutPsaGrade}=require('./chatGrade.cjs');
-const {foldShopperRequest,afterPreferences,chatShopperRequest}=require('./shopperRequest.cjs');
+const {foldShopperRequest,afterPreferences,chatShopperRequest,limitUnread,LIMIT_UNREAD_NOTICE}=require('./shopperRequest.cjs');
 const {catalogNames,namesNotice}=require('./chineseNames.cjs');
 const {catalogChatRequest}=require('./catalogChatRequest.cjs');
 // The chat's language is its latest typed message's (replyLanguage.cjs): a button press, or a message with no sign of
@@ -289,6 +289,7 @@ function createConversationService({workspace,authenticate,store,now=Date.now,re
       const typedWords=textMode||action.type==='ask'||action.type==='reply';
       const shopperRequest=typedWords?foldShopperRequest(chatShopperRequest(doc),text,{messageId,savedGrade:prefs?.grade_company==='PSA'&&prefs.grade_value!=null?String(prefs.grade_value):''}):
         chatShopperRequest(doc);
+      if(typedWords&&limitUnread(text))notice=[notice,LIMIT_UNREAD_NOTICE].filter(Boolean).join('\n\n');
       doc={...doc,version:doc.version+1,updatedAt:time,title:doc.messages.length?doc.title:text.slice(0,100),requiresReconfirmation:true,pending:true,pendingTextNotice:notice||null,commerceAnchor:null,researchResume:null,shopperRequest,
         // A message asked differently (grade kept, Chinese names) also records what the catalog was asked, for the next
         // turn's reading of this one.
