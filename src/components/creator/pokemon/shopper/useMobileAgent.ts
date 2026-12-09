@@ -69,6 +69,8 @@ export default function useMobileAgent({selectedMarketSources,customGradeFilter,
       lastLanguage.current=languageAfterRefresh(lastLanguage.current,old?.messages,value.messages);
     threadRef.current=value;setThread(value);
     if(syncGrade||old?.id!==value.id||old?.workspace?.version!==value.workspace?.version)hydrate(value,syncGrade);
+    // Another chat opened: its own typed price limit, read from its messages (walkthrough 9).
+    if(old?.id!==value.id)setTypedBudget(shared.chatPriceCap(value.messages));
     setHistory(prev=>[{id:value.id,title:value.title,updatedAt:value.updatedAt,expiresAt:value.expiresAt},...prev.filter(h=>h.id!==value.id)].sort((a,b)=>b.updatedAt-a.updatedAt));
     // The reply is already loaded. Updating its address must not request a new
     // server-rendered page (private proxies do not relay Next's Flight headers).
@@ -103,14 +105,17 @@ export default function useMobileAgent({selectedMarketSources,customGradeFilter,
           const session=await api<{synthetic_demo?:boolean}>("bootstrap",{},step.signal);if(session.synthetic_demo)throw Error("This route requires a connected catalog session.");
           const [saved,chats,current]=await Promise.all([api<Bookmark[]>("bookmark-list",{},step.signal),api<ConversationSummary[]>("chat-list",{},step.signal),desired?api<Conversation>("chat-get",{id:desired},step.signal):Promise.resolve(null)]);
           if(mine!==generation.current||c.signal.aborted)return;
-          setBookmarks(saved);setBookmarksLoaded(true);setBookmarkUnverified(false);setHistory(chats);setThread(current);threadRef.current=current;if(current)hydrate(current,true);else{setBudget(null);setBudgetCurrency(null);setGradePreference("");flow.setCountry("HK");flow.setRegion("");}if(current&&(!browsingBeta||readOnlyOffers)){
+          setBookmarks(saved);setBookmarksLoaded(true);setBookmarkUnverified(false);setHistory(chats);setThread(current);threadRef.current=current;if(current){hydrate(current,true);setTypedBudget(shared.chatPriceCap(current.messages));}else{setBudget(null);setBudgetCurrency(null);setGradePreference("");flow.setCountry("HK");flow.setRegion("");}if(current&&(!browsingBeta||readOnlyOffers)){
             const resume=shared.researchResumeContext(current);
             if(resume){
               try{
                 const fresh=await api<{card:Card}>("catalog/card",{card_id:resume.cardId},step.signal);
                 if(mine!==generation.current||c.signal.aborted)return;
                 if(fresh.card?.card_id!==resume.cardId)throw Error("printing_mismatch");
-                setCard(fresh.card);flow.setGrade(resume.grade);setRestoredResearchAnchor(true);
+                // The catalog's card record may leave out display fields the chat's own card had (the set name showed as
+                // "SWSH7" after a reload, walkthrough 9): the shown card fills only what the record leaves out.
+                const shown=current.messages.flatMap(m=>m.cards||[]).find(x=>x.card_id===resume.cardId);
+                setCard(shown?{...shown,...Object.fromEntries(Object.entries(fresh.card).filter(([,v])=>v!==undefined&&v!==null&&v!==""))} as Card:fresh.card);flow.setGrade(resume.grade);setRestoredResearchAnchor(true);
               }catch{if(mine===generation.current&&!c.signal.aborted)setError("The previous printing could not be restored from the current catalog. Use Research again to retry; previous listings remain cleared.");}
             }
           }
@@ -334,6 +339,9 @@ export default function useMobileAgent({selectedMarketSources,customGradeFilter,
     if(card&&shared.buyingAdviceAboutCard(value)){
       setError("");setLocalTurn(said(value,shared.BUYING_ADVICE));return;
     }
+    // "Which one is the alt art?" is answered from the cards last shown, not sent to the catalog as a refinement.
+    const altArt=shared.altArtAnswer(value,[...(threadRef.current?.messages||[])].reverse().find(m=>m.role==="assistant"&&m.cards?.length)?.cards||[]);
+    if(altArt){setError("");setLocalTurn(said(value,altArt));return;}
     // A message that only changes the grade ("actually PSA 9 instead"): check the card on screen at that grade, or
     // keep the grade for the card chosen next.
     // With a card on screen, a grade question naming nothing else ("how much is a PSA 9?", "PSA 10 price?") is the same.

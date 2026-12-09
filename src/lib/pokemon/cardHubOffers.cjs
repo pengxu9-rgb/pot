@@ -97,6 +97,14 @@ function priceOf(offer) {
   return Number.isSafeInteger(offer?.price_minor) && typeof offer?.currency === "string" ? offer.price_minor : null;
 }
 
+// Walkthrough 9 (2026-12-09): in a PSA 10 search for Giratina V 186/196, an ungraded "Giratina V (Alternate Full Art)
+// (186/196)" at $784 sat under Needs checking with "Check the language, set, finish and edition", the one row under
+// the $800 budget. A listing whose text names no grade may still be a slab, so it stays to check, but it says so.
+function noGradeNamed(match, entry, requestedPsaGrade) {
+  if (entry.section !== "review" || !requestedPsaGrade || !entry.reasons?.includes("grade_unknown")) return match;
+  return {...match, text: `${match.text} · the seller’s text names no grade`};
+}
+
 function row(entry, options) {
   const {offer, section, labels} = entry;
   const {clock, quotable = () => false, storeCheckout = false, budget = null} = options;
@@ -115,7 +123,7 @@ function row(entry, options) {
       note: `Includes SNKRDUNK’s 3.5% fee (${money(fee.feeMinor, fee.currency)}); delivery is priced in the quote`,
       // What the shopper pays SNKRDUNK when they buy on the site themselves.
       siteNote: `About ${money(fee.estimatedMinor, fee.currency)} with SNKRDUNK’s 3.5% fee (${money(fee.feeMinor, fee.currency)}), as in the list`} : null,
-    match: matchLine(offer, section, labels),
+    match: noGradeNamed(matchLine(offer, section, labels), entry, options.requestedPsaGrade),
     reasons: labels,
     route: buyRoute(offer, {quotable: quotable(offer), storeCheckout}),
     fresh: {label: ago(offer.observed_at, clock), stale: Number.isFinite(freshUntil) && freshUntil <= clock},
