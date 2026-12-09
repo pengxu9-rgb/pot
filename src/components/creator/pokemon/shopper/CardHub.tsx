@@ -121,8 +121,9 @@ function OfferDetail({row,research,clock,quotable,storeCheckout,onBack,onQuote,o
     <dl className={s.facts}>
       <div><dt>Grade</dt><dd>{gradeText}</dd></div>
       {/* Walkthrough 4 (2026-12-09): the slab photo showed a readable certificate while this said "Not in the listing".
-          Pot reads the seller's text, not the photos. */}
-      <div><dt>PSA certificate</dt><dd>{cert?`#${cert} · not checked`:photos.length?"Not in the seller’s text · it may be on the slab in the photos":"Not in the seller’s text"}</dd></div>
+          Pot reads the seller's text, not the photos. Only a slab claim points at a slab: walkthrough 5 showed an ungraded
+          "Condition: A-" copy told to look for one. */}
+      <div><dt>PSA certificate</dt><dd>{cert?`#${cert} · not checked`:photos.length&&grade?.kind==="slab"?"Not in the seller’s text · it may be on the slab in the photos":"Not in the seller’s text"}</dd></div>
     </dl>
     </div><div className={s.detailBuy}>
 
