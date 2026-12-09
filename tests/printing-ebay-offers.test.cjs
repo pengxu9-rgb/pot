@@ -29,6 +29,13 @@ function panel(fetch){
   index=0;const result=m.exports.default(props);while(effects.length)effects.shift()();return result;
  }};
 }
+// The results element, wherever the panel's fragments put it.
+function withResults(node){
+ if(!node||typeof node!=='object')return null;
+ if(typeof node.type==='function'&&node.props?.results)return node;
+ for(const child of [node.props?.children].flat(Infinity)){const found=withResults(child);if(found)return found;}
+ return null;
+}
 function find(node,type){
  if(!node||typeof node!=='object')return null;
  if(node.type===type)return node;
@@ -77,8 +84,7 @@ test('printing panel keeps only corroborating titles before rendering; manual se
   const h=panel(endpoint),child=h.printing({card,standalonePage});
   await find(h.render(child.props),'form').props.onSubmit({preventDefault(){}});
   const view=h.render(child.props);
-  const section=view.props.children.flat(Infinity).find(n=>n?.type===jsx.Fragment);
-  const results=section.props.children.find(n=>typeof n?.type==='function').props.results;
+  const results=withResults(view).props.results;
   assert.deepEqual(Array.from(results.offers,o=>o.title),[offers[1].title]);
   assert.equal(!!find(view,'a'),standalonePage);
  }
@@ -141,4 +147,31 @@ test('after the hub search on open, no search button sits beside the results', a
  const props=manual.printing({card,grade:'10'}).props;
  await find(manual.render(props),'form').props.onSubmit({preventDefault(){}});
  assert.ok(find(manual.render(props),'form'),'outside the hub the search button stays');
+});
+
+// Live check (2026-12-09): in the hub the full eBay grid also sat under the offers (and under an open offer), repeating
+// the summary under the headline. The grid now opens from the summary.
+test('in the card hub the eBay grid opens from the summary, and outside it stays as it was', async () => {
+ const {renderToStaticMarkup}=require('react-dom/server'),slot={};
+ const offers=['Japanese Pikachu S SV4a 236/190 PSA 10','Japanese Pikachu S SV4a 236/190 PSA 10'].map((title,i)=>({title,priceMinor:[3000,8000][i],url:'https://www.ebay.com/itm/'+String(123456789010+i)}));
+ const live=()=>Response.json({mode:'live',offers,observedAt:new Date().toISOString()});
+ const h=panel(async()=>live());
+ const props=h.printing({card,grade:'10',comparisonSlot:slot,autoSearch:true}).props;
+ h.render(props);await new Promise(r=>setTimeout(r,0));
+ let view=h.render(props),summary=find(view,'test-portal').props.children;
+ assert.equal(find(view,'h3'),null,'no grid under the hub until asked');
+ assert.match(renderToStaticMarkup(summary),/aria-expanded="false"[^>]*>See eBay listings/);
+ summary.props.onReview();
+ view=h.render(props);summary=find(view,'test-portal').props.children;
+ assert.ok(find(view,'h3'),'the grid opens');
+ assert.match(renderToStaticMarkup(summary),/aria-expanded="true"[^>]*>Hide eBay listings/);
+ summary.props.onReview();
+ assert.equal(find(h.render(props),'h3'),null,'and closes again');
+ // Outside the hub: the grid shows with the results and the summary only points to it.
+ const page=panel(async()=>live()),plain=page.printing({card,grade:'10',comparisonSlot:slot}).props;
+ await find(page.render(plain),'form').props.onSubmit({preventDefault(){}});
+ view=page.render(plain);
+ assert.ok(find(view,'h3'));
+ const markup=renderToStaticMarkup(find(view,'test-portal').props.children);
+ assert.match(markup,/>See eBay listings</);assert.doesNotMatch(markup,/aria-expanded/);
 });

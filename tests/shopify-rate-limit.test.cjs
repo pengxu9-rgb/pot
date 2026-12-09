@@ -89,3 +89,37 @@ test('the choice panel says Shopify is limiting checks and how long to wait, ins
   assert.match(h.value.error,expected);assert.equal(h.value.result.offer,undefined);
  }
 });
+
+// Live check (2026-12-09): Check now on the Watchlist starts a price check; the saved-choice read at the same moment got
+// 409 logical_turn_in_progress and the hub said "This choice could not be checked".
+const retries=h=>h.timerDelays().filter(ms=>ms===3000).length;
+test('a saved-choice read refused while a check runs is read again, not shown as a failed choice', async t => {
+  let calls = 0;
+  const transport = async (_op, payload) => {
+    calls++;
+    assert.equal(payload.action, 'current');
+    if (calls < 3) throw Object.assign(Error('busy'), {code: 'logical_turn_in_progress'});
+    return {schema: 'pokemon.shopify-choice.v1', status: 'empty', version: 0, busy: false, choice: null};
+  };
+  const h = harness('shopper/useShopifyChoice.ts', {props: {enabled: true, conversationId: conversation, cardId: card.card_id, offers: [], requestedGrade: '10', transport}});
+  t.after(() => h.dispose()); await h.settle();
+  assert.equal(h.value.error, '', 'no failed-choice message while the check runs');
+  assert.equal(calls, 1); assert.equal(retries(h), 1);
+  // A card change releases the panel; the pending read still happens.
+  h.value.release(); await h.settle();
+  h.advance(3000); await h.settle();
+  assert.equal(calls, 2); assert.equal(h.value.error, '');
+  h.advance(3000); await h.settle();
+  assert.equal(calls, 3); assert.equal(h.value.error, ''); assert.equal(h.value.result.status, 'empty');
+  assert.equal(retries(h), 0, 'no more reads once one succeeds');
+});
+
+test('a check that never finishes ends in a plain note, not a failed choice', async t => {
+  let calls = 0;
+  const transport = async () => {calls++; throw Object.assign(Error('busy'), {code: 'logical_turn_in_progress'});};
+  const h = harness('shopper/useShopifyChoice.ts', {props: {enabled: true, conversationId: conversation, cardId: card.card_id, offers: [], requestedGrade: '10', transport}});
+  t.after(() => h.dispose()); await h.settle();
+  for (let i = 0; i < 15; i++) {assert.equal(h.value.error, ''); h.advance(3000); await h.settle();}
+  assert.equal(calls, 16); assert.equal(retries(h), 0);
+  assert.equal(h.value.error, 'Your saved Shopify choice can be reopened once the current check finishes.');
+});

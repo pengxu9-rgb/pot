@@ -85,6 +85,10 @@ export default function EbayInvitePanel({mode,printing,standalonePage=false,refe
   const request = useRef<AbortController | null>(null);
   const panel = useRef<HTMLElement | null>(null);
   const searching = state.status === "searching";
+  // In the card hub the summary under the headline carries the result; the full grid opens from it. Live check
+  // (2026-12-09): the grid also sat under the hub, and under an open offer, repeating the summary.
+  const [listed, setListed] = useState(!autoSearch);
+  const collapsed = autoSearch && !listed && state.status === "results";
 
   useEffect(() => {
     const clear = () => {
@@ -186,7 +190,12 @@ export default function EbayInvitePanel({mode,printing,standalonePage=false,refe
   </>;
   if (printing) return <section ref={panel} tabIndex={-1} className={`${styles.results} ${styles.printingResults}`} aria-label="eBay US listings for the selected printing">
     {comparisonSlot && mode==="live" && state.status==="results" && createPortal(
-      <EbayComparison results={state.results} onReview={()=>{panel.current?.focus();panel.current?.scrollIntoView({block:"start"});}}/>,comparisonSlot)}
+      <EbayComparison results={state.results} listed={autoSearch?!collapsed:undefined} onReview={()=>{
+        if(collapsed){flushSync(()=>setListed(true));panel.current?.focus();panel.current?.scrollIntoView({block:"start"});}
+        else if(autoSearch)setListed(false);
+        else{panel.current?.focus();panel.current?.scrollIntoView({block:"start"});}
+      }}/>,comparisonSlot)}
+    {!collapsed&&<>
     <h3>eBay US</h3>
     {state.status==="ready"&&<p className={styles.resultMeta}>Not checked yet</p>}
     {/* Searched on open: the button is only for a retry or an expired check, not beside results already shown
@@ -196,6 +205,7 @@ export default function EbayInvitePanel({mode,printing,standalonePage=false,refe
     </form>}
     {responseContent}
     {state.status==="results" && standalonePage && <a className={styles.back} href="/creator/pokemon-collector/ebay">Search eBay US manually</a>}
+    </>}
   </section>;
   return (
     <main className={styles.page}>
@@ -233,7 +243,7 @@ export default function EbayInvitePanel({mode,printing,standalonePage=false,refe
   );
 }
 
-function EbayComparison({results,onReview}:{results:Results;onReview:()=>void}) {
+function EbayComparison({results,onReview,listed}:{results:Results;onReview:()=>void;listed?:boolean}) {
   const prices=results.offers.filter(row=>listingUrl(row.url)&&row.priceMinor>0).map(row=>row.priceMinor);
   const low=Math.min(...prices), high=Math.max(...prices);
   return <section className={styles.comparison} aria-label="eBay US candidate item prices">
@@ -241,7 +251,7 @@ function EbayComparison({results,onReview}:{results:Results;onReview:()=>void}) 
     {prices.length>0 ? <>
       <span className={styles.askRange}>{usd.format(low/100)}{low!==high && `–${usd.format(high/100)}`} USD</span>
       <small>{prices.length} {prices.length===1?"listing":"listings"} matched by title · item {prices.length===1?"price":"prices"} · finish and edition unverified</small>
-      <button type="button" onClick={onReview}>See eBay listings</button>
+      <button type="button" aria-expanded={listed} onClick={onReview}>{listed?"Hide eBay listings":"See eBay listings"}</button>
     </> : <small>No matching listing with a public price in this check.</small>}
   </section>;
 }

@@ -15,7 +15,9 @@ type Alert={id:string;card_id:string;version:number;updatedAt:number;currency:st
 export type PersonalApi=<T>(operation:string,payload:unknown)=>Promise<T>;
 
 export type WatchlistProps={
-  api:PersonalApi;bookmarks:Bookmark[];canMutate:boolean;canCheck?:boolean;grade:string;defaultCurrency?:string|null;
+  api:PersonalApi;bookmarks:Bookmark[];canMutate:boolean;
+  /** The saved cards haven't arrived yet, or couldn't be read: never "Nothing watched yet" then. */
+  loading?:boolean;unread?:boolean;canCheck?:boolean;grade:string;defaultCurrency?:string|null;
   art:(card:Card)=>ReactNode;onCheck:(card:Card)=>void;onRemove:(card:Card)=>void;
   storage?:Pick<Storage,"getItem"|"setItem">|null;clock?:number;
 };
@@ -59,7 +61,7 @@ export function TargetForm({api,row,grade,defaultCurrency,onDone}:{api:PersonalA
   </form>;
 }
 
-export default function Watchlist({api,bookmarks,canMutate,canCheck=true,grade,defaultCurrency,art,onCheck,onRemove,storage,clock}:WatchlistProps){
+export default function Watchlist({api,bookmarks,loading=false,unread=false,canMutate,canCheck=true,grade,defaultCurrency,art,onCheck,onRemove,storage,clock}:WatchlistProps){
   const [alerts,setAlerts]=useState<Alert[]|null>(null);
   const [loadError,setLoadError]=useState<string|null>(null);
   const [editing,setEditing]=useState<string|null>(null);
@@ -83,6 +85,9 @@ export default function Watchlist({api,bookmarks,canMutate,canCheck=true,grade,d
     onRemove(r.card);
   }
 
+  // Live check (2026-12-09): the page said "Nothing watched yet" for 3 to 6 seconds before three saved cards arrived.
+  if(!rows.length&&loading)return <div className={s.empty} role="status"><Bell size={26} aria-hidden="true"/><p>Reading your Watchlist…</p></div>;
+  if(!rows.length&&unread)return <div className={s.empty} role="alert"><Bell size={26} aria-hidden="true"/><p>Your Watchlist could not be read. Reload the page to try again.</p></div>;
   if(!rows.length)return <div className={s.empty}><Bell size={26} aria-hidden="true"/><h3>Nothing watched yet</h3>
     <p>Open a card’s offers and tap Watch. Set a target and Pot shows when a check finds it at or below your price.</p></div>;
 
@@ -109,7 +114,7 @@ export default function Watchlist({api,bookmarks,canMutate,canCheck=true,grade,d
           </div>
           <button type="button" className={s.remove} aria-label={`Stop watching ${r.card.name}`} disabled={!canMutate} onClick={()=>void unwatch(r)}><X size={16} aria-hidden="true"/></button>
         </div>
-        {r.others.length>0&&<p className={s.fine}>Also {r.others.map(p=>`${p.label} on ${p.platform}${p.check?" (needs checking)":""}`).join(", ")}.</p>}
+        {r.others.length>0&&<p className={s.fine}>Also {r.others.map(p=>`${p.label}${p.feeLabel?` (${p.feeLabel})`:""} on ${p.platform}${p.check?" (needs checking)":""}`).join(", ")}.</p>}
         {editing===r.id?<TargetForm api={api} row={r} grade={grade} defaultCurrency={currency} onDone={(records,error)=>{if(records)setAlerts(records);if(!error)setEditing(null);}}/>:
           <div className={s.rowActions}>
             <button type="button" className={s.secondary} disabled={!canMutate||!canCheck} onClick={()=>onCheck(r.card)}>Check now</button>
