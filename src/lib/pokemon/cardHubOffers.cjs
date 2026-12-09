@@ -177,7 +177,14 @@ function cardHubOffers(offers, options = {}) {
 function hubHeadline(result, budget) {
   if (!result.total) return "No offers in this check yet.";
   const best = result.cheapest;
-  if (!best) return "No exact match yet. Check the listings below before buying.";
+  if (!best) {
+    // Walkthrough 8 (2026-12-09): with "under $1500" kept for Umbreon VMAX 215/203, the one US dollar listing to check
+    // was $2,200, marked "Over budget" far down the row, and the headline said only "No exact match yet".
+    const priced = budget ? result.check.filter(r => r.price && r.price.currency === budget.currency) : [];
+    if (priced.length && priced.every(r => r.overBudget))
+      return `No exact match yet, and every ${budget.currency} listing to check is above your budget of ${money(budget.minor, budget.currency)}. Check the listings below before buying.`;
+    return "No exact match yet. Check the listings below before buying.";
+  }
   const price = best.estimate ? `about ${best.estimate.label}` : best.price.label;
   const lead = `Cheapest exact match ${price} on ${best.platform}.`;
   if (budget && !result.fits && best.price.currency === budget.currency) return `Nothing exact fits your budget of ${money(budget.minor, budget.currency)}. ${lead}`;
