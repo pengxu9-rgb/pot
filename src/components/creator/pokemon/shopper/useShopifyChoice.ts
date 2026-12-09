@@ -17,6 +17,12 @@ export function choiceError(failure: unknown) {
   return `Shopify is limiting listing checks right now. Your choice is saved; reopen it and check again ${when}.`;
 }
 
+// Opening a card's offers starts a price check, and the server refuses to read the saved choice while a check runs
+// (409 logical_turn_in_progress). That isn't a failed choice: read it again once the check has had time to finish.
+// Live check (2026-12-09): the hub said "This choice could not be checked" right after Check now on the Watchlist.
+export const BUSY_RETRY_MS = 3000, BUSY_RETRIES = 15;
+export const STILL_BUSY_TEXT = "Your saved Shopify choice can be reopened once the current check finishes.";
+
 export default function useShopifyChoice({enabled, conversationId, cardId, offers = [], requestedGrade = "", transport = pokemonApi}: {
   enabled: boolean;
   conversationId?: string;
@@ -31,6 +37,8 @@ export default function useShopifyChoice({enabled, conversationId, cardId, offer
   const [hidden, setHidden] = useState(false);
   const current = useRef(result), generation = useRef(0), flight = useRef<AbortController | null>(null);
   const running = useRef(""), selecting = useRef("");
+  const busyRetry = useRef<ReturnType<typeof setTimeout> | null>(null), busyTries = useRef(0);
+  function stopBusyRetry() {if (busyRetry.current) clearTimeout(busyRetry.current); busyRetry.current = null;}
   const seenCard = useRef(cardId);
   const context = useRef({enabled, conversationId, cardId, offers, requestedGrade});
   context.current = {enabled, conversationId, cardId, offers, requestedGrade};
@@ -56,6 +64,7 @@ export default function useShopifyChoice({enabled, conversationId, cardId, offer
     if (action !== "current" && action !== "clear" && document.visibilityState === "hidden") {
       setHidden(true); release(); return;
     }
+    if (action !== "current") stopBusyRetry();
     const mine = ++generation.current, controller = new AbortController();
     flight.current?.abort(); flight.current = controller; running.current = action;
     setPending(action); setError("");
@@ -72,9 +81,23 @@ export default function useShopifyChoice({enabled, conversationId, cardId, offer
         show(referenceOnly(value));
         setHidden(true); release(); return;
       }
+      busyTries.current = 0;
       show(value);
     } catch (failure) {
-      if (mine === generation.current && !controller.signal.aborted) setError(choiceError(failure));
+      if (mine !== generation.current || controller.signal.aborted) return;
+      if (action === "current" && (failure as {code?: unknown})?.code === "logical_turn_in_progress") {
+        if (busyTries.current++ < BUSY_RETRIES) {
+          stopBusyRetry();
+          // Tied to the conversation, not this request: opening a card releases the panel, which must not drop the read.
+          busyRetry.current = setTimeout(() => {
+            busyRetry.current = null;
+            const now = context.current, shown = current.current;
+            if (now.enabled && now.conversationId === ctx.conversationId && !running.current && !shown.offer && !shown.direct && !shown.bns) void request("current");
+          }, BUSY_RETRY_MS);
+        } else setError(STILL_BUSY_TEXT);
+        return;
+      }
+      setError(choiceError(failure));
     } finally {
       if (mine === generation.current) {running.current = ""; selecting.current = ""; setPending("");}
     }
@@ -108,6 +131,7 @@ export default function useShopifyChoice({enabled, conversationId, cardId, offer
     const section = comparisonAssessment(offer, ctx.cardId, now, undefined, ctx.requestedGrade).section;
     if (section === "excluded" || section === "sold" || offer.availability !== "available") return;
     if (running.current === "select" && selecting.current === offer.offer_id) return;
+    stopBusyRetry();
     const mine = ++generation.current;
     flight.current?.abort(); running.current = "select"; selecting.current = offer.offer_id; setPending("select"); show(referenceOnly());
     try {
@@ -124,8 +148,9 @@ export default function useShopifyChoice({enabled, conversationId, cardId, offer
 
   useEffect(() => {
     release(); show(EMPTY); setHidden(document.visibilityState === "hidden");
+    stopBusyRetry(); busyTries.current = 0;
     if (enabled && conversationId) void request("current");
-    return () => {generation.current++; flight.current?.abort(); running.current = ""; current.current = EMPTY;};
+    return () => {generation.current++; stopBusyRetry(); flight.current?.abort(); running.current = ""; current.current = EMPTY;};
   }, [enabled, conversationId]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {if (seenCard.current !== cardId) {seenCard.current = cardId; release();}}, [cardId, release]);
   useEffect(() => {

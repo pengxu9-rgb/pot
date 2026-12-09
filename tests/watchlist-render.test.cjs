@@ -100,3 +100,35 @@ test("the target form saves through the real personal-records service and confir
   assert.equal(saved.version, 1);
   assert.equal(saved.market, "JP");
 });
+
+// Live check (2026-12-09): the page said "Nothing watched yet" for 3 to 6 seconds before three saved cards arrived,
+// and the "Also" line gave SNKRDUNK's bare price while the hub row and the card's main price include its fee.
+test("the Watchlist says it is reading until the saved cards arrive, and never calls a list it couldn't read empty", async () => {
+  const api = fakeApi([]);
+  let page = text((await mount({loading: true}, api)).h.html);
+  assert.match(page, /Reading your Watchlist…/); assert.doesNotMatch(page, /Nothing watched yet/);
+  page = text((await mount({unread: true}, api)).h.html);
+  assert.match(page, /Your Watchlist could not be read\. Reload the page to try again\./); assert.doesNotMatch(page, /Nothing watched yet/);
+  assert.match(text((await mount({}, api)).h.html), /Nothing watched yet/);
+  // Cards already here are shown, whatever the flag says.
+  assert.match(text((await mount({loading: true, bookmarks: [bookmark(charizard, clock)]}, api)).h.html), /1 card/);
+});
+
+test("the Also line gives SNKRDUNK's fee-included price beside its ask, as the main price does", async () => {
+  const s = storage();
+  const list = cardHubOffers([listing("snkr-152k", {source: "snkrdunk", price_minor: 152000, currency: "JPY"}),
+    listing("shop-1049", {source: "shopify", url: "https://kanto-breaks.example/products/charizard", price_minor: 104900, currency: "USD"})], {cardId, clock, requestedPsaGrade: "10"});
+  W.writeCheck(s, W.lastCheckFrom(list, cardId, clock), clock);
+  const api = fakeApi([{id: randomUUID(), card_id: cardId, version: 0, updatedAt: clock, currency: "USD", threshold_minor: 90000, condition: graded}]);
+  const page = text((await mount({bookmarks: [bookmark(charizard, clock)], storage: s}, api)).h.html);
+  assert.match(page, /\$1,049\.00 Shopify/);
+  assert.match(page, /Also ¥152,000 \(~¥157,320 with fee\) on SNKRDUNK\./);
+});
+
+test("the shopper passes whether the saved cards have arrived, set only when a bookmark list is read", () => {
+  const fs = require("node:fs"), path = require("node:path"), dir = path.resolve(__dirname, "../src/components/creator/pokemon/shopper");
+  const page = fs.readFileSync(path.join(dir, "MobileAgent.tsx"), "utf8"), hook = fs.readFileSync(path.join(dir, "useMobileAgent.ts"), "utf8");
+  assert.match(page, /<Watchlist [^>]*loading=\{!a\.bookmarksLoaded&&!a\.error\} unread=\{!a\.bookmarksLoaded&&!!a\.error\}/);
+  assert.equal((hook.match(/setBookmarksLoaded\(true\)/g) || []).length, 2);
+  assert.match(hook, /setBookmarks\(saved\);setBookmarksLoaded\(true\);/);
+});
