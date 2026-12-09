@@ -48,7 +48,8 @@ const loadStatic = loadRetained('asset-path.cjs', '17b54f69bdb45b2aa57f0eb43bca0
 const noNetwork = () => assert.fail('Unexpected module or network access');
 
 function harness({ regular, preview, candidate, graded, market, orders, invited, expires, onIdentity, settings = config, service = 'pot-beta',
-  revision = 'pot-beta-shopprev-0123456789ab', signIn = SIGN_IN_ENV, resendOk = true } = {}) {
+  revision = 'pot-beta-shopprev-0123456789ab', signIn = SIGN_IN_ENV, resendOk = true,
+  upstreamReply = () => ({ statusCode: 200, headers: { 'content-type': 'text/html' }, body: 'synthetic' }) } = {}) {
   const forwarded = [];
   const responses = [];
   const emails = [];
@@ -77,7 +78,8 @@ function harness({ regular, preview, candidate, graded, market, orders, invited,
       transport.destroy = () => {};
       transport.end = body => {
         forwarded.push({ ...options, body: body.toString() });
-        const reply = Object.assign(Readable.from(['synthetic']), { statusCode: 200, headers: { 'content-type': 'text/html' } });
+        const { statusCode, headers, body: replyBody } = upstreamReply(options);
+        const reply = Object.assign(Readable.from([Buffer.from(replyBody)]), { statusCode, headers });
         queueMicrotask(() => respond(reply));
       };
       return transport;
@@ -87,6 +89,8 @@ function harness({ regular, preview, candidate, graded, market, orders, invited,
       ? path.join(candidateRoot, 'shopper-candidate.cjs') : '../../cloud/pokemon/runtime/shopper-candidate.cjs'),
     './access.cjs': { ...beta.exports, createBetaVerifier: () => assert.fail('Pot has no sign-in') },
     'node:crypto': require('node:crypto'),
+    'node:zlib': require('node:zlib'),
+    'node:stream': require('node:stream'),
     '../page-path.cjs': require(path.join(candidateRoot, 'page-path.cjs')),
   };
   const proc = { env: { ...signIn, K_SERVICE: service, K_REVISION: revision, GOOGLE_CLOUD_PROJECT: 'pivota-prod',
@@ -118,8 +122,10 @@ function harness({ regular, preview, candidate, graded, market, orders, invited,
     } });
     const response = new Writable({ write(_chunk, _encoding, callback) { callback(); } });
     let text = '';
-    response._write = (chunk, _encoding, callback) => { text += chunk; callback(); };
-    response.writeHead = (status, headers = {}) => { response.statusCode = status; responses.push({ status, headers, get body() { return text; } }); };
+    const raw = [];
+    response._write = (chunk, _encoding, callback) => { text += chunk; raw.push(Buffer.from(chunk)); callback(); };
+    response.writeHead = (status, headers = {}) => { response.statusCode = status;
+      responses.push({ status, headers, get body() { return text; }, get bytes() { return Buffer.concat(raw); } }); };
     const finished = once(response, 'finish');
     await handle(req, response);
     await finished;
@@ -345,4 +351,34 @@ test('invited order endpoints require the regular authenticated host and a gatew
   assert.equal(entry.forwarded.at(-1).headers['x-pot-invited-order-surface'],undefined);
   assert.throws(()=>harness({orders:'true',invited:'true',preview:'true'}));
   assert.throws(()=>harness({invited:'true'}));
+});
+
+test('behind the kept route guard only exact Next build files get the year-long private cache and compression', async () => {
+  const zlib = require('node:zlib');
+  const chunk = '/_next/static/chunks/app/creator/pokemon-collector/shopper/page-243847db2b7074d7.js';
+  const bytes = Buffer.from('self.__next_f.push([1,"fixture"]);'.repeat(300));
+  const entry = harness({ upstreamReply: options => options.path.startsWith('/_next/static/')
+    ? { statusCode: 200, headers: { 'cache-control': 'public, max-age=31536000, immutable', 'content-type': 'application/javascript; charset=UTF-8',
+      vary: 'Accept-Encoding', 'content-length': String(bytes.length) }, body: bytes }
+    : { statusCode: 200, headers: { 'content-type': 'text/html' }, body: 'synthetic' } });
+  assert.equal(await entry.request(chunk, 'GET', { 'accept-encoding': 'gzip, deflate, br, zstd' }), 200);
+  const kept = entry.responses.at(-1);
+  assert.equal(kept.headers['Cache-Control'], 'private, max-age=31536000, immutable');
+  assert.equal(kept.headers['content-encoding'], 'br');
+  assert.equal(kept.headers.vary, 'Accept-Encoding');
+  assert.ok(zlib.brotliDecompressSync(kept.bytes).equals(bytes));
+  assert.equal(entry.forwarded.at(-1).headers['Accept-Encoding'], 'identity');
+  // The kept guard admits %2e%2e (URL parsing folds it inside /_next/static/); the entry still keeps it uncached.
+  for (const url of [chunk + '?v=1', '/_next/static/chunks/%70age-243847db2b7074d7.js', '/_next/static/chunks/%2e%2e/a-0123.js', shopper, '/']) {
+    assert.equal(await entry.request(url, 'GET', { 'accept-encoding': 'br' }), 200, url);
+    assert.equal(entry.responses.at(-1).headers['Cache-Control'], 'private, no-store', url);
+    assert.equal(entry.responses.at(-1).headers['content-encoding'], undefined, url);
+  }
+  for (const url of ['/_next/static/../x.js', '/api/_next/static/chunks/a-0123.js', '/_next/static/%2e%2e/x.js']) {
+    assert.equal(await entry.request(url, 'GET', { 'accept-encoding': 'br' }), 404, url);
+  }
+  const sent = entry.forwarded.length;
+  assert.equal(await entry.request(chunk, 'GET', { session: '', 'accept-encoding': 'br' }), 401);
+  assert.equal(entry.responses.at(-1).headers['Cache-Control'], 'no-store');
+  assert.equal(entry.forwarded.length, sent);
 });
