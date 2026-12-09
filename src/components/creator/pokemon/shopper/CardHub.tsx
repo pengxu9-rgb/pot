@@ -203,6 +203,9 @@ export default function CardHub(p:CardHubProps){
     </div>
 
     <section className={s.list} aria-labelledby="card-hub-offers">
+      {/* The filters come first: the eBay range and the notes below them come and go with the filter, and moved the open
+          Grades menu from under the pointer (walkthrough 6, 2026-12-09). */}
+      {p.filters&&<details className={s.disclosure}><summary>Filter platforms and grades</summary>{p.filters}</details>}
       <h3 id="card-hub-offers">{list.total} {list.total===1?"offer":"offers"}</h3>
       <p className={s.headline}>{!list.total&&p.filterHidden?`Your filters hide all ${p.filterHidden} offers.`:hubHeadline(list,p.budget)}</p>
       {p.summarySlot&&<div ref={p.summarySlot} className={s.summary}/>}
@@ -212,7 +215,6 @@ export default function CardHub(p:CardHubProps){
       {snkrRead>0&&<p className={s.fine}>Pot read {snkrRead} SNKRDUNK {snkrRead===1?"listing":"listings"}, not every one: a cheaper copy may be listed there.</p>}
       {p.recheckRequired&&<p className={s.alert} role="alert">Refresh offers before choosing. A price or availability may have changed.</p>}
       {p.notices}
-      {p.filters&&<details className={s.disclosure}><summary>Filter platforms and grades</summary>{p.filters}</details>}
       {list.exact.length>0&&<><h4 className={s.group}>Exact match · {list.exact.length}</h4>
         <ul className={s.rows}>{list.exact.map((r:Row)=><OfferRow key={r.id} row={r} accent={r.id===cheapestId} onOpen={()=>setOpenId(r.id)}/>)}</ul></>}
       {list.check.length>0&&<><h4 className={s.group}>Needs checking · {list.check.length}</h4>

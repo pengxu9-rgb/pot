@@ -478,3 +478,11 @@
 /* The light-theme `.secondary` above forces green 11px text with !important; the dark shopper needs its own. */
 :global([data-pot-shopper]) .secondary {color:var(--pot-text)!important;font-size:13px!important;border-radius:20px}
 :global([data-pot-shopper]) .compactIdentity .miniArtwork>div {display:flex;align-items:center;justify-content:center;width:100%;height:100%;overflow:hidden;padding:2px;font-size:8px;line-height:1.2;text-align:center;overflow-wrap:normal;word-break:normal}
+/* The comparison hub keeps its top edge while its list changes length. Centred (desktop) or sized to its content
+   (phone), it moved when "Clear all" emptied the list, and the open Grades menu jumped about 140 px from under the
+   pointer (walkthrough 6, 2026-12-09). Desktop pins the top; a phone keeps the full-height sheet. */
+:global([data-pot-shopper]) .sheet.comparisonSheet {inset:3svh 0 auto;margin:0 auto}
+@media(max-width:820px) {
+  :global([data-pot-shopper]) .sheet.comparisonSheet {inset:auto 0 0;height:94dvh}
+  :global([data-pot-shopper]) .comparisonSheet .sheetContent {flex:1}
+}
