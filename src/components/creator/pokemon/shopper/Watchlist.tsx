@@ -107,7 +107,9 @@ export default function Watchlist({api,bookmarks,loading=false,unread=false,canM
             <strong>{r.card.name}</strong>
             {englishName(r.card)&&<small lang="en">{englishName(r.card)}</small>}
             <small>{r.card.collector_number} · {r.card.set_name||r.card.set_code}{r.target?.grade?` · ${r.target.grade}`:""}</small>
-            <span className={s.status} data-tone={r.status.tone}>{r.status.text}</span>
+            {/* Walkthrough 3 (2026-12-09): every row said "Set a target" until the alert list arrived. */}
+            {alerts===null?<span className={s.status} data-tone="none" role="status">Reading your target…</span>
+              :<span className={s.status} data-tone={r.status.tone}>{r.status.text}</span>}
           </div>
           <div className={s.price}>
             {r.shown?<><strong data-hit={r.hit}>{r.shown.label}</strong><small>{r.shown.platform}{r.shown.feeLabel?" · "+r.shown.feeLabel:""}{r.shown.check?" · needs checking":""}</small><small>{r.checked}</small></>:<small>Not checked yet</small>}

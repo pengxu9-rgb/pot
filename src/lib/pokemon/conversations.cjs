@@ -1,5 +1,6 @@
 'use strict';
 const family = require('./sourceFamilyAdvisory.cjs');
+const {rarityFirst}=require('./rarityMark.cjs');
 const commerceHistory=require('./commerceHistory.cjs');
 const {assertBudget}=require('./shopperOrderBudget.cjs');
 const {chatSummary}=require('./conversationNavigation.cjs');
@@ -129,7 +130,7 @@ function assistantReply(workspace,action,now,shown) {
   for(const p of r?.discovery?.preference_match_summary||[])if(!p.matched_qualified_records)messages.push(p.explanation);
   if(r?.recommendation?.unapplied_preferences?.length)messages.push('Your style notes are retained, but the sources do not establish those labels for ranking.');
   return {id:randomUUID(),role:'assistant',status:'accepted',text:messages.join('\n\n'),createdAt:now,
-    workspaceVersion:workspace.version,catalogRevision:r?.catalog_revision||null,cards:copy(r?.candidate_cards||[]),
+    workspaceVersion:workspace.version,catalogRevision:r?.catalog_revision||null,cards:rarityFirst(copy(r?.candidate_cards||[]),shown??(action?.type==='ask'?action.question:action?.text)),
     reasons:Object.fromEntries((r?.candidate_cards||[]).map(c=>[c.card_id,recommendationReasons(r,c.card_id)])),
     comparison:copy(r?.discovery?.comparison||null),comparisonNeedsRefresh,coverage:copy(r?.discovery?.coverage||null),
     blockers:copy(r?.card_selection_blockers||{}),selectionAllowed:r?.selection_allowed===true};

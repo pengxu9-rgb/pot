@@ -8,6 +8,7 @@
 // the shopper opened the card: public listing facts only (card, price,
 // currency, platform, time), never personal details.
 const {money} = require("./mobileAgent.cjs");
+const {REASONS} = require("./comparisonQuality.cjs");
 
 const KEY = "pot.watch.last-check.v1";
 const MAX_CARDS = 100;
@@ -15,6 +16,10 @@ const KEEP_MS = 7 * 86400000;
 const TARGET_CURRENCIES = ["JPY", "USD", "HKD"];
 const MARKET = {JPY: "JP", USD: "US", HKD: "HK"};
 const CARD_ID = /^(ja|en):[^\s:|]+:[^\s:|]+:[^\s:|]+$/;
+// A price seen within this long still belongs to the check that saw it, though its buying window (minutes, for
+// Shopify) has closed. Walkthrough 3 (2026-12-09): the check was saved again a minute later, the Shopify rows had
+// gone stale, and the Watchlist kept only SNKRDUNK ¥190,000 of a check that also found $277.
+const SAME_CHECK_MS = 30 * 60000;
 
 function ago(at, clock) {
   const minutes = Math.max(0, Math.floor((clock - at) / 60000));
@@ -47,9 +52,13 @@ function validCheck(c, clock) {
 // after a check. With no priced exact match, the cheapest listings that need checking are kept instead, marked
 // check: true; they are shown as such and never mark a target as reached.
 function lastCheckFrom(list, cardId, clock) {
-  // A listing whose observation has gone stale is no last check, exact or not.
-  const priced = rows => (rows || []).filter(row => row.price && !row.fresh?.stale && Number.isFinite(Date.parse(row.offer?.observed_at || "")));
-  const exact = priced(list?.exact), check = exact.length ? [] : priced(list?.check);
+  // A listing seen long ago is no last check, exact or not; one this check saw is, even once its buying window closes.
+  const recent = row => {const seen = Date.parse(row.offer?.observed_at || ""); return Number.isFinite(seen) && (!row.fresh?.stale || clock - seen <= SAME_CHECK_MS);};
+  const priced = rows => (rows || []).filter(row => row.price && recent(row));
+  // An exact match whose only gap is that its buying window closed is still the exact match this check found.
+  const onlyStale = row => Array.isArray(row.reasons) && row.reasons.length === 1 && row.reasons[0] === REASONS.stale;
+  const exact = priced([...(list?.exact || []), ...(list?.check || []).filter(onlyStale)]);
+  const check = exact.length ? [] : priced(list?.check);
   const best = new Map();
   for (const row of exact.length ? exact : check) {
     const seen = Date.parse(row.offer?.observed_at || "");

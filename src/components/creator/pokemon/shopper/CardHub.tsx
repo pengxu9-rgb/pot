@@ -169,6 +169,7 @@ export default function CardHub(p:CardHubProps){
   const all:Row[]=[...list.exact,...list.check,...list.other];
   const open=openId?all.find(r=>r.id===openId):undefined;
   const cheapestId=list.cheapest?.id;
+  const snkrRead=p.offers.filter(o=>o.source==="snkrdunk"&&o.scope==="listing").length;
   // Runs when a check settles: keyed on what the offers say, since the caller builds a new array each render.
   const listedKey=p.busy?"":p.cardId+"|"+p.offers.map(o=>`${o.offer_id}:${o.price_minor}:${o.observed_at}`).join("|");
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -200,6 +201,9 @@ export default function CardHub(p:CardHubProps){
       <p className={s.headline}>{hubHeadline(list,p.budget)}</p>
       {p.summarySlot&&<div ref={p.summarySlot} className={s.summary}/>}
       {list.currencies.length>1&&<p className={s.fine}>Prices are shown in each seller’s currency and ranked within it. <MapPin size={12} aria-hidden="true"/> Delivered totals come with the exact price.</p>}
+      {/* Pot reads a few SNKRDUNK copies per check, in the order the product page lists them, not the cheapest first.
+          Walkthrough 3 (2026-12-09): the cheapest PSA 10 shown was ¥190,000 against $200 to $359 on eBay. */}
+      {snkrRead>0&&<p className={s.fine}>Pot read {snkrRead} SNKRDUNK {snkrRead===1?"listing":"listings"}, not every one: a cheaper copy may be listed there.</p>}
       {p.recheckRequired&&<p className={s.alert} role="alert">Refresh offers before choosing. A price or availability may have changed.</p>}
       {p.notices}
       {p.filters&&<details className={s.disclosure}><summary>Filter platforms and grades</summary>{p.filters}</details>}

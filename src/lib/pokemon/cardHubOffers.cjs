@@ -9,6 +9,7 @@ const {snkrdunkReferenceEstimate} = require("./shopperOfferFilters.cjs");
 const {money} = require("./mobileAgent.cjs");
 const {bnsSandboxListingAllowed} = require("./bnsChatState.cjs");
 const {sourceReadAllowed} = require("./sourceReadiness.cjs");
+const {catalogCoordinateView} = require("./listingEvidence.cjs");
 
 const PLATFORMS = {snkrdunk: "SNKRDUNK", mercari: "Mercari JP", shopify: "Shopify", ebay: "eBay", ebay_us: "eBay"};
 const FIELD_NAMES = {language: "language", set_code: "set", collector_number: "number", finish: "finish", edition: "edition"};
@@ -42,6 +43,14 @@ function matchLine(offer, section, labels) {
     return {tone: "ok", text: matched ? `Matches ${matched}` : "Exact match"};
   }
   if (section === "review") {
+    // SNKRDUNK's own product page names the set and number. That isn't the listing proving language, finish and
+    // edition, so the row still needs a check, but it says what does match (walkthrough 3, 2026-12-09: a title reading
+    // "Mew ex SAR [SV2a 205/165]" was told to check its set and number).
+    const coordinates = catalogCoordinateView(offer);
+    if (coordinates?.status === "coordinates_match" && Array.isArray(e?.missing_fields)) {
+      const rest = listedFields(e.missing_fields.filter(f => f !== "set_code" && f !== "collector_number"));
+      return {tone: "check", text: `Set and number match ${platformLabel(offer.source)}’s product page${rest ? ` · check the ${rest}` : ""}`};
+    }
     const missing = listedFields(e?.missing_fields);
     return {tone: "check", text: missing ? `Check the ${missing}` : (labels[0] || "Needs a check before buying")};
   }

@@ -274,12 +274,15 @@ function createDurableState({
           : 50)
       )
         fail("state_storage_limit");
-      for (const key of keys) {
+      const ids = keys.map((key) => {
         const id = key.slice(prefix.length, -5);
         if (key !== keyFor(owner, selected, id)) fail("state_unavailable");
-        const value = await read(owner, selected, id);
-        if (value) values.push(value);
-      }
+        return id;
+      });
+      // Saved cards, alerts and collection rows are independent reads: read up to 8 at once, as chats are. One after
+      // another, every Watch paid one storage read per saved card, twice (walkthrough 3, 2026-12-09: 2.6 s to save).
+      // Order and failure stay as before: see inOrder.
+      for (const value of await inOrder(ids, (id) => read(owner, selected, id))) if (value) values.push(value);
       return values;
     }
     async function remove(owner, selected, id) {
