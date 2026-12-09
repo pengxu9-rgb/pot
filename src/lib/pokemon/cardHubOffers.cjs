@@ -157,7 +157,8 @@ function markFarBelow(rows) {
     byCurrency.set(r.price.currency, [...(byCurrency.get(r.price.currency) || []), r]);
   for (const [currency, group] of byCurrency) {
     for (const r of group) {
-      const others = group.filter(o => o !== r).map(sortKey).sort((a, b) => a - b);
+      // eBay listings matched by title alone are no baseline: they never mark a checked listing far below (pot#116 review).
+      const others = group.filter(o => o !== r && o.offer?.ebay_title_match !== true).map(sortKey).sort((a, b) => a - b);
       if (others.length < FAR_MINIMUM_ASKS) continue;
       const m = Math.floor(others.length / 2), middle = others.length % 2 ? others[m] : (others[m - 1] + others[m]) / 2;
       if (middle > 0 && sortKey(r) <= middle * FAR_BELOW)

@@ -72,7 +72,7 @@ export default function MobileAgent({Workspace,listingFilters,marketReadPreview=
   const ebayOffers=ebayRows.current.offers;
   const filteredOffers=(hubListsOffers&&ebayOffers.length?[...(combined?.offers||[]),...ebayOffers]:combined?.offers||[]).filter(offer=>!listingFilters || listingFilters.matches(offer));
   // Offers the user's own filters hide: the hub says so instead of "no offers yet" (walkthrough 6, 2026-12-09).
-  const filterHidden=listingFilters?.customized&&!filteredOffers.length?combined?.offers.length||0:0;
+  const filterHidden=listingFilters?.customized&&!filteredOffers.length?(combined?.offers.length||0)+(hubListsOffers?ebayOffers.length:0):0;
   const scope=a.gradedOfferSearch?.cardId===a.card?.card_id ? a.gradedOfferSearch?.intent : undefined;
   const manualEbay=!scope && !!listingFilters?.printingEbayOffers;
   const [expandedScope,setExpandedScope]=useState<typeof a.gradedOfferSearch>(null);

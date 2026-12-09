@@ -203,6 +203,7 @@ export default function EbayInvitePanel({mode,printing,standalonePage=false,refe
     {searching && <p className={styles.message} role="status">Checking eBay US…</p>}
     {state.status==="failed" && <p className={`${styles.message} ${styles.error}`} role="alert">{state.message}</p>}
     {state.status==="expired" && <p className={styles.message} role="status">eBay US prices are more than 5 minutes old. Check again for current listings.</p>}
+    {state.status==="results" && !state.results.offers.length && <p className={styles.message} role="status">eBay US: no listing title in this check names this card’s set, number{printing.grade?" and grade":""}.</p>}
     {(state.status==="failed"||state.status==="expired"||state.status==="ready")&&<form className={styles.form} method="post" onSubmit={search}>
       <div className={styles.formRow}><button type="submit" disabled={searching}>{state.status==="failed"?"Retry eBay listings":state.status==="expired"?"Check eBay again":"Check eBay listings"}</button></div>
     </form>}

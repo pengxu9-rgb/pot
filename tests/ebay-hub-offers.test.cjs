@@ -46,3 +46,12 @@ test("the hub lists them to check, with the eBay buying option, and the Watchlis
   assert.match(row.match.text, /^The seller’s title names this card, set and number · check the photo/);
   assert.equal(W.lastCheckFrom(list, card.card_id, clock), null, "a title match read live is not the card's last price");
 });
+
+test("eBay title matches never mark a checked listing far below (pot#116 review)", () => {
+  const exact = {offer_id: "shop-1", source: "shopify", card_id: card.card_id, title: "Umbreon VMAX 215/203 PSA 9", url: "https://shop.example/p/1",
+    price_minor: 17200, currency: "USD", availability: "available", observed_at: new Date(clock).toISOString(), scope: "listing"};
+  const ebay = ebayHubOffers(results([400, 420, 450].map((d, i) => listing(i + 1, "Umbreon VMAX 215/203 PSA 9", d))), card);
+  const list = cardHubOffers([exact, ...ebay], {cardId: card.card_id, clock, requestedPsaGrade: "9"});
+  const rows = [...list.exact, ...list.check];
+  assert.ok(rows.every(r => !r.farBelow), "three eBay asks are no baseline for the $172 listing");
+});
