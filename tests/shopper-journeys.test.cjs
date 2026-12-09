@@ -93,3 +93,30 @@ test("walkthrough 7: a budget typed in one chat is that chat's alone; a new chat
     nothingUnscripted(backend);
   } finally { page.close(); }
 });
+
+test("eBay US listings are rows of the hub, each with its buying option, not a summary line (Peng, 2026-12-09)", async () => {
+  const backend = createBackend({catalog: scenes.catalog(), offers: scenes.offers({ebay: true})});
+  const page = openShopper(backend);
+  try {
+    await page.settle();
+    await page.say("Umbreon VMAX alt art Evolving Skies PSA 9 under $1500");
+    await page.tapIn("215/203 Secret Rare · Alternate art", "Compare buying options");
+    const hub = page.hub;
+    assert.doesNotMatch(page.text, /matched by title|See eBay listings/, "no summary in place of the listings, anywhere on the page");
+    assert.match(hub, /6 offers/, "5 Shopify listings and the eBay listing whose title names the card and the grade");
+    assert.match(hub, /Needs checking · 4/);
+    // The PSA 9 under budget is to check, saying what its title proves, with its buying option on the row.
+    assert.match(hub, /eBaySeller not reported\$1,450\.00The seller’s title names this card, set and number · check the photo for language, finish and editionBuy on eBay ↗/);
+    // eBay's title matcher keeps only titles naming the asked grade (ebayPrintingMatch.cjs): an ungraded copy and a PSA 10 are not listed.
+    assert.doesNotMatch(hub, /\$1,250\.00|\$2,900\.00/);
+    assert.match(hub, /No exact match yet\. Check the listings below before buying\./, "a listing to check is under budget");
+    // Each row opens to its eBay link.
+    await page.tapIn("$1,450.00", /eBay offer/);
+    const {text} = require("./helpers/journey/render.cjs");
+    const buy = page.find(n => n.type === "a" && /^Buy on eBay/.test(text(n)));
+    assert.deepEqual(buy.map(n => n.props.href), ["https://www.ebay.com/itm/100000000001"], "the row's buying option is the listing on eBay");
+    assert.ok(backend.requests.every(r => !(r.route === "chat-send" || r.route?.startsWith("commerce/")) || !JSON.stringify(r.payload).includes("ebay.com/itm")),
+      "eBay listings never reach the chat or the commerce service");
+    nothingUnscripted(backend);
+  } finally { page.close(); }
+});

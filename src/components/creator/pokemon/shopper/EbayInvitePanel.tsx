@@ -73,13 +73,16 @@ function errorMessage(status: number) {
 
 // autoSearch: search once when the panel opens for a printing (the card hub), instead of waiting for "Search eBay".
 // Live walkthrough (2026-12-08): eBay was the one platform the hub checked only on request.
-export function PrintingEbayOffers({card,grade="",standalonePage=false,referenceArtwork,comparisonSlot,autoSearch=false}:{card:Card;grade?:string;standalonePage?:boolean;referenceArtwork?:ReactNode;comparisonSlot?:HTMLElement|null;autoSearch?:boolean}) {
+// onListings: the card hub lists the listings as its own rows (ebayHubOffers.cjs); this panel then only searches, says
+// how the search went and pages. Peng, 2026-12-09: list them in Pot with their buying options, not as a summary line.
+export type EbayListings = Results;
+export function PrintingEbayOffers({card,grade="",standalonePage=false,referenceArtwork,comparisonSlot,autoSearch=false,onListings}:{card:Card;grade?:string;standalonePage?:boolean;referenceArtwork?:ReactNode;comparisonSlot?:HTMLElement|null;autoSearch?:boolean;onListings?:(results:Results|null)=>void}) {
   const target=printingSearch(card,grade);
   if(!target)return null;
-  return <EbayInvitePanel key={card.card_id+"|"+target.query} mode="live" printing={target} standalonePage={standalonePage} referenceArtwork={referenceArtwork} comparisonSlot={comparisonSlot} autoSearch={autoSearch}/>;
+  return <EbayInvitePanel key={card.card_id+"|"+target.query} mode="live" printing={target} standalonePage={standalonePage} referenceArtwork={referenceArtwork} comparisonSlot={comparisonSlot} autoSearch={autoSearch} onListings={onListings}/>;
 }
 
-export default function EbayInvitePanel({mode,printing,standalonePage=false,referenceArtwork,comparisonSlot,autoSearch=false}:{mode:Results["mode"];printing?:ReturnType<typeof printingSearch>;standalonePage?:boolean;referenceArtwork?:ReactNode;comparisonSlot?:HTMLElement|null;autoSearch?:boolean}) {
+export default function EbayInvitePanel({mode,printing,standalonePage=false,referenceArtwork,comparisonSlot,autoSearch=false,onListings}:{mode:Results["mode"];printing?:ReturnType<typeof printingSearch>;standalonePage?:boolean;referenceArtwork?:ReactNode;comparisonSlot?:HTMLElement|null;autoSearch?:boolean;onListings?:(results:Results|null)=>void}) {
   const [query, setQuery] = useState("");
   const [state, setState] = useState<SearchState>({ status: "ready" });
   const request = useRef<AbortController | null>(null);
@@ -125,6 +128,14 @@ export default function EbayInvitePanel({mode,printing,standalonePage=false,refe
       document.removeEventListener("visibilitychange", checkFreshness);
     };
   }, [state]);
+
+  // The hub's rows follow this search: current listings while they are current, none once they fail or expire.
+  useEffect(() => {
+    if (!onListings) return;
+    if (state.status === "results") onListings(state.results);
+    else if (state.status !== "searching") onListings(null);
+  }, [state]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => onListings?.(null), []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // One search per opened printing panel (it is keyed by card and query). A page coming back from the back/forward
   // cache is cleared above and waits for the shopper.
@@ -188,6 +199,19 @@ export default function EbayInvitePanel({mode,printing,standalonePage=false,refe
       {state.results.page.next !== null && <button type="button" onClick={() => void readPage(state.query, state.results.page!.next!)}>Check more listings</button>}
     </nav>}
   </>;
+  if (printing && onListings) return <section ref={panel} tabIndex={-1} className={styles.printingResults} aria-label="eBay US search for the selected printing">
+    {searching && <p className={styles.message} role="status">Checking eBay US…</p>}
+    {state.status==="failed" && <p className={`${styles.message} ${styles.error}`} role="alert">{state.message}</p>}
+    {state.status==="expired" && <p className={styles.message} role="status">eBay US prices are more than 5 minutes old. Check again for current listings.</p>}
+    {state.status==="results" && !state.results.offers.length && <p className={styles.message} role="status">eBay US: no listing title in this check names this card’s set, number{printing.grade?" and grade":""}.</p>}
+    {(state.status==="failed"||state.status==="expired"||state.status==="ready")&&<form className={styles.form} method="post" onSubmit={search}>
+      <div className={styles.formRow}><button type="submit" disabled={searching}>{state.status==="failed"?"Retry eBay listings":state.status==="expired"?"Check eBay again":"Check eBay listings"}</button></div>
+    </form>}
+    {state.status === "results" && state.results.page && (state.results.page.offset > 0 || state.results.page.next !== null) && <nav aria-label="eBay result pages">
+      {state.results.page.offset > 0 && <button type="button" onClick={() => void readPage(state.query, state.results.page!.offset - state.results.page!.size)}>Previous eBay listings</button>}
+      {state.results.page.next !== null && <button type="button" onClick={() => void readPage(state.query, state.results.page!.next!)}>Check more eBay listings</button>}
+    </nav>}
+  </section>;
   if (printing) return <section ref={panel} tabIndex={-1} className={`${styles.results} ${styles.printingResults}`} aria-label="eBay US listings for the selected printing">
     {comparisonSlot && mode==="live" && state.status==="results" && createPortal(
       <EbayComparison results={state.results} listed={autoSearch?!collapsed:undefined} onReview={()=>{
