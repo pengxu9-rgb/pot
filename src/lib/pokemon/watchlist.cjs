@@ -54,7 +54,8 @@ function validCheck(c, clock) {
 function lastCheckFrom(list, cardId, clock) {
   // A listing seen long ago is no last check, exact or not; one this check saw is, even once its buying window closes.
   const recent = row => {const seen = Date.parse(row.offer?.observed_at || ""); return Number.isFinite(seen) && (!row.fresh?.stale || clock - seen <= SAME_CHECK_MS);};
-  const priced = rows => (rows || []).filter(row => row.price && recent(row));
+  // An ask the hub marks far below the rest is never the card's price, nor a target reached (walkthrough 4: $40).
+  const priced = rows => (rows || []).filter(row => row.price && !row.farBelow && recent(row));
   // An exact match whose only gap is that its buying window closed is still the exact match this check found.
   const onlyStale = row => Array.isArray(row.reasons) && row.reasons.length === 1 && row.reasons[0] === REASONS.stale;
   const exact = priced([...(list?.exact || []), ...(list?.check || []).filter(onlyStale)]);

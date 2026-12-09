@@ -76,3 +76,26 @@ test('explicit ball-pattern searches and Japanese seller shorthand distinguish t
  // results panel labels their finish unverified instead of calling them exact.
  assert.ok(matchesPrinting(master,'Pikachu 025/165 SV2a Reverse Holo Japanese'));
 });
+
+// Walkthrough 4 (2026-12-09): the catalog names Mew ex 205/165's rarity in words ("Special illustration rare"), so a
+// title "Mew ex Hyper Rare … 205/165" (a gold 208/165 in the photo) was kept and set the low end of the eBay range.
+test('rarity words in a title must agree with the catalog rarity, given as a code or in words', () => {
+  const {printingSearch: search, matchesPrinting: matches} = require('../src/lib/pokemon/ebayPrintingMatch.cjs');
+  const mew = rarity => search({name: 'ミュウex', language: 'ja', set_code: 'SV2A', collector_number: '205/165', set_name: 'ポケモンカード151',
+    card_id: 'ja:SV2A:205/165:holo', rarity}, '10');
+  for (const rarity of ['Special illustration rare', 'SAR']) {
+    const t = mew(rarity);
+    assert.equal(matches(t, 'Pokemon TCG 2023 Mew ex Hyper Rare Holo PSA 10 Scarlet & Violet 151 205/165 Japanese'), false, rarity + ': hyper rare');
+    assert.equal(matches(t, 'Mew ex 205/165 Japanese 151 SV2a Illustration Rare PSA 10'), false, rarity + ': illustration rare');
+    assert.equal(matches(t, 'Full-Art Mew ex sv2a Pokemon 151 SAR Special Art Rare Japanese 205/165 PSA 10'), true, rarity + ': SAR words');
+    assert.equal(matches(t, '2023 Pokemon SV2a 151 Mew ex Special Illustration Rare Holo JP PSA 10 205/165'), true, rarity + ': SIR words');
+    assert.equal(matches(t, 'Pokemon Mew ex 205/165 Japanese 151 SV2a PSA 10'), true, rarity + ': no rarity named');
+  }
+  // A gold target accepts "Hyper Rare" and refuses "Special Art Rare".
+  const gold = search({name: 'ミュウex', language: 'ja', set_code: 'SV2A', collector_number: '208/165', set_name: 'ポケモンカード151',
+    card_id: 'ja:SV2A:208/165:holo', rarity: 'Mega Hyper Rare'}, '10');
+  assert.equal(matches(gold, 'Mew ex Hyper Rare Gold 208/165 SV2a Japanese PSA 10'), true);
+  assert.equal(matches(gold, 'Mew ex Special Art Rare 208/165 SV2a Japanese PSA 10'), false);
+  // A rarity the catalog doesn't name in a known way checks nothing, as before.
+  assert.equal(matches(mew('Promo'), 'Mew ex Hyper Rare 205/165 SV2a Japanese PSA 10'), true);
+});

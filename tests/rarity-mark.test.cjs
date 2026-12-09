@@ -4,14 +4,15 @@ const {rarityFirst, namedMarks} = require("../src/lib/pokemon/rarityMark.cjs");
 
 // Walkthrough 3 (2026-12-09): "Japanese Mew ex SAR 151 PSA 10" listed all four Mew ex printings with the SAR third.
 const mew = [["151/165", "Double rare"], ["195/165", "Ultra Rare"], ["205/165", "Special illustration rare"], ["208/165", "Mega Hyper Rare"]]
-  .map(([n, rarity]) => ({card_id: "ja:SV2A:" + n + ":holo", collector_number: n, rarity}));
+  .map(([n, rarity]) => ({card_id: "ja:SV2A:" + n + ":holo", set_code: "SV2A", collector_number: n, rarity}));
 const order = cards => cards.map(c => c.collector_number);
 
 test("a named rarity mark puts the printings it names first and keeps every card", () => {
   assert.deepEqual(order(rarityFirst(mew, "Japanese Mew ex SAR 151 PSA 10")), ["205/165", "151/165", "195/165", "208/165"]);
   assert.deepEqual(order(rarityFirst(mew, "ミュウex ＳＡＲ 151")), ["205/165", "151/165", "195/165", "208/165"], "full-width letters");
   assert.deepEqual(order(rarityFirst(mew, "Mew ex RR")), ["151/165", "195/165", "205/165", "208/165"]);
-  assert.deepEqual(order(rarityFirst(mew, "Mew ex UR")), ["195/165", "208/165", "151/165", "205/165"]);
+  assert.deepEqual(order(rarityFirst(mew, "Mew ex UR")), ["208/165", "151/165", "195/165", "205/165"], "UR is the gold card");
+  assert.deepEqual(order(rarityFirst(mew, "Mew ex SR")), ["195/165", "151/165", "205/165", "208/165"], "the provider's Ultra Rare is the Japanese SR");
 });
 
 test("no mark, two marks, a word that only contains a mark, or a mark nothing matches leaves the order alone", () => {

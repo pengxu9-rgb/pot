@@ -12,7 +12,7 @@ const {offerEvidence}=require("@/lib/pokemon/offerEvidence.cjs");
 type Money={minor:number;currency:string;label:string};
 type Row={id:string;offer:Offer;section:string;platform:string;seller:string;price:Money|null;estimate:(Money&{note:string;siteNote:string})|null;
   match:{tone:"ok"|"check"|"other";text:string};reasons:string[];route:{kind:"forwarder"|"store"|"link";label:string};
-  fresh:{label:string;stale:boolean};overBudget:boolean};
+  fresh:{label:string;stale:boolean};overBudget:boolean;farBelow?:{text:string}};
 type Budget={minor:number;currency:string}|null;
 type RouteKind=Row["route"]["kind"];
 
@@ -76,6 +76,7 @@ function OfferRow({row,onOpen,accent}:{row:Row;onOpen:()=>void;accent?:boolean})
       </span>
     </span>
     <span className={s.match} data-tone={row.match.tone}>{row.match.text}</span>
+    {row.farBelow&&<span className={s.match} data-tone="check">{row.farBelow.text}</span>}
     <span className={s.rowFoot}>
       <span className={s.route} data-kind={row.route.kind}>{row.route.label}</span>
       {row.overBudget&&<span className={s.over}>Over budget</span>}
@@ -114,11 +115,14 @@ function OfferDetail({row,research,clock,quotable,storeCheckout,onBack,onQuote,o
     <div className={s.why}>
       <h4>Why this is your card</h4>
       <p className={s.match} data-tone={row.match.tone}>{row.match.text}</p>
+      {row.farBelow&&<p className={s.match} data-tone="check">{row.farBelow.text}</p>}
       {row.reasons.slice(row.match.tone==="ok"?0:1).map(r=><p key={r} className={s.fine}>{r}</p>)}
     </div>
     <dl className={s.facts}>
       <div><dt>Grade</dt><dd>{gradeText}</dd></div>
-      <div><dt>PSA certificate</dt><dd>{cert?`#${cert} · not checked`:"Not in the listing"}</dd></div>
+      {/* Walkthrough 4 (2026-12-09): the slab photo showed a readable certificate while this said "Not in the listing".
+          Pot reads the seller's text, not the photos. */}
+      <div><dt>PSA certificate</dt><dd>{cert?`#${cert} · not checked`:photos.length?"Not in the seller’s text · it may be on the slab in the photos":"Not in the seller’s text"}</dd></div>
     </dl>
     </div><div className={s.detailBuy}>
 

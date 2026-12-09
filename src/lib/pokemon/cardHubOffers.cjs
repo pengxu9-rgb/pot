@@ -9,6 +9,7 @@ const {snkrdunkReferenceEstimate} = require("./shopperOfferFilters.cjs");
 const {money} = require("./mobileAgent.cjs");
 const {bnsSandboxListingAllowed} = require("./bnsChatState.cjs");
 const {sourceReadAllowed} = require("./sourceReadiness.cjs");
+const {FAR_BELOW, FAR_MINIMUM_ASKS} = require("./priceExplanation.cjs");
 const {catalogCoordinateView} = require("./listingEvidence.cjs");
 
 const PLATFORMS = {snkrdunk: "SNKRDUNK", mercari: "Mercari JP", shopify: "Shopify", ebay: "eBay", ebay_us: "eBay"};
@@ -131,14 +132,35 @@ function sortKey(r) {
 // other: there is no stated exchange rate yet.
 function rank(rows, currencyOrder) {
   const place = c => { const i = currencyOrder.indexOf(c); return i < 0 ? currencyOrder.length : i; };
-  return [...rows].sort((a, b) => place(a.price?.currency) - place(b.price?.currency) || sortKey(a) - sortKey(b) ||
+  // An ask far below the rest is listed after them, so it never reads as the best price.
+  return [...rows].sort((a, b) => place(a.price?.currency) - place(b.price?.currency) || !!a.farBelow - !!b.farBelow || sortKey(a) - sortKey(b) ||
     String(a.id).localeCompare(String(b.id)));
+}
+
+// Walkthrough 4 (2026-12-09): a Shopify "PSA10 Mew ex SAR" at $40, against every other ask at $172 or more, was listed
+// first and became the Watchlist's price. An ask at or under half the middle of the other asks for this card in its
+// currency (at least FAR_MINIMUM_ASKS of them, exact or needing a check) is marked: it may be a fake, a deposit, a
+// different card or a typo. The row stays, with the reason, after the rest.
+function markFarBelow(rows) {
+  const byCurrency = new Map();
+  for (const r of rows) if (r.price && (r.section === "available" || r.section === "review"))
+    byCurrency.set(r.price.currency, [...(byCurrency.get(r.price.currency) || []), r]);
+  for (const [currency, group] of byCurrency) {
+    for (const r of group) {
+      const others = group.filter(o => o !== r).map(sortKey).sort((a, b) => a - b);
+      if (others.length < FAR_MINIMUM_ASKS) continue;
+      const m = Math.floor(others.length / 2), middle = others.length % 2 ? others[m] : (others[m - 1] + others[m]) / 2;
+      if (middle > 0 && sortKey(r) <= middle * FAR_BELOW)
+        r.farBelow = {text: `Far below the other ${others.length} ${currency} asks · check it’s genuine and the same card`};
+    }
+  }
 }
 
 function cardHubOffers(offers, options = {}) {
   const {cardId, clock = Date.now(), certificateResults = {}, requestedPsaGrade = "", budget = null} = options;
   const quality = comparisonQuality(Array.isArray(offers) ? offers : [], cardId, clock, certificateResults, requestedPsaGrade);
   const rows = quality.rows.map(entry => row(entry, {...options, clock}));
+  markFarBelow(rows);
   const counts = {};
   for (const r of rows) if (r.price) counts[r.price.currency] = (counts[r.price.currency] || 0) + 1;
   const currencyOrder = Object.keys(counts).sort((a, b) =>
@@ -146,8 +168,8 @@ function cardHubOffers(offers, options = {}) {
   const exact = rank(rows.filter(r => r.section === "available"), currencyOrder);
   const check = rank(rows.filter(r => r.section === "review"), currencyOrder);
   const other = rank(rows.filter(r => r.section === "excluded" || r.section === "sold"), currencyOrder);
-  const cheapest = exact.find(r => r.price) || null;
-  const fits = budget ? exact.find(r => r.price && r.price.currency === budget.currency && !r.overBudget) || null : null;
+  const cheapest = exact.find(r => r.price && !r.farBelow) || null;
+  const fits = budget ? exact.find(r => r.price && !r.farBelow && r.price.currency === budget.currency && !r.overBudget) || null : null;
   return {exact, check, other, cheapest, fits, currencies: currencyOrder, total: rows.length};
 }
 

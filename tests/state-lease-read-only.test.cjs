@@ -38,6 +38,15 @@ test('a cancellable operation on a conversation keeps the committed mark, even w
  assert.deepEqual(h.phases,['working','committed']);assert.deepEqual(h.leaseMutations(),['write','write','remove']);
 });
 
+// Walkthrough 4 (2026-12-09): a Watch took 2.5 s on the server, three paced lease writes. cancel() refuses a lease that
+// is not cancellable, and recovery treats a working and a committed lease alike, so such a write needs no mark.
+test('an operation that cannot be cancelled skips the committed mark even when it wrote',async()=>{
+ const h=harness();await seed(h);
+ await h.durable.run(owner,uuid,()=>h.durable.conversationStore.put(owner,'bookmarks',uuid,{id:uuid,version:2}),undefined,Infinity,false);
+ assert.deepEqual(h.phases,['working']);assert.deepEqual(h.leaseMutations(),['write','remove']);
+ assert.equal((await h.state.read(stateKey('bookmarks'))).value.version,2);
+});
+
 test('an operation that wrote keeps the committed mark',async()=>{
  const h=harness();await seed(h);
  await h.durable.run(owner,null,()=>h.durable.conversationStore.put(owner,'bookmarks',uuid,{id:uuid,version:2}));
