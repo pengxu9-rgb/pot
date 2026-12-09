@@ -2,6 +2,8 @@
 // Walkthrough 7 (2026-12-09), "Umbreon VMAX alt art Evolving Skies PSA 9 under $1500": the alt art was the sixth of
 // six cards with five shown; a follow-up naming "Umbreon VMAX 215/203" was refused for want of a set code; the
 // "$1500" was dropped; and nothing called 215/203 the alt art. Card records below copy the live catalog's fields.
+// The hub's alt-art tag and the chat-typed budget (shown, kept per chat) are checked through the real page in
+// tests/shopper-journeys.test.cjs.
 const test=require('node:test'),assert=require('node:assert/strict'),path=require('node:path');
 const {spawnSync}=require('node:child_process');
 const {askedFirst}=require('../src/lib/pokemon/rarityMark.cjs');
@@ -48,10 +50,6 @@ test('a Sword & Shield VMAX secret rare that is not the rainbow reads as the alt
   assert.equal(isAltArt(card('Charizard ex','223/197','Special Illustration Rare','holo','SV3','Obsidian Flames')),false);
 });
 
-test('the hub header tags the alternate art beside its printing',()=>{
-  const source=require('node:fs').readFileSync(path.join(__dirname,'../src/components/creator/pokemon/shopper/MobileAgent.tsx'),'utf8');
-  assert.match(source,/\{isAltArt\(a\.card\)&&<> <span className=\{s\.grade\}>Alt art<\/span><\/>\}/);
-});
 
 const shown={goal_question:'Umbreon VMAX alt art Evolving Skies PSA 9 under $1500',status:'recommendation_ready',
   candidate_cards:UMBREON.slice(0,5),trace:[{action:'ask'}]};
@@ -86,14 +84,6 @@ test('one US dollar amount with a bound is the chat\'s price limit; anything els
     assert.equal(typedPriceCap(text),null,text);
 });
 
-test('the chat-typed limit reaches the hub and reads as this chat\'s',()=>{
-  const fs=require('node:fs'),dir=path.join(__dirname,'../src/components/creator/pokemon/shopper/');
-  const agent=fs.readFileSync(dir+'MobileAgent.tsx','utf8'),hook=fs.readFileSync(dir+'useMobileAgent.ts','utf8');
-  assert.match(agent,/const hubBudget=a\.typedBudget\?\?\(hasBudget/);
-  assert.match(agent,/\(a\.typedBudget\?" · this chat":""\)/);
-  assert.match(hook,/const cap=shared\.typedPriceCap\(text\);if\(cap&&canAct\(\)\)setTypedBudget\(cap\);/);
-  assert.match(hook,/if\(grade===null\)setTypedBudget\(null\);/,'cleared with the typed grade');
-});
 
 test('the catalog is asked for eight cards',async()=>{
   const root=path.resolve(__dirname,'..'),calls=[],records=new Map(),authenticate=async c=>({id:c.id});
