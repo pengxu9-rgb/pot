@@ -17,7 +17,7 @@ import type {GradedIntent} from "./GradedListingSearch";
 const {gradedOfferScope}=require("@/lib/pokemon/gradedOfferScope.cjs");
 const {lastCheckFrom,writeCheck}=require("@/lib/pokemon/watchlist.cjs");
 const {recordOutside}=require("@/lib/pokemon/orderTimeline.cjs");
-const {rarityLabel}=require("@/lib/pokemon/rarityLabel.cjs");
+const {rarityLabel,isAltArt}=require("@/lib/pokemon/rarityLabel.cjs");
 const {quoteState}=require("@/lib/pokemon/quoteState.cjs");
 import OfferEvidenceBoard from "./OfferEvidenceBoard";
 import CardHub from "./CardHub";
@@ -243,11 +243,11 @@ export default function MobileAgent({Workspace,listingFilters,marketReadPreview=
   // The card hub replaces the seller-listing board in the private shopper: one ranked list, a buy route per offer.
   const hub=cardHub&&!!listingFilters&&a.sheet==="compare"&&!!a.card;
   const shipToLabel=({HK:"Hong Kong",US:"United States",KR:"South Korea",SG:"Singapore",JP:"Japan",GB:"United Kingdom"} as Record<string,string>)[f.country]||f.country;
-  const hubBudget=hasBudget(a.budget,a.budgetCurrency)?{minor:a.budget!,currency:a.budgetCurrency!}:null;
+  const hubBudget=a.typedBudget??(hasBudget(a.budget,a.budgetCurrency)?{minor:a.budget!,currency:a.budgetCurrency!}:null);
   // Not gated on canMutate: that is false while any request runs, which took the Buy&Ship route away mid-quote.
   const hubQuotable=(offer:import("@/lib/pokemon/commerceTypes").Offer)=>hubQuotableOffer(offer,{sandboxReview,ready:a.ready,research:a.flow.research,
     cardId:a.card?.card_id,clock:listingClock,certificateResult:f.certificateResults[offer.offer_id]});
-  const cardIdentity=a.card&&<div className={s.compareIdentity+(listingFilters&&a.sheet==="compare"?" "+s.compactIdentity:"")}><div className={s.miniArtwork}>{syntheticResearch?<div className={s.noArtwork}>No artwork<span>Synthetic fixture</span></div>:<CatalogArtwork card={a.card} thumbnail={!!listingFilters&&a.sheet==="compare"}/>}</div><div>{listingFilters&&a.sheet==="compare"?<h2>{a.card.name}</h2>:<h3>{a.card.name}</h3>}{englishName(a.card)&&<span lang="en" className={s.englishName}>{englishName(a.card)}</span>}<p>{a.card.collector_number} · {a.card.set_name||a.card.set_code}</p><span className={s.grade}>{a.card.language==="ja"?"Japanese":a.card.language==="en"?"English":a.card.language}</span> <span className={s.grade}>{variantLabel(a.card.card_id.split(":")[3])}</span></div></div>;
+  const cardIdentity=a.card&&<div className={s.compareIdentity+(listingFilters&&a.sheet==="compare"?" "+s.compactIdentity:"")}><div className={s.miniArtwork}>{syntheticResearch?<div className={s.noArtwork}>No artwork<span>Synthetic fixture</span></div>:<CatalogArtwork card={a.card} thumbnail={!!listingFilters&&a.sheet==="compare"}/>}</div><div>{listingFilters&&a.sheet==="compare"?<h2>{a.card.name}</h2>:<h3>{a.card.name}</h3>}{englishName(a.card)&&<span lang="en" className={s.englishName}>{englishName(a.card)}</span>}<p>{a.card.collector_number} · {a.card.set_name||a.card.set_code}</p><span className={s.grade}>{a.card.language==="ja"?"Japanese":a.card.language==="en"?"English":a.card.language}</span> <span className={s.grade}>{variantLabel(a.card.card_id.split(":")[3])}</span>{isAltArt(a.card)&&<> <span className={s.grade}>Alt art</span></>}</div></div>;
   // The Buy&Ship quote review with its order form, shown in the forwarder sheet or, with the card hub, inside the offer detail.
   const sandboxReviewPanel=(stay:boolean)=>!(f.receipt&&f.chosen&&a.card)?null:<BnsReview key={f.receipt!.product_url} receipt={f.receipt!} selectedOffer={f.chosen!} selectionExpiresAt={f.selection?.expires_at} clock={f.clock} variantKey={f.variantKey} variantExpired={f.variantExpired} onChooseVariant={f.pickVariant} onContinue={()=>void a.prepareHandoff(f.chosen!.offer_id,stay)} onRefresh={()=>void researchSellerListings(a.card!)} pending={busy} allowManual country={f.country} region={f.region} bnsSandboxPreview sandboxOrderAvailable={!!orderReview}>
             {orderReview && f.receipt!.quote && f.receipt!.sandbox_order_recipient && <BnsSandboxOrder independentCheckout={a.temporaryComparison} conversationId={a.thread?.id} buyerBudget={hasBudget(a.budget,a.budgetCurrency)?{subunit_amount:a.budget!,currency:a.budgetCurrency!}:undefined} recipient={f.receipt!.sandbox_order_recipient} key={orderReview} partition={orderPartition!} review={orderReview} quote={f.receipt!.quote.buyship}
@@ -302,7 +302,7 @@ export default function MobileAgent({Workspace,listingFilters,marketReadPreview=
           </section>}
           {hub&&<CardHub identity={null} offers={matchingOffers} filterHidden={filterHidden} onShowAll={listingFilters?.showAll} research={f.research} cardId={a.card.card_id} clock={listingClock} certificateResults={f.certificateResults}
             requestedPsaGrade={listingFilters?.customGrade?listingFilters.researchGrade||"":f.grade} gradeLabel={listingFilters?.customGrade?listingFilters.researchGrade?`PSA ${listingFilters.researchGrade}`:"Your filter":f.grade?`PSA ${f.grade}`:"Any grade"}
-            shipToLabel={shipToLabel+(f.country==="US"&&f.region?" · "+f.region:"")} budget={hubBudget} budgetLabel={hubBudget?money(hubBudget.minor,hubBudget.currency):"Not set"}
+            shipToLabel={shipToLabel+(f.country==="US"&&f.region?" · "+f.region:"")} budget={hubBudget} budgetLabel={hubBudget?money(hubBudget.minor,hubBudget.currency)+(a.typedBudget?" · this chat":""):"Not set"}
             watching={a.bookmarks.some(b=>b.card.card_id===a.card!.card_id)} watchPending={a.pending==="save"} watchIntent={a.watchIntent?.cardId===a.card!.card_id?(a.watchIntent.add?"add":"remove"):undefined} onWatch={canMutate?()=>void a.saveCard(a.card!):undefined} onEditTerms={()=>a.setSheet("preferences")}
             history={saleRead?(saleRead.reference||saleRead.pending||saleRead.error?saleHistory:<button type="button" className={s.secondary} onClick={()=>saleRead.onRead?.({history_grade:"Ungraded"})}>Check sold prices</button>):undefined}
             filters={listingFilters?.controls} marketChecks={channelStrip||undefined} summarySlot={manualEbay?setEbayComparisonSlot:undefined}

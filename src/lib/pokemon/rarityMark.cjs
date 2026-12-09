@@ -3,7 +3,7 @@
 // catalog would apply it as a strict title word. The answer then listed every Mew ex printing with the SAR third
 // (walkthrough 3, 2026-12-09). The mark now orders the printings whose catalog rarity it names first. It never
 // removes a card: catalog rarity names differ by provider and language.
-const {rarityLabel} = require("./rarityLabel.cjs");
+const {rarityLabel, isAltArt} = require("./rarityLabel.cjs");
 const MARKS = {
   SAR: [/^special illustration rare$/],
   AR: [/^illustration rare$/],
@@ -38,4 +38,30 @@ function rarityFirst(cards, text) {
   return [...first, ...cards.filter(card => !named(card))];
 }
 
-module.exports = {rarityFirst, namedMarks};
+// Cards that match by a test go first, in their order; nothing is removed. All or none matching changes nothing.
+function partition(cards, test) {
+  const first = cards.filter(test);
+  if (!first.length || first.length === cards.length) return cards;
+  return [...first, ...cards.filter(card => !test(card))];
+}
+
+// Walkthrough 7 (2026-12-09): "Umbreon VMAX alt art Evolving Skies" listed three Umbreon V cards beside the VMAX
+// cards, in the catalog's order, and the alt art came last. The shopper's own words now order the list: a card whose
+// whole name the question contains goes first ("Umbreon VMAX" matches; "Umbreon V" does not, the next letter is "M"),
+// and among those an alternate art goes first when the question asks for one. A rarity mark still orders as before.
+const ALT_ART = /\b(?:alt(?:ernate|ernative)?[\s-]*arts?)\b/iu;
+function nameIn(text, name) {
+  if (typeof name !== "string" || !name.trim()) return false;
+  const escaped = name.normalize("NFKC").trim().toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "\\s+");
+  return new RegExp(`(?:^|[^\\p{L}\\p{N}])${escaped}(?=$|[^\\p{L}\\p{N}])`, "u").test(text);
+}
+function askedFirst(cards, text) {
+  if (!Array.isArray(cards) || cards.length < 2) return cards;
+  let ordered = rarityFirst(cards, text);
+  if (typeof text !== "string") return ordered;
+  const words = text.normalize("NFKC").toLowerCase();
+  if (ALT_ART.test(words)) ordered = partition(ordered, isAltArt);
+  return partition(ordered, card => nameIn(words, card?.name));
+}
+
+module.exports = {rarityFirst, namedMarks, askedFirst};

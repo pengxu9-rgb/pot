@@ -1,5 +1,5 @@
 'use strict';
-const {catalogChatRequest,hardQualifier,CATALOG_COMMAND}=require('./catalogChatRequest.cjs');
+const {catalogChatRequest,hardQualifier,copyScope,CATALOG_COMMAND}=require('./catalogChatRequest.cjs');
 const {catalogNames}=require('./chineseNames.cjs');
 
 // This is a bounded chat interpretation, not a catalog alias or fuzzy matcher.
@@ -121,6 +121,32 @@ function explicitQuestion(value) {
   return match?.[1].trim();
 }
 
+// Walkthrough 7 (2026-12-09): after a list of Evolving Skies Umbreon cards, "None of these is the alt art. I want the
+// Umbreon VMAX 215/203" was refused ("couldn't use … to narrow"), because a card identity needs its set code, and the
+// shopper had named the number the set prints (x/203). When every card shown is from one set and language and the
+// number has that set's total, the set is the shown cards' one: the message becomes "English Umbreon VMAX SWSH7
+// 215/203" and is asked as a new question. Only the last sentence names the card, after an optional lead-in such as
+// "I want the". Earlier sentences may say what was wrong with the list, never a grade, market, printing, edition or
+// language, which a new question would drop. The catalog still resolves the card; nothing is assumed to exist.
+const LEAD_IN=/^(?:i\s+(?:want|need|mean|meant|am\s+looking\s+for|was\s+looking\s+for)|i['’]m\s+(?:looking\s+for|after)|(?:what|how)\s+about|show\s+me|give\s+me|find(?:\s+me)?|it['’]s|it\s+is)\s+(?:the\s+)?/iu;
+function borrowedSetRequest(value,result){
+  const cards=Array.isArray(result?.candidate_cards)?result.candidate_cards:[];
+  if(!cards.length)return null;
+  const total=card=>/^\d{1,3}\/(\d{1,3})$/u.exec(String(card?.collector_number||''))?.[1];
+  const language=card=>card?.language||String(card?.card_id||'').split(':')[0];
+  const [first]=cards;
+  if(typeof first.set_code!=='string'||!/^[A-Za-z0-9.\-]{2,32}$/u.test(first.set_code)||!total(first)||!['en','ja'].includes(language(first))
+    ||!cards.every(card=>card?.set_code===first.set_code&&total(card)===total(first)&&language(card)===language(first)))return null;
+  const sentences=value.normalize('NFKC').trim().split(/(?<=[.!?。！？])\s+/u);
+  const last=sentences.pop().replace(/[.!?。！？]+$/u,'').trim().replace(LEAD_IN,'');
+  const earlier=sentences.join(' ');
+  if(copyScope(earlier)||RESTART_GUARD.test(earlier)||/\b(?:japanese|english)\b|日本語|英語|日文|日版|英文|英版/iu.test(earlier))return null;
+  const match=/^([\p{L}\p{M}][\p{L}\p{M}\p{N} '’・.\-]{0,79}?)\s+(\d{1,3})\/(\d{1,3})$/u.exec(last);
+  if(!match||match[3]!==total(first))return null;
+  const request=catalogChatRequest([language(first)==='ja'?'Japanese':'English',match[1].trim(),first.set_code,match[2]+'/'+match[3]].join(' '));
+  return request&&!request.price&&!request.segmented?{question:request.question,set:first.set_name||first.set_code}:null;
+}
+
 function conversationText(text,result,previousUserText) {
   const interpreted=normalize(text,result?200:2000),value=interpreted.text;
   // A recommendation reply refines the current goal. A discovery reply keeps
@@ -155,6 +181,8 @@ function conversationText(text,result,previousUserText) {
   // identity is understood in: set-first, number-first, compact Japanese, a digit in the name, trailing punctuation.
   const explicitRequest=question&&text.length<=200&&value.length<=200?catalogChatRequest(question):null;
   if(explicitRequest)return {action:{type:'ask',question:explicitRequest.question},notice:[interpreted.notice,explicitRequest.price?PRICE_NOTICE:''].filter(Boolean).join('\n\n')};
+  const borrowed=bounded&&!question&&!request?borrowedSetRequest(value,result):null;
+  if(borrowed)return {action:{type:'ask',question:borrowed.question},notice:[interpreted.notice,`I searched for “${borrowed.question}”, using ${borrowed.set}, the set of the cards shown. Your original message is kept above.`].filter(Boolean).join('\n\n')};
   const freshRequest=/^(?:please\s+)?(?:recommend|find|show(?:\s+me)?|search(?:\s+for)?)\s+/i.test(value);
   const restart=bounded&&((question&&standaloneCardGoal(question))||(!question&&(freshRequest||missingSubject(result))&&standaloneCardGoal(value)));
   if(restart)return {action:{type:'ask',question:question||goalText},notice:interpreted.notice};

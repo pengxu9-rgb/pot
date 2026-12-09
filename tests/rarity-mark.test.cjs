@@ -24,7 +24,7 @@ test("no mark, two marks, a word that only contains a mark, or a mark nothing ma
 
 test("the chat reply orders its cards by the shopper's own words, as quoted back", () => {
   const src = require("node:fs").readFileSync(require("node:path").resolve(__dirname, "../src/lib/pokemon/conversations.cjs"), "utf8");
-  assert.match(src, /cards:rarityFirst\(copy\(r\?\.candidate_cards\|\|\[\]\),shown\?\?\(action\?\.type==='ask'\?action\.question:action\?\.text\)\)/);
+  assert.match(src, /cards:askedFirst\(copy\(r\?\.candidate_cards\|\|\[\]\),shown\?\?\(action\?\.type==='ask'\?action\.question:action\?\.text\)\)/);
   // The same words the reply quotes ("searched").
   assert.match(src, /const searched=Array\.from\(String\(shown\?\?\(action\?\.type==='ask'\?action\.question:action\?\.text\)/);
 });

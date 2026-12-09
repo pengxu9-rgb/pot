@@ -1,6 +1,10 @@
 'use strict';
 const family = require('./sourceFamilyAdvisory.cjs');
-const {rarityFirst}=require('./rarityMark.cjs');
+const {askedFirst}=require('./rarityMark.cjs');
+// Walkthrough 7 (2026-12-09): with 5, "Umbreon VMAX alt art Evolving Skies" showed "5 of 6" and the hidden sixth was
+// the alt art itself. The catalog accepts 1 to 50; 8 covers a name's printings in one set, and the shopper's words
+// order them (askedFirst).
+const CARD_LIMIT=8;
 const commerceHistory=require('./commerceHistory.cjs');
 const {assertBudget}=require('./shopperOrderBudget.cjs');
 const {chatSummary}=require('./conversationNavigation.cjs');
@@ -130,7 +134,7 @@ function assistantReply(workspace,action,now,shown) {
   for(const p of r?.discovery?.preference_match_summary||[])if(!p.matched_qualified_records)messages.push(p.explanation);
   if(r?.recommendation?.unapplied_preferences?.length)messages.push('Your style notes are retained, but the sources do not establish those labels for ranking.');
   return {id:randomUUID(),role:'assistant',status:'accepted',text:messages.join('\n\n'),createdAt:now,
-    workspaceVersion:workspace.version,catalogRevision:r?.catalog_revision||null,cards:rarityFirst(copy(r?.candidate_cards||[]),shown??(action?.type==='ask'?action.question:action?.text)),
+    workspaceVersion:workspace.version,catalogRevision:r?.catalog_revision||null,cards:askedFirst(copy(r?.candidate_cards||[]),shown??(action?.type==='ask'?action.question:action?.text)),
     reasons:Object.fromEntries((r?.candidate_cards||[]).map(c=>[c.card_id,recommendationReasons(r,c.card_id)])),
     comparison:copy(r?.discovery?.comparison||null),comparisonNeedsRefresh,coverage:copy(r?.discovery?.coverage||null),
     blockers:copy(r?.card_selection_blockers||{}),selectionAllowed:r?.selection_allowed===true};
@@ -287,7 +291,7 @@ function createConversationService({workspace,authenticate,store,now=Date.now,re
       // The pending marker survives a process interruption and never confers target authority.
       await putCatalogChat(user,doc);
       if(held.controller.signal.aborted)fail('catalog_cancelled');
-      if(!current){current=await workspace.start(context,{question:action.question,limit:5},{signal:held.controller.signal});doc.workspaceId=current.id;}
+      if(!current){current=await workspace.start(context,{question:action.question,limit:CARD_LIMIT},{signal:held.controller.signal});doc.workspaceId=current.id;}
       else current=await workspace.advance(context,{id:current.id,version:current.version,action},{signal:held.controller.signal});
       if(action.type==='select')current=await workspace.save(context,{id:current.id,version:current.version},{signal:held.controller.signal});
       current=await workspace.get(context,current.id);

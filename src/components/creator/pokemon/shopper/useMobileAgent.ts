@@ -83,7 +83,11 @@ export default function useMobileAgent({selectedMarketSources,customGradeFilter,
     return lang==="unknown"?previous:lang;
   };
   const said=(asked:string,answer:string)=>{const lang=languageOf(asked);return {asked,answer:shared.localize(answer,lang),lang};};
-  function keepTypedGrade(grade:string|null){typedGrade.current=grade;setTypedGradeShown(grade);}
+  function keepTypedGrade(grade:string|null){typedGrade.current=grade;setTypedGradeShown(grade);if(grade===null)setTypedBudget(null);}
+  // A price limit typed in a card question ("… PSA 9 under $1500") is kept for this chat, as a typed grade is, and is
+  // newer than the saved budget. It was dropped without a word (walkthrough 7, 2026-12-09). Applying preferences or a
+  // new chat clears it with the typed grade.
+  const [typedBudget,setTypedBudget]=useState<{minor:number;currency:string}|null>(null);
   function clearCurrent(){setRequestedMarkets(null);setGradedOfferSearch(null);setNotice("");setLocalTurn(null);setRestoredResearchAnchor(false);setCertificateEvidenceOffer(null);shopify.reset();soldReference.reset();flow.reset();researchUrlContext.current=null;setCard(null);setDraft(null);setCertificate("");setCertificateOfferId("");setSheet(null);setCompareIds([]);}
   useEffect(()=>{
     // Native address updates may be batched. An older echo must not open a chat we already left.
@@ -178,6 +182,7 @@ export default function useMobileAgent({selectedMarketSources,customGradeFilter,
   }
   async function agentTurn(text:string,gradeKept=false):Promise<boolean>{
     clearCurrent();let answered=false;
+    const cap=shared.typedPriceCap(text);if(cap&&canAct())setTypedBudget(cap);
     if(canAct())setSending({text,after:threadRef.current?.messages.length??0});
     try{await task("agent",async(signal,current)=>{
       let active=threadRef.current;
@@ -432,6 +437,6 @@ export default function useMobileAgent({selectedMarketSources,customGradeFilter,
   const gradeBrief=typedGradeShown===null?(thread?.workspace?gradePreference||"Any grade":"Your brief")
     : typedGradeShown?`PSA ${typedGradeShown} · this chat`:"Any grade · this chat";
   // personalApi: the owner-state API, for panels that read and save the shopper's own records (Watchlist targets).
-  return {bookmarksLoaded,personalApi:api,readQuotePreview,notice,localTurn,sending,watchIntent,selectedSources,requestedMarkets,temporaryComparison:transport.isTemporaryComparison?.()===true,gradedOfferSearch,gradeBrief,typedGrade:typedGradeShown??"",ready,restoringConversation,error:error||flow.error,pending:pending||flow.pending||(shopify.pending?"shopify":"")||(transportPending?"commerce":"")||(psaPending?"psa":""),thread,history,bookmarks,bookmarkUnverified,messages,cards,draft,card,sheet,restoredResearchAnchor,certificate,certificateOfferId,openCertificate,certificateEvidenceOffer,openCertificateEvidence,useCertificateNumber,budget,budgetCurrency,gradePreference,compareIds,feedback,latestCatalogMessage,flow,shopify,soldReference,
+  return {bookmarksLoaded,personalApi:api,readQuotePreview,notice,localTurn,sending,watchIntent,selectedSources,requestedMarkets,temporaryComparison:transport.isTemporaryComparison?.()===true,gradedOfferSearch,gradeBrief,typedGrade:typedGradeShown??"",typedBudget,ready,restoringConversation,error:error||flow.error,pending:pending||flow.pending||(shopify.pending?"shopify":"")||(transportPending?"commerce":"")||(psaPending?"psa":""),thread,history,bookmarks,bookmarkUnverified,messages,cards,draft,card,sheet,restoredResearchAnchor,certificate,certificateOfferId,openCertificate,certificateEvidenceOffer,openCertificateEvidence,useCertificateNumber,budget,budgetCurrency,gradePreference,compareIds,feedback,latestCatalogMessage,flow,shopify,soldReference,
     transport,setPsaPending,setSheet,setError,setCertificate,send,searchCatalog,researchCard,researchPsa10,historicalResearch,prepareHandoff,saveCard,updatePreferences,newChat,resume,toggleCompare,catalogAction,refreshConversation,stop};
 }

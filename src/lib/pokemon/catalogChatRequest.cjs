@@ -96,4 +96,7 @@ function catalogChatRequest(input) {
 // True when text carries a negation, a physical-copy qualifier or a market action: scope that a restart would drop.
 const hardQualifier = text => typeof text === 'string' && (IDENTITY_NEGATION.test(text.normalize('NFKC')) || COPY_OR_ACTION.test(text.normalize('NFKC')) || GRADE_OR_MARKET.test(text.normalize('NFKC')));
 
-module.exports = {catalogChatRequest, hardQualifier, CATALOG_COMMAND};
+// True when text names a grade, a market or a physical-copy, printing or purchase detail (no negation check).
+const copyScope = text => typeof text === 'string' && (COPY_OR_ACTION.test(text.normalize('NFKC')) || GRADE_OR_MARKET.test(text.normalize('NFKC')));
+
+module.exports = {catalogChatRequest, hardQualifier, copyScope, CATALOG_COMMAND};
