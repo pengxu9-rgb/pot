@@ -74,6 +74,7 @@ function shopper(send, extra={}) {
     variant:"option-a",clock:extra.clock??now}};
   if (extra.listing)props.fresh.listing=extra.listing;
   if (extra.buyerBudget)props.fresh.buyerBudget=extra.buyerBudget;
+  if (extra.savedBudget)props.fresh.savedBudget=extra.savedBudget;
   if (extra.conversationId)props.fresh.conversationId=extra.conversationId;
   if (extra.resume)delete props.fresh;
   const bridge=extra.bridge ?? {beforeOrder:()=>null,recordStatus:()=>{}};
@@ -435,6 +436,16 @@ test("visible over-budget checkout cannot be submitted; a later reduction also p
   active.click("Continue to payment");await settled(active);
   assert.equal(navigations,0);assert.match(active.html,/exceeds this conversation/);
   assert.throws(()=>active.click("Continue to payment"),/No enabled button/);
+});
+
+test("a limit typed in the chat only tightens: the saved budget still blocks an order over it (pot#117)",()=>{
+  let calls=0;
+  const loose=shopper(async()=>{calls++;return response(receipt);},{buyerBudget:{currency:"HKD",subunit_amount:99999999},savedBudget:{currency:"HKD",subunit_amount:1200}});
+  assert.match(loose.html,/exceeds this conversation/);confirm(loose);
+  assert.throws(()=>loose.click("Place order"),/No enabled button/);
+  const other=shopper(async()=>{calls++;return response(receipt);},{buyerBudget:{currency:"HKD",subunit_amount:99999999},savedBudget:{currency:"USD",subunit_amount:99999999}});
+  confirm(other);assert.throws(()=>other.click("Place order"),/No enabled button/,"a saved budget in another currency cannot be checked: no order");
+  assert.equal(calls,0);
 });
 
 test("invited checkout is limited to the regular surface and keeps its recovery partition across deployments",()=>{

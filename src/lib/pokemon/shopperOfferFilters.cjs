@@ -97,4 +97,9 @@ function snkrdunkReferenceEstimate(offer,enabled) {
   if(estimated>BigInt(Number.MAX_SAFE_INTEGER))return null;
   return {currency,originalMinor,feeMinor:Number(fee),estimatedMinor:Number(estimated)};
 }
-module.exports={markets,groups,gradeChoices,defaultOfferFilters,availableMarketIds,selectionFor,toggleSelection,lowerGradeIds,toggleGradeGroup,gradeForOffer,matchesOfferFilters,singlePsaGrade,snkrdunkReferenceEstimate};
+// The PSA grade the shown listings are for: the Grade filter's when the shopper set one (its single PSA grade, or none),
+// else the chat's own. One rule for every caller (structural review 2026-12-09: it was copied at nine call sites).
+function requestedGrade(filters,otherwise) {
+  return filters?.customGrade ? filters.researchGrade || "" : otherwise;
+}
+module.exports={requestedGrade,markets,groups,gradeChoices,defaultOfferFilters,availableMarketIds,selectionFor,toggleSelection,lowerGradeIds,toggleGradeGroup,gradeForOffer,matchesOfferFilters,singlePsaGrade,snkrdunkReferenceEstimate};

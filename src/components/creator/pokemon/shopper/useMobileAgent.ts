@@ -4,6 +4,7 @@ import {useRouter,useSearchParams} from "next/navigation";
 import {pokemonApi as api} from "../../pokemonClient";
 import useCommerceFlow from "../live/useCommerceFlow";
 import useShopifyCatalog from "./useShopifyCatalog";
+const {requestedGrade:requestedGradeFor}=require("@/lib/pokemon/shopperOfferFilters.cjs");
 import useSoldReference from "./useSoldReference";
 import useConversationCommerce from "../live/useConversationCommerce";
 import type {Offer} from "@/lib/pokemon/commerceTypes";
@@ -69,8 +70,9 @@ export default function useMobileAgent({selectedMarketSources,customGradeFilter,
       lastLanguage.current=languageAfterRefresh(lastLanguage.current,old?.messages,value.messages);
     threadRef.current=value;setThread(value);
     if(syncGrade||old?.id!==value.id||old?.workspace?.version!==value.workspace?.version)hydrate(value,syncGrade);
-    // Another chat opened: its own typed price limit, read from its messages (walkthrough 9).
-    if(old?.id!==value.id)setTypedBudget(shared.chatPriceCap(value.messages));
+    // The chat's own price limit is the one the server read from the shopper's words and keeps with the chat
+    // (shopperRequest.cjs): after every turn, on another chat and after a reload alike.
+    setTypedBudget(value.shopper_request?.budget??null);
     setHistory(prev=>[{id:value.id,title:value.title,updatedAt:value.updatedAt,expiresAt:value.expiresAt},...prev.filter(h=>h.id!==value.id)].sort((a,b)=>b.updatedAt-a.updatedAt));
     // The reply is already loaded. Updating its address must not request a new
     // server-rendered page (private proxies do not relay Next's Flight headers).
@@ -86,9 +88,9 @@ export default function useMobileAgent({selectedMarketSources,customGradeFilter,
   };
   const said=(asked:string,answer:string)=>{const lang=languageOf(asked);return {asked,answer:shared.localize(answer,lang),lang};};
   function keepTypedGrade(grade:string|null){typedGrade.current=grade;setTypedGradeShown(grade);if(grade===null)setTypedBudget(null);}
-  // A price limit typed in a card question ("… PSA 9 under $1500") is kept for this chat, as a typed grade is, and is
-  // newer than the saved budget. It was dropped without a word (walkthrough 7, 2026-12-09). Applying preferences or a
-  // new chat clears it with the typed grade.
+  // A price limit typed in a card question ("… PSA 9 under $1500", "under ¥50,000") is kept for this chat and is newer
+  // than the saved budget (walkthroughs 7 and 10). The server reads it and keeps it with the chat (shopper_request);
+  // applying preferences or a new chat clears it with the typed grade.
   const [typedBudget,setTypedBudget]=useState<{minor:number;currency:string}|null>(null);
   function clearCurrent(){setRequestedMarkets(null);setGradedOfferSearch(null);setNotice("");setLocalTurn(null);setRestoredResearchAnchor(false);setCertificateEvidenceOffer(null);shopify.reset();soldReference.reset();flow.reset();researchUrlContext.current=null;setCard(null);setDraft(null);setCertificate("");setCertificateOfferId("");setSheet(null);setCompareIds([]);}
   useEffect(()=>{
@@ -105,7 +107,7 @@ export default function useMobileAgent({selectedMarketSources,customGradeFilter,
           const session=await api<{synthetic_demo?:boolean}>("bootstrap",{},step.signal);if(session.synthetic_demo)throw Error("This route requires a connected catalog session.");
           const [saved,chats,current]=await Promise.all([api<Bookmark[]>("bookmark-list",{},step.signal),api<ConversationSummary[]>("chat-list",{},step.signal),desired?api<Conversation>("chat-get",{id:desired},step.signal):Promise.resolve(null)]);
           if(mine!==generation.current||c.signal.aborted)return;
-          setBookmarks(saved);setBookmarksLoaded(true);setBookmarkUnverified(false);setHistory(chats);setThread(current);threadRef.current=current;if(current){hydrate(current,true);setTypedBudget(shared.chatPriceCap(current.messages));}else{setBudget(null);setBudgetCurrency(null);setGradePreference("");flow.setCountry("HK");flow.setRegion("");}if(current&&(!browsingBeta||readOnlyOffers)){
+          setBookmarks(saved);setBookmarksLoaded(true);setBookmarkUnverified(false);setHistory(chats);setThread(current);threadRef.current=current;if(current){hydrate(current,true);setTypedBudget(current.shopper_request?.budget??null);}else{setBudget(null);setBudgetCurrency(null);setGradePreference("");flow.setCountry("HK");flow.setRegion("");}if(current&&(!browsingBeta||readOnlyOffers)){
             const resume=shared.researchResumeContext(current);
             if(resume){
               try{
@@ -187,7 +189,6 @@ export default function useMobileAgent({selectedMarketSources,customGradeFilter,
   }
   async function agentTurn(text:string,gradeKept=false):Promise<boolean>{
     clearCurrent();let answered=false;
-    const cap=shared.typedPriceCap(text);if(cap&&canAct())setTypedBudget(cap);
     if(canAct())setSending({text,after:threadRef.current?.messages.length??0});
     try{await task("agent",async(signal,current)=>{
       let active=threadRef.current;
@@ -283,7 +284,7 @@ export default function useMobileAgent({selectedMarketSources,customGradeFilter,
     researchUrlContext.current={cardId:value.card_id,urls:productUrls};
     // Explicit chat instructions still choose their requested search. A new grade filter
     // supersedes an inherited PSA preference for a refresh or historical lookup.
-    const grade=requestedGrade??(customGradeFilter?customGradeFilter.researchGrade||"":shared.gradeForResearch({cardId:value.card_id,draft,currentCardId:card?.card_id,researchCardId:flow.research?.card_id,currentGrade:flow.grade,restored:restoredResearchAnchor,preferences:threadRef.current?.workspace?.result?.preferences,typedGrade:typedGrade.current}));
+    const grade=requestedGrade??(requestedGradeFor(customGradeFilter&&{customGrade:true,researchGrade:customGradeFilter.researchGrade},shared.gradeForResearch({cardId:value.card_id,draft,currentCardId:card?.card_id,researchCardId:flow.research?.card_id,currentGrade:flow.grade,restored:restoredResearchAnchor,preferences:threadRef.current?.workspace?.result?.preferences,typedGrade:typedGrade.current})));
     flow.setGrade(grade);setRestoredResearchAnchor(false);setDraft(null);setCard(value);setCertificate("");setSheet("compare");setError("");
     const query=shared.cardResearchQuery(value,grade?`PSA ${grade}`:"");
     if(!checkShopify||card?.card_id!==value.card_id)shopify.reset();

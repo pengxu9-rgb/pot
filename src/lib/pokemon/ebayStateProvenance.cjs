@@ -48,7 +48,7 @@ const chatKeys=['id','version','title','createdAt','updatedAt','expiresAt','mess
 const workspaceKeys=['id','version','expiresAt','session','result','next_step','savedDecision','needsReconfirmation','limit'];
 function supportedRoot(body,kind,id){
  if(!plain(body)||body.id!==id)return false;
- if(kind==='chats')return chatKeys.every(k=>Object.hasOwn(body,k))&&Object.keys(body).every(k=>[...chatKeys,'commerceAnchor','commercePending','researchResume','pendingTextNotice','confirmationInvalidatedByFailure','ebayDeletionReviewRequired'].includes(k))&&
+ if(kind==='chats')return chatKeys.every(k=>Object.hasOwn(body,k))&&Object.keys(body).every(k=>[...chatKeys,'commerceAnchor','commercePending','researchResume','shopperRequest','pendingTextNotice','confirmationInvalidatedByFailure','ebayDeletionReviewRequired'].includes(k))&&
   Number.isSafeInteger(body.version)&&body.version>=0&&typeof body.title==='string'&&Array.isArray(body.messages)&&times(body);
  if(kind==='workspaces')return workspaceKeys.every(k=>Object.hasOwn(body,k))&&Object.keys(body).every(k=>[...workspaceKeys,'confirmationInvalidatedByFailure','ebayDeletionReviewRequired'].includes(k))&&
   Number.isSafeInteger(body.version)&&body.version>=0&&Number.isFinite(body.expiresAt)&&Number.isInteger(body.limit)&&body.limit>=1&&body.limit<=50;

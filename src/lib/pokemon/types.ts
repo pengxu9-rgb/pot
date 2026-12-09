@@ -102,6 +102,8 @@ export type Conversation = {
   messages:ChatMessage[];busy:boolean;workspace:Workspace|null;requiresRestart:boolean;
   target:Workspace["saved_decision"];
   research_resume?:{event_id:string;card_id:string;grade_filter:string};
+  // What the shopper asked for in this chat, read by the server from their own words (shopperRequest.cjs).
+  shopper_request?:{schema:"pot.shopper_request.v1";grade:string|null;budget:{minor:number;currency:string}|null;from_message:string|null};
 };
 export type ConversationSummary = Pick<Conversation,"id"|"title"|"updatedAt"|"expiresAt"> & {unavailable?:true};
 export type Bookmark = {

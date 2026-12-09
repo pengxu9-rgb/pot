@@ -1,7 +1,6 @@
 "use strict";
 const { commerceIntent, catalogLanguageQuery, catalogQuery, questionlessQuery, cardResearchQuery, researchGradeFilter, asksPriceHistory, asksCurrentPriceHistory } = require("./commerceChat.cjs");
 const { catalogChatRequest } = require("./catalogChatRequest.cjs");
-const { typedPriceCap } = require("./broadShoppingIntent.cjs");
 function catalogSearchCommand(value){
   if(typeof value!=="string")return null;
   const text=value.normalize("NFKC").trim();
@@ -283,19 +282,6 @@ function altArtAnswer(text, cards) {
   return parts.join(" ");
 }
 
-// Walkthrough 9 (2026-12-09): "under $1500" typed in a chat was gone after a reload ("Budget · Not set"). The chat's
-// own messages are kept, so the limit is read back from them: the last price limit the shopper typed, unless the
-// saved preferences were applied after it (they replace a typed limit, as when the chat is open).
-function chatPriceCap(messages) {
-  if (!Array.isArray(messages)) return null;
-  let cap = null;
-  for (const m of messages) {
-    if (m?.role === "user" && typeof m.text === "string") cap = typedPriceCap(m.text) || cap;
-    else if (m?.role === "assistant" && typeof m.text === "string" && m.text.startsWith("I’ve updated your preferences")) cap = null;
-  }
-  return cap;
-}
-
 const BUYING_ADVICE = "For this printing, compare listings in the same grade and check the seller’s photos and description before deciding.";
 function currentPrintingReminder(text) {
   return /^(?:(?:提醒我(?:一下)?[, ]*)?(?:这张|這張)(?:卡)?是(?:哪一版|哪个版本|哪個版本)|(?:呢張)(?:卡)?係邊(?:一)?版|(?:remind me[, ]+)?(?:which|what) (?:set|printing|version) (?:is this(?: card)?|this (?:is|was)(?: from)?)|このカードはどの版(?:ですか)?)[?!.。]*$/iu.test(text.normalize('NFKC').trim());
@@ -372,4 +358,4 @@ function refersToCard(query, card) {
 function clearSettling(message) {
   return typeof message === "string" && /still settling/.test(message) ? "" : message;
 }
-module.exports = { chatPriceCap, altArtAnswer, typedPriceCap, answerHasCards, messageLanguage, chatLanguage, localize, typedPsaGrade, withoutPsaGrade, keptGrade, INVALID_GRADE_NOTICE, requestedStandaloneGrade, gradeOnlyChange, unsupportedAsk, unsupportedAnswer, priceHistoryNote, BUYING_ADVICE, buyingAdviceAboutCard, currentPrintingReminder, withdrawsGrade, gradeRange, UNSUPPORTED_TEXT, UNSUPPORTED_TEXT_NO_LISTINGS, gradeNotice, gradeOnlyNotice, relaxedNamesPrinting, boundedTurn, recordsOwnTurn, abortableSleep, TURN_TIMEOUT_TEXT, TURN_NOT_RECORDED_TEXT, clearSettling, settleConversation, refersToCard, asksPriceHistory, asksCurrentPriceHistory, questionlessQuery, PRICE_HISTORY_NOTE, WELCOME_RESEARCH, previewScope, researchResumeContext, researchShortcutCard, catalogSearchCommand, savedBudget, hasBudget, budgetFormDraft, budgetMinorFromDraft, nativePsaGrade, requestedResearchGrade, gradeForResearch, urlsForResearch, mutationReady, visibleOffers, money, selectionRequest, sameEvidence, commerceIntent, catalogQuery, cardResearchQuery };
+module.exports = { altArtAnswer, answerHasCards, messageLanguage, chatLanguage, localize, typedPsaGrade, withoutPsaGrade, keptGrade, INVALID_GRADE_NOTICE, requestedStandaloneGrade, gradeOnlyChange, unsupportedAsk, unsupportedAnswer, priceHistoryNote, BUYING_ADVICE, buyingAdviceAboutCard, currentPrintingReminder, withdrawsGrade, gradeRange, UNSUPPORTED_TEXT, UNSUPPORTED_TEXT_NO_LISTINGS, gradeNotice, gradeOnlyNotice, relaxedNamesPrinting, boundedTurn, recordsOwnTurn, abortableSleep, TURN_TIMEOUT_TEXT, TURN_NOT_RECORDED_TEXT, clearSettling, settleConversation, refersToCard, asksPriceHistory, asksCurrentPriceHistory, questionlessQuery, PRICE_HISTORY_NOTE, WELCOME_RESEARCH, previewScope, researchResumeContext, researchShortcutCard, catalogSearchCommand, savedBudget, hasBudget, budgetFormDraft, budgetMinorFromDraft, nativePsaGrade, requestedResearchGrade, gradeForResearch, urlsForResearch, mutationReady, visibleOffers, money, selectionRequest, sameEvidence, commerceIntent, catalogQuery, cardResearchQuery };

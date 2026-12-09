@@ -9,7 +9,7 @@ const {spawnSync}=require('node:child_process');
 const {askedFirst}=require('../src/lib/pokemon/rarityMark.cjs');
 const {rarityLabel,isAltArt}=require('../src/lib/pokemon/rarityLabel.cjs');
 const {conversationText}=require('../src/lib/pokemon/conversationText.cjs');
-const {typedPriceCap}=require('../src/lib/pokemon/broadShoppingIntent.cjs');
+const {typedBudget:typedPriceCap}=require('../src/lib/pokemon/shopperRequest.cjs');
 const {createConversationService}=require('../src/lib/pokemon/conversations.cjs');
 const {createPrivateCollectorWorkspace,createMemoryStore}=require('../src/lib/pokemon/vendor/privateCollector.cjs');
 const {createCollectorClient}=require('../src/lib/pokemon/vendor/collectorClient.cjs');
@@ -74,13 +74,17 @@ test('the set is not borrowed when the number, the list or the message says othe
   assert.equal(reply('Umbreon VMAX 215/203',mixed),'reply','the list spans two sets');
 });
 
-test('one US dollar amount with a bound is the chat\'s price limit; anything else is none',()=>{
+// Walkthrough 10 (2026-12-09): a limit in another currency ("under ¥50,000") counts too, in its own currency.
+test('one amount in a named currency with a bound is the chat\'s price limit; anything else is none',()=>{
   assert.deepEqual(typedPriceCap('Umbreon VMAX alt art Evolving Skies PSA 9 under $1500'),{minor:150000,currency:'USD'});
   assert.deepEqual(typedPriceCap('Charizard up to 1,500 USD'),{minor:150000,currency:'USD'});
   assert.deepEqual(typedPriceCap('Mew ex $40 or less'),{minor:4000,currency:'USD'});
   assert.deepEqual(typedPriceCap('budget $300 for Pikachu'),{minor:30000,currency:'USD'});
   assert.deepEqual(typedPriceCap('Gengar under $99.5'),{minor:9950,currency:'USD'});
-  for(const text of ['Pikachu $20','Pikachu under HK$500','between $100 and $200','PSA 10 under 1500','Pikachu under CA$40','Pikachu under 500 HKD'])
+  assert.deepEqual(typedPriceCap('Pikachu under HK$500'),{minor:50000,currency:'HKD'});
+  assert.deepEqual(typedPriceCap('Pikachu under CA$40'),{minor:4000,currency:'CAD'});
+  assert.deepEqual(typedPriceCap('Pikachu under 500 HKD'),{minor:50000,currency:'HKD'});
+  for(const text of ['Pikachu $20','between $100 and $200','PSA 10 under 1500','Pikachu under $20 or ¥3000'])
     assert.equal(typedPriceCap(text),null,text);
 });
 

@@ -62,6 +62,10 @@ function createCatalog({printings, answers}) {
         return p && {schema: "pokemon.collector-journey.v1", status: "accepted", target_intent: null,
           result: result({question, turns, cards: [p], status: "catalog_target_selected", task: "exact_coordinates", limit, selected: asCandidate(p)}), next_step: {field: "done", prompt: "Selected."}};
       }
+      if (action.type === "preferences") { // saved preferences applied in the chat: kept on the result, as the catalog does
+        const r = {...result({question, turns, cards: [], status: "followup_clarification_needed", task: "character_cards", limit}), preferences: action.preferences};
+        return {schema: "pokemon.collector-journey.v1", status: "accepted", target_intent: null, result: r, next_step: r.next_step};
+      }
       const said = action.type === "ask" ? action.question : action.text ?? "";
       const answer = answers.find(a => a.ask.test(said));
       if (!answer) return null;

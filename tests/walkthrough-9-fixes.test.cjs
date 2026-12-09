@@ -2,7 +2,7 @@
 // Walkthrough 9 (2026-12-09, live on walk8-48108e9b25ad): "Giratina V alt art Lost Origin PSA 10 under $800", then
 // "Which one is the alt art?"; and a reload of an Umbreon chat. Behaviour tests on the real functions.
 const test = require("node:test"), assert = require("node:assert/strict");
-const {altArtAnswer, chatPriceCap} = require("../src/lib/pokemon/mobileAgent.cjs");
+const {altArtAnswer} = require("../src/lib/pokemon/mobileAgent.cjs");
 const s = require("../src/lib/pokemon/shopifyCatalog.cjs");
 const {cardHubOffers} = require("../src/lib/pokemon/cardHubOffers.cjs");
 const {card, now, product} = require("./shopifyCatalogSamples.cjs");
@@ -33,15 +33,13 @@ test("only a question about the alt art is answered here; anything else still go
   assert.equal(altArtAnswer("Which one is the alt art?", []), null, "no cards shown");
 });
 
-test("a reloaded chat reads its typed price limit back from its own messages", () => {
-  const user = text => ({role: "user", text}), pot = text => ({role: "assistant", text});
-  assert.deepEqual(chatPriceCap([user("Umbreon VMAX alt art Evolving Skies PSA 9 under $1500"), pot("Here are 6 source-backed options…"),
-    user("That's too much. What about the Umbreon V 189/203?")]), {minor: 150000, currency: "USD"});
-  assert.deepEqual(chatPriceCap([user("Gengar under $300"), user("actually up to $450")]), {minor: 45000, currency: "USD"}, "the latest wins");
-  assert.equal(chatPriceCap([user("Gengar under $300"), pot("I’ve updated your preferences. Your saved cards stay in place.")]), null,
-    "applied preferences replace it, as in an open chat");
-  assert.equal(chatPriceCap([user("Gengar"), pot("under $300")]), null, "only the shopper's own words");
-  assert.equal(chatPriceCap(undefined), null);
+// The chat's price limit is now read by the server, message by message, and kept with the chat (tests/shopper-request.test.cjs).
+test("a reloaded chat keeps its typed price limit: the server folds each message into the chat's request", () => {
+  const {foldShopperRequest, afterPreferences, EMPTY} = require("../src/lib/pokemon/shopperRequest.cjs");
+  const fold = texts => texts.reduce((r, t) => foldShopperRequest(r, t), EMPTY).budget;
+  assert.deepEqual(fold(["Umbreon VMAX alt art Evolving Skies PSA 9 under $1500", "That's too much. What about the Umbreon V 189/203?"]), {minor: 150000, currency: "USD"});
+  assert.deepEqual(fold(["Gengar under $300", "actually up to $450"]), {minor: 45000, currency: "USD"}, "the latest wins");
+  assert.equal(afterPreferences(foldShopperRequest(EMPTY, "Gengar under $300")).budget, null, "applied preferences replace it, as in an open chat");
 });
 
 test("a listing to check whose text names no grade says so when a grade was asked for", () => {
