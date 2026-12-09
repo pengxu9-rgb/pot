@@ -28,10 +28,22 @@ test("a price limit in any common currency, in that currency's own units (walkth
     // Second review: a dollar place named apart from the "$", more of the number after it, a weight.
     "under $800 Canadian", "under $800 (HK)", "under 800 dollars Canadian", "HK $800 or less", "S $300 or below", "港$800以下",
     "under $1 500", "under $2 000 total", "under $1.500", "under €1.500,00", "under $1500.999", "under $1,5000", "under $3 grand",
-    "under $1e3", "booster box under 5 pounds"])
+    "under $1e3", "booster box under 5 pounds",
+    // Third review: a comma-joined grade or card number, a floor or a range, money Pot does not read, "$" in Chinese text.
+    "皮卡丘 PSA10，800元以下", "no less than $500", "not under $500", "budget $200-300", "under $2-3k", "under $15 hundred",
+    "under $5000 MXN", "under $500 Macau", "想搵PSA10皮卡丘，$800以下"])
     assert.equal(R.typedBudget(text), null, text);
   assert.deepEqual(R.typedBudget("Charizard's PSA 10 under $500"), {minor: 50000, currency: "USD"});
   assert.deepEqual(R.typedBudget("under 800 US dollars"), {minor: 80000, currency: "USD"});
+  for (const [text, minor, currency = "USD"] of [["帮我找日版PSA10，300美元以下的卡", 30000], ["Pikachu 025/165，500美元以内", 50000],
+    ["PSA 10s under $300", 30000], ["can I get a Charizard PSA 10 under $500", 50000], ["looking for 90s Charizard under $500", 50000],
+    ["under $500 USD", 50000], ["¥50000 JPY or less", 50000, "JPY"], ["under €500 EUR", 50000, "EUR"], ["lower it to $1000", 100000],
+    ["change my budget to $1000", 100000], ["$1000 at most", 100000], ["nothing over $1000", 100000], ["预算改成1000美元", 100000],
+    ["PSA 10 $500 max", 50000], ["Mew no more than ₩300,000", 300000, "KRW"]])
+    assert.deepEqual(R.typedBudget(text), {minor, currency}, text);
+  for (const text of ["PSA 8 or below", "PSA 9以下", "up to 3 copies", "no more than 3 cards", "3枚まで", "最多3张", "2016年まで", "PSA 10s under $300"])
+    assert.equal(R.limitUnread(text), false, text);
+  for (const text of ["forget the budget", "no budget", "不要预算"]) assert.equal(R.limitWithdrawn(text), true, text);
 });
 
 test("each message folds into the chat's request: the latest grade and limit win; a withdrawal clears the grade", () => {
@@ -88,7 +100,11 @@ test("the chat's own limit guards an order, as the hub shows it; otherwise the s
   const typed = (minor, currency = "USD") => ({...R.EMPTY, budget: {minor, currency}});
   assert.throws(() => assertBudget(doc(typed(15000)), saved(null), review), /order_budget_exceeded/, "no saved budget, typed $150");
   assert.throws(() => assertBudget(doc(typed(15000)), saved(99999), review), /order_budget_exceeded/, "the typed limit is newer");
-  assert.doesNotThrow(() => assertBudget(doc(typed(20000)), saved(10000), review));
+  // A typed limit only tightens: the saved one still applies (third review: a misread typed limit let a $5,000 order
+  // through a $300 saved budget).
+  assert.throws(() => assertBudget(doc(typed(20000)), saved(10000), review), /order_budget_exceeded/, "the saved one still applies");
+  assert.throws(() => assertBudget(doc(typed(1030000)), saved(15000), review), /order_budget_exceeded/, "a misread typed limit cannot loosen");
+  assert.doesNotThrow(() => assertBudget(doc(typed(20000)), saved(30000), review));
   assert.throws(() => assertBudget(doc(typed(50000, "JPY")), saved(null), review), /order_budget_currency/);
   assert.throws(() => assertBudget(doc(R.EMPTY), saved(15000), review), /order_budget_exceeded/, "none typed: the saved one");
   assert.doesNotThrow(() => assertBudget({...doc(undefined), messages: doc(undefined).messages}, saved(null), review), "neither");

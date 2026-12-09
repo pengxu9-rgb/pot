@@ -12,7 +12,7 @@ const SCHEMA = "pot.shopper_request.v1";
 const EMPTY = Object.freeze({schema: SCHEMA, grade: null, budget: null, from_message: null});
 
 const number = String.raw`(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?`;
-// Each currency as shoppers write it. "$" alone is US dollars; "¥" alone is yen unless the text names renminbi.
+// Each currency as shoppers write it. A bare "$" is US dollars and a bare "¥" yen, except in Chinese text (below).
 const CURRENCIES = [
   ["HKD", String.raw`hk\$|hkd\s*\$?`, String.raw`hkd|hk dollars?|港币|港幣|港元|蚊`],
   ["CAD", String.raw`ca?\$|cad\s*\$?`, String.raw`cad|canadian dollars?`],
@@ -28,66 +28,103 @@ const CURRENCIES = [
   ["GBP", String.raw`gbp\s*£?|£`, String.raw`gbp`],
   ["KRW", String.raw`krw\s*₩?|₩`, String.raw`krw|원(?!\p{Script=Hangul})`],
 ];
+// The amount must stand alone: "PSA10，300美元" is not 10,300 (third review).
 const AMOUNT = new RegExp(CURRENCIES.map(([code, pre, post]) =>
-  String.raw`(?<![a-z])(?<${code}_a>(?:${pre}))\s*(?<${code}_n>${number})|(?<![\d.,])(?<${code}_m>${number})\s*(?<${code}_b>${post})(?![a-z'’])`).join("|"), "gu");
-// Any currency named anywhere else in the text: "$800 HKD" is not US$800 (pot#117 review).
-const NAMED = new RegExp(String.raw`(?<![a-z])(?:${CURRENCIES.map(([, pre, post]) => `${pre}|${post}`).join("|")})(?![a-z'’])`, "gu");
-// "¥5万", "$1.5k", "$3 grand": an amount the parser would read short.
-const SCALED = /^\s*(?:[万萬千亿億]|k(?![a-z])|m(?![a-z])|mil(?:lion)?(?![a-z])|thousand|grand|bn(?![a-z])|billion|lakh)/u;
-// "$1 500", "€1.500", "$1500.999", "$1e3": more of the number follows what was read.
-const NUMBER_GOES_ON = /^(?:\d|[.,]\d|\s\d{3}(?!\d)|e\d)/u;
-// A place whose money is also "$" or "dollars", named anywhere ("HK $800", "$800 Canadian"): not US dollars.
-const DOLLAR_PLACE = /(?<![a-z'’])(?:hk|hong ?kong|ca|can|canad[a-z]*|au|aus|aussie|australi[a-z]*|sg|s|sing|singapor[a-z]*|nz|new ?zealand|kiwi|nt|taiwan[a-z]*)(?![a-z])|港|台|新加坡|加拿大|澳|纽|紐/u;
-// The shopper meant a price limit: a limit word with a number beside it, read or not.
-const LIMIT_WORDS = String.raw`(?:under|below|less than|lower than|up to|at most|no more than|no higher than|max(?:imum)?|budget(?: is| of)?|预算|預算|予算|最多|不超[过過]|低[于於]|不到)`;
-const CURRENCY_MARK = String.raw`(?:(?:us|hk|ca|au|nz|sg|nt|[sac])?\s?[$¥￥€£₩]|(?:usd|hkd|jpy|eur|gbp|krw|cad|aud|sgd|nzd|twd|cny|rmb)\s?)`;
-const MEANT_LIMIT = new RegExp(String.raw`(?<![a-z])${LIMIT_WORDS}\s*:?\s*${CURRENCY_MARK}?\s*\d|\d[\d,.]*\s*[^\s\d]{0,6}\s*(?:以下|以内|以內|まで|이하|미만|or less|or under|or below)`, "u");
+  String.raw`(?<![a-z])(?<${code}_a>(?:${pre}))\s*(?<${code}_n>${number})|(?<![\d.,/a-z])(?<${code}_m>${number})\s*(?<${code}_b>${post})(?![a-z'’])`).join("|"), "gu");
+const tokens = code => { const [, pre, post] = CURRENCIES.find(c => c[0] === code); return new RegExp(String.raw`(?<![a-z])(?:${pre}|${post})(?![a-z'’])`, "gu"); };
+// Money Pot does not read, named as such: no limit rather than a guess.
+const OTHER = String.raw`mxn|pesos?|mop|patacas?|myr|ringgit|rm(?=\s?\d)|thb|baht|php|idr|rupiah|inr|rupees?|vnd|chf|francs?`;
+// Any currency named apart from the amount ("$800 HKD", "$500 MXN"); a code that agrees with the sign is fine ("$500 USD").
+const NAMED = new RegExp(String.raw`(?<![a-z])(?:${CURRENCIES.map(([, pre, post]) => `${pre}|${post}`).join("|")}|${OTHER})(?![a-z'’])`, "gu");
+// "¥5万", "$1.5k", "$3 grand", "$15 hundred": an amount the parser would read short.
+const SCALED = /^\s*(?:[万萬千百亿億]|k(?![a-z])|m(?![a-z])|mil(?:lion)?(?![a-z])|hundred|thousand|grand|bn(?![a-z])|billion|lakh)/u;
+// "$1 500", "€1.500", "$1500.999", "$1e3", "$200-300": more of the number, or a range, follows what was read.
+const NUMBER_GOES_ON = /^(?:\d|[.,]\d|\s\d{3}(?!\d)|e\d|\s*[-–~〜～到至]\s*\$?\d)/u;
+// A place whose money is also "$" or "dollars", written next to it ("HK $800", "$800 Canadian", "港$800").
+const PLACE = String.raw`hk|hong ?kong|ca|canad[a-z]*|au|aus|aussie|australi[a-z]*|sg|s|singapor[a-z]*|nz|new ?zealand|kiwi|nt|taiwan[a-z]*|macau|macao|malaysian?|mexican?`;
+const PLACE_BEFORE = new RegExp(String.raw`(?:(?<![a-z'’])(?:${PLACE})|港|台|新加坡|加拿大|澳|纽|紐)\s?$`, "u");
+const PLACE_AFTER = new RegExp(String.raw`^\s*(?:\(\s*)?(?:dollars?\s+)?(?:${PLACE})(?![a-z])`, "u");
+// A floor or an exclusion is no cap: "no less than $500", "not under $500", "at least $500", "over $500".
+const NOT_A_CAP = /(?:\b(?:no|not|never|don['’]?t want(?: anything)?)\s+(?:\w+\s+)?(?:less than|lower than|under|below|cheaper than)\s*M|(?<!\b(?:no|not|nothing)\s)\b(?:at least|over|above|more than|minimum|min|starting at|from)\s*M|M\s*(?:\+|or more|or above|or higher|and up|以上))/u;
 const BOUNDS = [
-  /(?:at or below|no more than|no higher than|at most|up to|不超[过過]|不高[于於]|最多|<=|≤)\s*M/u,
-  /M\s*(?:or less|or lower|or below|or under|及以下|以下|以[内內]|まで)/u,
-  /(?:less than|lower than|below|under|低[于於]|小[于於]|不到|少[于於]|<)\s*M/u,
-  /(?:\bbudget(?: is| of)?|\bmax(?:imum)?|预算|預算|予算)\s*:?\s*M/u,
+  /(?:at or below|no more than|not more than|no higher than|at most|up to|不超[过過]|不高[于於]|最多|<=|≤)\s*M/u,
+  /M\s*(?:or less|or lower|or below|or under|at most|max(?:imum)?|及以下|以下|以[内內]|まで)/u,
+  /(?:less than|lower than|below|under|nothing over|低[于於]|小[于於]|不到|少[于於]|<)\s*M/u,
+  /(?:\b(?:budget|price limit|limit|cap)(?: is| of| at| to| now| is now)?(?: now)?|\bmax(?:imum)?|预算|預算|予算|上限)\s*:?\s*(?:[改调調降提升]?[成到为為至]\s*)?M/u,
   /M\s*(?:max(?:imum)?|budget)\b/u,
+  /\b(?:lower|reduce|raise|increase|drop|bring|change|set|cap|keep)\b[^.!?。]{0,24}\b(?:to|at|under)\s*M/u,
   /M\s*(?:이하|미만|까지)/u,
 ];
 const digits = currency => new Intl.NumberFormat("en-US", {style: "currency", currency}).resolvedOptions().maximumFractionDigits;
+// A full-width comma separates words ("PSA10，300美元以下" is PSA 10 and US$300), never digit groups.
+const normal = input => input.replace(/[，、]/gu, ", ").normalize("NFKC").toLowerCase().replace(/\s+/gu, " ");
+const chineseOnly = text => /\p{Script=Han}/u.test(text) && !/[\p{Script=Hiragana}\p{Script=Katakana}]/u.test(text);
 
 // One amount, in one named currency, with a limit word beside it ("under $1500", "¥50,000以下", "budget HK$800"), is the
-// shopper's price limit. Two amounts, an amount with no currency, or one with no limit word give none.
+// shopper's price limit. Anything that could mean another amount, another currency or no cap gives none: a wrong limit
+// is worse than none.
 function typedBudget(input) {
   if (typeof input !== "string" || input.length > 2000) return null;
-  let text = input.normalize("NFKC").toLowerCase().replace(/\s+/gu, " ");
+  let text = normal(input);
   const found = [...text.matchAll(AMOUNT)];
   if (found.length !== 1) return null;
   const [m] = found, groups = Object.entries(m.groups).filter(([, v]) => v !== undefined);
   let currency = groups[0][0].slice(0, 3);
+  const signed = groups.some(([k]) => k.endsWith("_n")), said = m[0].trim();
   const amount = groups.find(([k]) => k.endsWith("_n") || k.endsWith("_m"))[1];
-  const rest = text.slice(0, m.index) + " " + text.slice(m.index + m[0].length), after = text.slice(m.index + m[0].length);
-  if (SCALED.test(after) || /\d[\s.,]?$/u.test(text.slice(0, m.index))) return null;
-  if ((groups.some(([k]) => k.endsWith("_n"))) && NUMBER_GOES_ON.test(after)) return null;
-  if (currency === "USD" && !/^(?:us\$|usd)/u.test(m[0].trim()) && !/(?:us dollars?|usd|美元|美金)$/u.test(m[0].trim()) && DOLLAR_PLACE.test(text)) return null;
-  // A bare "¥" in Chinese text with no kana may be yuan or yen: none. Renminbi named with it is yuan.
-  if (currency === "JPY" && /^[¥￥]/u.test(m[0].trim())) {
-    if (/人民币|人民幣|(?<![a-z])(?:rmb|cny)(?![a-z])/u.test(rest)) currency = "CNY";
-    else if (/\p{Script=Han}/u.test(text) && !/[\p{Script=Hiragana}\p{Script=Katakana}]/u.test(text)) return null;
+  const before = text.slice(0, m.index), after = text.slice(m.index + m[0].length);
+  if (SCALED.test(after) || signed && NUMBER_GOES_ON.test(after)) return null;
+  // "1 500 dollars": a short number group just before; a grade or card number there is fine ("PSA 10 $500 max").
+  if (/(?:^|[^\p{L}\d#/])\d{1,3}[\s.,]$/u.test(before) && !/(?:psa|bgs|cgc|grade)\s*\d{1,2}\s$/u.test(before)) return null;
+  // A bare "$", "¥" or "元" in Chinese text may be local money (HK$, NT$, yuan): none, unless the currency is named.
+  if (/^[$¥￥]/u.test(said) || /^\d[\d,.]*\s*元$/u.test(said)) {
+    if (currency === "JPY" && /人民币|人民幣|(?<![a-z])(?:rmb|cny)(?![a-z])/u.test(before + after)) currency = "CNY";
+    else if (chineseOnly(text) && !tokens(currency).test((before + after).replace(/[$¥￥]/gu, " "))) return null;
   }
-  if (currency !== "CNY" || !/[¥￥]/u.test(m[0])) { NAMED.lastIndex = 0; if (NAMED.test(rest)) return null; }
+  if (currency === "USD" && !/^(?:us\$|usd)/u.test(said) && !/(?:us dollars?|usd|美元|美金)$/u.test(said) &&
+      (PLACE_BEFORE.test(before) || PLACE_AFTER.test(after))) return null;
+  const rest = (before + " " + after).replace(tokens(currency), " ").replace(currency === "CNY" ? /人民币|人民幣/gu : /$^/u, " ");
+  NAMED.lastIndex = 0;
+  if (NAMED.test(rest)) return null;
   const [whole, fraction = ""] = amount.replaceAll(",", "").split(".");
   const places = digits(currency);
   if (fraction.length > places) return null;
   const minor = Number(whole + fraction.padEnd(places, "0"));
   if (!Number.isSafeInteger(minor) || minor <= 0 || minor > 1e12) return null;
-  text = text.slice(0, m.index) + "M" + text.slice(m.index + m[0].length);
+  // The limit words around it, with a code that agrees left out ("¥50000 JPY or less").
+  const plain = part => part.replace(tokens(currency), " ").replace(/ {2,}/gu, " ");
+  text = plain(before).trimEnd() + " M " + plain(after).trimStart();
+  if (NOT_A_CAP.test(text)) return null;
   return BOUNDS.some(pattern => pattern.test(text)) ? {minor, currency} : null;
 }
 
-// A price limit the shopper wrote that could not be read safely ("under $800 Canadian", "under 1500"): Pot says so and
-// the chat keeps no limit of its own, rather than an older one or a wrong one (pot#117 review).
+// A price limit the shopper meant but that could not be read safely: an amount with a currency and limit wording, or a
+// changed budget. Pot says so and the chat keeps no limit of its own, rather than an older or a wrong one. Grades and
+// quantities ("PSA 8 or below", "up to 3 copies") are not prices.
+const CURRENCY_AMOUNT = new RegExp(String.raw`(?:[$¥￥€£₩]|(?<![a-z])(?:usd|hkd|jpy|eur|gbp|krw|cad|aud|sgd|nzd|twd|cny|rmb|${OTHER})(?![a-z]))\s*\d|\d[\d,.]*\s*(?:dollars?|yen|euros?|円|元|美元|美金|港币|港幣|日元|원(?!\p{Script=Hangul})|(?<![a-z])(?:usd|hkd|jpy|eur|gbp|krw|cad|aud|sgd|nzd|twd|cny|rmb|${OTHER})(?![a-z]))`, "u");
+const LIMIT_WORDING = /\b(?:under|below|less than|lower|up to|at most|more than|over|max(?:imum)?|budget|limit|cap|reduce|raise|increase|or less|or under|or below)\b|以下|以内|以內|まで|预算|預算|予算|上限|最多|不超|이하|미만|까지/u;
+// "under 1500": a limit word and a price-sized number with no currency. Not a grade or a count ("PSA 9 or below", "under 10 cards").
+const BARE_LIMIT = /(?<![a-z])(?:under|below|less than|budget(?: is| of)?|up to|at most|no more than|max(?:imum)?|预算|預算|予算|不超[过過])\s*:?\s*\d{2,}(?![\d,.]*\s*(?:copies|copy|cards?|pieces?|slabs?|packs?|boxes|hp|枚|张|張|个|個|年|%))/u;
+const WITHDRAWN = /\b(?:forget|ignore|drop|remove|clear|cancel|no|without(?: a| any)?)\s+(?:the\s+|my\s+|a\s+|any\s+)?(?:budget|price limit|price cap|limit)\b|不要预算|取消预算|沒有預算|没有预算|予算なし/u;
 function limitUnread(input) {
   if (typeof input !== "string" || input.length > 2000 || typedBudget(input)) return false;
-  return MEANT_LIMIT.test(input.normalize("NFKC").toLowerCase().replace(/\s+/gu, " "));
+  const text = normal(input);
+  if (WITHDRAWN.test(text)) return false;
+  return CURRENCY_AMOUNT.test(text) && LIMIT_WORDING.test(text) || BARE_LIMIT.test(text);
 }
+const limitWithdrawn = input => typeof input === "string" && input.length <= 2000 && WITHDRAWN.test(normal(input));
 const LIMIT_UNREAD_NOTICE = "I couldn’t read a price limit from that, so this chat has no limit of its own now. Write it with its currency, like “under $800” or “under HK$800”.";
+
+// Every limit in force for an order, in order (the chat's own, then the saved one): the first it fails is the issue. A
+// typed limit only ever adds a check; the saved one still applies, so a misread typed limit cannot loosen an order.
+function orderBudgetIssue(limits, amount) {
+  for (const limit of limits) {
+    if (!limit) continue;
+    if (limit.currency !== amount.currency) return "order_budget_currency";
+    if (amount.minor > limit.minor) return "order_budget_exceeded";
+  }
+  return "";
+}
 
 // The grade this message asks for, given the grade in force before it: a kept PSA grade replaces it; a withdrawal, a range
 // or an exclusion clears it (""); anything else leaves it. Same rules as the phone chat's own reading of a message.
@@ -116,7 +153,7 @@ const current = request => valid(request) ? request : EMPTY;
 function foldShopperRequest(previous, text, {messageId = null, savedGrade = ""} = {}) {
   const before = current(previous);
   const grade = gradeAfter(text, before.grade ?? savedGrade);
-  const budget = typedBudget(text), unread = !budget && limitUnread(text);
+  const budget = typedBudget(text), unread = !budget && (limitUnread(text) || limitWithdrawn(text));
   if (grade === undefined && !budget && !(unread && before.budget)) return before;
   return {schema: SCHEMA, grade: grade === undefined ? before.grade : grade, budget: budget || (unread ? null : before.budget), from_message: messageId};
 }
@@ -140,4 +177,4 @@ function chatShopperRequest(doc) {
   return request;
 }
 
-module.exports = {SCHEMA, EMPTY, LIMIT_UNREAD_NOTICE, limitUnread, chatShopperRequest, typedBudget, gradeAfter, foldShopperRequest, afterPreferences, validShopperRequest: valid, currentShopperRequest: current};
+module.exports = {SCHEMA, EMPTY, LIMIT_UNREAD_NOTICE, limitUnread, limitWithdrawn, orderBudgetIssue, chatShopperRequest, typedBudget, gradeAfter, foldShopperRequest, afterPreferences, validShopperRequest: valid, currentShopperRequest: current};

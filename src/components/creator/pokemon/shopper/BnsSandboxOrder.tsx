@@ -5,6 +5,7 @@ import s from "./ShopperOrders.module.css";
 import {usePartnerHandoff,type PartnerSelection,type PartnerOrderClaim} from "./PartnerHandoff";
 
 const { money } = require("@/lib/pokemon/mobileAgent.cjs");
+const { orderBudgetIssue } = require("@/lib/pokemon/shopperRequest.cjs");
 const { validOrderResult } = require("@/lib/pokemon/sandboxOrderContract.cjs");
 const {loadOrder, saveOrder, clearOrder, eventName, listingSummary, recordReceipt} = require("@/lib/pokemon/sandboxOrderRecovery.cjs");
 const {recordDeclined} = require("@/lib/pokemon/orderTimeline.cjs");
@@ -48,16 +49,16 @@ export function BnsSandboxResume({partition}:{partition:string}) {
   return <OrderForm key={row.review} partition={partition} review={row.review} quoteId={row.quote_id} amount={row.grand_total}/>;
 }
 
-export default function BnsSandboxOrder({partition, review, recipient, quote, selectionExpiresAt, clock, title, listing, partnerSelection, independentCheckout,conversationId,buyerBudget}:{
-  independentCheckout?:boolean;conversationId?:string;buyerBudget?:Money; partition:string; review: string; recipient: SandboxRecipient; quote: Quote["buyship"]; selectionExpiresAt?: string; clock: number; title: string; listing?:Pick<Offer,"native_id" | "source" | "title">; partnerSelection?:PartnerSelection;
+export default function BnsSandboxOrder({partition, review, recipient, quote, selectionExpiresAt, clock, title, listing, partnerSelection, independentCheckout,conversationId,buyerBudget,savedBudget}:{
+  independentCheckout?:boolean;conversationId?:string;buyerBudget?:Money;savedBudget?:Money; partition:string; review: string; recipient: SandboxRecipient; quote: Quote["buyship"]; selectionExpiresAt?: string; clock: number; title: string; listing?:Pick<Offer,"native_id" | "source" | "title">; partnerSelection?:PartnerSelection;
 }) {
   if (!quote.destination || !["US","HK"].includes(quote.destination.country)) return null;
   const expiresAt = Math.min(Date.parse(quote.expires_at), selectionExpiresAt ? Date.parse(selectionExpiresAt) : Infinity);
   return <OrderForm key={review} partition={partition} review={review} quoteId={quote.quote_id} amount={quote.grand_total}
-    fresh={{title,independentCheckout,conversationId,buyerBudget,listing:listingSummary(listing),partnerSelection,recipient,destination:quote.destination,variant:quote.variant_key,expiresAt,clock}}/>;
+    fresh={{title,independentCheckout,conversationId,buyerBudget,savedBudget,listing:listingSummary(listing),partnerSelection,recipient,destination:quote.destination,variant:quote.variant_key,expiresAt,clock}}/>;
 }
 
-type Fresh = {independentCheckout?:boolean;buyerBudget?:Money;conversationId?:string;partnerSelection?:PartnerSelection;title:string;listing?:SourceListing;recipient:SandboxRecipient;destination:{country:string;state?:string};variant?:string;expiresAt:number;clock:number};
+type Fresh = {independentCheckout?:boolean;buyerBudget?:Money;savedBudget?:Money;conversationId?:string;partnerSelection?:PartnerSelection;title:string;listing?:SourceListing;recipient:SandboxRecipient;destination:{country:string;state?:string};variant?:string;expiresAt:number;clock:number};
 export function OrderForm({partition,review,quoteId,amount,fresh,lastRead}:{
   partition:string;review:string;quoteId:string;amount:Money;fresh?:Fresh;lastRead?:{status:string;checked_at:number;partner?:{origin:string;requestId:string}};
 }) {
@@ -76,8 +77,9 @@ export function OrderForm({partition,review,quoteId,amount,fresh,lastRead}:{
   const other = !!row && row.review !== review;
   const saved = !other ? (memory ?? row) : null;
   const statusCheck = !!saved?.order_id;
-  const budgetIssue = !saved && fresh?.buyerBudget ? fresh.buyerBudget.currency !== amount.currency
-    ? "order_budget_currency" : amount.subunit_amount > fresh.buyerBudget.subunit_amount ? "order_budget_exceeded" : "" : "";
+  // The chat's own limit, then the saved one, as the server checks them: a typed limit only tightens.
+  const budgetIssue = !saved && fresh ? orderBudgetIssue([fresh.buyerBudget, fresh.savedBudget].map(b => b && {minor: b.subunit_amount, currency: b.currency}),
+    {minor: amount.subunit_amount, currency: amount.currency}) : "";
   const selectedListing=saved?.listing ?? fresh?.listing;
   const action = receipt?.payment?.next_action;
   const expiry = action ? Date.parse(action.expires_at) : 0;
