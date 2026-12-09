@@ -17,7 +17,14 @@ test("a price limit in any common currency, in that currency's own units (walkth
     "PSA 10 Charizard 201/165 under $3,000": {minor: 300000, currency: "USD"},
   };
   for (const [text, budget] of Object.entries(cases)) assert.deepEqual(R.typedBudget(text), budget, text);
+  assert.deepEqual(R.typedBudget("100,000원 이하"), {minor: 100000, currency: "KRW"});
+  assert.deepEqual(R.typedBudget("PSA 10 won't sell under $500"), {minor: 50000, currency: "USD"}, "\"won't\" is no currency");
   for (const text of ["under ¥50,000.5", "Charizard ¥50,000", "between ¥1000 and ¥2000", "Pikachu under 500"])
+    assert.equal(R.typedBudget(text), null, text);
+  // pot#117 review: an amount whose currency the text contradicts or scales is no limit, never a wrong one. "$800 HKD"
+  // read as US$800 would let an order through at about 7.8 times the shopper's limit.
+  for (const text of ["under $800 HKD", "under $800hkd", "under $800 (HKD)", "under $1500 CAD", "budget $50 SGD", "under 500 dollars HKD",
+    "不超过¥5万", "under ¥5万", "under $1.5k", "港币800元以下", "美金500元以下", "预算¥500"])
     assert.equal(R.typedBudget(text), null, text);
 });
 
@@ -66,7 +73,15 @@ test("the chat's own limit guards an order, as the hub shows it; otherwise the s
   assert.doesNotThrow(() => assertBudget(doc(typed(20000)), saved(10000), review));
   assert.throws(() => assertBudget(doc(typed(50000, "JPY")), saved(null), review), /order_budget_currency/);
   assert.throws(() => assertBudget(doc(R.EMPTY), saved(15000), review), /order_budget_exceeded/, "none typed: the saved one");
-  assert.doesNotThrow(() => assertBudget(doc(undefined), saved(null), review), "neither");
+  assert.doesNotThrow(() => assertBudget({...doc(undefined), messages: doc(undefined).messages}, saved(null), review), "neither");
+  assert.throws(() => assertBudget(doc(R.EMPTY), {result: {preferences: {budget_minor: 5000, currency: null}}}, review), /order_budget_currency/,
+    "a saved limit with no currency still refuses, as before");
+  // A chat from before the request was kept reads its limit back from its messages (pot#117 review).
+  const legacy = {...doc(undefined), messages: [{role: "user", id: "u1", text: "Gengar PSA 9 under $150"}, ...doc(undefined).messages]};
+  delete legacy.shopperRequest;
+  assert.throws(() => assertBudget(legacy, saved(null), review), /order_budget_exceeded/);
+  assert.deepEqual(R.chatShopperRequest(legacy).budget, {minor: 15000, currency: "USD"});
+  assert.equal(R.chatShopperRequest({messages: [{role: "user", text: "Gengar under $300"}, {role: "assistant", text: "I’ve updated your preferences. Your saved cards stay in place."}]}).budget, null);
 });
 
 test("the stored chat may carry its request (durable store whitelist)", () => {

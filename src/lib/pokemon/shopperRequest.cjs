@@ -28,13 +28,18 @@ const CURRENCIES = [
   ["KRW", String.raw`krw\s*₩?|₩`, String.raw`krw|won|원`],
 ];
 const AMOUNT = new RegExp(CURRENCIES.map(([code, pre, post]) =>
-  String.raw`(?<![a-z])(?<${code}_a>(?:${pre}))\s*(?<${code}_n>${number})|(?<![\d.,])(?<${code}_m>${number})\s*(?<${code}_b>${post})(?![a-z])`).join("|"), "gu");
+  String.raw`(?<![a-z])(?<${code}_a>(?:${pre}))\s*(?<${code}_n>${number})|(?<![\d.,])(?<${code}_m>${number})\s*(?<${code}_b>${post})(?![a-z'’])`).join("|"), "gu");
+// Any currency named anywhere else in the text: "$800 HKD" is not US$800 (pot#117 review).
+const NAMED = new RegExp(String.raw`(?<![a-z])(?:${CURRENCIES.map(([, pre, post]) => `${pre}|${post}`).join("|")})(?![a-z'’])`, "gu");
+// "¥5万", "$1.5k": an amount the parser would read short.
+const SCALED = /^\s*(?:[万萬千亿億]|k(?![a-z])|m(?![a-z])|mil(?:lion)?(?![a-z]))/u;
 const BOUNDS = [
   /(?:at or below|no more than|no higher than|at most|up to|不超[过過]|不高[于於]|最多|<=|≤)\s*M/u,
   /M\s*(?:or less|or lower|or below|or under|及以下|以下|以[内內]|まで)/u,
   /(?:less than|lower than|below|under|低[于於]|小[于於]|不到|少[于於]|<)\s*M/u,
   /(?:\bbudget(?: is| of)?|\bmax(?:imum)?|预算|預算|予算)\s*:?\s*M/u,
   /M\s*(?:max(?:imum)?|budget)\b/u,
+  /M\s*(?:이하|미만|까지)/u,
 ];
 const digits = currency => new Intl.NumberFormat("en-US", {style: "currency", currency}).resolvedOptions().maximumFractionDigits;
 
@@ -48,7 +53,14 @@ function typedBudget(input) {
   const [m] = found, groups = Object.entries(m.groups).filter(([, v]) => v !== undefined);
   let currency = groups[0][0].slice(0, 3);
   const amount = groups.find(([k]) => k.endsWith("_n") || k.endsWith("_m"))[1];
-  if (currency === "JPY" && /人民币|人民幣|\brmb\b|\bcny\b/u.test(text)) currency = "CNY";
+  const rest = text.slice(0, m.index) + " " + text.slice(m.index + m[0].length);
+  if (SCALED.test(text.slice(m.index + m[0].length))) return null;
+  // A bare "¥" in Chinese text with no kana may be yuan or yen: none. Renminbi named with it is yuan.
+  if (currency === "JPY" && /^[¥￥]/u.test(m[0].trim())) {
+    if (/人民币|人民幣|(?<![a-z])(?:rmb|cny)(?![a-z])/u.test(rest)) currency = "CNY";
+    else if (/\p{Script=Han}/u.test(text) && !/[\p{Script=Hiragana}\p{Script=Katakana}]/u.test(text)) return null;
+  }
+  if (currency !== "CNY" || !/[¥￥]/u.test(m[0])) { NAMED.lastIndex = 0; if (NAMED.test(rest)) return null; }
   const [whole, fraction = ""] = amount.replaceAll(",", "").split(".");
   const places = digits(currency);
   if (fraction.length > places) return null;
@@ -93,12 +105,15 @@ function foldShopperRequest(previous, text, {messageId = null, savedGrade = ""} 
 const afterPreferences = previous => current(previous).budget === null && current(previous).grade === null ? current(previous) :
   {...current(previous), grade: null, budget: null};
 
-// What the page and the order check use: the chat's own limit, else the saved one.
-function effectiveBudget(request, prefs) {
-  const own = current(request).budget;
-  if (own) return own;
-  return Number.isSafeInteger(prefs?.budget_minor) && prefs.budget_minor > 0 && /^[A-Z]{3}$/.test(prefs?.currency || "") ?
-    {minor: prefs.budget_minor, currency: prefs.currency} : null;
+// The chat's request; a chat from before it was kept is read back from its messages, as the page used to.
+function chatShopperRequest(doc) {
+  if (doc?.shopperRequest !== undefined) return current(doc.shopperRequest);
+  let request = EMPTY;
+  for (const m of Array.isArray(doc?.messages) ? doc.messages : []) {
+    if (m?.role === "user" && typeof m.text === "string" && !m.commerce) request = foldShopperRequest(request, m.text, {messageId: typeof m.id === "string" ? m.id : null});
+    else if (m?.role === "assistant" && typeof m.text === "string" && m.text.startsWith("I’ve updated your preferences")) request = afterPreferences(request);
+  }
+  return request;
 }
 
-module.exports = {SCHEMA, EMPTY, typedBudget, gradeAfter, foldShopperRequest, afterPreferences, effectiveBudget, validShopperRequest: valid, currentShopperRequest: current};
+module.exports = {SCHEMA, EMPTY, chatShopperRequest, typedBudget, gradeAfter, foldShopperRequest, afterPreferences, validShopperRequest: valid, currentShopperRequest: current};

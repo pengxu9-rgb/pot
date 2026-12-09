@@ -11,7 +11,7 @@ const {chatSummary}=require('./conversationNavigation.cjs');
 const {comparisonRecords}=require('./comparisonRecords.cjs');
 const {conversationText,explicitQuestion,titleSpecies,emptyResult}=require('./conversationText.cjs');
 const {keptGrade,withoutPsaGrade}=require('./chatGrade.cjs');
-const {foldShopperRequest,afterPreferences,currentShopperRequest}=require('./shopperRequest.cjs');
+const {foldShopperRequest,afterPreferences,chatShopperRequest}=require('./shopperRequest.cjs');
 const {catalogNames,namesNotice}=require('./chineseNames.cjs');
 const {catalogChatRequest}=require('./catalogChatRequest.cjs');
 // The chat's language is its latest typed message's (replyLanguage.cjs): a button press, or a message with no sign of
@@ -226,7 +226,7 @@ function createConversationService({workspace,authenticate,store,now=Date.now,re
     else if(current&&doc.requiresReconfirmation){current.saved_decision=null;current.needs_reconfirmation=true;}
     applyDeclinedSpecies(current,previousCatalogAnswer(doc.messages)?.declinedSpecies||[]);
     const researchResume=!busy?commerceHistory.resumeContext(doc):null;
-    return {...(researchResume?{research_resume:researchResume}:{}),shopper_request:copy(currentShopperRequest(doc.shopperRequest)),id:doc.id,version:doc.version,title:doc.title,createdAt:doc.createdAt,updatedAt:doc.updatedAt,expiresAt:doc.expiresAt,
+    return {...(researchResume?{research_resume:researchResume}:{}),shopper_request:copy(chatShopperRequest(doc)),id:doc.id,version:doc.version,title:doc.title,createdAt:doc.createdAt,updatedAt:doc.updatedAt,expiresAt:doc.expiresAt,
       messages:commerceHistory.publicMessages(copy(doc.messages)),busy,workspace:current,requiresRestart:!busy&&!current?.result&&!!doc.workspaceId,
       target:!busy&&!doc.pending&&!doc.requiresReconfirmation?copy(current?.saved_decision||null):null};
   }
@@ -287,8 +287,8 @@ function createConversationService({workspace,authenticate,store,now=Date.now,re
       const time=now(),messageId=randomUUID(),prefs=current?.result?.preferences;
       // The shopper's grade and price limit, read once from their own words and kept with the chat (shopperRequest.cjs).
       const typedWords=textMode||action.type==='ask'||action.type==='reply';
-      const shopperRequest=typedWords?foldShopperRequest(doc.shopperRequest,text,{messageId,savedGrade:prefs?.grade_company==='PSA'&&prefs.grade_value!=null?String(prefs.grade_value):''}):
-        currentShopperRequest(doc.shopperRequest);
+      const shopperRequest=typedWords?foldShopperRequest(chatShopperRequest(doc),text,{messageId,savedGrade:prefs?.grade_company==='PSA'&&prefs.grade_value!=null?String(prefs.grade_value):''}):
+        chatShopperRequest(doc);
       doc={...doc,version:doc.version+1,updatedAt:time,title:doc.messages.length?doc.title:text.slice(0,100),requiresReconfirmation:true,pending:true,pendingTextNotice:notice||null,commerceAnchor:null,researchResume:null,shopperRequest,
         // A message asked differently (grade kept, Chinese names) also records what the catalog was asked, for the next
         // turn's reading of this one.
@@ -317,7 +317,7 @@ function createConversationService({workspace,authenticate,store,now=Date.now,re
       reply.text=localize(reply.text,chatLanguage(doc.messages));
       doc={...doc,version:doc.version+1,updatedAt:now(),pending:null,pendingTextNotice:null,requiresReconfirmation:action.type!=='select'||current.needs_reconfirmation,
         // Saved preferences, once applied, replace the grade and limit typed before them, as the open chat does.
-        ...(action.type==='preferences'?{shopperRequest:afterPreferences(doc.shopperRequest)}:{}),
+        ...(action.type==='preferences'?{shopperRequest:afterPreferences(chatShopperRequest(doc))}:{}),
         messages:[...doc.messages,reply]};
       await putCatalogChat(user,doc);return view(await read(user,doc.id),current);
     } catch(error) {
