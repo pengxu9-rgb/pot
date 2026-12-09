@@ -52,6 +52,8 @@ function matchLine(offer, section, labels) {
       const rest = listedFields(e.missing_fields.filter(f => f !== "set_code" && f !== "collector_number"));
       return {tone: "check", text: `Set and number match ${platformLabel(offer.source)}’s product page${rest ? ` · check the ${rest}` : ""}`};
     }
+    // An eBay listing the hub read for this printing: its title named the card, set and number (ebayHubOffers.cjs).
+    if (offer?.ebay_title_match === true && !e) return {tone: "check", text: "The seller’s title names this card, set and number · check the photo for language, finish and edition"};
     const missing = listedFields(e?.missing_fields);
     return {tone: "check", text: missing ? `Check the ${missing}` : (labels[0] || "Needs a check before buying")};
   }

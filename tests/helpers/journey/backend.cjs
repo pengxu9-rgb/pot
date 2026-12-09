@@ -99,7 +99,10 @@ function createBackend({catalog, offers = {}, now = Date.now}) {
     }
     if (route === "catalog/search") { const cards = catalog.search(String(payload?.q || "")); return {status: 200, body: {query: payload?.q, total: cards.length, offset: 0, cards}}; }
     if (route.startsWith("commerce/")) return commerce(route.slice("commerce/".length), payload);
-    if (route === "ebay-invite-offers") return refuse("ebay_unavailable"); // the cross-card eBay panel is not scripted yet
+    if (route === "ebay-invite-offers") { // eBay US Browse search behind the card hub's eBay panel
+      const results = offers.ebay?.(payload);
+      return results ? {status: 200, body: results} : refuse("ebay_unavailable");
+    }
     unscripted.push(route);
     return refuse("route_not_found", 404);
   }

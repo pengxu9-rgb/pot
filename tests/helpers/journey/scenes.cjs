@@ -36,8 +36,17 @@ const SHOPIFY = {
     shopifyProduct({title: "Giratina V Alt Art 186/196 PSA 10 GEM MINT", amount: 129900, shop: "8"}),
   ],
 };
-const offers = ({now = Date.now} = {}) => ({
+// eBay US search results (Browse, read by title) for a printing's query. Synthetic item numbers.
+const EBAY = [
+  {match: /215\/203/, offers: [
+    {title: "Umbreon VMAX 215/203 Evolving Skies Alt Art PSA 9", priceMinor: 145000, url: "https://www.ebay.com/itm/100000000001"},
+    {title: "Umbreon VMAX 215/203 Alt Art Evolving Skies Pokemon Card NM", priceMinor: 125000, url: "https://www.ebay.com/itm/100000000002", condition: "Ungraded"},
+    {title: "2021 Pokemon Evolving Skies Umbreon VMAX 215/203 PSA 10", priceMinor: 290000, url: "https://www.ebay.com/itm/100000000003"},
+  ]},
+];
+const offers = ({now = Date.now, ebay = false} = {}) => ({
   shopify: card => SHOPIFY[card.card_id]?.() ?? [],
   sidecar: (card, request) => sidecarResearch(card, request, {now: now()}),
+  ...(ebay ? {ebay: ({query}) => ({mode: "live", observedAt: new Date(now()).toISOString(), offers: EBAY.find(e => e.match.test(query))?.offers ?? []})} : {}),
 });
 module.exports = {catalog, offers, UMBREON, GIRATINA};

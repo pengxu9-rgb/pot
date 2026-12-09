@@ -55,7 +55,8 @@ function lastCheckFrom(list, cardId, clock) {
   // A listing seen long ago is no last check, exact or not; one this check saw is, even once its buying window closes.
   const recent = row => {const seen = Date.parse(row.offer?.observed_at || ""); return Number.isFinite(seen) && (!row.fresh?.stale || clock - seen <= SAME_CHECK_MS);};
   // An ask the hub marks far below the rest is never the card's price, nor a target reached (walkthrough 4: $40).
-  const priced = rows => (rows || []).filter(row => row.price && !row.farBelow && recent(row));
+  // eBay listings the hub read live by title are shown, never kept as the card's last price (ebayHubOffers.cjs).
+  const priced = rows => (rows || []).filter(row => row.price && !row.farBelow && recent(row) && row.offer?.ebay_title_match !== true);
   // An exact match whose only gap is that its buying window closed is still the exact match this check found.
   const onlyStale = row => Array.isArray(row.reasons) && row.reasons.length === 1 && row.reasons[0] === REASONS.stale;
   const exact = priced([...(list?.exact || []), ...(list?.check || []).filter(onlyStale)]);

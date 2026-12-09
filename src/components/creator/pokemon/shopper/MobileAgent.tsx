@@ -35,6 +35,8 @@ const {handoffView,mercariManualHandoffAvailable,bnsSandboxAvailable,bnsSandboxL
 const {sellerView}=require("@/lib/pokemon/sellerEvidence.cjs");
 const {sourceReadAllowed}=require("@/lib/pokemon/sourceReadiness.cjs");
 const {hubQuotable:hubQuotableOffer}=require("@/lib/pokemon/cardHubOffers.cjs");
+const {ebayHubOffers}=require("@/lib/pokemon/ebayHubOffers.cjs");
+import type {EbayListings} from "./EbayInvitePanel";
 const {englishName}=require("@/lib/pokemon/englishName.cjs");
 const {comparisonRecords,canChooseComparison}=require("@/lib/pokemon/comparisonRecords.cjs");
 const {mergeResearch,currencyForView}=require("@/lib/pokemon/shopifyCatalog.cjs");
@@ -60,7 +62,15 @@ export default function MobileAgent({Workspace,listingFilters,marketReadPreview=
   const changedMarkets=!!currentMarketCheck && (requestedChannels.length!==selectedSources.length || selectedSources.some(id=>!requestedChannels.includes(id)));
   const canReadShopify=selectedSources.includes("shopify");
   const combined:Research|null=shopifyEnabled?mergeResearch(a.flow.research,a.shopify.research,a.card?.card_id,{requestedSources:requestedChannels.filter(id=>id!=="shopify"),primaryPending:!!a.flow.pending,primaryError:a.flow.error,primaryNotStarted:a.flow.researchNotStarted,shopifyPending:a.shopify.pending,shopifyError:a.shopify.error}):a.flow.research;
-  const filteredOffers=combined?.offers.filter(offer=>!listingFilters || listingFilters.matches(offer))||[];
+  // The card hub lists the eBay US listings it read for this printing as rows of their own (Peng, 2026-12-09).
+  const hubListsOffers=cardHub&&!!listingFilters&&a.sheet==="compare"&&!!a.card;
+  const [ebayListings,setEbayListings]=useState<{cardId:string;results:EbayListings}|null>(null);
+  // The same offers while the same listings are shown (kept by the listings read, not rebuilt on every render).
+  const ebayRows=useRef<{from:typeof ebayListings;card:Card|null;offers:Research["offers"]}>({from:null,card:null,offers:[]});
+  if(ebayRows.current.from!==ebayListings||ebayRows.current.card!==a.card)ebayRows.current={from:ebayListings,card:a.card,
+    offers:ebayListings&&ebayListings.cardId===a.card?.card_id?ebayHubOffers(ebayListings.results,a.card):[]};
+  const ebayOffers=ebayRows.current.offers;
+  const filteredOffers=(hubListsOffers&&ebayOffers.length?[...(combined?.offers||[]),...ebayOffers]:combined?.offers||[]).filter(offer=>!listingFilters || listingFilters.matches(offer));
   // Offers the user's own filters hide: the hub says so instead of "no offers yet" (walkthrough 6, 2026-12-09).
   const filterHidden=listingFilters?.customized&&!filteredOffers.length?combined?.offers.length||0:0;
   const scope=a.gradedOfferSearch?.cardId===a.card?.card_id ? a.gradedOfferSearch?.intent : undefined;
@@ -106,7 +116,6 @@ export default function MobileAgent({Workspace,listingFilters,marketReadPreview=
   const returnedShopifyStores=shopifyCoverage(liveShopify?.offers||[],a.card?.card_id,f.clock).reportedStores;
   // The offer board reports how many Shopify rows it shows; the card hub lists every matching row, so on the hub that
   // is the count (journey harness, 2026-12-09: the hub showed 5 Shopify rows under "Shopify stores 5 listings · 0 shown").
-  const hubListsOffers=cardHub&&!!listingFilters&&a.sheet==="compare"&&!!a.card;
   const returnedShopifyCount=liveShopify?.offers.length||0,visibleShopifyCount=liveShopify?Math.min(returnedShopifyCount,hubListsOffers?matchingOffers.filter(o=>o.source==="shopify").length:shownShopifyCount??0):0;
   useEffect(()=>{if(!liveShopify)setShownShopifyCount(null);},[liveShopify]);
   // Channels keep the order they answered in: a later channel is appended below
@@ -345,7 +354,8 @@ export default function MobileAgent({Workspace,listingFilters,marketReadPreview=
           {a.sheet==="compare"&&manualEbay&&<>
             {!hub&&(!f.research || !selectedSources.length)&&<div ref={setEbayComparisonSlot}/>}
             <div ref={ebaySection} tabIndex={-1}>{listingFilters?.printingEbayOffers?.(a.card,f.grade,<CatalogArtwork card={a.card} thumbnail/>,
-              !selectedSources.length||effectiveComparisonCurrency==="all"||effectiveComparisonCurrency==="USD"?ebayComparisonSlot:null)}</div>
+              !selectedSources.length||effectiveComparisonCurrency==="all"||effectiveComparisonCurrency==="USD"?ebayComparisonSlot:null,
+              hub?(results=>setEbayListings(results&&a.card?{cardId:a.card.card_id,results}:null)):undefined)}</div>
           </>}
           {listingFilters&&!hub&&channelStrip&&<details ref={sourceChecks} className={s.marketDisclosure}><summary>Marketplace results and refresh</summary>{channelStrip}</details>}
           {listingFilters&&!hub&&decisionReview&&<details className={s.marketDisclosure}><summary>Card match and recommendation</summary>{decisionReview}</details>}

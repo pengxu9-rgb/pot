@@ -4,7 +4,7 @@ import type {Offer} from "@/lib/pokemon/commerceTypes";
 import ShopperOfferFilters,{type ShopperOfferFilterValue} from "./ShopperOfferFilters";
 const {defaultOfferFilters,matchesOfferFilters,gradeChoices,singlePsaGrade}=require("@/lib/pokemon/shopperOfferFilters.cjs");
 import MobileAgent from "./MobileAgent";
-import {PrintingEbayOffers} from "./EbayInvitePanel";
+import {PrintingEbayOffers,type EbayListings} from "./EbayInvitePanel";
 import type {Card} from "@/lib/pokemon/types";
 import PrivateWorkspace from "./PrivateWorkspace";
 import {PartnerHandoffProvider} from "./PartnerHandoff";
@@ -24,7 +24,7 @@ export default function PrivateShopper({partnerOrigin,...props}:Props) {
     marketSources:enabled.filter(id=>choices.markets===null || choices.markets.includes(id==="ebay"?"ebay_us":id)),
     allowsGrade:(grade:string)=>choices.grades===null || choices.grades.includes("PSA:"+grade),
     controls:<ShopperOfferFilters value={choices} onChange={setChoices} sources={marketChoices} crossCardEbayOnly={crossCardEbayOnly}/>,
-    matches:(offer:Offer)=>matchesOfferFilters(offer,choices,enabled),
+    matches:(offer:Offer)=>matchesOfferFilters(offer,choices,marketChoices),
     customized:choices.markets!==null||choices.grades!==null,
     customGrade:choices.grades!==null,
     // A filter of exactly one PSA grade is still a graded search (walkthrough 6, 2026-12-09: PSA 10 alone re-read
@@ -37,7 +37,7 @@ export default function PrivateShopper({partnerOrigin,...props}:Props) {
       setChoices(current=>({...current,grades:[id]}));
       return true;
     },
-    printingEbayOffers:independentEbay?(card:Card,grade:string,referenceArtwork?:ReactNode,comparisonSlot?:HTMLElement|null)=><PrintingEbayOffers card={card} grade={independentGrade||grade} standalonePage={props.ebayStandalonePage} referenceArtwork={referenceArtwork} comparisonSlot={comparisonSlot} autoSearch={!!props.cardHub}/>:undefined,
+    printingEbayOffers:independentEbay?(card:Card,grade:string,referenceArtwork?:ReactNode,comparisonSlot?:HTMLElement|null,onListings?:(results:EbayListings|null)=>void)=><PrintingEbayOffers card={card} grade={independentGrade||grade} standalonePage={props.ebayStandalonePage} referenceArtwork={referenceArtwork} comparisonSlot={comparisonSlot} autoSearch={!!props.cardHub} onListings={onListings}/>:undefined,
     allowsEbayGrade:(grade:string)=>(choices.markets===null || choices.markets.includes("ebay_us")) && (choices.grades===null || choices.grades.includes("PSA:"+grade)),
     showFee:choices.estimateSnkrdunkFee,
     showShopify:choices.markets===null||choices.markets.includes("shopify"),
