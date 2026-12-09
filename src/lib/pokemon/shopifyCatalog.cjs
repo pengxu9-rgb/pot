@@ -48,7 +48,14 @@ const normalNumber=v=>v.replace(/[0-9]+/g,n=>String(Number(n)));
 function claimsFromTitle(title){
  const s=title.normalize("NFKC"),numbers=[...new Set([...s.matchAll(/\b([A-Z]?[0-9]{1,4}[A-Z]?\/[A-Z]?[0-9]{1,4}[A-Z]?)\b/gi)].map(m=>normalNumber(m[1].toUpperCase())))],sets=[...new Set([...s.matchAll(/\b(SV[0-9]{1,2}[A-Z]?|S[0-9]{1,2}[A-Z]?|XY[0-9]{1,2}|CP[0-9])\b/gi)].map(m=>m[1].toUpperCase()))];
  const ja=/\b(?:Japanese|JPN|JP)\b|日本語|日文/i.test(s),en=/\b(?:English|ENG)\b|英文/i.test(s),negated=/\b(?:not|no|non|except|excluding|without)\s+(?:Japanese|JPN|JP|English|ENG)\b|非日文|不是日文|日本語ではない|非英文/i.test(s),coordinateNegated=/\b(?:not|except|excluding|without)\s+(?:SV\d|S\d|XY\d|CP\d|[0-9]+\/)/i.test(s);
- return {language:negated?null:ja&&!en?"ja":en&&!ja?"en":null,set_code:!coordinateNegated&&sets.length===1?sets[0]:null,collector_number:!coordinateNegated&&numbers.length===1?numbers[0]:null,finish:null,edition:null};
+ // Walkthrough 8 (2026-12-09): for Umbreon V 189/203 the cheapest rows to check were "Umbreon V … #094 - PSA 9" at $40
+ // (the 094/203 card) and "Umbreon V SWSH203 … Promo" at $20, while a title spelling "094/203" was set aside as a
+ // conflict. A title with no full number may still name one: a lone "#094" is the card's number, and "SWSH203" is a
+ // Sword & Shield Black Star promo (catalog set SWSHP). Either claim conflicts with another card's; a "#189" naming
+ // the target's own number is compared in identity() and is never a match on its own.
+ const hashes=numbers.length?[]:[...new Set([...s.matchAll(/(?:^|[\s(\[])#\s?([0-9]{1,3})(?![0-9/])/g)].map(m=>String(Number(m[1]))))];
+ const promo=!sets.length&&/\bSWSH\s?-?[0-9]{3}\b/i.test(s);
+ return {language:negated?null:ja&&!en?"ja":en&&!ja?"en":null,set_code:coordinateNegated?null:sets.length===1?sets[0]:promo?"SWSHP":null,collector_number:coordinateNegated?null:numbers.length===1?numbers[0]:hashes.length===1?hashes[0]:null,finish:null,edition:null};
 }
 // A certificate number the seller wrote right after the grade ("PSA 10 105988558", "PSA 10 #105988558", "PSA 10 Cert
 // 105988558"). Walkthrough 6 (2026-12-09) showed that title as "Not in the seller's text". One grade and one such
@@ -99,6 +106,8 @@ function relevantCardVariant(productTitle,variantTitle,names){
 }
 function identity(card,claims,url,stamp,reference){
  const id=card.card_id,parts=id.split(":"),number=normalNumber(card.collector_number?.toUpperCase()||""),set=card.set_code?.toUpperCase(),target={language:card.language,set_code:/^[A-Z0-9][A-Z0-9._-]{0,39}$/.test(set||'')?set:null,collector_number:/^[A-Z]?[0-9]{1,4}[A-Z]?(?:\/[A-Z]?[0-9]{1,4}[A-Z]?)?$/.test(number)?number:null,finish:["normal","holo","reverse","reverse_masterball","reverse_pokeball","cosmos_holo","alternate_holo"].includes(parts[3])?parts[3]:null,edition:null,evidence_ref:"catalog:"+id};
+ // A bare number ("#189") that is the target's own number before its "/" proves nothing more: it is no claim.
+ if(claims.collector_number&&!claims.collector_number.includes("/")&&target.collector_number?.includes("/")&&target.collector_number.split("/")[0]===claims.collector_number)claims={...claims,collector_number:null};
  const matched=FIELDS.filter(k=>target[k]!=null&&claims[k]!=null&&target[k]===claims[k]),conflicts=FIELDS.filter(k=>target[k]!=null&&claims[k]!=null&&target[k]!==claims[k]),missing=FIELDS.filter(k=>!matched.includes(k)&&!conflicts.includes(k));
  // Title parsing stays candidate evidence, even when every visible coordinate
  // happens to agree. It cannot satisfy exact_listing_structured proof.
