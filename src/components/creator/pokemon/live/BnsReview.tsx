@@ -6,6 +6,7 @@ const {handoffView}=require("@/lib/pokemon/bnsChatState.cjs");
 const {money}=require("@/lib/pokemon/mobileAgent.cjs");
 const {sellerView}=require("@/lib/pokemon/sellerEvidence.cjs");
 const {offerEvidence}=require("@/lib/pokemon/offerEvidence.cjs");
+const {quoteOptionText}=require("@/lib/pokemon/quoteOptionText.cjs");
 const amount=(m?:{currency:string;subunit_amount:number}|null)=>m?`${money(m.subunit_amount,m.currency)} ${m.currency}`:"Not reported";
 const when=(v:string)=>new Intl.DateTimeFormat("en-GB",{dateStyle:"medium",timeStyle:"short"}).format(new Date(v));
 const fees:Record<string,string>={items:"Item",supplier_fee:"Supplier fee",local_shipping:"Local shipping · seller to BNS warehouse",international_shipping:"International shipping",duties:"Duties",bns_service_fee:"Buy&Ship service fee"};
@@ -28,7 +29,7 @@ export default function BnsReview({receipt,selectedOffer,selectionExpiresAt,cloc
     {selectedOffer&&<div aria-label="Selected seller listing"><strong>{selectedOffer.title}</strong><p>{sellerView(selectedOffer).label} · {selectedOffer.source} · #{selectedOffer.native_id}<br/>Grade: {selectedGrade}</p>{mercariManual&&<p>Mercari item price <strong>{money(selectedOffer.price_minor,selectedOffer.currency)}</strong><br/>{selectedEvidence?.availabilityLabel}</p>}</div>}
     {view.kind==="variant"&&<div className={s.variants}>
       <p>These are options within the selected seller listing. They do not resolve an ambiguous catalog printing.</p>
-      {provider?.details.variants?.map((v,i)=><label key={v.variant_key} className={s.variant}><input type="radio" name="bns-option" checked={variantKey===v.variant_key} disabled={pending||variantExpired||v.availability!=="in_stock"} onChange={()=>onChooseVariant?.(i)}/><span><strong>Option {i+1}</strong><span>{Object.entries(v.options).map(([k,value])=>`${k}: ${value}`).join(" · ")||"No option label supplied"}</span><small>{v.availability==="in_stock"?"Provider reports in stock":v.availability==="out_of_stock"?"Out of stock":"Stock unknown"}</small><b>{amount(v.price)}</b></span></label>)}
+      {provider?.details.variants?.map((v,i)=><label key={v.variant_key} className={s.variant}><input type="radio" name="bns-option" checked={variantKey===v.variant_key} disabled={pending||variantExpired||v.availability!=="in_stock"} onChange={()=>onChooseVariant?.(i)}/><span><strong>Option {i+1}</strong><span>{quoteOptionText(v.options)||"No option label supplied"}</span><small>{v.availability==="in_stock"?"Provider reports in stock":v.availability==="out_of_stock"?"Out of stock":"Stock unknown"}</small><b>{amount(v.price)}</b></span></label>)}
       {variantExpired?<p className={s.notice}>These choices expired. Recheck the listing before choosing again.</p>:<p>Choosing an option does not request a quote. Continue explicitly to check its current price and stock.</p>}
       <button type="button" disabled={pending||!variantKey||variantExpired} onClick={onContinue}>{pending?"Checking…":"Check quote for this option"}</button>
       {variantExpired&&onRefresh&&<button type="button" disabled={pending} onClick={onRefresh}>Research and choose again</button>}
@@ -42,7 +43,7 @@ export default function BnsReview({receipt,selectedOffer,selectionExpiresAt,cloc
     {quote&&(view.kind==="quote"||view.kind==="expired"&&children)&&<div className={s.quote}>
       <dl><div className={s.total}><dt>{Object.hasOwn(quote.buyship.components,"supplier_fee")?"Quoted delivered total":"Quote total"}</dt><dd ref={totalRef} tabIndex={-1} aria-label={`${Object.hasOwn(quote.buyship.components,"supplier_fee")?"Quoted delivered total":"Quote total"} ${amount(quote.buyship.grand_total)}`}>{amount(quote.buyship.grand_total)}</dd></div></dl>
       {quote.buyship.destination&&<p>Destination: {quote.buyship.destination.country}{quote.buyship.destination.state?` · ${quote.buyship.destination.state}`:""} · quantity one</p>}
-      {!!Object.keys(quote.buyship.variant_options||{}).length&&<p>Quoted option: {Object.entries(quote.buyship.variant_options||{}).map(([k,v])=>`${k}: ${v}`).join(" · ")}</p>}
+      {!!Object.keys(quote.buyship.variant_options||{}).length&&<p>Quoted option: {quoteOptionText(quote.buyship.variant_options)}</p>}
       <p>Expires {when(quote.buyship.expires_at)}{selectionExpiresAt&&Date.parse(selectionExpiresAt)<Date.parse(quote.buyship.expires_at)?<><br/>Recheck selection by {when(selectionExpiresAt)}</>:null}</p>
       {!Object.hasOwn(quote.buyship.components,"supplier_fee")&&<p className={s.notice}>This earlier quote omits the supplier fee breakdown. Request a fresh quote for the delivered total.</p>}
       {quote.buyship.resolve_price_differs_from_observation&&<p className={s.notice}>Item price changed from {amount(quote.listing?.ask)} to {amount(quote.buyship.resolve_price)}.</p>}

@@ -29,7 +29,8 @@ function validPrice(p) {
   return !!p && typeof p === "object" && Number.isSafeInteger(p.minor) && p.minor > 0 &&
     typeof p.currency === "string" && /^[A-Z]{3}$/.test(p.currency) &&
     typeof p.platform === "string" && p.platform.length > 0 && p.platform.length <= 40 &&
-    (p.check === undefined || p.check === true);
+    (p.check === undefined || p.check === true) &&
+    (p.fee_minor === undefined || Number.isSafeInteger(p.fee_minor) && p.fee_minor > p.minor);
 }
 
 function validCheck(c, clock) {
@@ -53,9 +54,13 @@ function lastCheckFrom(list, cardId, clock) {
   for (const row of exact.length ? exact : check) {
     const seen = Date.parse(row.offer?.observed_at || "");
     if (!row.price || !Number.isFinite(seen)) continue;
+    // Targets compare with the seller's ask. The hub row leads with SNKRDUNK's price including its 3.5% fee, so that is
+    // kept beside the ask (live walkthrough 2026-12-09: the Watchlist showed the bare ¥99,900 for a row at ~¥103,397).
+    const fee = row.estimate && row.estimate.currency === row.price.currency && Number.isSafeInteger(row.estimate.minor) &&
+      row.estimate.minor > row.price.minor ? row.estimate.minor : null;
     const held = best.get(row.price.currency);
     if (!held || row.price.minor < held.minor) best.set(row.price.currency, {minor: row.price.minor, currency: row.price.currency, platform: row.platform, seen,
-      ...(exact.length ? {} : {check: true})});
+      ...(fee ? {fee_minor: fee} : {}), ...(exact.length ? {} : {check: true})});
   }
   if (!best.size || !CARD_ID.test(cardId || "")) return null;
   const kept = [...best.values()].slice(0, 8);
@@ -126,7 +131,8 @@ function watchRows({bookmarks = [], alerts = [], checks = {}, clock = Date.now()
     const cardId = b.card.card_id;
     const target = targetView(newestAlert.get(cardId));
     const check = checks[cardId] || null;
-    const prices = check ? check.prices.map(p => ({...p, label: money(p.minor, p.currency)})) : [];
+    const prices = check ? check.prices.map(p => ({...p, label: money(p.minor, p.currency),
+      ...(p.fee_minor ? {feeLabel: "~" + money(p.fee_minor, p.currency) + " with fee"} : {})})) : [];
     const shown = (target && prices.find(p => p.currency === target.currency)) || prices[0] || null;
     const comparable = !!(target && shown && shown.currency === target.currency);
     const hit = comparable && !shown.check && shown.minor <= target.minor;

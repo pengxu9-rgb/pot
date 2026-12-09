@@ -32,7 +32,8 @@ export default function useMobileAgent({selectedMarketSources,customGradeFilter,
     // A request Pot cannot do yet, and its answer: shown as a pair of chat lines until the next message. Not saved.
     [localTurn,setLocalTurn]=useState<{asked:string;answer:string;lang:string}|null>(null),
     // The message being sent, shown until the chat records it (live walkthrough 2026-12-08: nothing showed while Pot thought).
-    [sending,setSending]=useState<{text:string;after:number}|null>(null);
+    [sending,setSending]=useState<{text:string;after:number}|null>(null),
+    [watchIntent,setWatchIntent]=useState<{cardId:string;add:boolean}|null>(null);
   const generation=useRef(0),refreshRead=useRef(0),flight=useRef<AbortController|null>(null),running=useRef(false),nativeGrade=useRef(""),typedGrade=useRef<string|null>(null),lastLanguage=useRef("unknown"),researchUrlContext=useRef<{cardId:string;urls:string[]}|null>(null),threadRef=useRef(thread);threadRef.current=thread;
   const transportRunning=useRef(false);
   const transport=useConversationCommerce(thread,adopt,()=>setReady(false),busy=>{transportRunning.current=busy;setTransportPending(busy);},readOnlyOffers&&bnsSandboxPreview,marketReadPreview);
@@ -233,7 +234,10 @@ export default function useMobileAgent({selectedMarketSources,customGradeFilter,
     const ownGrade=shared.keptGrade(text);if(ownGrade)keepTypedGrade(ownGrade);
     const grade=typedGrade.current??shared.nativePsaGrade(threadRef.current?.workspace?.result?.preferences);flow.setGrade(grade);
     let agent=false;
-    await task("catalog",async(signal,current)=>{
+    // The shopper's words show from the first moment, as for a chat turn: the catalog lookup takes about a second
+    // before a question goes on to the catalog agent (live walkthrough 2026-12-09).
+    if(canAct())setSending({text,after:threadRef.current?.messages.length??0});
+    try{await task("catalog",async(signal,current)=>{
       let result=await api<{cards:Card[]}>("catalog/search",{q,offset:0,printing_lookup:true},signal),relaxed="";
       // Nothing matched every word: try once more without the question's own words, and say so beside the choices.
       // Without a URL, that second try is used only when it still names a printing by its number.
@@ -242,7 +246,7 @@ export default function useMobileAgent({selectedMarketSources,customGradeFilter,
       if(!current())return;
       if(!result.cards.length&&toAgent){agent=true;return;}
       setDraft({text,cards:result.cards.slice(0,12),product_urls:urls,grade,...(relaxed?{relaxed}:{})});
-    });
+    });}finally{if(!agent)setSending(null);}
     return agent;
   }
   // The question goes to the catalog agent, so it is answered and kept in the chat. A typed PSA grade is taken out
@@ -252,7 +256,9 @@ export default function useMobileAgent({selectedMarketSources,customGradeFilter,
   async function askAgent(text:string){
     const grade=shared.keptGrade(text)&&shared.withoutPsaGrade(text)?shared.keptGrade(text):"";
     if(grade){keepTypedGrade(grade);flow.setGrade(grade);}
-    if(await agentTurn(text,!!grade)&&grade)setNotice(shared.localize(shared.gradeNotice(grade,listings),languageOf(text)));
+    // After an answer that found no card the note read as a contradiction, and that answer already says to leave the
+    // grade out (live walkthrough 2026-12-09). The grade is still kept for the next card chosen.
+    if(await agentTurn(text,!!grade)&&grade&&shared.answerHasCards(threadRef.current))setNotice(shared.localize(shared.gradeNotice(grade,listings),languageOf(text)));
   }
   async function searchCatalog(query:string){
     clearCurrent();
@@ -377,18 +383,22 @@ export default function useMobileAgent({selectedMarketSources,customGradeFilter,
   }
   async function saveCard(value:Card,messageId?:string){
     const existing=bookmarks.find(b=>b.card.card_id===value.card_id);
-    await task("save",async(signal,current)=>{
-      let active=threadRef.current,sourceMessage=messageId;
+    // What the click asked for, so the button never names the opposite action while the save settles.
+    if(canAct())setWatchIntent({cardId:value.card_id,add:!existing});
+    try{await task("save",async(signal,current)=>{
+      let active=threadRef.current,sourceMessage=messageId,sent=false;
       // Watch from the card hub names no message. The card is usually on an answer already in this chat, which the
       // bookmark accepts as its source; asking the catalog again first took ~8 s (live walkthrough 2026-12-08).
       if(!existing&&!sourceMessage&&active)sourceMessage=[...active.messages].reverse().find(m=>m.role==="assistant"&&m.status==="accepted"&&
         (m.cards||[]).some(c=>c.card_id===value.card_id))?.id;
-      if(!existing&&!sourceMessage){if(!active)active=await api<Conversation>("chat-create",{},signal);active=await api<Conversation>("chat-send",{id:active.id,version:active.version,text:"Inspect catalog record "+value.card_id},signal);sourceMessage=[...active.messages].reverse().find(m=>m.status==="accepted"&&m.cards?.some(c=>c.card_id===value.card_id))?.id;}
+      if(!existing&&!sourceMessage){if(!active)active=await api<Conversation>("chat-create",{},signal);active=await api<Conversation>("chat-send",{id:active.id,version:active.version,text:"Inspect catalog record "+value.card_id},signal);sent=true;sourceMessage=[...active.messages].reverse().find(m=>m.status==="accepted"&&m.cards?.some(c=>c.card_id===value.card_id))?.id;}
       if(!existing&&(!active||!sourceMessage))throw Error("The catalog agent could not confirm this record for saving.");
       const result=await changeBookmark({api,cardId:value.card_id,existingId:existing?.id,signal,payload:existing?{id:existing.id}:{conversation_id:active!.id,message_id:sourceMessage,card_id:value.card_id}});
       if(!current())return;if(result.bookmarks)setBookmarks(result.bookmarks);setBookmarkUnverified(result.unverified);
-      if(active){const latest=await api<Conversation>("chat-get",{id:active.id},signal);if(current())adopt(latest);}if(result.error)throw result.error;
-    });
+      // A bookmark changes nothing in the chat. Only a chat-send made here did, and its answer is the current chat; the
+      // extra chat read added about a second to every Watch (live walkthrough 2026-12-09).
+      if(sent&&active)adopt(active);if(result.error)throw result.error;
+    });}finally{setWatchIntent(null);}
   }
   async function updatePreferences(nextBudget:number,currency:string,grade:string,country:string,region:string,startBrief=false){
     if(!canAct())return;
@@ -422,6 +432,6 @@ export default function useMobileAgent({selectedMarketSources,customGradeFilter,
   const gradeBrief=typedGradeShown===null?(thread?.workspace?gradePreference||"Any grade":"Your brief")
     : typedGradeShown?`PSA ${typedGradeShown} · this chat`:"Any grade · this chat";
   // personalApi: the owner-state API, for panels that read and save the shopper's own records (Watchlist targets).
-  return {personalApi:api,readQuotePreview,notice,localTurn,sending,selectedSources,requestedMarkets,temporaryComparison:transport.isTemporaryComparison?.()===true,gradedOfferSearch,gradeBrief,typedGrade:typedGradeShown??"",ready,restoringConversation,error:error||flow.error,pending:pending||flow.pending||(shopify.pending?"shopify":"")||(transportPending?"commerce":"")||(psaPending?"psa":""),thread,history,bookmarks,bookmarkUnverified,messages,cards,draft,card,sheet,restoredResearchAnchor,certificate,certificateOfferId,openCertificate,certificateEvidenceOffer,openCertificateEvidence,useCertificateNumber,budget,budgetCurrency,gradePreference,compareIds,feedback,latestCatalogMessage,flow,shopify,soldReference,
+  return {personalApi:api,readQuotePreview,notice,localTurn,sending,watchIntent,selectedSources,requestedMarkets,temporaryComparison:transport.isTemporaryComparison?.()===true,gradedOfferSearch,gradeBrief,typedGrade:typedGradeShown??"",ready,restoringConversation,error:error||flow.error,pending:pending||flow.pending||(shopify.pending?"shopify":"")||(transportPending?"commerce":"")||(psaPending?"psa":""),thread,history,bookmarks,bookmarkUnverified,messages,cards,draft,card,sheet,restoredResearchAnchor,certificate,certificateOfferId,openCertificate,certificateEvidenceOffer,openCertificateEvidence,useCertificateNumber,budget,budgetCurrency,gradePreference,compareIds,feedback,latestCatalogMessage,flow,shopify,soldReference,
     transport,setPsaPending,setSheet,setError,setCertificate,send,searchCatalog,researchCard,researchPsa10,historicalResearch,prepareHandoff,saveCard,updatePreferences,newChat,resume,toggleCompare,catalogAction,refreshConversation,stop};
 }

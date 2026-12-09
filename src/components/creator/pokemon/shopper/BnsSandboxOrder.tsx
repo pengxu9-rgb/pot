@@ -211,7 +211,7 @@ export function OrderForm({partition,review,quoteId,amount,fresh,lastRead}:{
   return <section className={s.review} aria-label="Buy&Ship order">
     <span className={s.eyebrow}>BUY&amp;SHIP</span>
     <h3>{receipt ? "Order receipt" : saved ? "Resume your order" : "Review your order"}</h3>
-    {(fresh || selectedListing) && <p><strong>{selectedListing?.title ?? fresh?.title}</strong> · Quantity 1{fresh?.variant && <> · Option {fresh.variant}</>}</p>}
+    {(fresh || selectedListing) && <p><strong>{selectedListing?.title ?? fresh?.title}</strong> · Quantity 1</p>}
     <dl>{lastRead?.partner && <><div><dt>Requesting app or agent</dt><dd>{lastRead.partner.origin}</dd></div><div><dt>Partner request</dt><dd>{lastRead.partner.requestId}</dd></div></>}
       {selectedListing && <div><dt>Selected listing</dt><dd>{selectedListing.source==="snkrdunk" ? "SNKRDUNK" : "Mercari"} · #{selectedListing.native_id}</dd></div>}
       <div className={s.total}><dt>{saved && !receipt?.grand_total ? "Previously reviewed total" : "Delivered total"}</dt><dd>{total}</dd></div>

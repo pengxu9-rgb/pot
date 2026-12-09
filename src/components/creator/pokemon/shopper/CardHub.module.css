@@ -58,6 +58,14 @@
 .fine a{color:var(--pot-accent);font-weight:600;display:inline-flex;align-items:center;gap:2px}
 /* Offer detail */
 .detail{display:flex;flex-direction:column;gap:16px;max-width:640px}
+.detailBody,.detailMain,.detailBuy{display:flex;flex-direction:column;gap:16px;min-width:0}
+/* An open offer takes the whole sheet; on a wide one the listing and the buying column sit side by side. */
+.solo{grid-template-columns:minmax(0,1fr)}
+@container (min-width:860px){
+  .hub.solo{grid-template-columns:minmax(0,1fr)}
+  .solo .detail{max-width:none}
+  .solo .detailBody{display:grid;grid-template-columns:minmax(0,1fr) minmax(340px,420px);column-gap:32px;align-items:start}
+}
 .back{align-self:flex-start;min-height:40px;padding:0 10px;border-radius:10px;border:0;background:transparent;color:var(--pot-muted);font-family:inherit;font-weight:500;font-size:14px;line-height:1;display:flex;align-items:center;gap:6px;cursor:pointer}
 .back:hover{background:var(--pot-hover);color:var(--pot-text)}
 .photos{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
@@ -83,3 +91,6 @@
 .priceBox{border-radius:var(--pot-radius);border:1px solid var(--pot-line);background:var(--pot-panel);padding:14px;display:flex;flex-direction:column;gap:10px}
 .priceLabel{font-size:12px;color:var(--pot-muted)}
 .priceBig{font:600 28px/1.1 var(--pot-mono);letter-spacing:-.02em}
+/* Other checks' summaries (eBay US title matches) under the headline; empty until they report. */
+.summary:empty{display:none}
+.summary{margin:2px 0 10px}

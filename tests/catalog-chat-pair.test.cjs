@@ -102,7 +102,7 @@ test('a complete identity leaves a loose first question; where a filter is in fo
   d=await send(p,d,'Charizard ex SV4A 349/190');assert.equal(d.workspace.result.goal_question,'Charizard ex SV4A 349/190');assert.ok(d.workspace.result.candidate_cards.length>0);
   // A language named in a loose first question is not carried: the card is found, and the reply says nothing was carried.
   const j=harness();let k=await send(j,await j.chats.create(j.ctx,{}),'Japanese Pikachu');k=await send(j,k,'Charizard ex SV4A 349/190');
-  assert.equal(k.workspace.result.goal_question,'Charizard ex SV4A 349/190');assert.ok(k.workspace.result.candidate_cards.length>0,'not a silent no-match');assert.match(k.messages.at(-1).text,/Nothing from the earlier question in this chat was carried over/);
+  assert.equal(k.workspace.result.goal_question,'Charizard ex SV4A 349/190');assert.ok(k.workspace.result.candidate_cards.length>0,'not a silent no-match');assert.match(k.messages.at(-1).text,/Your earlier question named a language; this search doesn’t keep it\./);
   // With a language filter applied, a bare identity is deliberately kept as a reply. The message it produces names a
   // form that does restart, and that form works.
   const f=harness();let e=await send(f,await f.chats.create(f.ctx,{}),'Pikachu');e=await send(f,e,'Japanese');
