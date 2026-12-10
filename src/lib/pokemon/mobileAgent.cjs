@@ -68,6 +68,7 @@ function researchResumeContext(conversation){
   const grade=nativePsaGrade(conversation.workspace?.result?.preferences);
   const legacyGrade=grade&&researchGradeFilter('PSA '+grade)===grade?grade:"";
   for(const message of [...conversation.messages].reverse()){
+    if(message.local)continue; // A turn the page answered itself leaves the research as it was.
     if(!message.commerce)break; // A newer catalog turn invalidates earlier research intent.
     const c=message.commerce;if(c.operation!=="research")continue;
     if(message.role!=="assistant"||!["accepted","failed"].includes(message.status)||c.schema!=="pokemon.chat-commerce-summary.v1"||c.actor!=="user_action"||c.requires_refresh!==true||!["researched","failed","interrupted"].includes(c.status)||!validId(c.card_id))return null;
@@ -336,6 +337,10 @@ function answerHasCards(conversation) {
   }
   return false;
 }
+// A grade change with the card's seller listings on screen: they are checked again at that grade.
+function gradeFilteredNotice(grade) {
+  return "The seller listings for this card are now filtered to PSA " + grade + " claims.";
+}
 function gradeOnlyNotice(grade, {listings = true, started = false} = {}) {
   return "Got it: PSA " + grade + "." + (listings && started ? " When you choose a card, Compare buying options looks for PSA " + grade + " copies."
     : started ? " Seller listings are off in this preview." : " Which card or character are you looking for?");
@@ -358,4 +363,4 @@ function refersToCard(query, card) {
 function clearSettling(message) {
   return typeof message === "string" && /still settling/.test(message) ? "" : message;
 }
-module.exports = { altArtAnswer, answerHasCards, messageLanguage, chatLanguage, localize, typedPsaGrade, withoutPsaGrade, keptGrade, INVALID_GRADE_NOTICE, requestedStandaloneGrade, gradeOnlyChange, unsupportedAsk, unsupportedAnswer, priceHistoryNote, BUYING_ADVICE, buyingAdviceAboutCard, currentPrintingReminder, withdrawsGrade, gradeRange, UNSUPPORTED_TEXT, UNSUPPORTED_TEXT_NO_LISTINGS, gradeNotice, gradeOnlyNotice, relaxedNamesPrinting, boundedTurn, recordsOwnTurn, abortableSleep, TURN_TIMEOUT_TEXT, TURN_NOT_RECORDED_TEXT, clearSettling, settleConversation, refersToCard, asksPriceHistory, asksCurrentPriceHistory, questionlessQuery, PRICE_HISTORY_NOTE, WELCOME_RESEARCH, previewScope, researchResumeContext, researchShortcutCard, catalogSearchCommand, savedBudget, hasBudget, budgetFormDraft, budgetMinorFromDraft, nativePsaGrade, requestedResearchGrade, gradeForResearch, urlsForResearch, mutationReady, visibleOffers, money, selectionRequest, sameEvidence, commerceIntent, catalogQuery, cardResearchQuery };
+module.exports = { gradeFilteredNotice, altArtAnswer, answerHasCards, messageLanguage, chatLanguage, localize, typedPsaGrade, withoutPsaGrade, keptGrade, INVALID_GRADE_NOTICE, requestedStandaloneGrade, gradeOnlyChange, unsupportedAsk, unsupportedAnswer, priceHistoryNote, BUYING_ADVICE, buyingAdviceAboutCard, currentPrintingReminder, withdrawsGrade, gradeRange, UNSUPPORTED_TEXT, UNSUPPORTED_TEXT_NO_LISTINGS, gradeNotice, gradeOnlyNotice, relaxedNamesPrinting, boundedTurn, recordsOwnTurn, abortableSleep, TURN_TIMEOUT_TEXT, TURN_NOT_RECORDED_TEXT, clearSettling, settleConversation, refersToCard, asksPriceHistory, asksCurrentPriceHistory, questionlessQuery, PRICE_HISTORY_NOTE, WELCOME_RESEARCH, previewScope, researchResumeContext, researchShortcutCard, catalogSearchCommand, savedBudget, hasBudget, budgetFormDraft, budgetMinorFromDraft, nativePsaGrade, requestedResearchGrade, gradeForResearch, urlsForResearch, mutationReady, visibleOffers, money, selectionRequest, sameEvidence, commerceIntent, catalogQuery, cardResearchQuery };

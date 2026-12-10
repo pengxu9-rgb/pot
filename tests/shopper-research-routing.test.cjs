@@ -5,6 +5,19 @@
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),{createRequire}=require('node:module');
 const localRequire=createRequire(path.resolve(__dirname,'../package.json')),ts=localRequire('typescript');
 const shared=require('../src/lib/pokemon/mobileAgent.cjs');
+const requestRecord=require('../src/lib/pokemon/shopperRequest.cjs'),localTurn=require('../src/lib/pokemon/localTurn.cjs');
+// The turn Pot answered without the catalog: kept in the chat as its last pair (localTurn.cjs), or shown on the page
+// beside the message when it is not kept.
+// A note the fake server refuses once as written by another tab, as the server does on a version conflict.
+let noteConflicts=0;
+// The requests made since `before`, other than keeping an answered turn in the chat (and making the chat for it).
+function asked(h,before){return h.requests.slice(before).filter(r=>!(r.operation==='chat-action'&&r.payload.action?.type==='note')&&r.operation!=='chat-create').map(r=>r.operation);}
+const savedGrade=chat=>{const p=chat?.workspace?.result?.preferences;return p?.grade_company==='PSA'&&p.grade_value!=null?String(p.grade_value):'';};
+function answered(h){
+  if(h.value.localTurn)return h.value.localTurn;
+  const m=h.value.thread?.messages||[],[asked,answer]=m.slice(-2);
+  return asked?.local&&answer?.local?{asked:asked.text,answer:answer.text,lang:asked.language}:null;
+}
 const AR={card_id:'ja:SV2A:173/165:holo',language:'ja',set_code:'SV2A',collector_number:'173/165',variant:'holo',name:'ピカチュウ',rarity:'Illustration rare'};
 // Cards the catalog agent's reply carries (none unless a test sets them).
 let replyCards=[];
@@ -25,9 +38,20 @@ function harness(catalog,extra={},savedThread=null,onChatAction=null,firstWorksp
     if(['bookmark-list','chat-list'].includes(operation))return[];
     if(operation==='chat-create'||operation==='chat-get')return thread??conversation();
     // The catalog agent answers every message it is sent; the harness records the text it received.
-    if(operation==='chat-send'){const before=thread??conversation();thread={...before,workspace:before.workspace??firstWorkspace,version:before.version+1,messages:[...before.messages,
+    // As the server does: the shopper's words are read into the chat's request, and a turn the page answered is kept
+    // with its answer (localTurn.cjs).
+    if(operation==='chat-action'&&payload.action?.type==='note'){const before=thread??conversation(),a=payload.action;
+      if(noteConflicts>0){noteConflicts--;thread={...before,version:before.version+1};throw Object.assign(Error('chat_version_conflict'),{code:'chat_version_conflict'});}
+      const recorded=localTurn.record(a.kind,a.text,a.answer,{messages:before.messages,request:requestRecord.currentShopperRequest(before.shopper_request),savedGrade:savedGrade(before),messageId:'n'+before.version});
+      if(!recorded)throw Object.assign(Error('invalid_chat_request'),{code:'invalid_chat_request'});
+      thread={...before,version:before.version+1,shopper_request:recorded.request,messages:[...before.messages,...localTurn.turnMessages(a.kind,a.text,a.answer,{messages:before.messages,ids:['n'+before.version,'r'+before.version],time:3})]};
+      return thread;}
+    if(operation==='chat-send'){const before=thread??conversation();thread={...before,workspace:before.workspace??firstWorkspace,version:before.version+1,
+      shopper_request:requestRecord.foldShopperRequest(requestRecord.currentShopperRequest(before.shopper_request),payload.text,{messageId:'u'+before.version,savedGrade:savedGrade(before)}),messages:[...before.messages,
       {id:'u'+before.version,role:'user',text:payload.text,createdAt:3},{id:'a'+before.version,role:'assistant',status:'accepted',text:'ok',createdAt:4,cards:structuredClone(replyCards)}]};return thread;}
-    if(operation==='chat-action' && onChatAction){thread=onChatAction(thread,payload);return thread;}
+    // Saved preferences, once applied, replace the grade and limit typed in the chat, as on the server.
+    if(operation==='chat-action' && onChatAction){thread=onChatAction(thread,payload);
+      if(payload.action?.type==='preferences')thread={...thread,shopper_request:requestRecord.afterPreferences(requestRecord.currentShopperRequest(thread.shopper_request))};return thread;}
     if(operation==='catalog/search')return{cards:structuredClone(catalog[payload.q]||[]),total:(catalog[payload.q]||[]).length};
     // A seller check is recorded and then fails, so the next question can be asked.
     if(operation==='commerce/research')throw Object.assign(Error('synthetic seller check failure'),{code:'commerce_unavailable'});
@@ -85,8 +109,8 @@ test('a follow-up naming the card on screen by its number checks that card, and 
   const h=harness({});await h.settle();await onScreen(h);
   await h.value.send('the 173/165 one. has the price gone up or down lately?');await h.settle();
   assert.deepEqual(h.checks(),[AR.card_id,AR.card_id]);assert.deepEqual(h.searches(),[]);
-  assert.match(h.value.localTurn.answer,/doesn't keep its own price history/);assert.equal(h.value.localTurn.asked,'the 173/165 one. has the price gone up or down lately?');
-  h.value.newChat();await h.settle();assert.equal(h.value.localTurn,null,'New Chat clears the answer');
+  assert.match(answered(h).answer,/doesn't keep its own price history/);assert.equal(answered(h).asked,'the 173/165 one. has the price gone up or down lately?');
+  h.value.newChat();await h.settle();assert.equal(answered(h),null,'New Chat clears the answer');
   const again=harness({});await again.settle();await onScreen(again);
   await again.value.send('is 11100 yen a good price for the 173/165? which listing is the best deal?');await again.settle();
   assert.deepEqual(again.checks(),[AR.card_id,AR.card_id]);assert.equal(again.value.notice,'','not a history question');
@@ -165,7 +189,7 @@ test('chat refreshes use the selected grade filter before querying either seller
   assert.deepEqual(selections,['9'],'only the explicit grade command changes the filter');
   await h.value.send('PSA 9.5');await h.settle();
   assert.deepEqual(selections,['9','9.5']);
-  assert.match(h.value.localTurn.answer,/unavailable in the Grade filter/);
+  assert.match(answered(h).answer,/unavailable in the Grade filter/);
   assert.equal(checkQueries().length,8,'unsupported filter grade triggers no new query');
 });
 test('an exact printing with a grade still opens the printing choice from the catalog search',async()=>{
@@ -182,7 +206,7 @@ test('alerts, tracking and buying get a plain answer and search nothing; the car
     assert.deepEqual(h.searches(),[],text);assert.deepEqual(h.agent(),[],text);assert.deepEqual(h.checks(),[AR.card_id],text);
     assert.equal(h.value.card?.card_id,AR.card_id,text+': the card on screen stays');
     // Shown as the shopper's line and Pot's answer (fields compared: the hook runs in its own VM context).
-    assert.equal(h.value.localTurn?.asked,text,text);assert.equal(h.value.localTurn?.answer,shared.localize(shared.unsupportedAnswer(kind,{sold:false,buyingOptions:false}),shared.messageLanguage(text)),text);
+    assert.equal(answered(h)?.asked,text,text);assert.equal(answered(h)?.answer,shared.localize(shared.unsupportedAnswer(kind,{sold:false,buyingOptions:false}),shared.messageLanguage(text)),text);
   }
 });
 test('a buying word that names a card to find is still a search',async()=>{
@@ -194,7 +218,7 @@ test('Ask Pot directs buyers to in-app test quotes only for selected supported m
     const h=harness({},{bnsSandboxPreview:true,soldReferenceEnabled:true,selectedMarketSources:markets});
     await h.settle();
     await h.value.send('帮我买这张');await h.settle();
-    assert.equal(h.value.localTurn.answer.includes('Buy&Ship 测试报价'),available);
+    assert.equal(answered(h).answer.includes('Buy&Ship 测试报价'),available);
     assert.deepEqual(h.checks(),[]);assert.deepEqual(h.agent(),[]);
   }
   const note=shared.localize(shared.priceHistoryNote(),'zh-Hans');
@@ -204,7 +228,7 @@ test('Ask Pot directs buyers to in-app test quotes only for selected supported m
 test('"has it gone up lately?" about the card on screen gets the price-history note and no new check',async()=>{
   const h=harness({});await h.settle();await onScreen(h);
   await h.value.send('has it gone up lately?');await h.settle();
-  assert.deepEqual(h.checks(),[AR.card_id]);assert.deepEqual(h.agent(),[]);assert.match(h.value.localTurn.answer,/doesn't keep its own price history/);assert.equal(h.value.localTurn.asked,'has it gone up lately?');
+  assert.deepEqual(h.checks(),[AR.card_id]);assert.deepEqual(h.agent(),[]);assert.match(answered(h).answer,/doesn't keep its own price history/);assert.equal(answered(h).asked,'has it gone up lately?');
 });
 test('a message that only changes the grade rechecks the card on screen at that grade',async()=>{
   for(const text of ['actually PSA 9 instead','PSA 9','改成PSA 9','PSA9にして']){
@@ -216,7 +240,7 @@ test('a message that only changes the grade rechecks the card on screen at that 
   const none=harness({});await none.settle();
   await none.value.send('PSA 10');await none.settle();
   assert.deepEqual(none.searches(),[]);assert.deepEqual(none.agent(),[]);assert.equal(none.value.flow.grade,'10');
-  assert.match(none.value.localTurn.answer,/Which card or character/);assert.equal(none.value.typedGrade,'10');
+  assert.match(answered(none).answer,/Which card or character/);assert.equal(none.value.typedGrade,'10');
   for(const text of ['PSA 9 or 10','PSA 9 Gengar','psa 10 pikachu please'])assert.equal(shared.gradeOnlyChange(text),'',text);
 });
 
@@ -275,18 +299,18 @@ test('a grade question about the card on screen that names nothing else rechecks
 test('where seller listings are off, the answers do not point at them',async()=>{
   const h=harness({},{readOnlyOffers:false});await h.settle();
   await h.value.send('track this price for me');await h.settle();
-  assert.equal(h.value.localTurn.answer,shared.UNSUPPORTED_TEXT_NO_LISTINGS.alerts);
+  assert.equal(answered(h).answer,shared.UNSUPPORTED_TEXT_NO_LISTINGS.alerts);
   await h.value.send('Japanese Gengar');await h.settle();
   await h.value.send('PSA 9');await h.settle();
-  assert.match(h.value.localTurn.answer,/Seller listings are off/);assert.doesNotMatch(h.value.localTurn.answer,/Compare buying options/);
+  assert.match(answered(h).answer,/Seller listings are off/);assert.doesNotMatch(answered(h).answer,/Compare buying options/);
 });
 
 test('the next message clears an earlier answer pair, and New Chat clears the typed grade from the header',async()=>{
   const h=harness({});await h.settle();await onScreen(h);
-  await h.value.send('track this price for me');await h.settle();assert.ok(h.value.localTurn);
+  await h.value.send('track this price for me');await h.settle();assert.ok(answered(h));
   await h.value.send('PSA 9');await h.settle();
-  assert.equal(h.value.localTurn.asked,'PSA 9');assert.match(h.value.localTurn.answer,/filtered to PSA 9 claims/);assert.equal(h.value.typedGrade,'9');
-  h.value.newChat();await h.settle();assert.equal(h.value.localTurn,null);assert.equal(h.value.typedGrade,'');
+  assert.equal(answered(h).asked,'PSA 9');assert.match(answered(h).answer,/filtered to PSA 9 claims/);assert.equal(h.value.typedGrade,'9');
+  h.value.newChat();await h.settle();assert.equal(answered(h),null);assert.equal(h.value.typedGrade,'');
 });
 
 test('the answers name only what the page shows: Recent sales and Buying options when enabled',()=>{
@@ -298,9 +322,11 @@ test('the answers name only what the page shows: Recent sales and Buying options
 });
 test('a new seller-listing check clears an older answer pair',async()=>{
   const h=harness({});await h.settle();await onScreen(h);
-  await h.value.send('track this price for me');await h.settle();assert.ok(h.value.localTurn);
+  await h.value.send('track this price for me');await h.settle();assert.ok(answered(h));
   await h.value.researchCard(AR);await h.settle();
+  // The answer is kept in the chat (localTurn.cjs); nothing is shown beside the new check.
   assert.equal(h.value.localTurn,null,'Compare buying options again clears the earlier answer');
+  assert.ok(h.value.thread.messages.some(m=>m.role==='assistant'&&m.local==='unsupported'),'the answer stays in the chat');
 });
 test('a typed grade in an exact printing question shows in the header',async()=>{
   const h=harness({'pikachu SV2A 173/165':[AR]});await h.settle();
@@ -312,14 +338,14 @@ test('the answer pair is written in the shopper\'s language: Chinese and Japanes
   for(const [text,start] of [['帮我买这张',/^Pot 目前还不能帮你买卡/],['幫我買這張',/^Pot 目前還不能幫你買卡/],['値下がりしたら教えて',/^Pot はまだ価格の追跡/],['I want to buy this one',/^Pot can't buy a card/]]){
     const h=harness({});await h.settle();await onScreen(h);
     await h.value.send(text);await h.settle();
-    assert.match(h.value.localTurn.answer,start,text);
+    assert.match(answered(h).answer,start,text);
   }
   const g=harness({});await g.settle();await onScreen(g);
-  await g.value.send('改成PSA 9');await g.settle();assert.match(g.value.localTurn.answer,/^这张卡的卖家报价现在只显示标注 PSA 9 的。$/);
+  await g.value.send('改成PSA 9');await g.settle();assert.match(answered(g).answer,/^这张卡的卖家报价现在只显示标注 PSA 9 的。$/);
   // A message with no sign of a language ("PSA 9") keeps the chat's: here, the shopper wrote in Chinese before.
   const k=harness({});await k.settle();
   await k.value.send('推荐日版耿鬼');await k.settle();await k.value.researchCard(AR);await k.settle();
-  await k.value.send('PSA 9');await k.settle();assert.equal(k.value.localTurn.lang,'zh-Hans');assert.match(k.value.localTurn.answer,/^这张卡的卖家报价/);
+  await k.value.send('PSA 9');await k.settle();assert.equal(answered(k).lang,'zh-Hans');assert.match(answered(k).answer,/^这张卡的卖家报价/);
 });
 test('Traditional Chinese buying and alert requests get the answer; advice, sorting and everyday 別 words do not',()=>{
   for(const text of ['幫我買這張','我要買這張','追蹤價格','降價了告訴我','代購','帮我拍下'])assert.ok(shared.unsupportedAsk(text),text);
@@ -377,7 +403,7 @@ test('a decimal whole grade starts a conversation the same way as the integer gr
   await h.settle();
   await h.value.send('PSA 9.0');
   await h.settle();
-  assert.deepEqual([h.value.error, h.value.typedGrade, h.value.localTurn?.asked], ['', '9', 'PSA 9.0']);
+  assert.deepEqual([h.value.error, h.value.typedGrade, answered(h)?.asked], ['', '9', 'PSA 9.0']);
 });
 
 for (const text of ['可以幫我買這張嗎？', 'would you buy it for me?']) {
@@ -387,7 +413,7 @@ for (const text of ['可以幫我買這張嗎？', 'would you buy it for me?']) 
     await onScreen(h);
     await h.value.send(text);
     await h.settle();
-    assert.equal(h.value.localTurn?.answer, shared.localize(
+    assert.equal(answered(h)?.answer, shared.localize(
       shared.unsupportedAnswer('buying', {buyingOptions: false}), shared.messageLanguage(text)));
     assert.equal(h.value.card?.card_id, AR.card_id);
     assert.deepEqual(h.searches(), []);
@@ -402,7 +428,7 @@ for (const [text, kind] of [['提醒我一下，這張是哪一版？', 'alerts'
     await onScreen(h);
     await h.value.send(text);
     await h.settle();
-    assert.notEqual(h.value.localTurn?.answer, shared.localize(
+    assert.notEqual(answered(h)?.answer, shared.localize(
       shared.unsupportedAnswer(kind, {buyingOptions: false, sold: false}), shared.messageLanguage(text)));
   });
 }
@@ -412,10 +438,10 @@ test('a neutral grade reply inherits Traditional Chinese from the preceding loca
   await h.settle();
   await h.value.send('幫我買這張');
   await h.settle();
-  assert.equal(h.value.localTurn.lang, 'zh-Hant');
+  assert.equal(answered(h).lang, 'zh-Hant');
   await h.value.send('PSA 9');
   await h.settle();
-  assert.equal(h.value.localTurn.lang, 'zh-Hant');
+  assert.equal(answered(h).lang, 'zh-Hant');
 });
 
 test('a card question with a grade still reaches the catalog when seller listings are off', async () => {
@@ -435,7 +461,7 @@ for (const text of ['這張卡的價格走勢如何？', 'このカードの価�
     await onScreen(h);
     await h.value.send(text);
     await h.settle();
-    assert.equal(h.value.localTurn?.answer,
+    assert.equal(answered(h)?.answer,
       shared.localize(shared.priceHistoryNote({sold: false}), shared.messageLanguage(text)));
     assert.equal(h.value.card?.card_id, AR.card_id);
   });
@@ -447,7 +473,7 @@ test('Cantonese conditional price alert keeps the card and receives the Traditio
   await onScreen(h);
   await h.value.send('如果平咗就通知我');
   await h.settle();
-  assert.equal(h.value.localTurn.answer, shared.localize(shared.unsupportedAnswer('alerts', {sold: false}), 'zh-Hant'));
+  assert.equal(answered(h).answer, shared.localize(shared.unsupportedAnswer('alerts', {sold: false}), 'zh-Hant'));
   assert.equal(h.value.card?.card_id, AR.card_id);
   assert.deepEqual(h.agent(), []);
 });
@@ -509,9 +535,9 @@ test('an instruction to purchase the same selected printing gets the local buyin
   const before = h.requests.length;
   await h.value.send('please buy it for me');
   await h.settle();
-  assert.equal(h.value.localTurn?.answer, shared.unsupportedAnswer('buying', {buyingOptions: false}));
+  assert.equal(answered(h)?.answer, shared.unsupportedAnswer('buying', {buyingOptions: false}));
   assert.equal(h.value.card?.card_id, card.card_id);
-  assert.equal(h.requests.length, before);
+  assert.deepEqual(asked(h, before), []);
 });
 
 
@@ -520,9 +546,9 @@ test('a reminder about the selected printing shows its catalog facts without ano
   const before = h.requests.length;
   await h.value.send('提醒我一下，這張是哪一版？');
   await h.settle();
-  assert.equal(h.value.localTurn?.answer, [card.name, card.set_code, card.collector_number, 'Holo'].join(' · '));
+  assert.equal(answered(h)?.answer, [card.name, card.set_code, card.collector_number, 'Holo'].join(' · '));
   assert.equal(h.value.card?.card_id, card.card_id);
-  assert.equal(h.requests.length, before);
+  assert.deepEqual(asked(h, before), []);
 });
 
 test('a withdrawal overrides the saved grade in the header and next listing query for this chat', async () => {
@@ -562,9 +588,9 @@ test('asking for history at a grade keeps the selected card and makes no listing
   const before = h.requests.length;
   await h.value.send('PSA 9 price history?');
   await h.settle();
-  assert.equal(h.value.localTurn?.answer, shared.priceHistoryNote({sold: false}));
+  assert.equal(answered(h)?.answer, shared.priceHistoryNote({sold: false}));
   assert.equal(h.value.card?.card_id, AR.card_id);
-  assert.equal(h.requests.length, before);
+  assert.deepEqual(asked(h, before), []);
 });
 
 test('a selection phrase next to a product URL retains the research link', () => {
@@ -591,9 +617,9 @@ test('a future price or restock alert in Chinese keeps the selected card', async
     const before = h.requests.length;
     await h.value.send(text);
     await h.settle();
-    assert.equal(h.value.localTurn?.answer, shared.localize(shared.unsupportedAnswer('alerts', {sold: false}), language), text);
+    assert.equal(answered(h)?.answer, shared.localize(shared.unsupportedAnswer('alerts', {sold: false}), language), text);
     assert.equal(h.value.card?.card_id, AR.card_id);
-    assert.equal(h.requests.length, before);
+    assert.deepEqual(asked(h, before), []);
   }
 });
 
@@ -631,13 +657,13 @@ test('a script-neutral species after a local Traditional turn keeps the next neu
   await h.settle();
   await h.value.send('幫我買這張');
   await h.settle();
-  assert.equal(h.value.localTurn.lang,'zh-Hant');
+  assert.equal(answered(h).lang,'zh-Hant');
   await h.value.send('耿鬼');
   await h.settle();
   assert.deepEqual(h.agent(),['耿鬼']);
   await h.value.send('PSA 9');
   await h.settle();
-  assert.equal(h.value.localTurn.lang,'zh-Hant');
+  assert.equal(answered(h).lang,'zh-Hant');
 });
 
 test('a newer typed turn on refresh sets the language of the next neutral reply', async () => {
@@ -650,14 +676,14 @@ test('a newer typed turn on refresh sets the language of the next neutral reply'
   await h.settle();
   await h.value.send('PSA 9');
   await h.settle();
-  assert.equal(h.value.localTurn.lang,'zh-Hant');
+  assert.equal(answered(h).lang,'zh-Hant');
   h.replaceServer({...original,version:2,messages:[...original.messages,
     {id:'u2',role:'user',text:'ピカチュウが欲しい',language:'ja'},{id:'a2',role:'assistant',text:'どのカードですか？'}]});
   await h.value.refreshConversation();
   await h.settle();
   await h.value.send('PSA 8');
   await h.settle();
-  assert.equal(h.value.localTurn.lang,'ja');
+  assert.equal(answered(h).lang,'ja');
 });
 
 test('a shopper asking for both a purchase and a price alert gets both limits without sending a request', async () => {
@@ -672,9 +698,9 @@ test('a shopper asking for both a purchase and a price alert gets both limits wi
     const initialRequests = h.requests.length;
     await h.value.send(text);
     await h.settle();
-    assert.equal(h.requests.length, initialRequests, text);
+    assert.deepEqual(asked(h, initialRequests), [], text);
     assert.equal(shared.unsupportedAsk(text), 'buying_and_alerts');
-    assert.equal(h.value.localTurn.answer, shared.localize(shared.unsupportedAnswer('buying_and_alerts'), shared.messageLanguage(text)));
+    assert.equal(answered(h).answer, shared.localize(shared.unsupportedAnswer('buying_and_alerts'), shared.messageLanguage(text)));
   }
   assert.equal(shared.unsupportedAsk('Should I buy this, and notify me if the price drops?'), 'alerts');
   for (const listings of [true, false]) {
@@ -695,15 +721,15 @@ test('a mistyped standalone grade gets local guidance and keeps the current grad
   for (const text of ['PSA 12', 'PSA 0', 'PSA 11', 'PSA 10.5', 'PSA 9.7', 'PSA -1']) {
     await h.value.send(text);
     await h.settle();
-    assert.match(h.value.localTurn.answer, /PSA grade from 1 to 10/);
+    assert.match(answered(h).answer, /PSA grade from 1 to 10/);
     assert.equal(h.value.typedGrade, '9', text);
     assert.equal(h.value.flow.grade, '9', text);
   }
   await h.value.send('Go with PSA 8.5 please');
   await h.settle();
   assert.equal(h.value.typedGrade, '8.5');
-  assert.match(h.value.localTurn.answer, /Got it: PSA 8.5/);
-  assert.equal(h.requests.length, initialRequests);
+  assert.match(answered(h).answer, /Got it: PSA 8.5/);
+  assert.deepEqual(asked(h, initialRequests), []);
   for (const text of ['not PSA 10', 'PSA 9 or 10', 'PSA 12345678', 'PSA 12 Pikachu', 'PSA 12%', 'https://example.invalid/PSA12']) {
     assert.equal(shared.requestedStandaloneGrade(text), undefined, text);
   }
@@ -723,4 +749,23 @@ test('applying a delivered budget from new or explorer-only chat starts its actu
     assert.equal(writes.at(-2).payload.id,writes.at(-1).payload.id);
     assert.equal(writes.at(-1).payload.action.preferences.budget_minor,15000);
   }
+});
+
+test('a grade change written while another tab wrote the chat is sent again and kept, and eBay words stay on the page', async () => {
+  const h = harness({});
+  await h.settle();
+  await h.value.send('Pikachu ex');await h.settle();
+  noteConflicts = 1;
+  await h.value.send('actually PSA 9');await h.settle();
+  assert.equal(noteConflicts, 0);
+  assert.equal(h.value.typedGrade, '9', 'the chat keeps the grade');
+  assert.equal(h.value.localTurn, null, 'kept, not shown as unsaved');
+  assert.equal(h.requests.filter(r => r.operation === 'chat-action' && r.payload.action?.type === 'note').length, 2);
+  const notes = h.requests.length;
+  const messages = h.value.thread.messages.length;
+  await h.value.send('can you buy it on ebay for me?');await h.settle();
+  assert.deepEqual(h.requests.slice(notes).map(r => r.operation), ['chat-action'], 'read into the request');
+  assert.equal(h.value.thread.messages.length, messages, 'its words are not kept');
+  assert.match(answered(h).answer, /Pot can't buy a card for you/);
+  assert.equal(h.value.localTurn.asked, 'can you buy it on ebay for me?', 'shown beside the message, unsaved');
 });

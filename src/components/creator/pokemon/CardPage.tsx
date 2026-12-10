@@ -159,7 +159,7 @@ export default function CardPage({ cardId }: { cardId: string }) {
         value.workspace?.needs_reconfirmation
       ) {
         let latest = value.messages
-          .filter((m) => m.role === "assistant" && m.status === "accepted")
+          .filter((m) => m.role === "assistant" && m.status === "accepted" && !m.local)
           .at(-1);
         if (
           !latest?.cards?.some((c) => c.card_id === cardId) ||
@@ -181,7 +181,7 @@ export default function CardPage({ cardId }: { cardId: string }) {
               card_id: cardId,
             });
           latest = value.messages
-            .filter((m) => m.role === "assistant" && m.status === "accepted")
+            .filter((m) => m.role === "assistant" && m.status === "accepted" && !m.local)
             .at(-1);
         }
         if (

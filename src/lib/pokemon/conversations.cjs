@@ -11,7 +11,8 @@ const {chatSummary}=require('./conversationNavigation.cjs');
 const {comparisonRecords}=require('./comparisonRecords.cjs');
 const {conversationText,explicitQuestion,titleSpecies,emptyResult}=require('./conversationText.cjs');
 const {keptGrade,withoutPsaGrade}=require('./chatGrade.cjs');
-const {foldShopperRequest,afterPreferences,chatShopperRequest}=require('./shopperRequest.cjs');
+const {foldShopperRequest,afterPreferences,chatShopperRequest,validShopperRequest}=require('./shopperRequest.cjs');
+const localTurn=require('./localTurn.cjs');
 const {catalogNames,namesNotice}=require('./chineseNames.cjs');
 const {catalogChatRequest}=require('./catalogChatRequest.cjs');
 // The chat's language is its latest typed message's (replyLanguage.cjs): a button press, or a message with no sign of
@@ -87,7 +88,7 @@ function recommendationReasons(result,cardId) {
     r.field==='character_name_affiliation'?'Matches a source-bound character-name affiliation; the source does not assert a Pokédex ID.':'Source-backed catalog preference match.');
 }
 // shown: the shopper's own words when the catalog was asked without the grade, so a reply quotes what they typed.
-function assistantReply(workspace,action,now,shown) {
+function assistantReply(workspace,action,now,shown,request=null) {
   const r=workspace.result;let text;
   // The catalog's suffix filter can receive an already-empty identity scope.
   // Its zero-result message therefore does not establish which condition failed.
@@ -135,15 +136,17 @@ function assistantReply(workspace,action,now,shown) {
   for(const p of r?.discovery?.preference_match_summary||[])if(!p.matched_qualified_records)messages.push(p.explanation);
   if(r?.recommendation?.unapplied_preferences?.length)messages.push('Your style notes are retained, but the sources do not establish those labels for ranking.');
   return {id:randomUUID(),role:'assistant',status:'accepted',text:messages.join('\n\n'),createdAt:now,
-    workspaceVersion:workspace.version,catalogRevision:r?.catalog_revision||null,cards:askedFirst(copy(r?.candidate_cards||[]),shown??(action?.type==='ask'?action.question:action?.text)),
+    workspaceVersion:workspace.version,catalogRevision:r?.catalog_revision||null,cards:askedFirst(copy(r?.candidate_cards||[]),shown??(action?.type==='ask'?action.question:action?.text),request),
     reasons:Object.fromEntries((r?.candidate_cards||[]).map(c=>[c.card_id,recommendationReasons(r,c.card_id)])),
     comparison:copy(r?.discovery?.comparison||null),comparisonNeedsRefresh,coverage:copy(r?.discovery?.coverage||null),
     blockers:copy(r?.card_selection_blockers||{}),selectionAllowed:r?.selection_allowed===true};
 }
 const NOT_FOUND_HINT='Search with the card’s name, set code and number as printed at the bottom of the card, for example “Charizard ex SV4a 349/190” or “ピカチュウ SV2a 173/165”. Leave out rarity marks such as SAR and grades such as PSA 10: you choose the grade when you compare offers. Your next message starts a new search.';
 const NEW_CARD_HINT='To look up a different card, type “New question:” followed by its name, set code and number (for example “New question: Pikachu SV2a 025/165”), or start a new chat.';
+// The shopper's latest catalog question: not a commerce event, and not a turn the page answered itself (localTurn.cjs).
+function lastShopperQuestion(messages){return messages.findLast(message=>message.role==='user'&&!message.commerce&&!message.local);}
 function previousCatalogAnswer(messages){
-  return messages.findLast(message=>message.role==='assistant'&&message.status==='accepted'&&!message.commerce);
+  return messages.findLast(message=>message.role==='assistant'&&message.status==='accepted'&&!message.commerce&&!message.local);
 }
 // Discovery can decline a whole-species refinement and return its earlier page.
 // Keep that source result intact for the catalog journey. Narrow only the
@@ -254,6 +257,27 @@ function createConversationService({workspace,authenticate,store,now=Date.now,re
       await putCatalogChat(user,doc);return view(await read(user,doc.id),null);
     }finally{release(user,held);}
   }
+  // Kept in the chat with its answer, and read into the shopper request like any other message. A lookup (the page's own
+  // catalog search, whose choices are not kept) is read in and adds no message.
+  async function note(context,payload){
+    const a=payload?.action,kind=a?.kind,answered=kind!=='lookup';
+    if(!exact(payload,['id','version','action'])||!Number.isInteger(payload.version)||!localTurn.KINDS.includes(kind)||
+      !exact(a,['type','kind','text',...(answered?['answer']:[])]))fail('invalid_chat_request');
+    if(typeof a.text!=='string'||!a.text.trim()||a.text.length>2000)fail('invalid_chat_request');
+    if(answered&&(typeof a.answer!=='string'||!a.answer||a.answer.length>4000))fail('invalid_chat_request');
+    const user=await owner(context),held=lock(user,payload.id);
+    try{
+      let doc=await read(user,payload.id);if(doc.pending||doc.commercePending)fail('logical_turn_in_progress');if(doc.version!==payload.version)fail('chat_version_conflict');
+      const current=doc.workspaceId?await workspace.get(context,doc.workspaceId):null,prefs=current?.result?.preferences;
+      const text=a.text.trim(),time=now(),messageId=answered?randomUUID():null;
+      const savedGrade=prefs?.grade_company==='PSA'&&prefs.grade_value!=null?String(prefs.grade_value):'';
+      const recorded=localTurn.record(kind,text,a.answer,{messages:doc.messages,request:chatShopperRequest(doc),savedGrade,messageId});
+      if(!recorded||!validShopperRequest(recorded.request))fail('invalid_chat_request');
+      const added=localTurn.turnMessages(kind,text,a.answer,{messages:doc.messages,ids:[messageId,randomUUID()],time});
+      doc={...doc,version:doc.version+1,updatedAt:time,title:doc.messages.length||!added.length?doc.title:text.slice(0,100),shopperRequest:recorded.request,messages:[...doc.messages,...added]};
+      await putCatalogChat(user,doc);return view(await read(user,doc.id),current);
+    }finally{release(user,held);}
+  }
   async function operate(context,payload,{signal}={},textMode=false){
     const user=await owner(context);
     const gradeKept=textMode&&Object.hasOwn(payload||{},'grade_kept');
@@ -274,7 +298,7 @@ function createConversationService({workspace,authenticate,store,now=Date.now,re
     try {
       doc=await read(user,payload.id);if(doc.commercePending)fail('logical_turn_in_progress');if(doc.version!==payload.version)fail('chat_version_conflict');
       current=doc.workspaceId?await workspace.get(context,doc.workspaceId):null;
-      const interpreted=textMode?conversationText(catalogText,current?.result,(previous=>previous?.catalogText??previous?.text)([...doc.messages].reverse().find(message=>message.role==='user'&&!message.commerce))):null;
+      const interpreted=textMode?conversationText(catalogText,current?.result,(previous=>previous?.catalogText??previous?.text)(lastShopperQuestion(doc.messages))):null;
       const action=interpreted?interpreted.action:copy(payload.action);notice=[translatedNotice,interpreted?.notice].filter(Boolean).join('\n\n');
       if(action.type==='reply'&&action.text.length>200)fail('chat_reply_too_long');
       const text=textMode?payload.text.trim():actionText(action);
@@ -287,7 +311,7 @@ function createConversationService({workspace,authenticate,store,now=Date.now,re
       const time=now(),messageId=randomUUID(),prefs=current?.result?.preferences;
       // The shopper's grade and price limit, read once from their own words and kept with the chat (shopperRequest.cjs).
       const typedWords=textMode||action.type==='ask'||action.type==='reply';
-      const shopperRequest=typedWords?foldShopperRequest(chatShopperRequest(doc),text,{messageId,savedGrade:prefs?.grade_company==='PSA'&&prefs.grade_value!=null?String(prefs.grade_value):''}):
+      const shopperRequest=typedWords?foldShopperRequest(chatShopperRequest(doc),text,{messageId,savedGrade:prefs?.grade_company==='PSA'&&prefs.grade_value!=null?String(prefs.grade_value):'',fresh:action.type==='ask'}):
         chatShopperRequest(doc);
       doc={...doc,version:doc.version+1,updatedAt:time,title:doc.messages.length?doc.title:text.slice(0,100),requiresReconfirmation:true,pending:true,pendingTextNotice:notice||null,commerceAnchor:null,researchResume:null,shopperRequest,
         // A message asked differently (grade kept, Chinese names) also records what the catalog was asked, for the next
@@ -307,7 +331,7 @@ function createConversationService({workspace,authenticate,store,now=Date.now,re
       }
       const displayed=excluded.length?copy(current):current;
       const narrowed=applyDeclinedSpecies(displayed,excluded);
-      const reply=assistantReply(displayed,action,now(),textMode?text:undefined);
+      const reply=assistantReply(displayed,action,now(),textMode?text:undefined,shopperRequest);
       if(excluded.length)reply.declinedSpecies=excluded;
       if(narrowed&&!reply.cards.length&&!reply.comparison&&displayed.result.status==='followup_clarification_needed'){
         reply.text=action.type==='preferences'?'I’ve updated your preferences. Your saved cards stay in place. '+NEW_CARD_HINT:NEW_CARD_HINT;
@@ -398,7 +422,9 @@ function createConversationService({workspace,authenticate,store,now=Date.now,re
     },
     async create(context,payload){if(!exact(payload,[]))fail('invalid_chat_request');return create(context);},
     async send(context,payload,options){return operate(context,payload,options,true);},
-    async action(context,payload,options){return operate(context,payload,options,false);},
+    // A turn the page answers from what it already shows (localTurn.cjs) comes as the action {type:'note'}: the sign-in
+    // entry routes chat-action already, so no new path is needed there.
+    async action(context,payload,options){return payload?.action?.type==='note'?note(context,payload):operate(context,payload,options,false);},
     async get(context,payload){if(!exact(payload,['id']))fail('invalid_chat_request');return get(context,payload.id);},
     async list(context,payload){if(!exact(payload,[]))fail('invalid_chat_request');const user=await owner(context);return (await navigation(user)).filter(d=>d.unavailable||(d.expiresAt>now()&&d.hasMessages)).sort((a,b)=>b.updatedAt-a.updatedAt).map(d=>({id:d.id,title:d.title,updatedAt:d.updatedAt,expiresAt:d.expiresAt,...(d.unavailable?{unavailable:true}:{})}));},
     async cancel(context,payload){
@@ -416,4 +442,4 @@ function createConversationService({workspace,authenticate,store,now=Date.now,re
     async compareBookmarks(context,payload,options){if(!exact(payload,['left_id','right_id'])||payload.left_id===payload.right_id)fail('invalid_chat_request');const left=await readBookmark(context,payload.left_id),right=await readBookmark(context,payload.right_id),doc=await create(context);return operate(context,{id:doc.id,version:doc.version,text:'Compare '+left.card.card_id+' and '+right.card.card_id},options,true);},
   };
 }
-module.exports={createConversationFileStore,createConversationService};
+module.exports={createConversationFileStore,createConversationService,lastShopperQuestion};

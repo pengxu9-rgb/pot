@@ -220,6 +220,8 @@ function resumeContext(doc){
   const c=doc.researchResume;
   if(doc.pending||doc.commercePending||!c||Object.keys(c).sort().join(',')!=='card_id,event_id,grade_filter'||!uuid(c.event_id)||!catalogAnchor(c.card_id)||typeof c.grade_filter!=='string'||c.grade_filter!==''&&researchGradeFilter('PSA '+c.grade_filter)!==c.grade_filter)return null;
   for(const m of [...doc.messages].reverse()){
+    // A turn the page answered itself (localTurn.cjs) leaves the research on screen as it was.
+    if(m.local)continue;
     if(!m.commerce)return null;
     if(m.commerce.operation!=='research')continue;
     if(m.id!==c.event_id||m.role!=='assistant'||!['accepted','failed'].includes(m.status)||!['researched','failed','interrupted'].includes(m.commerce.status)||m.commerce.card_id!==c.card_id)return null;

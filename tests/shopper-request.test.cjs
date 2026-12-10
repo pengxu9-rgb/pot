@@ -53,7 +53,7 @@ test("each message folds into the chat's request: the latest grade and limit win
     r = R.foldShopperRequest(r, text, {messageId: "m"});
     assert.equal(r.grade, grade, text); assert.deepEqual(r.budget, budget, text); assert.ok(R.validShopperRequest(r));
   }
-  assert.deepEqual(R.afterPreferences(r), {...R.EMPTY, from_message: "m"}, "saved preferences applied in the chat replace both");
+  assert.deepEqual(R.afterPreferences(r), {...r, grade: null, budget: null}, "saved preferences applied in the chat replace both; the card question's words stay");
   assert.equal(R.foldShopperRequest(R.EMPTY, "not PSA 9", {savedGrade: "9"}).grade, "", "a withdrawal of the saved grade");
   assert.equal(R.currentShopperRequest({schema: R.SCHEMA, grade: "11", budget: null, from_message: null}), R.EMPTY, "a bad record is none");
   // Only a limit word beside an amount with its currency changes the limit; any other message leaves it (pot#117, slice 1).

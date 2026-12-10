@@ -24,9 +24,12 @@ function namedMarks(text) {
 }
 
 function rarityFirst(cards, text) {
-  if (!Array.isArray(cards) || cards.length < 2) return cards;
   const marks = namedMarks(text);
-  if (marks.length !== 1) return cards;
+  return marks.length === 1 ? markFirst(cards, marks[0]) : cards;
+}
+function markFirst(cards, mark) {
+  if (!Array.isArray(cards) || cards.length < 2 || !Object.hasOwn(MARKS, mark ?? "")) return cards;
+  const marks = [mark];
   // A Japanese Scarlet & Violet card is compared by the Japanese code it shows ("UR · gold"), not the provider's name.
   const named = card => {
     const code = /^([A-Z]{2,3}) · /.exec(rarityLabel(card));
@@ -55,13 +58,18 @@ function nameIn(text, name) {
   const escaped = name.normalize("NFKC").trim().toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "\\s+");
   return new RegExp(`(?:^|[^\\p{L}\\p{N}])${escaped}(?=$|[^\\p{L}\\p{N}])`, "u").test(text);
 }
-function askedFirst(cards, text) {
+// request: the chat's shopper request (shopperRequest.cjs). Its rarity mark, alternate art and card language order the
+// cards, so a follow-up ("the Evolving Skies one") keeps the order its question asked for; the name still comes from the
+// words of this turn. Without a request, the words alone order them, as before.
+function askedFirst(cards, text, request = null) {
   if (!Array.isArray(cards) || cards.length < 2) return cards;
-  let ordered = rarityFirst(cards, text);
-  if (typeof text !== "string") return ordered;
-  const words = text.normalize("NFKC").toLowerCase();
-  if (ALT_ART.test(words)) ordered = partition(ordered, isAltArt);
-  return partition(ordered, card => nameIn(words, card?.name));
+  const words = typeof text === "string" ? text.normalize("NFKC").toLowerCase() : "";
+  const q = request?.qualifiers;
+  let ordered = request ? markFirst(cards, q?.rarity_mark) : rarityFirst(cards, text);
+  if (request ? q?.alt_art === true : ALT_ART.test(words)) ordered = partition(ordered, isAltArt);
+  if (request?.language === "ja" || request?.language === "en") ordered = partition(ordered, card => card?.language === request.language);
+  return words ? partition(ordered, card => nameIn(words, card?.name)) : ordered;
 }
 
-module.exports = {rarityFirst, namedMarks, askedFirst};
+const MARK_NAMES = Object.freeze(Object.keys(MARKS));
+module.exports = {rarityFirst, namedMarks, askedFirst, MARK_NAMES};
