@@ -160,7 +160,7 @@ test("seller names are escaped and unsafe profile links are not rendered even by
 test("a valid exact match for another printing is explicitly excluded with choice disabled and no price winner",()=>{
   const other="ja:SV2A:174/165:holo",offers=[exactListing(offer("other-a"),other),exactListing(offer("other-b",{price_minor:1000}),other)],html=render(offers);
   assert.equal(articles(html).length,2);assert.match(html,/<option value="available">Comparable \(0\)<\/option>/);assert.match(html,/<option value="excluded">Excluded from comparison \(2\)<\/option>/);
-  assert.match(html,/Different card version/);assert.doesNotMatch(html,/class="lowest"|class="stats"/);assert.ok(chooseButtons(html).every(button=>/disabled=""/.test(button)));
+  assert.match(html,/This listing refers to a different catalog card/);assert.doesNotMatch(html,/class="lowest"|class="stats"/);assert.ok(chooseButtons(html).every(button=>/disabled=""/.test(button)));
 });
 
 test("certificate-conflicted exact offers leave the available section and cannot claim the lowest eligible ask",()=>{

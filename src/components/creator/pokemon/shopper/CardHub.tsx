@@ -11,7 +11,7 @@ const {offerEvidence}=require("@/lib/pokemon/offerEvidence.cjs");
 
 type Money={minor:number;currency:string;label:string};
 type Row={id:string;offer:Offer;section:string;platform:string;seller:string;price:Money|null;estimate:(Money&{note:string;siteNote:string})|null;
-  match:{tone:"ok"|"check"|"other";text:string};reasons:string[];route:{kind:"forwarder"|"store"|"link";label:string};
+  match:{tone:"ok"|"check"|"other";text:string;said:string[]};reasons:string[];labels:string[];details:string[];route:{kind:"forwarder"|"store"|"link";label:string};
   fresh:{label:string;stale:boolean};overBudget:boolean;farBelow?:{text:string}};
 type Budget={minor:number;currency:string}|null;
 type RouteKind=Row["route"]["kind"];
@@ -117,7 +117,7 @@ function OfferDetail({row,research,clock,quotable,storeCheckout,onBack,onQuote,o
       <h4>Why this is your card</h4>
       <p className={s.match} data-tone={row.match.tone}>{row.match.text}</p>
       {row.farBelow&&<p className={s.match} data-tone="check">{row.farBelow.text}</p>}
-      {row.reasons.slice(row.match.tone==="ok"?0:1).map(r=><p key={r} className={s.fine}>{r}</p>)}
+      {row.details.map(r=><p key={r} className={s.fine}>{r}</p>)}
     </div>
     <dl className={s.facts}>
       <div><dt>Grade</dt><dd>{gradeText}</dd></div>

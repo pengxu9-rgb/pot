@@ -17,6 +17,7 @@ const {comparisonQuality,comparisonAssessment,qualityOffers}=require("@/lib/poke
 const {sellerSummaryView}=require("@/lib/pokemon/sellerEvidence.cjs");
 const {mercariManualOfferAllowed,bnsSandboxListingAllowed,bnsSandboxQuotable}=require("@/lib/pokemon/bnsChatState.cjs");
 const {likelyMatches,GRADING_WORDS}=require("@/lib/pokemon/likelyMatch.cjs");
+const {rowLine}=require("@/lib/pokemon/offerRowText.cjs");
 const coordinateLabel=(e:any)=>e.catalogCoordinates?.status==="coordinates_match"?"Set and card number match the catalog":e.catalogCoordinates?.status==="conflict"?"Set or card number conflicts with the catalog":"Set and card number not confirmed";
 const sourceName=(source:string)=>({shopify:"Shopify stores",snkrdunk:"SNKRDUNK",mercari:"Mercari",ebay_us:"eBay",ebay:"eBay"}[source]||source);
 const connectionLabel={not_configured:"Not connected",configured_offline:"Configured · live access off",enabled:"Connection enabled"};
@@ -239,20 +240,8 @@ export default function OfferEvidenceBoard({offers,cardId,cardName,selectedId=""
         const purchase=purchaseDestination(offer),qualification=comparisonAssessment(offer,cardId,clock,record,requestedPsaGrade);
         const versionConflict=qualification.reasons.includes("identity_conflict")||qualification.reasons.includes("title_names_other_printing");
         const wrongVersion=qualification.reasons.includes("target_mismatch");
-        const cardMatch=versionConflict?"Card details conflict":wrongVersion?"Different card version":e.identityStatus==="exact_match"?"Catalog details match":"Card version needs checking";
-        const topReason=versionConflict||wrongVersion?cardMatch:e.identityStatus==="exact_match"?"Catalog printing matches":
-          e.catalogCoordinates?.status==="coordinates_match" || identity?.matched_fields?.includes("set_code")&&identity?.matched_fields?.includes("collector_number")?"Set and number match · printing unconfirmed":cardMatch;
-        const issues=qualification.reasons;
-        const shopperReason=status==="sold"?"Choose an available listing.":
-          versionConflict||wrongVersion?"Choose a different printing.":
-          issues.includes("certificate_conflict")?"Check the certificate against the slab.":
-          issues.includes("multiple_cards")?"Check how many cards are included.":
-          issues.includes("grade_mismatch")?"Choose a listing with your selected grade.":
-          e.freshness==="expired"?"Recheck the current price.":
-          issues.includes("printing_unverified")?topReason.startsWith("Set and number")?"Set and number match. Check the finish.":"Check the set and number on the card.":
-          issues.includes("grade_unknown")?"Check the grade on the slab.":
-          issues.includes("raw_condition_unknown")?"Inspect the seller’s condition photos.":
-          issues.includes("quantity_unknown")?"Confirm the card quantity.":topReason;
+        // The same line the card hub shows for this assessment (offerRowText.cjs).
+        const line=rowLine({offer,...qualification},{requestedPsaGrade});
         const sandbox=!!onSandboxQuote&&sourceReadAllowed(research,offer.source)&&status!=="excluded"&&bnsSandboxListingAllowed(offer,cardId,clock,record);
         const canQuote=sandbox&&bnsSandboxQuotable(offer,cardId,clock,record);
         const originalUrl=isEbay(offer.source)?purchase?.url:offer.url;
@@ -277,7 +266,7 @@ export default function OfferEvidenceBoard({offers,cardId,cardName,selectedId=""
           {feeEstimate(offer,showSnkrdunkFeeEstimate)}
           {canQuote&&offer===quoteGroups[0]?.offers[0]&&renderDeliveryPreview?.(offer)}
           <p className={s.cardGrade}>{gradeClaim(e)}{e.gradeKind==="slab"&&cert.label!=="Number not reported"&&` · ${certificateLabel(cert.label)}`}</p>
-          <p className={versionConflict||wrongVersion?s.dangerText:s.muted}>{recommended?"Lower item price for the same printing and grade.":shopperReason}</p>
+          <p className={versionConflict||wrongVersion?s.dangerText:s.muted}>{recommended?"Lower item price for the same printing and grade.":line.text}</p>
           {status==="sold"?<p className={s.dangerText}>{stockLabel(e)}</p>:e.freshness==="expired"&&<p title={when(offer.observed_at)}>{offer.source==="shopify"?"Last seen "+relativeTime(offer.observed_at,clock):"Price check expired"}</p>}
           </div>
         </div>
@@ -309,8 +298,8 @@ export default function OfferEvidenceBoard({offers,cardId,cardName,selectedId=""
         <div className={s.evidenceCell}>
           <strong>{gradeClaim(e)}</strong>
           {(e.gradeKind!=="raw"||cert.label!=="Number not reported")&&<span className={cert.blocked?s.danger:cert.matched?s.matched:s.warning}>{certificateLabel(cert.label)}</span>}
-          <span className={wrongVersion||versionConflict?s.dangerText:e.identityStatus==="exact_match"?s.matchText:s.muted}>{cardMatch}</span>
-          {qualification.reasons.includes("grade_mismatch")&&<span className={s.dangerText}>Different grade than requested</span>}
+          <span className={wrongVersion||versionConflict?s.dangerText:line.tone==="ok"?s.matchText:s.muted}>{line.text}</span>
+          {qualification.reasons.includes("grade_mismatch")&&!line.said.includes("grade_mismatch")&&<span className={s.dangerText}>Different grade than requested</span>}
         </div>
         <div className={s.stockCell}>
           <strong className={e.availability==="sold_out"?s.dangerText:undefined}>{stockLabel(e)}</strong>

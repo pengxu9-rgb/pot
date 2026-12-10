@@ -56,7 +56,7 @@ test('actual comparison UI distinguishes anonymous platform metrics, partial coo
  const html=renderToStaticMarkup(React.createElement(m.exports.default,{initialSection:"all",offers:[offer],research:report,cardId:card,clock}));
  const row=html.match(/<article\b[\s\S]*?<\/article>/)[0];
  const [summary,details]=row.split('<details class="details">');
- for(const text of ['Seller identity not disclosed','PSA 10 · seller claim','Certificate number missing','Card version needs checking','JPY · item price'])assert.ok(summary.includes(text),text);
+ for(const text of ['Seller identity not disclosed','PSA 10 · seller claim','Certificate number missing','Set and number match SNKRDUNK’s product page · check the language, finish and edition','JPY · item price'])assert.ok(summary.includes(text),text);
  assert.doesNotMatch(summary,/completed transactions|average dispatch|account ID check|\bseller ID\b|set and card number match|why this price is not ranked/i);
  assert.match(details,/^<summary>Listing details &amp; photos/);
  for(const text of ['12 completed transactions reported by SNKRDUNK','The platform did not share a seller ID','Set and card number match the catalog','language, finish, edition','Authenticity not verified'])assert.ok(details.includes(text),text);

@@ -152,8 +152,8 @@ test("the board shows the price facts on every listing and places asks without c
 test("on the board, conflicting and different-card rows never say the printing is confirmed, and get no position",()=>{
   const conflict=coordinateConflict(),foreign=exactListing(listing("foreign"),"en:SV4A:349/190:holo");
   const h=board({offers:[conflict,foreign,priced("a",10000),priced("b",12000)],cardId,clock,requestedPsaGrade:"10"}),r=rows(h.html);
-  assert.match(r["456"],/Card details conflict/);assert.match(r["456"],/Printing details conflict · check which card this is/);
-  assert.match(r.foreign,/Different card version/);assert.match(r.foreign,/A different printing from the card you asked for/);
+  assert.match(r["456"],/Printing or language evidence conflicts/);assert.match(r["456"],/Printing details conflict · check which card this is/);
+  assert.match(r.foreign,/This listing refers to a different catalog card/);assert.match(r.foreign,/A different printing from the card you asked for/);
   for(const id of ["456","foreign"]){
     assert.doesNotMatch(r[id],/Printing confirmed/,id);
     assert.doesNotMatch(r[id],/in this sample|middle of|Far (below|above)/,id);

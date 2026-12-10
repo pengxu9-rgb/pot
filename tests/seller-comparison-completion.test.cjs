@@ -68,7 +68,7 @@ test("grade, label, language, currency and quantity boundaries survive a mixed s
   assert.equal(groups.find(g=>g.offers[0].native_id==="unknown").priceComparable,false);
   assert.equal(groups.find(g=>g.offers[0].native_id==="en").priceComparable,false,"foreign catalog target never enters the requested-card price cohort");
   const html=render([a,b,...others]);assert.match(html,/Catalog version Japanese · SV2A · 173\/165 · holo · standard/);
-  assert.match(html,/Catalog version English · SV2A · 173\/165 · holo · standard/);assert.match(html,/Different card version/);
+  assert.match(html,/Catalog version English · SV2A · 173\/165 · holo · standard/);assert.match(html,/This listing refers to a different catalog card/);
   assert.match(html,/PSA 10 · seller claim/);assert.match(html,/Certificate number missing/);assert.match(html,/Authenticity not verified/);
 });
 
