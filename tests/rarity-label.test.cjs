@@ -32,3 +32,22 @@ test("SR, UR and SAR marks order Japanese Scarlet & Violet cards by the code sho
   assert.match(src, /rarityLabel\(card\)/);
   assert.doesNotMatch(src, /<small>\{card\.rarity\}<\/small>|card\.rarity!=="None"\?card\.rarity/);
 });
+
+// Architecture review 2026-12-09, step 3: the label, the mark order and eBay's title check had three rarity tables, and
+// only eBay's read a stored "Super Rare" as SR. One table now: each reader names the same tier for the same card.
+test("one rarity table: a stored name reads as the same tier in the label, the mark order and eBay's title check", () => {
+  const {printingSearch, matchesPrinting} = require("../src/lib/pokemon/ebayPrintingMatch.cjs");
+  const {japaneseCode} = require("../src/lib/pokemon/rarityTiers.cjs");
+  const stored = {"Special illustration rare": "SAR", "Illustration rare": "AR", "Super Rare": "SR", "Ultra Rare": "SR", "Mega Hyper Rare": "UR", "Double rare": "RR"};
+  for (const [name, code] of Object.entries(stored)) {
+    const card = {...mew("195/165", name), name: "Mew ex", set_name: "Pokémon Card 151"};
+    assert.equal(japaneseCode(name), code, name);
+    assert.equal(rarityLabel(card).split(" · ")[0], code, name + " label");
+    const others = [mew("001/165", "Common"), mew("100/165", "Rare")];
+    assert.equal(rarityFirst([...others, card], "Mew ex " + code)[0], card, name + " goes first for its mark");
+    const search = printingSearch(card, "");
+    assert.equal(matchesPrinting(search, `Mew ex ${code} 195/165 SV2a Japanese`), true, name + ": a title naming its own code");
+    const wrong = code === "SAR" ? "SR" : "SAR";
+    assert.equal(matchesPrinting(search, `Mew ex ${wrong} 195/165 SV2a Japanese`), false, name + ": a title naming another tier");
+  }
+});
