@@ -48,7 +48,8 @@ function shopifyRequest(p){
 const normalNumber=v=>v.replace(/[0-9]+/g,n=>String(Number(n)));
 // Titles are read once, in titleClaims.cjs, for Shopify rows and the eBay filter alike.
 const CANONICAL={language:v=>["ja","en","zh-Hans","zh-Hant","ko","fr","de","es","it","pt"].includes(v),set_code:v=>/^[A-Z0-9][A-Z0-9._-]{0,39}$/.test(v),
- collector_number:v=>/^[A-Z]?[0-9]{1,4}[A-Z]?(?:\/[A-Z]?[0-9]{1,4}[A-Z]?)?$/.test(v)&&normalNumber(v)===v};
+ collector_number:v=>/^[A-Z]?[0-9]{1,4}[A-Z]?(?:\/[A-Z]?[0-9]{1,4}[A-Z]?)?$/.test(v)&&normalNumber(v)===v,
+ rarity:v=>v.split("/").every(code=>require("./rarityTiers.cjs").TIERS.some(t=>t.code===code))};
 const canonical=(field,v)=>typeof v==="string"&&CANONICAL[field](v)?v:null;
 // What a title claims with no card in mind: one language, one set, one number, or nothing.
 function claimsFromTitle(title){
@@ -75,7 +76,8 @@ function titleIdentityClaims(title,card,target){
  const finish=v.finish.status==="conflict"?FINISH_WORDS[v.finish.claim]||null:target.finish&&words.has(target.finish)?target.finish:null;
  const editions=read.finishes.map(f=>EDITION_WORDS[f]).filter(Boolean);
  return {language:pick("language",target.language),set_code:read.coordinateNegated?null:pick("set_code",target.set_code),
-  collector_number:read.coordinateNegated?null:pick("collector_number",target.collector_number),finish,edition:editions.length===1?editions[0]:null};
+  collector_number:read.coordinateNegated?null:pick("collector_number",target.collector_number),finish,edition:editions.length===1?editions[0]:null,
+  ...(target.rarity?{rarity:pick("rarity",target.rarity)}:{})};
 }
 const NON_CARD_TITLE=/\b(?:sneakers?|shoes?|footwear|sandals?|sliders|jeans|joggers?|trousers|pants|leggings|t\s*shirts?|tees?|hoodies?|sweatshirts?|plush(?:ies)?|action figures?|phone cases?|keychains?|posters?|card sleeves?|deck box(?:es)?|card binders?|play ?mats?|booster box(?:es)?|booster packs?|starter decks?)\b|スニーカー|サンダル|ジーンズ|ぬいぐるみ|プレイマット|カードスリーブ/iu;
 const POKEMON_CARD_TITLE=/\bpokemon\s+(?:(?:trading\s+)?cards?|tcg)\b|ポケモンカード|ポケカ|宝可梦卡|寶可夢卡/iu;
@@ -111,9 +113,13 @@ function relevantCardVariant(productTitle,variantTitle,names){
 }
 function identity(card,title,url,stamp,reference){
  const id=card.card_id,parts=id.split(":"),number=normalNumber(card.collector_number?.toUpperCase()||""),set=card.set_code?.toUpperCase(),target={language:card.language,set_code:/^[A-Z0-9][A-Z0-9._-]{0,39}$/.test(set||'')?set:null,collector_number:/^[A-Z]?[0-9]{1,4}[A-Z]?(?:\/[A-Z]?[0-9]{1,4}[A-Z]?)?$/.test(number)?number:null,finish:["normal","holo","reverse","reverse_masterball","reverse_pokeball","cosmos_holo","alternate_holo"].includes(parts[3])?parts[3]:null,edition:null,evidence_ref:"catalog:"+id};
+ // A Japanese printing with a rarity code is compared on it too (listingEvidence.cjs); other cards carry five fields.
+ const rarity=printingTarget(card)?.rarity||null;
+ if(rarity)target.rarity=rarity;
+ const fields=rarity?[...FIELDS,"rarity"]:FIELDS;
  // A bare number ("#189") that is the target's own number before its "/" proves nothing more: it is no claim.
  const claims=titleIdentityClaims(title,card,target);
- const matched=FIELDS.filter(k=>target[k]!=null&&claims[k]!=null&&target[k]===claims[k]),conflicts=FIELDS.filter(k=>target[k]!=null&&claims[k]!=null&&target[k]!==claims[k]),missing=FIELDS.filter(k=>!matched.includes(k)&&!conflicts.includes(k));
+ const matched=fields.filter(k=>target[k]!=null&&claims[k]!=null&&target[k]===claims[k]),conflicts=fields.filter(k=>target[k]!=null&&claims[k]!=null&&target[k]!==claims[k]),missing=fields.filter(k=>!matched.includes(k)&&!conflicts.includes(k));
  // Title parsing stays candidate evidence, even when every visible coordinate
  // happens to agree. It cannot satisfy exact_listing_structured proof.
  return {status:conflicts.length?"conflict":"candidate",target_card_id:id,target,claims,matched_fields:matched,missing_fields:missing,conflicting_fields:conflicts,listing_url:url,evidence_ref:reference,observed_at:stamp,basis:"merchant_title_claim",authenticity_verified:false};

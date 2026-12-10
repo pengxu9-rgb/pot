@@ -3,6 +3,11 @@
 // These are evidence assertions made by the bounded server producer. The
 // browser never turns a query, title or a picture into a catalog match.
 const fields = ["language", "set_code", "collector_number", "finish", "edition"];
+// Rarity is a sixth field only a merchant's title evidence may carry (Shopify, 2026-12-10): a title's rarity word that
+// rules the card out ("Hyper Rare" on the SAR Mew ex 205/165) is a conflict like a wrong number. Evidence without it
+// (the commerce sidecar's, and every Shopify record stored before) keeps its five fields and its meaning.
+const RARITY_CODES = require("./rarityTiers.cjs").TIERS.map(t => t.code);
+const evidenceFields = e => e && typeof e.claims === "object" && e.claims !== null && Object.hasOwn(e.claims, "rarity") ? [...fields, "rarity"] : fields;
 const fail = () => { throw Object.assign(new Error("invalid_commerce_response"), {code:"invalid_commerce_response"}); };
 const text = (v,max=2048) => typeof v==="string" && v.trim()===v && v.length>0 && v.length<=max && !/[\x00-\x1f\x7f]/.test(v);
 const exact = (v,keys) => v && typeof v==="object" && !Array.isArray(v) && Object.keys(v).sort().join() === [...keys].sort().join();
@@ -21,6 +26,7 @@ const canonicalClaim = (field,v) => {
   if(field==="language")return ["ja","en","zh-Hans","zh-Hant","ko","fr","de","es","it","pt"].includes(v);
   if(field==="set_code")return /^[A-Z0-9][A-Z0-9._-]{0,39}$/.test(v);
   if(field==="collector_number")return /^[A-Z]?[0-9]{1,4}[A-Z]?(?:\/[A-Z]?[0-9]{1,4}[A-Z]?)?$/.test(v)&&v.replace(/[0-9]+/g,n=>String(Number(n)))===v;
+  if(field==="rarity"){const codes=v.split("/");return codes.length<=4&&new Set(codes).size===codes.length&&codes.every(c=>RARITY_CODES.includes(c));}
   if(field==="finish")return ["normal","holo","reverse","reverse_masterball","reverse_pokeball","cosmos_holo","alternate_holo"].includes(v);
   return ["first_edition","unlimited","shadowless","standard","not_applicable"].includes(v);
 };
@@ -28,6 +34,9 @@ const canonicalClaim = (field,v) => {
 function validateIdentityEvidence(o) {
   const e=o?.identity_evidence;
   if(e===undefined) { if(o?.identity_status==="exact_match" || o?.identity_status==="identity_conflict") fail(); return; }
+  const fields=evidenceFields(e);
+  // A rarity is only a seller title's claim, against a printing's single code.
+  if(fields.length>5&&(e.basis!=="merchant_title_claim"||e.target===null||typeof e.target.rarity!=="string"||e.target.rarity.includes("/")))fail();
   if(!exact(e,["status","target_card_id","target","claims","matched_fields","missing_fields","conflicting_fields","listing_url","evidence_ref","observed_at","basis","authenticity_verified"]) ||
      !["exact_match","candidate","conflict"].includes(e.status) || !["exact_listing_structured","unavailable","merchant_title_claim"].includes(e.basis) ||
      e.authenticity_verified!==false || !before(e.observed_at,o.observed_at) ||

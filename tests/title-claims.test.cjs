@@ -89,7 +89,7 @@ test("the eBay filter keeps a listing only when the reader finds this set and nu
 });
 
 test("a Shopify row is set aside for every identity field the reader finds another value for, and matches only what it reads", () => {
-  const identity = ["language", "set_code", "collector_number", "finish"];
+  const identity = ["language", "set_code", "collector_number", "finish", "rarity"];
   for (const [c, title] of CORPUS) {
     const fields = read(c, title), offer = shopify(c, title);
     if (!offer) {

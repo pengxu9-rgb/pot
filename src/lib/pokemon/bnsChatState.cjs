@@ -30,7 +30,9 @@ function listingSemanticBinding(o){
   return [o?.card_id??null,e?[e.status,e.target_card_id,fields.map(k=>e.target?.[k]??null),fields.map(k=>e.claims[k]),
     [...e.matched_fields].sort(),[...e.missing_fields].sort(),[...e.conflicting_fields].sort(),e.listing_url,e.basis]:null,
     (o?.listing_photos??[]).map(p=>[p.url,p.role,p.listing_url]).sort((a,b)=>JSON.stringify(a).localeCompare(JSON.stringify(b))),
-    p?[p.schema,p.source,p.source_product_id,p.listing_url,p.basis,p.status,p.set_code,p.collector_number,p.catalog_match_verified,p.physical_copy_verified]:null];
+    p?[p.schema,p.source,p.source_product_id,p.listing_url,p.basis,p.status,p.set_code,p.collector_number,p.catalog_match_verified,p.physical_copy_verified]:null,
+    // Rarity only where the evidence carries it, so every record stored without it keeps its binding.
+    ...(e&&Object.hasOwn(e.claims,'rarity')?[[e.target?.rarity??null,e.claims.rarity]]:[])];
 }
 function urlQuoteIdentityStatus(o){return identityView(o).exact?'unverified_candidate':o?.identity_status;}
 // Only hashes of this tuple belong in persisted commerce history. Normalized
