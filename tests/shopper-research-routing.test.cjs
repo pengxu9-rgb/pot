@@ -10,6 +10,8 @@ const requestRecord=require('../src/lib/pokemon/shopperRequest.cjs'),localTurn=r
 // beside the message when it is not kept.
 // A note the fake server refuses once as written by another tab, as the server does on a version conflict.
 let noteConflicts=0;
+// A chat message the fake server refuses before recording it, as when the server cannot be reached.
+let sendFailures=0;
 // The requests made since `before`, other than keeping an answered turn in the chat (and making the chat for it).
 function asked(h,before){return h.requests.slice(before).filter(r=>!(r.operation==='chat-action'&&r.payload.action?.type==='note')&&r.operation!=='chat-create').map(r=>r.operation);}
 const savedGrade=chat=>{const p=chat?.workspace?.result?.preferences;return p?.grade_company==='PSA'&&p.grade_value!=null?String(p.grade_value):'';};
@@ -46,6 +48,7 @@ function harness(catalog,extra={},savedThread=null,onChatAction=null,firstWorksp
       if(!recorded)throw Object.assign(Error('invalid_chat_request'),{code:'invalid_chat_request'});
       thread={...before,version:before.version+1,shopper_request:recorded.request,messages:[...before.messages,...localTurn.turnMessages(a.kind,a.text,a.answer,{messages:before.messages,ids:['n'+before.version,'r'+before.version],time:3})]};
       return thread;}
+    if(operation==='chat-send'&&sendFailures>0){sendFailures--;throw Object.assign(Error('synthetic send failure'),{code:'chat_unavailable'});}
     if(operation==='chat-send'){const before=thread??conversation();thread={...before,workspace:before.workspace??firstWorkspace,version:before.version+1,
       shopper_request:requestRecord.foldShopperRequest(requestRecord.currentShopperRequest(before.shopper_request),payload.text,{messageId:'u'+before.version,savedGrade:savedGrade(before)}),messages:[...before.messages,
       {id:'u'+before.version,role:'user',text:payload.text,createdAt:3},{id:'a'+before.version,role:'assistant',status:'accepted',text:'ok',createdAt:4,cards:structuredClone(replyCards)}]};return thread;}
@@ -779,12 +782,27 @@ test('a grade typed in the chat outranks the saved grade at every seller check a
   assert.equal(h.value.gradeBrief, 'PSA 10 · this chat');
   await h.value.researchCard(AR);await h.settle();
   assert.match(h.researchQueries().at(-1), /PSA 10/);
+  assert.equal(h.value.flow.grade, '10');
   await h.value.send('not PSA 10');await h.settle();
   assert.equal(h.value.gradeBrief, 'Any grade · this chat', 'withdrawing the chat grade, not the saved one');
+  assert.equal(h.value.flow.grade, '', 'the card on screen stops filtering to the withdrawn chat grade');
   await h.value.researchCard(AR);await h.settle();
   assert.doesNotMatch(h.researchQueries().at(-1), /PSA/);
   await h.value.updatePreferences(100,'USD','PSA 8','HK','');await h.settle();
   assert.equal(h.value.gradeBrief, 'PSA 8');
   await h.value.researchCard({...AR, card_id:'ja:SV2A:172/165:holo', collector_number:'172/165'});await h.settle();
   assert.match(h.researchQueries().at(-1), /PSA 8/, 'saved preferences replace the chat grade');
+});
+
+test('a withdrawal of the chat grade that never reaches the server still stops the card on screen filtering to it', async () => {
+  const saved = {...conversation(), workspace:{version:1, result:{preferences:{grade_company:'PSA',grade_value:'9'}}}};
+  const h = harness({}, {}, saved);
+  await h.settle();
+  await h.value.send('actually PSA 10');await h.settle();
+  await h.value.researchCard(AR);await h.settle();
+  assert.equal(h.value.flow.grade, '10');
+  sendFailures = 1;
+  await h.value.send('not PSA 10');await h.settle();
+  assert.equal(sendFailures, 0, 'the message was sent and refused');
+  assert.equal(h.value.flow.grade, '', 'the chat grade (10) is withdrawn on screen, not the saved one (9)');
 });
