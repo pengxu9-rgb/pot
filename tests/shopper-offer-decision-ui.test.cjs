@@ -93,7 +93,7 @@ test("Buy here and the original marketplace listing are both available on the sa
   assert.equal(cards.length,2);
   assert.match(cards[0].props["aria-label"],new RegExp(offer.native_id));
   assert.match(cards[1].props["aria-label"],/m22222222222/);
-  assert.match(h.html,/Choose an available listing/);
+  assert.match(h.html,/Sold or unavailable; retained for inspection only/);
   assert.equal(h.find(el=>el.type==="button"&&el.props.children==="Buy with Pot").length,1);
 
   h.update({onSandboxQuote: undefined});

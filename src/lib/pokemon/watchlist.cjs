@@ -8,7 +8,6 @@
 // the shopper opened the card: public listing facts only (card, price,
 // currency, platform, time), never personal details.
 const {money} = require("./mobileAgent.cjs");
-const {REASONS} = require("./comparisonQuality.cjs");
 
 const KEY = "pot.watch.last-check.v1";
 const MAX_CARDS = 100;
@@ -58,7 +57,7 @@ function lastCheckFrom(list, cardId, clock) {
   // eBay listings the hub read live by title are shown, never kept as the card's last price (ebayHubOffers.cjs).
   const priced = rows => (rows || []).filter(row => row.price && !row.farBelow && recent(row) && row.offer?.ebay_title_match !== true);
   // An exact match whose only gap is that its buying window closed is still the exact match this check found.
-  const onlyStale = row => Array.isArray(row.reasons) && row.reasons.length === 1 && row.reasons[0] === REASONS.stale;
+  const onlyStale = row => Array.isArray(row.reasons) && row.reasons.length === 1 && row.reasons[0] === "stale";
   const exact = priced([...(list?.exact || []), ...(list?.check || []).filter(onlyStale)]);
   const check = exact.length ? [] : priced(list?.check);
   const best = new Map();

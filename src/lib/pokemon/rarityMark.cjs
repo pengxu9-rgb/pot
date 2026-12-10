@@ -4,23 +4,12 @@
 // (walkthrough 3, 2026-12-09). The mark now orders the printings whose catalog rarity it names first. It never
 // removes a card: catalog rarity names differ by provider and language.
 const {rarityLabel, isAltArt} = require("./rarityLabel.cjs");
-const MARKS = {
-  SAR: [/^special illustration rare$/],
-  AR: [/^illustration rare$/],
-  SR: [/^super rare$/, /^ultra rare$/],
-  UR: [/hyper rare$/, /^ultra rare$/],
-  HR: [/hyper rare$/],
-  RR: [/^double rare$/],
-  RRR: [/^triple rare$/],
-  CHR: [/^character (?:holo )?rare$/],
-  CSR: [/^character super rare$/],
-  ACE: [/^ace spec rare$/],
-};
+const {MARK_NAMES, markMayName} = require("./rarityTiers.cjs");
 
 function namedMarks(text) {
   if (typeof text !== "string") return [];
   const words = text.normalize("NFKC").toUpperCase().split(/[^A-Z0-9]+/u);
-  return Object.keys(MARKS).filter(mark => words.includes(mark));
+  return MARK_NAMES.filter(mark => words.includes(mark));
 }
 
 function rarityFirst(cards, text) {
@@ -28,13 +17,13 @@ function rarityFirst(cards, text) {
   return marks.length === 1 ? markFirst(cards, marks[0]) : cards;
 }
 function markFirst(cards, mark) {
-  if (!Array.isArray(cards) || cards.length < 2 || !Object.hasOwn(MARKS, mark ?? "")) return cards;
+  if (!Array.isArray(cards) || cards.length < 2 || !MARK_NAMES.includes(mark)) return cards;
   const marks = [mark];
   // A Japanese Scarlet & Violet card is compared by the Japanese code it shows ("UR · gold"), not the provider's name.
   const named = card => {
     const code = /^([A-Z]{2,3}) · /.exec(rarityLabel(card));
     if (code) return code[1] === marks[0];
-    return typeof card?.rarity === "string" && MARKS[marks[0]].some(rule => rule.test(card.rarity.trim().toLowerCase()));
+    return markMayName(marks[0], card?.rarity);
   };
   const first = cards.filter(named);
   if (!first.length || first.length === cards.length) return cards;
@@ -71,5 +60,4 @@ function askedFirst(cards, text, request = null) {
   return words ? partition(ordered, card => nameIn(words, card?.name)) : ordered;
 }
 
-const MARK_NAMES = Object.freeze(Object.keys(MARKS));
 module.exports = {rarityFirst, namedMarks, askedFirst, MARK_NAMES};

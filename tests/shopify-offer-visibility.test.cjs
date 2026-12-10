@@ -14,7 +14,7 @@ const html=n=>renderToStaticMarkup(n);
 test('production default displays unverified Shopify observations with on-demand images without ranking or pins',t=>{
  const r=rows(),h=board({offers:r.offers,research:r,cardId:card.card_id,clock,requestedPsaGrade:'10',onShopifyDetail(){}});t.after(()=>h.dispose());
  assert.equal(h.find(n=>n.type==='article').length,2);assert.match(h.html,/Synthetic seller 1/);assert.doesNotMatch(h.html,/<img\b/);h.expandListingPhotos();assert.match(h.html,/src="https:\/\/cdn\.shopify\.com/);
- assert.match(h.html,/Shopify stores · Needs checking/);assert.match(h.html,/Listings that need checking are shown without a price rank/);assert.match(h.html,/Card version needs checking/);assert.match(h.html,/Certificate number missing/);
+ assert.match(h.html,/Shopify stores · Needs checking/);assert.match(h.html,/Listings that need checking are shown without a price rank/);assert.match(h.html,/Check the finish and edition/);assert.match(h.html,/Certificate number missing/);
  assert.doesNotMatch(h.html,/Lowest in this sample|Pin to compare|Price range/);
  assert.equal(h.find(n=>n.type==='select'&&label(n)==='Offer status filter')[0].props.value,'all');
  const quality=comparisonQuality(r.offers,card.card_id,clock,{},'10');assert.equal(quality.counts.available,0);assert.equal(quality.counts.review,2);

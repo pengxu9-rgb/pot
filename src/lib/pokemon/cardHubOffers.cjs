@@ -10,15 +10,9 @@ const {money} = require("./mobileAgent.cjs");
 const {bnsSandboxListingAllowed} = require("./bnsChatState.cjs");
 const {sourceReadAllowed} = require("./sourceReadiness.cjs");
 const {FAR_BELOW, FAR_MINIMUM_ASKS} = require("./priceExplanation.cjs");
-const {catalogCoordinateView} = require("./listingEvidence.cjs");
+const {rowLine, rowDetails, platformLabel} = require("./offerRowText.cjs");
 
-const PLATFORMS = {snkrdunk: "SNKRDUNK", mercari: "Mercari JP", shopify: "Shopify", ebay: "eBay", ebay_us: "eBay"};
-const FIELD_NAMES = {language: "language", set_code: "set", collector_number: "number", finish: "finish", edition: "edition"};
 const FORWARDED = ["snkrdunk", "mercari"];
-
-function platformLabel(source) {
-  return PLATFORMS[source] || (typeof source === "string" && source ? source : "Marketplace");
-}
 
 function ago(iso, clock) {
   const at = Date.parse(iso || "");
@@ -29,35 +23,6 @@ function ago(iso, clock) {
   const hours = Math.floor(minutes / 60);
   if (hours < 48) return `Checked ${hours} h ago`;
   return `Checked ${Math.floor(hours / 24)} days ago`;
-}
-
-function listedFields(fields) {
-  const names = (Array.isArray(fields) ? fields : []).map(f => FIELD_NAMES[f]).filter(Boolean);
-  if (!names.length) return "";
-  return names.length === 1 ? names[0] : names.slice(0, -1).join(", ") + " and " + names[names.length - 1];
-}
-
-function matchLine(offer, section, labels) {
-  const e = offer?.identity_evidence;
-  if (section === "available") {
-    const matched = listedFields(e?.matched_fields);
-    return {tone: "ok", text: matched ? `Matches ${matched}` : "Exact match"};
-  }
-  if (section === "review") {
-    // SNKRDUNK's own product page names the set and number. That isn't the listing proving language, finish and
-    // edition, so the row still needs a check, but it says what does match (walkthrough 3, 2026-12-09: a title reading
-    // "Mew ex SAR [SV2a 205/165]" was told to check its set and number).
-    const coordinates = catalogCoordinateView(offer);
-    if (coordinates?.status === "coordinates_match" && Array.isArray(e?.missing_fields)) {
-      const rest = listedFields(e.missing_fields.filter(f => f !== "set_code" && f !== "collector_number"));
-      return {tone: "check", text: `Set and number match ${platformLabel(offer.source)}’s product page${rest ? ` · check the ${rest}` : ""}`};
-    }
-    // An eBay listing the hub read for this printing: its title named the card, set and number (ebayHubOffers.cjs).
-    if (offer?.ebay_title_match === true && !e) return {tone: "check", text: "The seller’s title names this card, set and number · check the photo for language, finish and edition"};
-    const missing = listedFields(e?.missing_fields);
-    return {tone: "check", text: missing ? `Check the ${missing}` : (labels[0] || "Needs a check before buying")};
-  }
-  return {tone: "other", text: labels[0] || "Not this card"};
 }
 
 // How the shopper would buy this offer. A forwarder quote is only offered
@@ -99,21 +64,14 @@ function priceOf(offer) {
   return Number.isSafeInteger(offer?.price_minor) && typeof offer?.currency === "string" ? offer.price_minor : null;
 }
 
-// Walkthrough 9 (2026-12-09): in a PSA 10 search for Giratina V 186/196, an ungraded "Giratina V (Alternate Full Art)
-// (186/196)" at $784 sat under Needs checking with "Check the language, set, finish and edition", the one row under
-// the $800 budget. A listing whose text names no grade may still be a slab, so it stays to check, but it says so.
-function noGradeNamed(match, entry, requestedPsaGrade) {
-  if (entry.section !== "review" || !requestedPsaGrade || !entry.reasons?.includes("grade_unknown")) return match;
-  return {...match, text: `${match.text} · the seller’s text names no grade`};
-}
-
 function row(entry, options) {
-  const {offer, section, labels} = entry;
+  const {offer, section, reasons, labels} = entry;
   const {clock, quotable = () => false, storeCheckout = false, budget = null} = options;
   const minor = priceOf(offer);
   const fee = snkrdunkReferenceEstimate(offer, true);
   const freshUntil = Date.parse(offer?.fresh_until || "");
   const seller = sellerView(offer);
+  const match = rowLine(entry, {requestedPsaGrade: options.requestedPsaGrade});
   return {
     id: offer.offer_id,
     offer,
@@ -125,8 +83,11 @@ function row(entry, options) {
       note: `Includes SNKRDUNK’s 3.5% fee (${money(fee.feeMinor, fee.currency)}); delivery is priced in the quote`,
       // What the shopper pays SNKRDUNK when they buy on the site themselves.
       siteNote: `About ${money(fee.estimatedMinor, fee.currency)} with SNKRDUNK’s 3.5% fee (${money(fee.feeMinor, fee.currency)}), as in the list`} : null,
-    match: noGradeNamed(matchLine(offer, section, labels), entry, options.requestedPsaGrade),
-    reasons: labels,
+    // The line (offerRowText.cjs), the assessment's reason codes and labels, and the labels the line doesn't say.
+    match,
+    reasons,
+    labels,
+    details: rowDetails(entry, match),
     route: buyRoute(offer, {quotable: quotable(offer), storeCheckout}),
     fresh: {label: ago(offer.observed_at, clock), stale: Number.isFinite(freshUntil) && freshUntil <= clock},
     overBudget: !!(budget && minor !== null && budget.currency === offer.currency && (fee ? fee.estimatedMinor : minor) > budget.minor),

@@ -69,7 +69,7 @@ test('the default comparison displays returned observations with zero-comparable
  assert.ok(quality>0&&about>quality,'quality verdict precedes the explanations');
  assert.ok(html.indexOf('aria-label="Shopify stores listing ')>quality,'zero-comparable warning precedes the first visible unverified listing and item price');
  assert.equal(screen.board.find(n=>n.type==='article').length,3);assert.match(html,/cdn\.shopify|Check listing/);
- assert.match(html,/Shopify stores · Needs checking/);assert.match(html,/Card version needs checking/);assert.match(html,/Certificate number missing/);assert.match(html,/No comparable prices yet<\/strong> · 3 to check/);
+ assert.match(html,/Shopify stores · Needs checking/);assert.match(html,/Check the finish and edition/);assert.match(html,/Certificate number missing/);assert.match(html,/No comparable prices yet<\/strong> · 3 to check/);
  assert.doesNotMatch(html,/Pin to compare|Lowest in this sample|Price range|aria-label="Select listing|>Buying options</);
  for(const text of ['How grades and certificate checks affect comparison','The card image is for reference','Quotes after you choose','Shopify prices are current for 60 seconds; listings stay on screen for 10 minutes'])assert.ok(html.indexOf(text)>about,text);
  assert.ok(html.indexOf('Channel status')<quality,'channel strip precedes quality verdict');

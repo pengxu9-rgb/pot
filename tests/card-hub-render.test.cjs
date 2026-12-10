@@ -241,6 +241,5 @@ test("with no certificate in the seller's text, the detail says so and doesn't c
   const page = text(h.html);
   assert.match(page, /PSA certificate (?:Not in the seller’s text · it may be on the slab in the photos|Not in the seller’s text)/);
   assert.doesNotMatch(page, /Not in the listing/);
-  const src = require("node:fs").readFileSync(require("node:path").resolve(__dirname, "../src/components/creator/pokemon/shopper/CardHub.tsx"), "utf8");
-  assert.match(src, /photos\.length&&grade\?\.kind==="slab"\?"Not in the seller’s text · it may be on the slab in the photos":"Not in the seller’s text"/);
+  // Which line a slab and an ungraded copy get is walked in tests/shopper-journeys.test.cjs (walkthroughs 3–5).
 });

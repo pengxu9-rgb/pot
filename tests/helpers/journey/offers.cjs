@@ -12,9 +12,10 @@ function shopifyProduct({title, amount, currency = "USD", available = true, shop
       media: [{type: "image", url: image}]}]};
 }
 // The commerce sidecar's answer for the forwarder sources: every source read, with the listings given (none by default).
-function sidecarResearch(card, request, {offers = [], now = Date.now()} = {}) {
+// `readiness` adds the sidecar's source readiness rows (tests/sourceReadinessSamples.cjs); without it no photo is shown.
+function sidecarResearch(card, request, {offers = [], now = Date.now(), readiness} = {}) {
   return {schema: "pokemon.agent-commerce.v1", mode: "on_demand_research", card_id: card.card_id, checked_at: new Date(now).toISOString(),
     platforms: request.platforms.map(source => ({source, status: "ok", message: "Public source observation"})), offers,
-    forwarders: [{id: "buyship", label: "Buy & Ship", quote_available: true, manual_handoff_available: true}]};
+    forwarders: [{id: "buyship", label: "Buy & Ship", quote_available: true, manual_handoff_available: true}], ...(readiness ? {source_readiness: readiness} : {})};
 }
 module.exports = {shopifyProduct, sidecarResearch};
