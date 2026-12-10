@@ -201,6 +201,64 @@ test('withholds all results if a receipt commits during the index lookup or the 
   await assert.rejects(changed.provider.search(query), unavailable);
 });
 
+// Live 2026-12-09 08:35:42 (walkthrough 6) and 2026-12-10 08:05:47 (step 4 check): an eBay deletion notice accepted
+// while the search read eBay raised the ledger's epoch, and the exact proof match withheld the hub's eBay rows.
+test('a deletion notice accepted while eBay listings load is applied, not a reason to withhold the search', async () => {
+  for (const [n, titles, suppressed] of [[1, ['Synthetic card 2', 'Synthetic card 3'], 1], [9, ['Synthetic card 2', 'Synthetic card 1', 'Synthetic card 3'], 0]]) {
+    const lines = [];
+    let armed = true, h;
+    h = fixture({ detailReply: async m => {
+      if (armed) { armed = false; await h.db.ledger.accept(receipt(n)); }
+      return json(detail(m));
+    }, log: line => lines.push(line) });
+    const { offers } = await h.provider.search(query);
+    assert.deepEqual(offers.map(offer => offer.title), titles, `a notice for seller ${n}`);
+    assert.equal(h.db.map.get(CONTROL).value.epoch, 1, 'the notice was accepted mid-search');
+    assert.deepEqual({ outcome: lines[0].outcome, suppressed: lines[0].suppressed, reason: lines[0].reason },
+      { outcome: 'ok', suppressed, reason: undefined });
+  }
+});
+
+test('a restore, a rewritten control, a smaller epoch or a closed ledger between the search start and its lookup still withholds it', async () => {
+  const cases = [
+    ['restore', db => db.put(CONTROL, { ...db.map.get(CONTROL).value, restoreEpoch: 2 }), 'deletion_restore_changed'],
+    ['same epoch, another control write', db => db.put(CONTROL, { ...db.map.get(CONTROL).value }), 'deletion_restore_changed'],
+    ['smaller epoch', db => db.put(CONTROL, { ...db.map.get(CONTROL).value, epoch: 1 }), 'deletion_restore_changed', 2],
+    ['closed', db => db.put(CONTROL, { ...db.map.get(CONTROL).value, mode: 'closed' }), 'firestore_restore_blocked'],
+  ];
+  for (const [name, change, reason, earlier = 0] of cases) {
+    const lines = [];
+    let armed = true, h;
+    h = fixture({ detailReply: async m => {
+      if (armed) { armed = false; change(h.db); }
+      return json(detail(m));
+    }, log: line => lines.push(line) });
+    for (let k = 0; k < earlier; k++) await h.db.ledger.accept(receipt(7 + k));
+    await assert.rejects(h.provider.search(query), unavailable, name);
+    assert.deepEqual({ outcome: lines[0].outcome, stage: lines[0].stage, reason: lines[0].reason }, { outcome: 'unavailable', stage: 'suppression', reason }, name);
+  }
+});
+
+test('a notice accepted inside the lookup, or a changed restore gate, still withholds the search and names why', async () => {
+  const lines = [];
+  let armed = true, h;
+  h = fixture({ lookupHook: async ({ phase, action, body }) => {
+    if (armed && phase === 'before' && action === 'batchGet' && body.documents.some(name => name.includes(IDENTITIES))) {
+      armed = false;
+      await h.db.ledger.accept(receipt(1));
+    }
+  }, log: line => lines.push(line) });
+  await assert.rejects(h.provider.search(query), unavailable);
+  assert.equal(lines[0].reason, 'deletion_control_changed');
+  const gateLines = [];
+  const changed = fixture({ detailReply: n => {
+    changed.setGate({ generation: '13', value: { schema: 'pot.ebay-restore-gate.v2', identityKeyId: identityKeyId(KEY), mode: 'open' } });
+    return json(detail(n));
+  }, log: line => gateLines.push(line) });
+  await assert.rejects(changed.provider.search(query), unavailable);
+  assert.equal(gateLines[0].reason, 'deletion_gate_changed');
+});
+
 test('withholds foreign, unbound, redirect-like and variant destination URLs without requesting them', async () => {
   for (const url of [`https://www.ebay.com.attacker.invalid/itm/${idFor(2)}`,
     `https://www.ebay.com@attacker.invalid/itm/${idFor(2)}`, `https://www.ebay.com:443/itm/${idFor(2)}`,
