@@ -100,8 +100,7 @@ function readTitle(title){
   setCodes:setCodes.length?setCodes:PROMO.test(text)?['SWSHP']:[],
   numbers,marked,
   finishes:FINISHES.filter(([pattern])=>pattern.test(text)).map(([,finish])=>finish),
-  // "Holo" on its own: not the one in "Reverse Holo" or "Non-Holo".
-  holo:HOLO_WORD.test(text.replace(new RegExp(FINISHES[2][0].source,'giu'),' '))&&!FINISHES[3][0].test(text),
+  holo:HOLO_WORD.test(text)&&!FINISHES[3][0].test(text),
   rarities:titleRarities(text),
   grade:gradeClaim(text),
  };

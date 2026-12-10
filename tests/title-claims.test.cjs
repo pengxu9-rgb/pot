@@ -26,6 +26,7 @@ const CORPUS = [
   [PIKACHU, "Pikachu M6a 236/190 Japanese", {language: "match", set_code: "conflict", collector_number: "match"}],
   [PIKACHU, "Pikachu SV4a M6a 236/190", {set_code: "conflict", collector_number: "match"}],
   [PIKACHU, "Pikachu SV4a 236/190 #036", {set_code: "match", collector_number: "unclear"}],
+  [PIKACHU, "Pikachu SV4a 236/190 PSA 10 #105988558", {set_code: "match", collector_number: "match"}],
   [PIKACHU, "Pikachu Shiny Treasure ex 236/190 & 036/103", {set_code: "match", collector_number: "unclear"}],
   [PIKACHU, "Pikachu SV4a 236/190 Japanese/Korean", {language: "conflict", set_code: "match", collector_number: "match"}],
   [PIKACHU, "Pikachu SV4a 236/190 Chinese", {language: "conflict", set_code: "match", collector_number: "match"}],
@@ -77,7 +78,8 @@ test("the eBay filter keeps a listing only when the reader finds this set and nu
   }
   // Every clean, named title of the card itself is kept.
   for (const [c, title] of [[PIKACHU, "Pikachu 236/190 Shiny Treasure ex Japanese"], [MEW, "Mew ex SAR 205/165 Pokemon Card 151 Japanese PSA 10"],
-    [UMBREON, "Umbreon V 189/203 Evolving Skies Full Art PSA 9"], [GIRATINA, "Giratina V 186/196 Lost Origin Holo PSA 10"]])
+    [UMBREON, "Umbreon V 189/203 Evolving Skies Full Art PSA 9"], [GIRATINA, "Giratina V 186/196 Lost Origin Holo PSA 10"],
+    [PIKACHU, "Pikachu SV4a 236/190 PSA 10 #105988558"]])
     assert.equal(matchesPrinting(printingSearch(c), title), true, title);
 });
 

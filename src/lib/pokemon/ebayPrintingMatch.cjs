@@ -38,8 +38,8 @@ function matchesPrinting(target,title){
  const printing={language:target.language,code:target.code,number:target.number,finish:target.finish,setNames:target.setNames,
   rarity:target.language==='ja'?japaneseCode(target.rarity):null};
  const fields=compareTitle(read,printing);
- // Every printing field the title names must be this printing's; the set and number must be named.
- if(['language','set_code','collector_number','finish','edition','rarity'].some(field=>['conflict','negated','unclear'].includes(fields[field].status)))return false;
+ // Every printing field the title names must be this printing's; the set and one number, this one, must be named.
+ if(['language','set_code','collector_number','finish','edition','rarity'].some(field=>['conflict','negated'].includes(fields[field].status)))return false;
  if(fields.set_code.status!=='match'||fields.collector_number.status!=='match')return false;
  const namedTerms=[...target.names,...target.setNames,target.code].map(escape);
  const identityTerms=[...namedTerms,coordinate].join('|');

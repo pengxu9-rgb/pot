@@ -71,6 +71,7 @@ function titleIdentityClaims(title,card,target){
  const read=readTitle(title),v=compareTitle(read,printing);
  const pick=(field,own)=>v[field].status==="match"?own:v[field].status==="conflict"?canonical(field,v[field].claim):null;
  const words=new Set([...read.finishes.map(f=>FINISH_WORDS[f]).filter(Boolean),...(read.holo?["holo"]:[])]);
+ // A finish word the card does not carry wins over "Holo" ("Reverse Holo" on a holo card is the reverse).
  const finish=v.finish.status==="conflict"?FINISH_WORDS[v.finish.claim]||null:target.finish&&words.has(target.finish)?target.finish:null;
  const editions=read.finishes.map(f=>EDITION_WORDS[f]).filter(Boolean);
  return {language:pick("language",target.language),set_code:read.coordinateNegated?null:pick("set_code",target.set_code),
