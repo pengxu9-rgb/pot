@@ -206,3 +206,81 @@ test("a card looked up by its number keeps the grade and limit typed with it, fo
     nothingUnscripted(backend);
   } finally { page.close(); }
 });
+
+// The order the chat lists the printings in, by the words beside each card.
+function cardOrder(text, labels) {
+  const at = labels.map(label => text.indexOf(label));
+  assert.ok(at.every(i => i >= 0), "every printing is listed: " + labels.filter((_, i) => at[i] < 0).join(", "));
+  return at;
+}
+
+test("walkthroughs 3–5: Mew ex SAR 151 — rarity codes, SAR first, product-page rows, a far-below ask, a gold eBay title and certificate lines", async () => {
+  const backend = createBackend({catalog: scenes.catalog(), offers: scenes.offers({ebay: true})});
+  const page = openShopper(backend);
+  try {
+    await page.settle();
+    await page.say("Japanese Mew ex SAR 151 PSA 10");
+    // Walkthroughs 3–4: the SAR the shopper named comes first, and every 151 rarity shows the Japanese code it carries.
+    const [sar, rr, sr, ur] = cardOrder(page.text, ["205/165 SAR · Special Art Rare", "151/165 RR · Double Rare", "195/165 SR · Super Rare", "208/165 UR · gold"]);
+    assert.ok(sar < rr && sar < sr && sar < ur, "the SAR is the first card");
+    assert.doesNotMatch(page.text, /Ultra Rare|Mega Hyper Rare/, "no English tier names a Japanese 151 card");
+
+    await page.tapIn("205/165 SAR", "Compare buying options");
+    const hub = page.hub;
+    // Walkthrough 3: SNKRDUNK's product page names the set and number; the row says so, and asks for the rest.
+    assert.match(hub, /¥150,000 itemSet and number match SNKRDUNK’s product page · check the language, finish and edition/);
+    assert.doesNotMatch(hub, /Check the language, set, number, finish and edition/);
+    // Walkthrough 4: the $40 "PSA10 Mew ex SAR" is marked far below the other asks, and listed after them.
+    assert.match(hub, /\$40\.00Check the set, number, finish and editionFar below the other 4 USD asks · check it’s genuine and the same card/);
+    assert.ok(hub.indexOf("$40.00") > hub.indexOf("$359.00"), "the far-below ask is not the first USD price");
+    assert.doesNotMatch(hub, /Cheapest exact match \$40/);
+    // Walkthrough 4: eBay titles are read, but "Hyper Rare … 205/165" is the gold 208/165 and is never a row.
+    assert.match(hub, /\$325\.00The seller’s title names this card, set and number/);
+    assert.doesNotMatch(hub, /\$200\.00/, "the gold card's title is refused by its rarity");
+
+    // Walkthrough 5: a slab copy with photos may show its certificate there; an ungraded copy never points at a slab.
+    await page.tap(/seller 70000001/);
+    assert.match(page.text, /GradePSA 10 · seller claim\s*PSA certificateNot in the seller’s text · it may be on the slab in the photos/);
+    await page.tap("All offers");
+    await page.tap(/^Other printings and grades/);
+    assert.match(page.hub, /¥98,000 itemSeller grade claim differs from the requested PSA grade/, "the ungraded copy is set aside in a PSA 10 search");
+    await page.tap(/seller 70000003/);
+    assert.match(page.text, /GradeUngraded\s*PSA certificateNot in the seller’s text(?! · it may)/);
+    nothingUnscripted(backend);
+  } finally { page.close(); }
+});
+
+test("walkthrough 6: Pikachu ex SV8 — bare rarity codes read as codes, SAR first, and a hub whose filters hide every offer says so", async () => {
+  const {backend, page} = shop();
+  try {
+    await page.settle();
+    await page.say("Japanese Pikachu ex SAR Super Electric Breaker PSA 10");
+    const [sar, rr, sr, ur] = cardOrder(page.text, ["132/106 SAR · Special Art Rare", "033/106 RR · Double Rare", "120/106 SR · Super Rare", "136/106 UR · gold"]);
+    assert.ok(sar < rr && sar < sr && sar < ur, "the SAR is the first card");
+
+    await page.tapIn("132/106 SAR", "Compare buying options");
+    assert.match(page.hub, /3 offers/);
+    await page.tap(/^Grades/);
+    await page.tap("Clear all");
+    assert.match(page.hub, /Your filters hide all 3 offers\./);
+    assert.doesNotMatch(page.hub, /No offers yet/);
+    await page.tap("Show all platforms and grades");
+    assert.match(page.hub, /3 offers/);
+    assert.match(page.hub, /Needs checking · 2/);
+    nothingUnscripted(backend);
+  } finally { page.close(); }
+});
+
+test("walkthrough 8: when every listing to check is over the chat's limit, the headline says so", async () => {
+  const {backend, page} = shop();
+  try {
+    await page.settle();
+    await page.say("Umbreon V Evolving Skies 189/203 PSA 9 under $300");
+    await page.tapIn("189/203", "Compare buying options");
+    const hub = page.hub;
+    assert.match(hub, /Budget\$300\.00 · this chat/);
+    assert.match(hub, /No exact match yet, and every USD listing to check is above your budget of \$300\.00\. Check the listings below before buying\./);
+    assert.equal(hub.match(/Over budget/g)?.length, 2);
+    nothingUnscripted(backend);
+  } finally { page.close(); }
+});
