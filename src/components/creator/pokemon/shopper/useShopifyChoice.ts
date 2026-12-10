@@ -33,8 +33,11 @@ function setAsideFor(value: ShopifyChoiceResponse, requestedGrade: string, seen:
 const EMPTY: ShopifyChoiceResponse = {schema: "pokemon.shopify-choice.v1", status: "empty", version: 0, busy: false, choice: null};
 
 // Shopify's keyless catalog refusing a read is not a broken choice: say so, and say how long Shopify asked to wait.
+// Review 2026-12-10: no refresh button shows with an error, and a refused select is no checkout: say only what Pot won’t do.
+export const SET_ASIDE_TEXT = "This listing doesn’t fit your search now. Pot won’t choose it, check out or prepare Buy&Ship details for it.";
 export function choiceError(failure: unknown) {
   const {code, retryAfter} = (failure || {}) as {code?: unknown; retryAfter?: unknown};
+  if (code === "shopify_choice_set_aside") return SET_ASIDE_TEXT;
   if (code !== "shopify_rate_limited") return "This choice could not be checked. Reopen the saved choice or try again explicitly.";
   const wait = Number.isSafeInteger(retryAfter) && (retryAfter as number) > 0 && (retryAfter as number) <= 3600 ? retryAfter as number : 0;
   const when = !wait ? "in a minute" : wait < 90 ? `in about ${wait} seconds` : `in about ${Math.ceil(wait / 60)} minutes`;
@@ -105,7 +108,9 @@ export default function useShopifyChoice({enabled, conversationId, cardId, offer
     // Never keep a previous checkout or quote actionable during another check.
     show(referenceOnly());
     try {
-      const value = await transport<ShopifyChoiceResponse>("shopify-choice", {action, conversation_id: ctx.conversationId, ...payload}, controller.signal);
+      // The grade the hub shops at goes with every buying action: the server refuses what the hub sets aside.
+      const grade = ["select", "direct", "bns"].includes(action) ? {requested_grade: ctx.requestedGrade || ""} : {};
+      const value = await transport<ShopifyChoiceResponse>("shopify-choice", {action, conversation_id: ctx.conversationId, ...payload, ...grade}, controller.signal);
       validateResponse(value);
       if (action === "bns" && value.bns) validateBns(value.bns, value.offer, payload.destination);
       if (action === "current" && (value.offer || value.direct || value.bns)) throw Error("restore must contain only a reference");
