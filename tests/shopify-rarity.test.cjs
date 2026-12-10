@@ -35,6 +35,7 @@ test("a Shopify title naming another rarity of the asked Japanese printing is se
   // The bare code counts as well.
   const sr = research(MEW, "Mew ex SR 205/165 SV2a Japanese PSA 10").identity_evidence;
   assert.deepEqual([sr.conflicting_fields, sr.claims.rarity], [["rarity"], "SR"]);
+  assert.equal(research(MEW, "Mew ex Shiny Super Rare 205/165 SV2a Japanese PSA 10").identity_evidence.claims.rarity, "SSR");
   // A title naming its own code and another claims the other one only.
   assert.equal(research(MEW, "Mew ex SAR 205/165 SV2a Japanese PSA 10 Super Rare").identity_evidence.claims.rarity, "SR");
 });
