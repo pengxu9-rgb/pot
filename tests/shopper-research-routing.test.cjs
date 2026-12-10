@@ -769,3 +769,22 @@ test('a grade change written while another tab wrote the chat is sent again and 
   assert.match(answered(h).answer, /Pot can't buy a card for you/);
   assert.equal(h.value.localTurn.asked, 'can you buy it on ebay for me?', 'shown beside the message, unsaved');
 });
+
+test('a grade typed in the chat outranks the saved grade at every seller check and a withdrawal, until preferences are saved', async () => {
+  const saved = {...conversation(), workspace:{version:1, result:{preferences:{grade_company:'PSA',grade_value:'9'}}}};
+  const h = harness({}, {}, saved, (thread, {action}) =>
+    ({...thread,version:thread.version+1,workspace:{version:2,result:{preferences:action.preferences}}}));
+  await h.settle();
+  await h.value.send('actually PSA 10');await h.settle();
+  assert.equal(h.value.gradeBrief, 'PSA 10 · this chat');
+  await h.value.researchCard(AR);await h.settle();
+  assert.match(h.researchQueries().at(-1), /PSA 10/);
+  await h.value.send('not PSA 10');await h.settle();
+  assert.equal(h.value.gradeBrief, 'Any grade · this chat', 'withdrawing the chat grade, not the saved one');
+  await h.value.researchCard(AR);await h.settle();
+  assert.doesNotMatch(h.researchQueries().at(-1), /PSA/);
+  await h.value.updatePreferences(100,'USD','PSA 8','HK','');await h.settle();
+  assert.equal(h.value.gradeBrief, 'PSA 8');
+  await h.value.researchCard({...AR, card_id:'ja:SV2A:172/165:holo', collector_number:'172/165'});await h.settle();
+  assert.match(h.researchQueries().at(-1), /PSA 8/, 'saved preferences replace the chat grade');
+});
