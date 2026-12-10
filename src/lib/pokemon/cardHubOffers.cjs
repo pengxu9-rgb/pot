@@ -3,7 +3,7 @@
 // by how sure the match is, cheapest first, each row naming how it is bought.
 // Pure and display-only: it never decides that an offer may be ordered; the
 // quote and order paths keep their own checks.
-const {comparisonQuality} = require("./comparisonQuality.cjs");
+const {comparisonQuality, comparisonAssessment} = require("./comparisonQuality.cjs");
 const {sellerView} = require("./sellerEvidence.cjs");
 const {snkrdunkReferenceEstimate} = require("./shopperOfferFilters.cjs");
 const {money} = require("./mobileAgent.cjs");
@@ -26,9 +26,11 @@ function ago(iso, clock) {
 }
 
 // How the shopper would buy this offer. A forwarder quote is only offered
-// where the caller says the listing can be quoted right now.
-function buyRoute(offer, {quotable, storeCheckout}) {
+// where the caller says the listing can be quoted right now. A set-aside or sold listing is never offered to buy: the
+// store checkout refuses it anyway (shopifyBuying.cjs), and live (2026-12-10) such rows still said "Store checkout".
+function buyRoute(offer, {quotable, storeCheckout, section}) {
   const source = offer?.source;
+  if (section === "excluded" || section === "sold") return {kind: "link", label: /^https:\/\//.test(offer?.url || "") ? "See listing ↗" : "Set aside"};
   if (FORWARDED.includes(source)) {
     return quotable ? {kind: "forwarder", label: "Buy&Ship buys it"} : {kind: "link", label: "See listing ↗"};
   }
@@ -46,6 +48,14 @@ function buyRoute(offer, {quotable, storeCheckout}) {
 function hubQuotable(offer, {sandboxReview, ready, research, cardId, clock, certificateResult}) {
   return !!(sandboxReview && ready === true && cardId && sourceReadAllowed(research, offer?.source) &&
     bnsSandboxListingAllowed(offer, cardId, clock, certificateResult));
+}
+
+// Whether the hub shows a listing Buy&Ship may quote: what the "choose where to ship" notice waits for. A row the hub
+// sets aside (another grade, say) is offered no quote, so it doesn't count (review of set-aside rows, 2026-12-10).
+function hubHasQuotableOffer(offers, {research, cardId, clock, certificateResults = {}, requestedPsaGrade = ""}) {
+  return !!cardId && (offers || []).some(offer => sourceReadAllowed(research, offer?.source) &&
+    bnsSandboxListingAllowed(offer, cardId, clock, certificateResults[offer.offer_id]) &&
+    ["available", "review"].includes(comparisonAssessment(offer, cardId, clock, certificateResults[offer.offer_id], requestedPsaGrade).section));
 }
 
 // Why a SNKRDUNK or Mercari offer has no Buy&Ship route, or null where it has one (or is not forwarded at all).
@@ -88,7 +98,7 @@ function row(entry, options) {
     reasons,
     labels,
     details: rowDetails(entry, match),
-    route: buyRoute(offer, {quotable: quotable(offer), storeCheckout}),
+    route: buyRoute(offer, {quotable: quotable(offer), storeCheckout, section}),
     fresh: {label: ago(offer.observed_at, clock), stale: Number.isFinite(freshUntil) && freshUntil <= clock},
     overBudget: !!(budget && minor !== null && budget.currency === offer.currency && (fee ? fee.estimatedMinor : minor) > budget.minor),
   };
@@ -163,4 +173,4 @@ function hubHeadline(result, budget) {
   return lead;
 }
 
-module.exports = {cardHubOffers, hubHeadline, platformLabel, buyRoute, hubQuotable, unquotedReason};
+module.exports = {cardHubOffers, hubHeadline, platformLabel, buyRoute, hubQuotable, unquotedReason, hubHasQuotableOffer};
