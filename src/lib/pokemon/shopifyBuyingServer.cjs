@@ -45,6 +45,14 @@ function isWithdrawal(previous,next,id){
  }catch{return false;}
 }
 function sameChoice(record,request){return (record?.choice_id??null)===request.choice_id&&(record?.version??0)===request.version;}
+// A listing the hub sets aside (another printing, a title naming another rarity, a multi-card lot, a grade other than the
+// one asked for) gets no choice, checkout link or Buy&Ship details. The hub's own assessment decides, on the fresh read.
+// The grade is the page's: without one (an older page), every reason but the grade still applies. Certificate record
+// lookups stay with the page, which refuses those rows itself (2026-12-10: the server refused identity conflicts only).
+function refuseSetAside(offer,cardId,now,requestedGrade=''){
+ // A sold or unavailable listing never gets here: eligibleOffer refuses it first (shopify_choice_offer_unavailable).
+ if(require('./comparisonQuality.cjs').comparisonAssessment(offer,cardId,now,undefined,requestedGrade).section==='excluded')fail('shopify_choice_set_aside');
+}
 function exactTriple(offer,target){
  const e=offer?.shopify_catalog;
  if(offer?.card_id!==target.card_id||offer.source!=='shopify'||e?.product_id!==target.product_id||e?.variant_id!==target.variant_id||e?.merchant_id!==target.merchant_id)fail('shopify_choice_identity_changed');
@@ -133,6 +141,7 @@ function createService({authenticate,store,transaction,getCard,readOffer,quoteBn
   },options);
   try{
    const result=await fresh(reservation.target,options.signal);await stillCurrent();
+   if(contract.BUYING_ACTIONS.includes(request.action))refuseSetAside(result.offer,reservation.target.card_id,now(),request.requested_grade);
    const previous=reservation.record,confirm=request.action==='confirm';
    const needsConfirm=request.action==='select'?result.fingerprint!==request.expected_fingerprint:confirm?result.fingerprint!==request.expected_fingerprint:result.fingerprint!==previous.fingerprint||previous.candidate_fingerprint!==null;
    let direct,bns;

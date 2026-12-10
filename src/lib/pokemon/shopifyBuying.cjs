@@ -12,6 +12,10 @@ const timestamp=v=>typeof v==='string'&&Number.isFinite(Date.parse(v))&&new Date
 const cardId=v=>typeof v==='string'&&v.length<=240&&/^[a-z]{2}:[^:\s\\?#]{1,80}:[A-Za-z0-9/._-]{1,80}:[^:\s\\?#]{1,80}$/.test(v);
 const exact=(v,required,optional=[])=>v&&typeof v==='object'&&!Array.isArray(v)&&required.every(k=>Object.hasOwn(v,k))&&Object.keys(v).every(k=>required.includes(k)||optional.includes(k));
 const fail=code=>{throw Object.assign(Error(code),{code});};
+// The PSA grade the page's hub shops at ("" = none). Only the page knows it: its Grade filter is page state. Sent with
+// each buying action so the server refuses what the hub sets aside (requestedGrade in shopperOfferFilters.cjs).
+const BUYING_ACTIONS=['select','direct','bns'];
+function requestedGradeValue(value){return typeof value==='string'&&value.length<=8&&!/[\x00-\x1f\x7f]/.test(value);}
 function validateRequest(value){
  if(!value||!actions.includes(value.action)||!uuid(value.conversation_id))fail('invalid_shopify_choice_request');
  let fields=['action','conversation_id'],optional=[];
@@ -19,6 +23,8 @@ function validateRequest(value){
  if(value.action==='select')fields.push('card_id','product_id','variant_id','merchant_id','expected_fingerprint');
  if(value.action==='confirm')fields.push('expected_fingerprint');
  if(value.action==='bns'){fields.push('destination');optional=['variant_key'];}
+ if(BUYING_ACTIONS.includes(value.action))optional=[...optional,'requested_grade'];
+ if(value.requested_grade!==undefined&&!requestedGradeValue(value.requested_grade))fail('invalid_shopify_choice_request');
  if(!exact(value,fields,optional)||value.action!=='current'&&(!integer(value.version)||!(['select','clear'].includes(value.action)&&value.choice_id===null||uuid(value.choice_id))))fail('invalid_shopify_choice_request');
  if(value.action==='select'&&(!cardId(value.card_id)||!catalog.productId(value.product_id)||!catalog.variantId(value.variant_id)||!catalog.merchantId(value.merchant_id)))fail('invalid_shopify_choice_request');
  if(['select','confirm'].includes(value.action)&&!digest(value.expected_fingerprint))fail('invalid_shopify_choice_request');
@@ -116,4 +122,4 @@ function validateResponse(value){
  if(value.status==='bns_manual'&&value.bns?.status!=='manual'||value.status==='bns_unavailable'&&value.bns?.status!=='unavailable')fail('invalid_shopify_choice_response');
  return value;
 }
-module.exports={SCHEMA,AUTHORITY_MS,BNS_ENTRIES,uuid,digest,integer,timestamp,cardId,exact,validateRequest,semanticOffer,fingerprint,eligibleOffer,validateReference,validateResponse,validateBns,warnings};
+module.exports={BUYING_ACTIONS,SCHEMA,AUTHORITY_MS,BNS_ENTRIES,uuid,digest,integer,timestamp,cardId,exact,validateRequest,semanticOffer,fingerprint,eligibleOffer,validateReference,validateResponse,validateBns,warnings};
