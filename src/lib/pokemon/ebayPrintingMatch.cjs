@@ -33,8 +33,8 @@ function printingSearch(card,grade=''){
   rarity:normalized(card.rarity),grade:wantedGrade};
 }
 function matchesPrinting(target,title){
+ if(!target||!normalized(title)||normalized(title).length>2000)return false;
  const read=readTitle(title),text=read.text;
- if(!target||!text||text.length>2000)return false;
  const printing={language:target.language,code:target.code,number:target.number,finish:target.finish,setNames:target.setNames,
   rarity:target.language==='ja'?japaneseCode(target.rarity):null};
  const fields=compareTitle(read,printing);

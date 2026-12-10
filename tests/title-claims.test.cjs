@@ -46,6 +46,9 @@ const CORPUS = [
   [UMBREON, "Umbreon V SWSH203 PSA 9 Promo V Heroes Tin Pokémon Card 2022 Single Strike Holo", {set_code: "conflict", finish: "match"}],
   [UMBREON, "Umbreon V 189/203 #189 PSA 9", {collector_number: "match"}],
   [UMBREON, "Umbreon V #189 PSA 9", {}],
+  [UMBREON, "Umbreon V 189/203 Evolving Skies No Reserve", {set_code: "match", collector_number: "match"}],
+  [UMBREON, "Umbreon V SWSH 189/203 Evolving Skies", {set_code: "match", collector_number: "match"}],
+  [UMBREON, "Umbreon V PSA 189/203 Evolving Skies", {set_code: "match", collector_number: "match"}],
   [UMBREON, "Umbreon V 189/203 PSA 10 / PSA 9", {collector_number: "match"}],
   [UMBREON, "Umbreon V 189/203 BGS 9.5/10", {collector_number: "match"}],
   [UMBREON, "Umbreon V 189/203 Evolving Skies Korean PSA 9", {language: "conflict", set_code: "match", collector_number: "match"}],
@@ -79,7 +82,8 @@ test("the eBay filter keeps a listing only when the reader finds this set and nu
   // Every clean, named title of the card itself is kept.
   for (const [c, title] of [[PIKACHU, "Pikachu 236/190 Shiny Treasure ex Japanese"], [MEW, "Mew ex SAR 205/165 Pokemon Card 151 Japanese PSA 10"],
     [UMBREON, "Umbreon V 189/203 Evolving Skies Full Art PSA 9"], [GIRATINA, "Giratina V 186/196 Lost Origin Holo PSA 10"],
-    [PIKACHU, "Pikachu SV4a 236/190 PSA 10 #105988558"]])
+    [PIKACHU, "Pikachu SV4a 236/190 PSA 10 #105988558"], [UMBREON, "Umbreon V 189/203 Evolving Skies No Reserve"],
+    [UMBREON, "Umbreon V SWSH 189/203 Evolving Skies"], [UMBREON, "Umbreon V PSA 189/203 Evolving Skies"]])
     assert.equal(matchesPrinting(printingSearch(c), title), true, title);
 });
 
@@ -87,7 +91,10 @@ test("a Shopify row is set aside for every identity field the reader finds anoth
   const identity = ["language", "set_code", "collector_number", "finish"];
   for (const [c, title] of CORPUS) {
     const fields = read(c, title), offer = shopify(c, title);
-    if (!offer) continue;
+    if (!offer) {
+      assert.equal(title, "Pikachu Shiny Treasure ex 236/190 & 036/103", "only the two-card title makes no row");
+      continue;
+    }
     const e = offer.identity_evidence;
     for (const f of identity) {
       if (fields[f].status !== "match") assert.ok(!e.matched_fields.includes(f), `${title}: ${f} not matched`);
@@ -112,6 +119,7 @@ test("Shopify now sees what only eBay used to: another set family, a second set,
   assert.deepEqual([giratina.conflicting_fields, giratina.claims.finish], [["finish"], "reverse"]);
   assert.deepEqual(shopify(GIRATINA, "Giratina V 186/196 Lost Origin Holo PSA 10").identity_evidence.matched_fields, ["set_code", "collector_number", "finish"]);
   assert.deepEqual(shopify(PIKACHU, "Pikachu SV4a M6a 236/190 Japanese").identity_evidence.conflicting_fields, ["set_code"]);
+  assert.deepEqual(umbreon("Umbreon V 189/203 Evolving Skies No Reserve").matched_fields, ["set_code", "collector_number"], "a word after \"no\" is no number");
 });
 
 test("a grade with its label word is the grade, on Shopify rows, the eBay filter and the hub's eBay rows", () => {

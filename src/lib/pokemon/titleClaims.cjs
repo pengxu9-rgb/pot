@@ -53,9 +53,9 @@ const FINISHES=[
 ];
 const EDITIONS=new Set(['1st_edition','unlimited']);
 const HOLO_WORD=/\b(?:holo(?:graphic)?|foil)\b/iu;
-// A grade pair ("PSA 10/10", "PSA 10 / PSA 9", "PSA 9/10"), a certificate or serial number, or a Pokédex number is not a
+// A grade out of ten or a grade pair ("PSA 10/10", "PSA 10 / PSA 9"), a certificate or serial number, or a Pokédex number is not a
 // collector number. The full suite caught "PSA 10 / PSA 9" read as a number "10/PSA" (2026-12-10).
-const NOT_A_NUMBER=/\b(?:PSA|BGS|CGC|ARS)\s*\d+(?:\.5)?\s*\/\s*(?:(?:PSA|BGS|CGC|ARS)\s*)?\d+(?:\.5)?\b|\b(?:cert(?:ificate)?|serial|pok[ée]dex)\s*(?:no\.?|number|#)?\s*[a-z\d]+(?:\s*\/\s*[a-z\d]+)?/giu;
+const NOT_A_NUMBER=/\b(?:PSA|BGS|CGC|ARS)\s*\d+(?:\.5)?\s*\/\s*(?:10|(?:PSA|BGS|CGC|ARS)\s*\d+(?:\.5)?)\b|\b(?:cert(?:ificate)?|serial|pok[ée]dex)\s*(?:no\.?|number|#)?\s*[a-z\d]+(?:\s*\/\s*[a-z\d]+)?/giu;
 
 function mentions(text,word){
  if(!word)return false;
@@ -90,14 +90,15 @@ function readTitle(title){
  const setCodes=[...new Set([...releaseText.matchAll(SET_CODES)].map(hit=>setKey(hit[0])))];
  const evidence=text.replace(NOT_A_NUMBER,' ');
  const numbers=[...new Set([...evidence.matchAll(NUMBERS)].map(hit=>numberKey(hit[1])))];
- // A long run of digits after "#" is a certificate or listing number, not the card's ("PSA 10 #105988558").
- const marked=[...new Set([...evidence.matchAll(MARKED_NUMBERS)].map(hit=>numberKey(hit[1])).filter(value=>!/^\d{6,}$/.test(value)))];
+ // A marked number has a digit ("No Reserve" is no number), and a long run of digits after "#" is a certificate or
+ // listing number, not the card's ("PSA 10 #105988558").
+ const marked=[...new Set([...evidence.matchAll(MARKED_NUMBERS)].map(hit=>numberKey(hit[1])).filter(value=>/\d/u.test(value)&&!/^\d{6,}$/.test(value)))];
  return {
   text,
   languages:LANGUAGES.filter(([,pattern])=>pattern.test(text)).map(([code])=>code),
   languageNegated:LANGUAGE_NEGATED.test(text),
   coordinateNegated:COORDINATE_NEGATED.test(text),
-  setCodes:setCodes.length?setCodes:PROMO.test(text)?['SWSHP']:[],
+  setCodes:setCodes.length?setCodes:PROMO.test(releaseText)?['SWSHP']:[],
   numbers,marked,
   finishes:FINISHES.filter(([pattern])=>pattern.test(text)).map(([,finish])=>finish),
   holo:HOLO_WORD.test(text)&&!FINISHES[3][0].test(text),
