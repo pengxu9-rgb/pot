@@ -27,9 +27,8 @@ test("SR, UR and SAR marks order Japanese Scarlet & Violet cards by the code sho
   assert.deepEqual(rarityFirst(cards, "Mew ex SR").map(c => c.collector_number)[0], "195/165");
   assert.deepEqual(rarityFirst(cards, "Mew ex UR").map(c => c.collector_number)[0], "208/165", "UR is the gold card only");
   assert.deepEqual(rarityFirst(cards, "Mew ex SAR").map(c => c.collector_number)[0], "205/165");
-  for (const file of ["MobileAgent.tsx", "ShopperResearch.tsx"]) {
-    const src = fs.readFileSync(path.resolve(__dirname, "../src/components/creator/pokemon/shopper", file), "utf8");
-    assert.match(src, /rarityLabel\(card\)/, file);
-    assert.doesNotMatch(src, /<small>\{card\.rarity\}<\/small>|card\.rarity!=="None"\?card\.rarity/, file);
-  }
+  // The chat's cards are walked in tests/shopper-journeys.test.cjs (walkthroughs 3–6); the card explorer is not yet.
+  const src = fs.readFileSync(path.resolve(__dirname, "../src/components/creator/pokemon/shopper/ShopperResearch.tsx"), "utf8");
+  assert.match(src, /rarityLabel\(card\)/);
+  assert.doesNotMatch(src, /<small>\{card\.rarity\}<\/small>|card\.rarity!=="None"\?card\.rarity/);
 });

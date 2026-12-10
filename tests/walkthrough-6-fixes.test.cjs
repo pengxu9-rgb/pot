@@ -85,8 +85,7 @@ test("when the user's filters hide every offer the hub says so and offers to sho
     shipToLabel: "Hong Kong", budget: null, budgetLabel: "Not set", watching: false, onWatch() {}, onEditTerms() {},
     quotable: () => false, storeCheckout: true, onQuote() {}, onStoreCheckout() {}, busy: false, onRefresh() {}});
   assert.match(empty.html, /No offers yet for this card/, "an empty check still says so");
-  assert.match(src("MobileAgent.tsx"), /filterHidden=\{filterHidden\} onShowAll=\{listingFilters\?\.showAll\}/);
-  assert.match(src("PrivateShopper.tsx"), /showAll:\(\)=>setChoices\(defaultOfferFilters\(\)\)/);
+  // That the page passes the hidden count and Show all through is walked in tests/shopper-journeys.test.cjs (walkthrough 6).
   void listing;
 });
 
