@@ -39,13 +39,22 @@ function answers(kind, text, messages) {
   return [];
 }
 
-// Words naming eBay are never kept in a chat: the eBay deletion worker's seal refuses any chat text naming it
-// (ebayStateProvenance.cjs), and these turns used to stay on the page only. The page shows them unsaved instead.
-const keepsText = text => typeof text === "string" && !/ebay/iu.test(text.normalize("NFKC"));
+// Text naming eBay is never kept in a chat: the eBay deletion worker's seal refuses any chat text naming it, by the same
+// test as here (ebayStateProvenance.cjs explicitEbay, which the worker image owns). Such a turn still sets the chat's
+// grade and limit; its words and answer show beside it, unsaved, as before.
+function keepsText(text) {
+  if (typeof text !== "string") return false;
+  const value = text.normalize("NFKC");
+  if (/ebay/iu.test(value)) return false;
+  for (const link of value.match(/(?:https?:)?\/\/[^\s<>"']+/gu) || []) {
+    try { if (/ebay/iu.test(new URL(link.startsWith("//") ? "https:" + link : link).hostname)) return false; } catch { /* not a link */ }
+  }
+  return true;
+}
 
 // The chat's shopper request after this turn, or null when the turn is not one Pot answers this way.
 function record(kind, text, answer, {messages = [], request, savedGrade = "", messageId = null} = {}) {
-  if (!KINDS.includes(kind) || !keepsText(text)) return null;
+  if (!KINDS.includes(kind) || typeof text !== "string") return null;
   if (kind === "lookup") return {request: foldShopperRequest(request, text, {messageId: null, savedGrade, fresh: true})};
   if (!answers(kind, text, messages).includes(answer)) return null;
   const folded = foldShopperRequest(request, text, {messageId, savedGrade});
@@ -59,7 +68,7 @@ function record(kind, text, answer, {messages = [], request, savedGrade = "", me
 // The messages the turn adds to the chat: the shopper's words and Pot's answer, in the shopper's language, as a catalog
 // turn writes them; none for a lookup.
 function turnMessages(kind, text, answer, {messages = [], ids, time}) {
-  if (kind === "lookup") return [];
+  if (kind === "lookup" || !keepsText(text) || !keepsText(answer)) return [];
   const asked = {id: ids[0], role: "user", status: "submitted", text, language: messageLanguage(text, chatLanguage(messages)), local: kind, createdAt: time};
   return [asked, {id: ids[1], role: "assistant", status: "accepted", text: localize(answer, chatLanguage([...messages, asked])), local: kind,
     createdAt: time, cards: [], reasons: {}, comparison: null}];

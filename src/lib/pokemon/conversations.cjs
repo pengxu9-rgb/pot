@@ -274,7 +274,7 @@ function createConversationService({workspace,authenticate,store,now=Date.now,re
       const recorded=localTurn.record(kind,text,a.answer,{messages:doc.messages,request:chatShopperRequest(doc),savedGrade,messageId});
       if(!recorded||!validShopperRequest(recorded.request))fail('invalid_chat_request');
       const added=localTurn.turnMessages(kind,text,a.answer,{messages:doc.messages,ids:[messageId,randomUUID()],time});
-      doc={...doc,version:doc.version+1,updatedAt:time,title:doc.messages.length||!answered?doc.title:text.slice(0,100),shopperRequest:recorded.request,messages:[...doc.messages,...added]};
+      doc={...doc,version:doc.version+1,updatedAt:time,title:doc.messages.length||!added.length?doc.title:text.slice(0,100),shopperRequest:recorded.request,messages:[...doc.messages,...added]};
       await putCatalogChat(user,doc);return view(await read(user,doc.id),current);
     }finally{release(user,held);}
   }

@@ -66,12 +66,15 @@ test("a turn the page answered is kept only with an answer the page gives for th
   assert.equal(L.record("unsupported", "Pikachu ex 151", shared.unsupportedAnswer("alerts"), {request: R.EMPTY}), null, "words that are not that request");
   assert.equal(L.record("buying_advice", "should I buy this?", shared.BUYING_ADVICE, {request: R.EMPTY})?.request, R.EMPTY);
   assert.equal(L.record("weather", "hi", "hello", {request: R.EMPTY}), null);
-  // Words naming eBay are never kept: the eBay deletion worker refuses chat text naming it.
+  // Words naming eBay are read into the request but never kept: the eBay deletion worker refuses chat text naming it.
   for (const text of ["can you buy it on ebay for me?", "track the price on eBay", "alert me when it drops on ｅＢａｙ"]) {
-    assert.ok(shared.unsupportedAsk(text), text);
-    assert.equal(L.record("unsupported", text, shared.unsupportedAnswer(shared.unsupportedAsk(text)), {request: R.EMPTY}), null, text);
+    const answer = shared.unsupportedAnswer(shared.unsupportedAsk(text));
+    assert.ok(L.record("unsupported", text, answer, {request: R.EMPTY}), text);
+    assert.deepEqual(L.turnMessages("unsupported", text, answer, {ids: ["a", "b"], time: 1}), [], text);
   }
-  assert.equal(L.record("lookup", "Umbreon VMAX ebay PSA 9", undefined, {request: R.EMPTY}), null);
+  const graded = L.record("grade", "PSA 9 on ebay", shared.gradeFilteredNotice("9"), {request: R.EMPTY});
+  assert.equal(graded.request.grade, "9", "a grade typed beside eBay is still the chat's");
+  assert.equal(L.record("lookup", "Umbreon VMAX 215/203 PSA 9 under $1200 on ebay", undefined, {request: R.EMPTY}).request.budget.minor, 120000);
   // A grade turn: the grade is the chat's from now on, with any of the page's answers for it.
   const nine = L.record("grade", "actually PSA 9", shared.gradeOnlyNotice("9", {listings: true, started: true}), {request: R.EMPTY, messageId: "g"});
   assert.deepEqual([nine.request.grade, nine.request.from_message], ["9", "g"]);
@@ -150,6 +153,20 @@ test("the previous catalog question is the shopper's own, never a turn the page 
   const messages = [{role: "user", text: "Japanese Umbreon VMAX SWSH7 215/203"}, {role: "assistant", text: "…"}, {role: "user", text: "research", commerce: {}},
     ...L.turnMessages("unsupported", "track this price for me", shared.unsupportedAnswer("alerts"), {ids: ["a", "b"], time: 1})];
   assert.equal(lastShopperQuestion(messages).text, "Japanese Umbreon VMAX SWSH7 215/203");
+});
+
+test("a turn's words are kept exactly when the eBay deletion worker's seal accepts them in a chat", () => {
+  const {sealNonEbayState} = require("../src/lib/pokemon/ebayStateProvenance.cjs");
+  const {KEY, stateKey} = require("./helpers/ebay-memory.cjs");
+  const id = "00000000-0000-4000-8000-0000000000c1", name = stateKey("chats", undefined, id), NOW = 1900000000000;
+  const fresh = {id, version: 0, title: "New chat", createdAt: NOW, updatedAt: NOW, expiresAt: NOW + 86400000, messages: [], workspaceId: null, pending: null, requiresReconfirmation: true};
+  const sealed = sealNonEbayState(name, fresh, KEY, {origin: "catalog", sources: ["catalog"]});
+  for (const text of ["PSA 9", "track this price for me", "PSA 9 on ebay", "ｅＢａｙ", "PSA 9 https://%65bay.com/itm/1", "PSA 9 https://e\u00adbay.com/x",
+    "PSA 9 //EBAY.com/x", "PSA 9 https://example.com/ebay-like", "PSA 9 https://example.com/a", "PSA 9 https://shop.example/?q=e%62ay"]) {
+    const accepted = !!sealNonEbayState(name, {...fresh, version: 1, messages: [{id: "m", role: "user", status: "submitted", text, createdAt: NOW}]}, KEY,
+      {origin: "catalog", sources: ["catalog"]}, sealed);
+    assert.equal(L.keepsText(text), accepted, text);
+  }
 });
 
 test("a chat with kept local turns and the v2 request still passes the eBay deletion worker's seal check", () => {

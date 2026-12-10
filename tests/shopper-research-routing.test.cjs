@@ -762,8 +762,10 @@ test('a grade change written while another tab wrote the chat is sent again and 
   assert.equal(h.value.localTurn, null, 'kept, not shown as unsaved');
   assert.equal(h.requests.filter(r => r.operation === 'chat-action' && r.payload.action?.type === 'note').length, 2);
   const notes = h.requests.length;
+  const messages = h.value.thread.messages.length;
   await h.value.send('can you buy it on ebay for me?');await h.settle();
-  assert.deepEqual(h.requests.slice(notes).map(r => r.operation), [], 'not sent');
+  assert.deepEqual(h.requests.slice(notes).map(r => r.operation), ['chat-action'], 'read into the request');
+  assert.equal(h.value.thread.messages.length, messages, 'its words are not kept');
   assert.match(answered(h).answer, /Pot can't buy a card for you/);
   assert.equal(h.value.localTurn.asked, 'can you buy it on ebay for me?', 'shown beside the message, unsaved');
 });

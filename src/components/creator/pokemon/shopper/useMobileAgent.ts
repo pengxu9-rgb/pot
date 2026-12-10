@@ -98,12 +98,13 @@ export default function useMobileAgent({selectedMarketSources,customGradeFilter,
   // The card and seller listings on screen stay, as they did for these answers before.
   async function noteTurn(kind:string,text:string,answer:string):Promise<boolean>{
     let kept=false,shown=true;
-    // Words naming eBay are not kept in a chat (localTurn.cjs): the answer shows beside them, unsaved, as before.
-    if(!localTurns.keepsText(text)){setLocalTurn(said(text,answer));return false;}
     if(canAct())setSending({text,after:threadRef.current?.messages.length??0});
     try{await task("agent",async(signal,current)=>{
       kept=await keepNote({type:"note",kind,text,answer},signal,current);shown=current();
     });}finally{setSending(null);}
+    // Words naming eBay set the chat's grade and limit, but are not kept in it (localTurn.cjs): they show beside the
+    // message, unsaved, as before.
+    if(kept&&!(localTurns.keepsText(text)&&localTurns.keepsText(answer)))kept=false;
     if(!kept&&shown)setLocalTurn(said(text,answer));
     return kept;
   }
@@ -132,7 +133,7 @@ export default function useMobileAgent({selectedMarketSources,customGradeFilter,
     const preferences=active?.workspace?.result?.preferences;
     const savedGrade=preferences?.grade_company==="PSA"&&preferences.grade_value!=null?String(preferences.grade_value):"";
     const before=requestRecord.currentShopperRequest(active?.shopper_request);
-    if(!localTurns.keepsText(text)||JSON.stringify(requestRecord.foldShopperRequest(before,text,{savedGrade,fresh:true}))===JSON.stringify(before))return;
+    if(JSON.stringify(requestRecord.foldShopperRequest(before,text,{savedGrade,fresh:true}))===JSON.stringify(before))return;
     // The lookup goes on whatever happens here.
     await keepNote({type:"note",kind:"lookup",text},signal,current);
   }
