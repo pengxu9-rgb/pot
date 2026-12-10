@@ -34,7 +34,7 @@ const {comparisonChannels}=require("@/lib/pokemon/comparisonChannels.cjs");
 const {handoffView,mercariManualHandoffAvailable,bnsSandboxAvailable,bnsSandboxListingAllowed,bnsSandboxDestination}=require("@/lib/pokemon/bnsChatState.cjs");
 const {sellerView}=require("@/lib/pokemon/sellerEvidence.cjs");
 const {sourceReadAllowed}=require("@/lib/pokemon/sourceReadiness.cjs");
-const {hubQuotable:hubQuotableOffer}=require("@/lib/pokemon/cardHubOffers.cjs");
+const {hubQuotable:hubQuotableOffer,hubHasQuotableOffer}=require("@/lib/pokemon/cardHubOffers.cjs");
 const {requestedGrade}=require("@/lib/pokemon/shopperOfferFilters.cjs");
 const {ebayHubOffers}=require("@/lib/pokemon/ebayHubOffers.cjs");
 import type {EbayListings} from "./EbayInvitePanel";
@@ -103,8 +103,8 @@ export default function MobileAgent({Workspace,listingFilters,marketReadPreview=
   const mercariReceipt=mercariReview&&f.chosen?.source==="mercari"&&f.receipt?.product_url===f.chosen.url;
   // Private-beta Buy&Ship sandbox quote preview: a per-listing test quote; offers stay read-only otherwise.
   const sandboxMode=bnsSandboxPreview&&readOnlyOffers&&!manualMercariHandoff,sandboxReview=sandboxMode&&bnsSandboxAvailable(a.flow.research);
-  const hasSandboxOffer=sandboxReview && !!a.card && matchingOffers.some(offer=>
-    sourceReadAllowed(a.flow.research,offer.source) && bnsSandboxListingAllowed(offer,a.card!.card_id,listingClock,f.certificateResults[offer.offer_id]));
+  const hasSandboxOffer=sandboxReview && hubHasQuotableOffer(matchingOffers,{research:a.flow.research,cardId:a.card?.card_id,clock:listingClock,
+    certificateResults:f.certificateResults,requestedPsaGrade:requestedGrade(listingFilters,f.grade)});
   const sandboxReceipt=sandboxReview&&!!f.chosen&&["snkrdunk","mercari"].includes(f.chosen.source)&&f.receipt?.product_url===f.chosen.url;
   const checkoutEnabled=!!(bnsSandboxOrders && orderPartition && (!a.temporaryComparison || invitedCheckout));
   const orderReview=!filteredSelection && checkoutEnabled && sandboxReceipt && f.receipt?.mode==="on_demand_research" &&

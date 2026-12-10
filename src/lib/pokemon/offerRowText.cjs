@@ -5,7 +5,7 @@
 //
 // entry: {offer, section, reasons, labels}, as comparisonAssessment (comparisonQuality.cjs) returns it with its offer.
 // Display only: it never decides that an offer may be bought.
-const {catalogCoordinateView} = require("./listingEvidence.cjs");
+const {catalogCoordinateView, platformProductView} = require("./listingEvidence.cjs");
 
 const PLATFORMS = {snkrdunk: "SNKRDUNK", mercari: "Mercari JP", shopify: "Shopify", ebay: "eBay", ebay_us: "eBay"};
 const FIELD_NAMES = {language: "language", set_code: "set", collector_number: "number", finish: "finish", edition: "edition"};
@@ -34,7 +34,9 @@ function matchLine({offer, section, reasons = [], labels = []}) {
   }
   // Live check (2026-12-10): a set-aside "Mew ex SR #195/165" said only "Printing or language evidence conflicts".
   // It names what the listing says differently, where the evidence records it.
-  const conflicts = section === "excluded" && reasons[0] === "identity_conflict" ? listedFields(e?.conflicting_fields, CONFLICT_NAMES) : "";
+  // A product page or catalog coordinates that disagree too keep the reason's own label (it covers both).
+  const alsoElsewhere = catalogCoordinateView(offer)?.status === "conflict" || platformProductView(offer)?.status === "conflict";
+  const conflicts = section === "excluded" && reasons[0] === "identity_conflict" && !alsoElsewhere ? listedFields(e?.conflicting_fields, CONFLICT_NAMES) : "";
   if (conflicts) return {tone: "other", text: `${e.basis === "merchant_title_claim" ? "The seller’s title" : "The listing"} names another ${conflicts}`, said: ["identity_conflict"]};
   if (section !== "review") return first;
   // SNKRDUNK's own product page names the set and number. That isn't the listing proving language, finish and
