@@ -11,12 +11,22 @@ const {comparisonAssessment} = require("@/lib/pokemon/comparisonQuality.cjs");
 // After the panel releases the offer (60 s, a hidden tab), the last offer seen for this choice still decides: the
 // panel would otherwise offer buying again, and its buttons would ask the server for a link (review, 2026-12-10).
 // Keyed by the choice's id, version and variant: the server can keep a choice id when another listing is chosen.
+// After a page reload the server returns only the saved reference. The hub's own row for that listing then decides,
+// as the hub shows it; with no row and no read, Pot doesn't know yet whether the listing fits, and the panel offers
+// only a refresh (2026-12-10: after a reload the panel offered buying for a listing the search sets aside).
 type Seen = {key: string; offer: Offer} | null;
-const seenKey = (choice: NonNullable<ShopifyChoiceResponse["choice"]>) => `${choice.choice_id}:${choice.version}:${choice.variant_id}`;
-function setAsideFor(value: ShopifyChoiceResponse, requestedGrade: string, seen: Seen, certificateResults: Record<string, unknown> = {}) {
+type Choice = NonNullable<ShopifyChoiceResponse["choice"]>;
+const seenKey = (choice: Choice) => `${choice.choice_id}:${choice.version}:${choice.variant_id}`;
+const hubRow = (choice: Choice, offers: Offer[]) => offers.find(row => row.source === "shopify" && row.card_id === choice.card_id &&
+  row.shopify_catalog?.merchant_id === choice.merchant_id && row.shopify_catalog?.product_id === choice.product_id &&
+  row.shopify_catalog?.variant_id === choice.variant_id) || null;
+function offerFor(value: ShopifyChoiceResponse, seen: Seen, offers: Offer[] = []) {
   if (!value.choice) return null;
-  const offer = value.offer || (seen?.key === seenKey(value.choice) ? seen.offer : null);
-  if (!offer) return null;
+  return value.offer || (seen?.key === seenKey(value.choice) ? seen.offer : null) || hubRow(value.choice, offers);
+}
+function setAsideFor(value: ShopifyChoiceResponse, requestedGrade: string, seen: Seen, offers: Offer[] = [], certificateResults: Record<string, unknown> = {}) {
+  const offer = offerFor(value, seen, offers);
+  if (!value.choice || !offer) return null;
   const assessment = comparisonAssessment(offer, value.choice.card_id, Date.now(), certificateResults[offer.offer_id], requestedGrade);
   return assessment.section === "excluded" || assessment.section === "sold" ? {offer, ...assessment} : null;
 }
@@ -59,7 +69,9 @@ export default function useShopifyChoice({enabled, conversationId, cardId, offer
   const context = useRef({enabled, conversationId, cardId, offers, requestedGrade, certificateResults});
   context.current = {enabled, conversationId, cardId, offers, requestedGrade, certificateResults};
   const seen = useRef<Seen>(null);
-  const setAsideNow = () => setAsideFor(current.current, context.current.requestedGrade, seen.current, context.current.certificateResults);
+  const setAsideNow = () => setAsideFor(current.current, context.current.requestedGrade, seen.current, context.current.offers, context.current.certificateResults);
+  // A checkout link or Buy&Ship details are asked for only once Pot knows the listing and it fits the search.
+  const buyingBlocked = () => !offerFor(current.current, seen.current, context.current.offers) || !!setAsideNow();
 
   function show(value: ShopifyChoiceResponse) {
     if (!value.choice) seen.current = null;
@@ -139,7 +151,7 @@ export default function useShopifyChoice({enabled, conversationId, cardId, offer
         value.status === "bns_manual" && value.bns?.status === "manual" && !!destination &&
         value.bns.handoff?.destination?.country === destination.country && value.bns.handoff?.destination?.state === destination.state);
     // Opening the listing stays allowed; a checkout link, Buy&Ship details or the copied packet don't.
-    const setAside = action !== "review" && !!setAsideFor(value, ctx.requestedGrade, seen.current, ctx.certificateResults);
+    const setAside = action !== "review" && !!setAsideFor(value, ctx.requestedGrade, seen.current, ctx.offers, ctx.certificateResults);
     if (!valid || !pathValid || setAside) {
       if (document.visibilityState === "hidden") setHidden(true);
       release(); return false;
@@ -189,7 +201,8 @@ export default function useShopifyChoice({enabled, conversationId, cardId, offer
     return () => clearTimeout(timer);
   }, [result, release]);
 
-  return {result, pending, error, hidden, choose, release, guard, setAside: setAsideFor(result, requestedGrade, seen.current, certificateResults),
+  return {result, pending, error, hidden, choose, release, guard, setAside: setAsideFor(result, requestedGrade, seen.current, offers, certificateResults),
+    offerKnown: !!offerFor(result, seen.current, offers),
     restore: () => request("current"), recheck: () => bound("recheck"),
     confirm: async () => {
       const value = current.current;
@@ -199,9 +212,9 @@ export default function useShopifyChoice({enabled, conversationId, cardId, offer
         if (mine === generation.current && current.current === value) return bound("confirm", {expected_fingerprint: expected});
       } catch {setError("Read the selected offer again before confirming its changes.");}
     },
-    // A set-aside choice asks the server for no checkout link or Buy&Ship details; a recheck reads it again.
-    direct: () => setAsideNow() ? undefined : bound("direct"),
-    bns: (destination: ShopifyChoiceDestination, variantKey?: string) => setAsideNow() ? undefined : bound("bns", {destination, ...(variantKey ? {variant_key: variantKey} : {})}),
+    // A set-aside or unread choice asks the server for no checkout link or Buy&Ship details; a recheck reads it again.
+    direct: () => buyingBlocked() ? undefined : bound("direct"),
+    bns: (destination: ShopifyChoiceDestination, variantKey?: string) => buyingBlocked() ? undefined : bound("bns", {destination, ...(variantKey ? {variant_key: variantKey} : {})}),
     clear: () => request("clear", {choice_id: current.current.choice?.choice_id || null, version: current.current.version}, true)};
 }
 
