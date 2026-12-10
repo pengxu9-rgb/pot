@@ -37,7 +37,7 @@ export default function useMobileAgent({selectedMarketSources,customGradeFilter,
     // The message being sent, shown until the chat records it (live walkthrough 2026-12-08: nothing showed while Pot thought).
     [sending,setSending]=useState<{text:string;after:number}|null>(null),
     [watchIntent,setWatchIntent]=useState<{cardId:string;add:boolean}|null>(null);
-  const generation=useRef(0),refreshRead=useRef(0),flight=useRef<AbortController|null>(null),running=useRef(false),nativeGrade=useRef(""),lastLanguage=useRef("unknown"),researchUrlContext=useRef<{cardId:string;urls:string[]}|null>(null),threadRef=useRef(thread);threadRef.current=thread;
+  const generation=useRef(0),refreshRead=useRef(0),flight=useRef<AbortController|null>(null),running=useRef(false),savedGradeSeen=useRef(""),lastLanguage=useRef("unknown"),researchUrlContext=useRef<{cardId:string;urls:string[]}|null>(null),threadRef=useRef(thread);threadRef.current=thread;
   const transportRunning=useRef(false);
   const transport=useConversationCommerce(thread,adopt,()=>setReady(false),busy=>{transportRunning.current=busy;setTransportPending(busy);},readOnlyOffers&&bnsSandboxPreview,marketReadPreview);
   const [gradedOfferSearch,setGradedOfferSearch]=useState<{cardId:string;intent:GradedIntent}|null>(null);
@@ -60,8 +60,8 @@ export default function useMobileAgent({selectedMarketSources,customGradeFilter,
   function hydrate(value:Conversation,syncGrade=false){
     const grade=shared.nativePsaGrade(value.workspace?.result?.preferences);
     // Empty conversation adoption during the first research must preserve its explicit grade.
-    // A grade typed in this chat stays in force until preferences are saved or the chat changes.
-    if(syncGrade||grade!==nativeGrade.current)flow.setGrade(chatGrade(value)??grade);nativeGrade.current=grade;
+    // When the saved grade changes (or on a sync), the grade on screen becomes the chat's grade again.
+    if(syncGrade||grade!==savedGradeSeen.current)flow.setGrade(shopGrade(value));savedGradeSeen.current=grade;
     const p=value.workspace?.result?.preferences;if(!p){setBudget(null);setBudgetCurrency(null);setGradePreference("");flow.setCountry("HK");flow.setRegion("");return;}
     const stored=shared.savedBudget(p);setBudget(stored.budget);setBudgetCurrency(stored.currency);setGradePreference(p.grade_company&&p.grade_value?`${p.grade_company} ${p.grade_value}`:"");
     if(p.destination)flow.setCountry(p.destination);
@@ -89,9 +89,11 @@ export default function useMobileAgent({selectedMarketSources,customGradeFilter,
     return lang==="unknown"?previous:lang;
   };
   const said=(asked:string,answer:string)=>{const lang=languageOf(asked);return {asked,answer:shared.localize(answer,lang),lang};};
-  // The chat's grade is the one the server read from the shopper's words and keeps with the chat (shopper_request):
-  // null when none was typed in this chat (saved preferences apply), "" when the shopper withdrew it.
-  function chatGrade(value:Conversation|null=threadRef.current):string|null{return value?.shopper_request?.grade??null;}
+  // The grade the server read from the shopper's words and keeps with the chat (shopper_request): null when none was
+  // typed in this chat (saved preferences apply), "" when the shopper withdrew it. Read as shopGrade reads it.
+  function chatGrade(value:Conversation|null=threadRef.current):string|null{return requestRecord.currentShopperRequest(value?.shopper_request).grade;}
+  // The grade this chat shops at (shopperRequest.cjs chatGrade): the one place it is chosen.
+  function shopGrade(value:Conversation|null=threadRef.current):string{return requestRecord.chatGrade(value?.shopper_request,value?.workspace?.result?.preferences);}
   // A turn the page answers itself (a grade change, "which one is the alt art?", a request Pot cannot do) is kept in the
   // chat with its answer, so it is there after a reload and its grade is the chat's (localTurn.cjs). Should that fail,
   // the answer still shows beside the message, marked as not saved.
@@ -131,7 +133,7 @@ export default function useMobileAgent({selectedMarketSources,customGradeFilter,
   async function noteLookup(text:string,signal:AbortSignal,current:()=>boolean){
     const active=threadRef.current;
     const preferences=active?.workspace?.result?.preferences;
-    const savedGrade=preferences?.grade_company==="PSA"&&preferences.grade_value!=null?String(preferences.grade_value):"";
+    const savedGrade=requestRecord.savedPsaGrade(preferences);
     const before=requestRecord.currentShopperRequest(active?.shopper_request);
     if(JSON.stringify(requestRecord.foldShopperRequest(before,text,{savedGrade,fresh:true}))===JSON.stringify(before))return;
     // The lookup goes on whatever happens here.
@@ -147,7 +149,7 @@ export default function useMobileAgent({selectedMarketSources,customGradeFilter,
     if(typeof window!=="undefined"&&window.location&&new URLSearchParams(window.location.search).get("conversation")!==desired)return;
     if(desired?threadRef.current?.id===desired:ready&&!threadRef.current)return;
     const c=new AbortController(),mine=++generation.current;flight.current?.abort();flight.current=c;running.current=true;
-    setReady(false);setPending("");setError("");setThread(null);threadRef.current=null;clearCurrent();nativeGrade.current="";lastLanguage.current="unknown";setTypedBudget(null);flow.setGrade("");
+    setReady(false);setPending("");setError("");setThread(null);threadRef.current=null;clearCurrent();savedGradeSeen.current="";lastLanguage.current="unknown";setTypedBudget(null);flow.setGrade("");
     void(async()=>{
       try{for(let attempt=0;;attempt++){
         // A failed attempt aborts its sibling reads so they stop contending for quota.
@@ -291,7 +293,7 @@ export default function useMobileAgent({selectedMarketSources,customGradeFilter,
     clearCurrent();
     // The message's own grade, else one typed earlier in this chat, else the saved preference.
     const ownGrade=shared.keptGrade(text);
-    const grade=ownGrade||(chatGrade()??shared.nativePsaGrade(threadRef.current?.workspace?.result?.preferences));flow.setGrade(grade);
+    const grade=ownGrade||shopGrade();flow.setGrade(grade);
     let agent=false;
     // The shopper's words show from the first moment, as for a chat turn: the catalog lookup takes about a second
     // before a question goes on to the catalog agent (live walkthrough 2026-12-09).
@@ -333,7 +335,7 @@ export default function useMobileAgent({selectedMarketSources,customGradeFilter,
     researchUrlContext.current={cardId:value.card_id,urls:productUrls};
     // Explicit chat instructions still choose their requested search. A new grade filter
     // supersedes an inherited PSA preference for a refresh or historical lookup.
-    const grade=requestedGrade??(requestedGradeFor(customGradeFilter&&{customGrade:true,researchGrade:customGradeFilter.researchGrade},shared.gradeForResearch({cardId:value.card_id,draft,currentCardId:card?.card_id,researchCardId:flow.research?.card_id,currentGrade:flow.grade,restored:restoredResearchAnchor,preferences:threadRef.current?.workspace?.result?.preferences,typedGrade:chatGrade()})));
+    const grade=requestedGrade??(requestedGradeFor(customGradeFilter&&{customGrade:true,researchGrade:customGradeFilter.researchGrade},shared.gradeForResearch({cardId:value.card_id,draft,currentCardId:card?.card_id,researchCardId:flow.research?.card_id,currentGrade:flow.grade,restored:restoredResearchAnchor,preferences:threadRef.current?.workspace?.result?.preferences,request:threadRef.current?.shopper_request})));
     flow.setGrade(grade);setRestoredResearchAnchor(false);setDraft(null);setCard(value);setCertificate("");setSheet("compare");setError("");
     const query=shared.cardResearchQuery(value,grade?`PSA ${grade}`:"");
     if(!checkShopify||card?.card_id!==value.card_id)shopify.reset();
@@ -415,7 +417,7 @@ export default function useMobileAgent({selectedMarketSources,customGradeFilter,
     if(!typed&&(shared.typedPsaGrade(value)||shared.gradeRange(value))){
       // Preserve exclusions and ranges verbatim. They cannot safely become a
       // search with the grading words removed or an exact seller filter.
-      if(shared.withdrawsGrade(value,chatGrade()??nativeGrade.current)||shared.gradeRange(value)){
+      if(shared.withdrawsGrade(value,shopGrade())||shared.gradeRange(value)){
         flow.setGrade("");
       }
       await agentTurn(value);return;
@@ -480,7 +482,7 @@ export default function useMobileAgent({selectedMarketSources,customGradeFilter,
     const previous=threadRef.current;
     if(desired){running.current=true;setReady(false);}
     generation.current++;flight.current?.abort();transport.invalidate?.();setThread(null);threadRef.current=null;
-    clearCurrent();nativeGrade.current="";lastLanguage.current="unknown";setTypedBudget(null);flow.setGrade("");
+    clearCurrent();savedGradeSeen.current="";lastLanguage.current="unknown";setTypedBudget(null);flow.setGrade("");
     setBudget(null);setBudgetCurrency(null);setGradePreference("");flow.setCountry("HK");flow.setRegion("");setError("");setPending("");
     if(desired)router.replace(ROOT,{scroll:false});
     // A first answer can have written its address before Next delivers the search-param update.

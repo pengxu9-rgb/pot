@@ -11,7 +11,7 @@ const {chatSummary}=require('./conversationNavigation.cjs');
 const {comparisonRecords}=require('./comparisonRecords.cjs');
 const {conversationText,explicitQuestion,titleSpecies,emptyResult}=require('./conversationText.cjs');
 const {keptGrade,withoutPsaGrade}=require('./chatGrade.cjs');
-const {foldShopperRequest,afterPreferences,chatShopperRequest,validShopperRequest}=require('./shopperRequest.cjs');
+const {foldShopperRequest,afterPreferences,chatShopperRequest,validShopperRequest,savedPsaGrade}=require('./shopperRequest.cjs');
 const localTurn=require('./localTurn.cjs');
 const {catalogNames,namesNotice}=require('./chineseNames.cjs');
 const {catalogChatRequest}=require('./catalogChatRequest.cjs');
@@ -270,7 +270,7 @@ function createConversationService({workspace,authenticate,store,now=Date.now,re
       let doc=await read(user,payload.id);if(doc.pending||doc.commercePending)fail('logical_turn_in_progress');if(doc.version!==payload.version)fail('chat_version_conflict');
       const current=doc.workspaceId?await workspace.get(context,doc.workspaceId):null,prefs=current?.result?.preferences;
       const text=a.text.trim(),time=now(),messageId=answered?randomUUID():null;
-      const savedGrade=prefs?.grade_company==='PSA'&&prefs.grade_value!=null?String(prefs.grade_value):'';
+      const savedGrade=savedPsaGrade(prefs);
       const recorded=localTurn.record(kind,text,a.answer,{messages:doc.messages,request:chatShopperRequest(doc),savedGrade,messageId});
       if(!recorded||!validShopperRequest(recorded.request))fail('invalid_chat_request');
       const added=localTurn.turnMessages(kind,text,a.answer,{messages:doc.messages,ids:[messageId,randomUUID()],time});
@@ -311,7 +311,7 @@ function createConversationService({workspace,authenticate,store,now=Date.now,re
       const time=now(),messageId=randomUUID(),prefs=current?.result?.preferences;
       // The shopper's grade and price limit, read once from their own words and kept with the chat (shopperRequest.cjs).
       const typedWords=textMode||action.type==='ask'||action.type==='reply';
-      const shopperRequest=typedWords?foldShopperRequest(chatShopperRequest(doc),text,{messageId,savedGrade:prefs?.grade_company==='PSA'&&prefs.grade_value!=null?String(prefs.grade_value):'',fresh:action.type==='ask'}):
+      const shopperRequest=typedWords?foldShopperRequest(chatShopperRequest(doc),text,{messageId,savedGrade:savedPsaGrade(prefs),fresh:action.type==='ask'}):
         chatShopperRequest(doc);
       doc={...doc,version:doc.version+1,updatedAt:time,title:doc.messages.length?doc.title:text.slice(0,100),requiresReconfirmation:true,pending:true,pendingTextNotice:notice||null,commerceAnchor:null,researchResume:null,shopperRequest,
         // A message asked differently (grade kept, Chinese names) also records what the catalog was asked, for the next

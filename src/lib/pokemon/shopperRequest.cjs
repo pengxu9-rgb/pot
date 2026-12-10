@@ -222,4 +222,19 @@ function chatShopperRequest(doc) {
   return {...request, language: null, qualifiers: NO_QUALIFIERS};
 }
 
-module.exports = {SCHEMA, EMPTY, NO_QUALIFIERS, cardLanguage, printingQualifiers, orderBudgetIssue, chatShopperRequest, typedBudget, gradeAfter, foldShopperRequest, afterPreferences, validShopperRequest: valid, currentShopperRequest: current};
+// The saved preference's PSA grade ("9", "8.5"), or "" when the preference names no PSA grade.
+function savedPsaGrade(preferences) {
+  if (preferences?.grade_company !== "PSA") return "";
+  const value = preferences.grade_value;
+  return typeof value === "string" ? value : Number.isFinite(value) ? String(value) : "";
+}
+
+// The grade this chat shops at, the one place it is chosen (structural review 2026-12-09, step 2): the grade the
+// shopper typed in this chat (shopper_request.grade, "" when they asked for any grade), else the saved preference's
+// PSA grade, else "" (any grade). A grade typed in one message is that message's (keptGrade); a seller check already
+// open keeps the grade it was run at (gradeForResearch).
+function chatGrade(request, preferences) {
+  return current(request).grade ?? savedPsaGrade(preferences);
+}
+
+module.exports = {SCHEMA, EMPTY, savedPsaGrade, chatGrade, NO_QUALIFIERS, cardLanguage, printingQualifiers, orderBudgetIssue, chatShopperRequest, typedBudget, gradeAfter, foldShopperRequest, afterPreferences, validShopperRequest: valid, currentShopperRequest: current};

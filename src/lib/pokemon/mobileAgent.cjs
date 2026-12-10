@@ -1,6 +1,7 @@
 "use strict";
 const { commerceIntent, catalogLanguageQuery, catalogQuery, questionlessQuery, cardResearchQuery, researchGradeFilter, asksPriceHistory, asksCurrentPriceHistory } = require("./commerceChat.cjs");
 const { catalogChatRequest } = require("./catalogChatRequest.cjs");
+const requestRecord = require("./shopperRequest.cjs");
 function catalogSearchCommand(value){
   if(typeof value!=="string")return null;
   const text=value.normalize("NFKC").trim();
@@ -45,7 +46,8 @@ function budgetMinorFromDraft(text,currency){
   const minor=BigInt(match[1]||'0')*10n**BigInt(digits)+BigInt(fraction.slice(0,digits).padEnd(digits,'0')||'0');
   return minor>0n&&minor<=1000000000000n?Number(minor):null;
 }
-function nativePsaGrade(preferences){return preferences?.grade_company==='PSA'&&typeof preferences.grade_value==='string'?preferences.grade_value:'';}
+// The saved preference's PSA grade (shopperRequest.cjs savedPsaGrade).
+function nativePsaGrade(preferences){return requestRecord.savedPsaGrade(preferences);}
 function requestedResearchGrade(text,preferences){return text.normalize('NFKC').match(/\bPSA\s*(\d+(?:\.\d+)?)\b/i)?.[1]??nativePsaGrade(preferences);}
 function researchShortcutCard({activeCard,researchCardId,draft,message,targetId,workspace}){
   if(workspace&&(workspace.needs_reconfirmation||workspace.busy||!workspace.result))return null;
@@ -65,7 +67,8 @@ function researchShortcutCard({activeCard,researchCardId,draft,message,targetId,
 function researchResumeContext(conversation){
   if(!conversation||conversation.busy||conversation.requiresRestart||!Array.isArray(conversation.messages))return null;
   const validId=id=>typeof id==="string"&&id.length<=240&&/^[a-z]{2}:[^:\s/\\?#]{1,80}:[A-Za-z0-9/._-]{1,80}:[^:\s/\\?#]{1,80}$/.test(id);
-  const grade=nativePsaGrade(conversation.workspace?.result?.preferences);
+  // A check recorded before its grade was kept with it runs at the chat's grade.
+  const grade=requestRecord.chatGrade(conversation.shopper_request,conversation.workspace?.result?.preferences);
   const legacyGrade=grade&&researchGradeFilter('PSA '+grade)===grade?grade:"";
   for(const message of [...conversation.messages].reverse()){
     if(message.local)continue; // A turn the page answered itself leaves the research as it was.
@@ -79,11 +82,12 @@ function researchResumeContext(conversation){
   const w=conversation.workspace,t=conversation.target;
   return !w?.busy&&w?.needs_reconfirmation===false&&t?.transaction_ready===false&&validId(t.card_id)&&w.saved_decision?.card_id===t.card_id&&w.result?.selected_catalog_target?.card_id===t.card_id?{cardId:t.card_id,grade:legacyGrade}:null;
 }
-function gradeForResearch({cardId,draft,currentCardId,researchCardId,currentGrade,preferences,restored=false,typedGrade=null}){
+// The grade a seller check of cardId runs at: a card chosen from a printing choice keeps the grade asked with it, the
+// card already being checked keeps its check's grade, and any other card is checked at the chat's grade.
+function gradeForResearch({cardId,draft,currentCardId,researchCardId,currentGrade,preferences,restored=false,request=null}){
   if(draft?.cards.some(card=>card.card_id===cardId))return draft.grade;
   if(currentCardId===cardId&&(researchCardId===cardId||restored))return currentGrade;
-  // A grade the shopper typed in this chat is newer than the saved preference.
-  return typedGrade??nativePsaGrade(preferences);
+  return requestRecord.chatGrade(request,preferences);
 }
 function urlsForResearch({cardId,explicit,draft,active}){
   if(Array.isArray(explicit))return [...explicit];
