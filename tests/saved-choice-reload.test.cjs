@@ -84,3 +84,21 @@ test("a PSA record that conflicts sets a reloaded choice aside through the hub r
   assert.deepEqual(h.value.setAside.reasons, ["certificate_conflict"]);
   assert.doesNotMatch(ui.html, BUYING);
 });
+
+// The hub row is the last resort: the listing as Pot last read it for this choice still decides once the hub's
+// research no longer lists it (another search, say) and the panel has released the read.
+test("a released choice the hub no longer lists stays set aside from its last read", async t => {
+  const offer = normalizeCatalog({products: [product()]}, card).offers[0], saved = await selected(offer), calls = [];
+  const props = {enabled: true, conversationId: conversation, cardId: card.card_id, offers: [offer], requestedGrade: "10",
+    transport: async (_op, p) => {calls.push(p.action); return p.action === "current" ? {schema: "pokemon.shopify-choice.v1", status: "empty", version: 0, busy: false, choice: null} : saved;}};
+  const h = harness("shopper/useShopifyChoice.ts", {props}); t.after(() => h.dispose()); await h.settle();
+  await h.value.choose(offer); await h.settle();
+  props.offers = []; props.requestedGrade = "9"; h.render(); await h.settle();
+  h.value.release(); await h.settle();
+  assert.equal(h.value.result.offer, undefined);
+  assert.deepEqual(h.value.setAside?.reasons, ["grade_mismatch"]);
+  const ui = component("ShopifyBuyingPaths.tsx", {controller: h.value}); t.after(() => ui.dispose());
+  assert.doesNotMatch(ui.html, BUYING);
+  await h.value.direct(); await h.settle();
+  assert.deepEqual(calls, ["current", "select"]);
+});
