@@ -6,10 +6,16 @@
 //
 // grade:  null = none typed in this chat (saved preferences apply), "" = the shopper withdrew it, "1".."10" = PSA grade.
 // budget: null = none typed in this chat (saved preferences apply), else {minor, currency} in that currency's minor units.
+// language: the card language the shopper named for the card they are looking for ("ja", "en"), or null.
+// qualifiers: what the shopper said about the printing beside its name: an alternate art, a rarity mark ("SAR").
+// Language and qualifiers belong to one card question: a new question replaces them, a follow-up keeps them (pot.shopper_request.v2).
 const {keptGrade, typedPsaGrade, gradeRange, withdrawsGrade} = require("./chatGrade.cjs");
+const {namedMarks, MARK_NAMES} = require("./rarityMark.cjs");
 
-const SCHEMA = "pot.shopper_request.v1";
-const EMPTY = Object.freeze({schema: SCHEMA, grade: null, budget: null, from_message: null});
+const SCHEMA = "pot.shopper_request.v2";
+const V1 = "pot.shopper_request.v1";
+const NO_QUALIFIERS = Object.freeze({alt_art: false, rarity_mark: null});
+const EMPTY = Object.freeze({schema: SCHEMA, grade: null, budget: null, language: null, qualifiers: NO_QUALIFIERS, from_message: null});
 
 const number = String.raw`(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?`;
 // Each currency as shoppers write it. A bare "$" is US dollars and a bare "¥" yen, except in Chinese text (below).
@@ -132,25 +138,68 @@ function gradeAfter(text, before) {
   return undefined;
 }
 
+// The card language and printing qualifiers named in one message. A language or qualifier said with "not", "no", "without"
+// or "except" just before it is not asked for; both languages at once is neither. Wrong is worse than none: these only order
+// the cards shown, never remove one.
+const NOT_BEFORE = /(?:(?<![a-z])(?:not|no|non|without|except|other than|instead of)(?:\s+(?:the|a|an|any))?\s*-?\s*$|(?:不要|不是|别|別|除了|以外の?|じゃない)\s*$)/u;
+const JA = /(?<![a-z])(?:japanese|jp|jpn)(?![a-z])|日本語版?|日版|日文版?|日本版/gu;
+const EN = /(?<![a-z])(?:english|eng)(?![a-z])|英語版?|英语版?|英版|英文版?/gu;
+const ALT_ART = /(?<![a-z])alt(?:ernate|ernative)?[\s-]*(?:full[\s-]*)?arts?(?![a-z])/gu;
+const said = (text, pattern) => [...text.matchAll(pattern)].some(m => !NOT_BEFORE.test(text.slice(0, m.index)));
+const denied = (text, pattern) => [...text.matchAll(pattern)].some(m => NOT_BEFORE.test(text.slice(0, m.index)));
+function cardLanguage(input) {
+  if (typeof input !== "string" || input.length > 2000) return null;
+  const text = input.normalize("NFKC").toLowerCase();
+  const ja = said(text, JA), en = said(text, EN);
+  return ja && !en && !denied(text, JA) ? "ja" : en && !ja && !denied(text, EN) ? "en" : null;
+}
+function printingQualifiers(input) {
+  if (typeof input !== "string" || input.length > 2000) return NO_QUALIFIERS;
+  const text = input.normalize("NFKC").toLowerCase();
+  const marks = namedMarks(input);
+  // The mark as typed: "not the SAR" names one, but not as wanted.
+  const mark = marks.length === 1 && !denied(text, new RegExp(`(?<![a-z0-9])${marks[0].toLowerCase()}(?![a-z0-9])`, "gu")) ? marks[0] : null;
+  return {alt_art: said(text, ALT_ART) && !denied(text, ALT_ART), rarity_mark: mark};
+}
+
 function valid(request) {
   if (!request || typeof request !== "object" || request.schema !== SCHEMA) return false;
   const keys = Object.keys(request).sort().join(",");
-  if (keys !== "budget,from_message,grade,schema") return false;
+  if (keys !== "budget,from_message,grade,language,qualifiers,schema") return false;
+  if (!(request.language === null || request.language === "ja" || request.language === "en")) return false;
+  const q = request.qualifiers;
+  if (!q || typeof q !== "object" || Object.keys(q).sort().join(",") !== "alt_art,rarity_mark" || typeof q.alt_art !== "boolean" ||
+      !(q.rarity_mark === null || MARK_NAMES.includes(q.rarity_mark))) return false;
   if (!(request.grade === null || request.grade === "" || /^(?:10|[1-9](?:\.5)?)$/.test(request.grade))) return false;
   if (request.budget !== null && !(request.budget && Object.keys(request.budget).sort().join(",") === "currency,minor" &&
       Number.isSafeInteger(request.budget.minor) && request.budget.minor > 0 && /^[A-Z]{3}$/.test(request.budget.currency))) return false;
   return request.from_message === null || typeof request.from_message === "string" && request.from_message.length <= 64;
 }
-const current = request => valid(request) ? request : EMPTY;
+// A v1 record (pot#117) holds grade and budget only; read it with no language or qualifiers.
+function current(request) {
+  if (valid(request)) return request;
+  if (request?.schema === V1) {
+    const upgraded = {...request, schema: SCHEMA, language: null, qualifiers: NO_QUALIFIERS};
+    if (valid(upgraded) && Object.keys(request).length === 4) return upgraded;
+  }
+  return EMPTY;
+}
 
 // One shopper message read into the chat's request. savedGrade is the PSA grade of the saved preferences, the grade in
-// force when this chat has none of its own.
-function foldShopperRequest(previous, text, {messageId = null, savedGrade = ""} = {}) {
+// force when this chat has none of its own. fresh: the message starts a new card question (the catalog's "ask"), so the
+// language and qualifiers are this message's alone; a follow-up keeps the question's and adds its own.
+function foldShopperRequest(previous, text, {messageId = null, savedGrade = "", fresh = false} = {}) {
   const before = current(previous);
   const grade = gradeAfter(text, before.grade ?? savedGrade);
   const budget = typedBudget(text);
-  if (grade === undefined && !budget) return before;
-  return {schema: SCHEMA, grade: grade === undefined ? before.grade : grade, budget: budget || before.budget, from_message: messageId};
+  const language = cardLanguage(text), named = printingQualifiers(text);
+  const next = {schema: SCHEMA, grade: grade === undefined ? before.grade : grade, budget: budget || before.budget,
+    language: fresh ? language : language ?? before.language,
+    qualifiers: fresh ? named : {alt_art: before.qualifiers.alt_art || named.alt_art, rarity_mark: named.rarity_mark ?? before.qualifiers.rarity_mark},
+    from_message: before.from_message};
+  const sameQuestion = next.language === before.language && JSON.stringify(next.qualifiers) === JSON.stringify(before.qualifiers);
+  if (grade === undefined && !budget && sameQuestion) return before;
+  return {...next, from_message: messageId};
 }
 // Saved preferences applied in the chat replace what was typed before them, as they do in an open chat.
 const afterPreferences = previous => current(previous).budget === null && current(previous).grade === null ? current(previous) :
@@ -169,7 +218,8 @@ function chatShopperRequest(doc) {
     const next = foldShopperRequest(request, m.text, {messageId: typeof m.id === "string" ? m.id : null});
     request = next.budget && next.budget.currency !== "USD" ? {...next, budget: request.budget} : next;
   });
-  return request;
+  // The page never read a language or qualifier from these chats: none.
+  return {...request, language: null, qualifiers: NO_QUALIFIERS};
 }
 
-module.exports = {SCHEMA, EMPTY, orderBudgetIssue, chatShopperRequest, typedBudget, gradeAfter, foldShopperRequest, afterPreferences, validShopperRequest: valid, currentShopperRequest: current};
+module.exports = {SCHEMA, EMPTY, NO_QUALIFIERS, cardLanguage, printingQualifiers, orderBudgetIssue, chatShopperRequest, typedBudget, gradeAfter, foldShopperRequest, afterPreferences, validShopperRequest: valid, currentShopperRequest: current};

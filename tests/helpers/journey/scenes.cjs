@@ -17,6 +17,8 @@ function catalog() {
   return createCatalog({printings: [...UMBREON, ...GIRATINA], answers: [
     {ask: /\b189\/203\b/, cards: ["en:SWSH7:189/203:holo"], task: "exact_coordinates"},
     {ask: /umbreon/i, cards: ids(UMBREON)},
+    // A follow-up that names only the set: the catalog answers with the same printings, in its own order.
+    {ask: /^the evolving skies ones?$/i, cards: ids(UMBREON)},
     {ask: /giratina/i, cards: ids(GIRATINA)},
   ]});
 }

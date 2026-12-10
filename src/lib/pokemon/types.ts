@@ -92,6 +92,8 @@ export type Workspace = {
 export type CollectorAction = Record<string, unknown> & { type: string };
 export type ChatMessage = {
   commerce?: import("./commerceTypes").CommerceSummary;
+  // A turn the page answered itself, kept in the chat (localTurn.cjs): its kind.
+  local?: "grade"|"alt_art"|"unsupported"|"price_history"|"buying_advice";
   id:string; role:"user"|"assistant"; status:"submitted"|"accepted"|"failed";
   text:string; createdAt:number; workspaceVersion?:number; catalogRevision?:string;
   cards?:Card[]; reasons?:Record<string,string[]>; comparison?:Comparison|null;comparisonNeedsRefresh?:boolean;
@@ -103,7 +105,8 @@ export type Conversation = {
   target:Workspace["saved_decision"];
   research_resume?:{event_id:string;card_id:string;grade_filter:string};
   // What the shopper asked for in this chat, read by the server from their own words (shopperRequest.cjs).
-  shopper_request?:{schema:"pot.shopper_request.v1";grade:string|null;budget:{minor:number;currency:string}|null;from_message:string|null};
+  shopper_request?:{schema:"pot.shopper_request.v2";grade:string|null;budget:{minor:number;currency:string}|null;
+    language:"ja"|"en"|null;qualifiers:{alt_art:boolean;rarity_mark:string|null};from_message:string|null};
 };
 export type ConversationSummary = Pick<Conversation,"id"|"title"|"updatedAt"|"expiresAt"> & {unavailable?:true};
 export type Bookmark = {

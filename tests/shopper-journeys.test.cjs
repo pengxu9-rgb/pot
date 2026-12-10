@@ -141,3 +141,28 @@ test("walkthrough 10: a limit typed in another currency is the chat's budget, ke
     nothingUnscripted(backend);
   } finally { page.close(); }
 });
+
+test("walkthrough 10 (W10-3): answers the page gives itself stay in the chat after a reload, and a grade changed that way is the chat's", async () => {
+  const {backend, page} = shop();
+  try {
+    await page.settle();
+    await page.say("Giratina V alt art Lost Origin PSA 10 under $800");
+    const before = sends(backend);
+    await page.say("Which one is the alt art?");
+    await page.say("actually PSA 9");
+    assert.equal(sends(backend), before, "neither goes to the catalog");
+    assert.match(page.text, /Got it: PSA 9\./);
+    assert.doesNotMatch(page.text, /Not saved to this chat/);
+
+    const after = await page.reload();
+    try {
+      assert.match(after.text, /Which one is the alt art\?/, "the shopper's question came back");
+      assert.match(after.text, /Giratina V 185\/196 and Giratina V 186\/196 are both listed as “Ultra Rare”/, "and Pot's answer with it");
+      assert.match(after.text, /actually PSA 9[\s\S]*Got it: PSA 9\./);
+      await after.tapIn("186/196 Ultra Rare", "Compare buying options");
+      assert.match(after.hub, /GradePSA 9/, "the grade typed on its own is the chat's, after a reload too");
+      assert.match(after.hub, /Budget\$800\.00 · this chat/);
+      nothingUnscripted(backend);
+    } finally { after.close(); }
+  } finally { page.close(); }
+});

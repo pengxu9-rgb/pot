@@ -22,9 +22,18 @@ test("no mark, two marks, a word that only contains a mark, or a mark nothing ma
   assert.equal(rarityFirst(null, "SAR"), null);
 });
 
-test("the chat reply orders its cards by the shopper's own words, as quoted back", () => {
-  const src = require("node:fs").readFileSync(require("node:path").resolve(__dirname, "../src/lib/pokemon/conversations.cjs"), "utf8");
-  assert.match(src, /cards:askedFirst\(copy\(r\?\.candidate_cards\|\|\[\]\),shown\?\?\(action\?\.type==='ask'\?action\.question:action\?\.text\)\)/);
-  // The same words the reply quotes ("searched").
-  assert.match(src, /const searched=Array\.from\(String\(shown\?\?\(action\?\.type==='ask'\?action\.question:action\?\.text\)/);
+// The chat reply orders its cards by the shopper's words, through the real conversation service: a follow-up keeps the
+// printing words of its question (the chat's shopper request), and a new question starts without them.
+test("the chat reply orders its cards by the shopper's own words, and a follow-up keeps its question's", async () => {
+  const {createBackend} = require("./helpers/journey/backend.cjs");
+  const {chats, owner} = createBackend({catalog: require("./helpers/journey/scenes.cjs").catalog()});
+  const first = chat => chat.messages.at(-1).cards.map(c => c.collector_number);
+  let chat = await chats.create(owner, {});
+  chat = await chats.send(owner, {id: chat.id, version: chat.version, text: "Umbreon VMAX alt art Evolving Skies"});
+  assert.deepEqual(first(chat).slice(0, 1), ["215/203"], "the alt art first");
+  chat = await chats.send(owner, {id: chat.id, version: chat.version, text: "the Evolving Skies ones"});
+  assert.deepEqual(first(chat).slice(0, 1), ["215/203"], "the follow-up keeps it first");
+  let fresh = await chats.create(owner, {});
+  fresh = await chats.send(owner, {id: fresh.id, version: fresh.version, text: "Umbreon VMAX Evolving Skies"});
+  assert.deepEqual(first(fresh).slice(0, 3), ["095/203", "214/203", "215/203"], "a question without the words: the named cards, in the catalog's order");
 });
