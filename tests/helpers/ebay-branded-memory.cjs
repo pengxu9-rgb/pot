@@ -14,7 +14,9 @@ function brandedMemory(bucket,{endpoint='https://synthetic-storage.invalid'}={})
   try{
    if(url.pathname===root&&method==='GET'){
     const page=await controller.listPage(url.searchParams.get('prefix')||'',url.searchParams.get('pageToken')||undefined);
-    return json({items:page.names.map(name=>({name})),...(page.cursor?{nextPageToken:page.cursor}:{})});
+    const versioned=url.searchParams.get('fields')==='items(name,generation,metageneration),nextPageToken';
+    return json({items:page.names.map(name=>versioned?{name,generation:controller.map.get(name)?.generation,metageneration:'1'}:{name}),
+     ...(page.cursor?{nextPageToken:page.cursor}:{})});
    }
    if(url.pathname===upload&&method==='POST'){
     const generation=await controller.write(url.searchParams.get('name'),JSON.parse(options.body),url.searchParams.get('ifGenerationMatch'));

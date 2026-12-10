@@ -50,6 +50,34 @@ async function harness(options) {
   return { ...fs, q, state, events, c, n, run, approve, inspect, prepare, move, decisions };
 }
 
+test('entering and reporting review stays visible without emitting a worker failure', async () => {
+  const h = await harness();
+  assert.equal(h.map.get(JOBS + h.n.id).value.status, 'awaiting_review');
+  assert.deepEqual(h.events, [
+    { event: 'ebay_deletion_review_required', severity: 'WARNING', status: 'awaiting_review' },
+    { event: 'ebay_deletion_worker_completed', severity: 'INFO' },
+  ]);
+  h.events.length = 0;
+  await h.c.worker();
+  assert.deepEqual(h.events, [
+    { event: 'ebay_deletion_backlog', severity: 'WARNING', status: 'awaiting_review' },
+    { event: 'ebay_deletion_worker_completed', severity: 'INFO' },
+  ]);
+});
+
+test('an overdue runnable task and a failed scan still emit errors', async () => {
+  const h = await harness({ now: () => Date.now() - 3601000 });
+  await h.ledger.accept(notice('overdue'));
+  h.state.listPage = async () => { throw Error('synthetic storage failure'); };
+  h.events.length = 0;
+  await assert.rejects(h.c.worker(), { reason: 'firestore_worker_failed' });
+  assert.deepEqual(h.events, [
+    { event: 'ebay_deletion_backlog', severity: 'WARNING', status: 'awaiting_review' },
+    { event: 'ebay_deletion_backlog', severity: 'ERROR' },
+    { event: 'ebay_deletion_retry', severity: 'ERROR' },
+  ]);
+});
+
 test('private review requires frozen evidence and records a create-only scoped decision without changing suppression', async () => {
   const h = await harness(), request = await h.prepare();
   const path = JOBS + h.n.id, before = structuredClone(h.map.get(path).value);

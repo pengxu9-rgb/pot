@@ -200,10 +200,68 @@ function createStateEraser({queue,state,hashKey,trustImmutableUserId=false,valid
 }
 function protectedResult(value,identities,hashKey,options={}){
   const r=redactDocument(value,identities,hashKey,options);
-  if((identities.length||options.hasHistory)&&unknownEbayDerivatives(r.value)&&r.value?.ebayDeletionReviewRequired!==true){
-    r.value.ebayDeletionReviewRequired=true;r.unresolved++;if(!r.changed&&Number.isInteger(r.value.version))r.value.version++;r.changed=true;
+  if((identities.length||options.hasHistory)&&unknownEbayDerivatives(r.value)){
+    // An earlier quarantine marker is still unresolved. Report it without
+    // rewriting the object or counting a newly detected issue twice.
+    if(r.value?.ebayDeletionReviewRequired===true)r.unresolved=Math.max(r.unresolved,1);
+    else if(r.value&&typeof r.value==='object'&&!Array.isArray(r.value)){
+      r.value.ebayDeletionReviewRequired=true;r.unresolved++;if(!r.changed&&Number.isInteger(r.value.version))r.value.version++;r.changed=true;
+    }
   }
   return r;
+}
+
+// Positive evidence for the existing, narrowly defined owner-state scope.
+// This observation does not drain writers, authorize closure, or certify
+// other stores, old generations, external copies, or physical erasure.
+async function inspectIndependentManagedScope({ledger,queue,state,hashKey,deadline=Date.now()+25000}={}){
+  const schema='pot.ebay-managed-absence-observation.v1',scope='structured-managed-state-v1';
+  const base={schema,scope,complete:false,externalQuiescenceVerified:false,externalCopies:'unverified'};
+  const blocked=(reason,counts)=>({...base,status:'review_required',reason,...(counts?{counts}:{})});
+  const q=getObjectBackendIdentity(queue),s=getObjectBackendIdentity(state);
+  const fs=require('./ebayFirestoreDeletion.cjs').getFirestoreDeletionIdentity(ledger);
+  if(typeof hashKey!=='string'||Buffer.byteLength(hashKey)<32||q?.bucket!=='pivota-prod-pot-ebay-deletion-388293626878'||s?.bucket!=='pivota-prod-pot-beta-state-388293626878'||
+    q.endpoint!=='https://storage.googleapis.com'||s.endpoint!=='https://storage.googleapis.com'||
+    fs?.resource!=='projects/pivota-prod/databases/pot-ebay-deletion'||fs.identityKeyId!==identityKeyId(hashKey))
+    return blocked('scope_backend_unverified');
+  const binding=async()=>{
+    const proof=await ledger.healthProof({deadline});
+    const gate=await requireGate(queue,['open'],deadline,hashKey);
+    if(proof.mode!=='open'||proof.identityKeyId!==fs.identityKeyId||proof.storeBinding!==fs.storeBinding||
+      typeof gate.generation!=='string'||!/^[1-9]\d{0,31}$/.test(gate.generation))unavailable('deletion_restore_blocked');
+    return {restoreEpoch:proof.restoreEpoch,storeBinding:proof.storeBinding,gateGeneration:gate.generation};
+  };
+  const roster=async()=>{
+    const page=await state.ownerGenerationPage(deadline);
+    if(page.cursor!==null)return null; // A paginated roster is not a point observation.
+    return page.entries.sort((a,b)=>a[0]<b[0]?-1:a[0]>b[0]?1:0);
+  };
+  const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+  const counts={objects:0,verifiedNonEbay:0,independentPersonal:0,shopifyChoicesOutsideScope:0,unverified:0};
+  try{
+    const before=await binding(),first=await roster();
+    if(!first)return blocked('scope_inventory_incomplete');
+    counts.objects=first.length;
+    for(const [name,generation] of first){
+      const match=managedPattern.exec(name);
+      // Shopify checkout choices are separately scoped and are not a deletion
+      // target. Unknown prefixes and active lease paths require manual review.
+      if(!match&&/^beta-v1\/owners\/[a-f0-9]{64}\/shopify_choices\/[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}\.json$/.test(name)){
+        counts.shopifyChoicesOutsideScope++;continue;
+      }
+      if(!match){counts.unverified++;continue;}
+      const row=await state.read(name,deadline);
+      if(row?.generation!==generation)return blocked('scope_object_changed',counts);
+      if(verifyNonEbaySeal(name,row.value,hashKey))counts.verifiedNonEbay++;
+      else if(independentPersonal(row.value,match[1]))counts.independentPersonal++;
+      else counts.unverified++;
+    }
+    if(!same(first,await roster()))return blocked('scope_roster_changed',counts);
+    if(!same(before,await binding()))return blocked('scope_restore_changed',counts);
+    if(counts.unverified)return blocked('scope_provenance_unverified',counts);
+    const evidenceSha256=createHash('sha256').update(JSON.stringify([schema,scope,s.identitySha256,fs.identityKeyId,before,first,counts])).digest('hex');
+    return {...base,status:'observed_no_match_in_current_scope',evidenceSha256,...before,counts};
+  }catch{return blocked('scope_observation_unavailable',counts);}
 }
 function withDeletionGuard(backend,{queue,authority,indexed,hashKey,maintenance=()=>false,now=Date.now,independentProbeMs=250,expectedRestoreEpoch}){
   if(typeof now!=='function'||!Number.isInteger(independentProbeMs)||independentProbeMs<10||independentProbeMs>1000)throw Error('deletion_probe_configuration');
@@ -567,4 +625,4 @@ async function replayTombstones({queue,erase,deadline,maxPasses=3,hashKey,mainte
   finally{try{await save({...scan,owner:null,leaseUntil:0});}catch(error){if(!originalError)throw error;}}
 }
 
-module.exports={isManagedOwnerPath,readDeletionSnapshot,createStateEraser,getStateEraserIdentity,stateProgressName,withDeletionGuard,tombstone,requireGate,replayTombstones,GATE,STATE_PROGRESS_ROOT,REPLAY_SCAN_KEY};
+module.exports={isManagedOwnerPath,readDeletionSnapshot,createStateEraser,getStateEraserIdentity,stateProgressName,withDeletionGuard,tombstone,requireGate,replayTombstones,inspectIndependentManagedScope,GATE,STATE_PROGRESS_ROOT,REPLAY_SCAN_KEY};
