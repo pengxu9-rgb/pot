@@ -56,10 +56,13 @@ function listingLink(offer:Offer){
   return /^https:\/\//.test(offer.url||"")?{url:offer.url,disclosure:null}:null;
 }
 
+// A set-aside or sold listing is never offered to buy through Pot (cardHubOffers.cjs buyRoute); its listing stays one tap away.
+const setAside=(row:Row)=>row.section==="excluded"||row.section==="sold";
+
 function routesFor(row:Row,{quotable,storeCheckout}:{quotable:boolean;storeCheckout:boolean}):RouteKind[]{
   const list:RouteKind[]=[];
-  if(quotable)list.push("forwarder");
-  if(storeCheckout&&row.offer.source==="shopify")list.push("store");
+  if(quotable&&!setAside(row))list.push("forwarder");
+  if(storeCheckout&&row.offer.source==="shopify"&&!setAside(row))list.push("store");
   if(listingLink(row.offer))list.push("link");
   return list;
 }
@@ -114,7 +117,7 @@ function OfferDetail({row,research,clock,quotable,storeCheckout,onBack,onQuote,o
       <p className={s.fine}>Seller’s title · {row.fresh.label.toLowerCase()}{link&&<> · <a href={link.url} target="_blank" rel="noopener noreferrer">See listing<ArrowUpRight size={12} aria-hidden="true"/></a></>}</p>
     </div>
     <div className={s.why}>
-      <h4>Why this is your card</h4>
+      <h4>{setAside(row)?"Why it’s set aside":"Why this is your card"}</h4>
       <p className={s.match} data-tone={row.match.tone}>{row.match.text}</p>
       {row.farBelow&&<p className={s.match} data-tone="check">{row.farBelow.text}</p>}
       {row.details.map(r=><p key={r} className={s.fine}>{r}</p>)}
@@ -132,7 +135,7 @@ function OfferDetail({row,research,clock,quotable,storeCheckout,onBack,onQuote,o
       <legend>How you buy</legend>
       {routes.length?routes.map(kind=><label key={kind} className={s.routeOption} data-on={kind===route}>
         <input type="radio" name={`route-${row.id}`} checked={kind===route} onChange={()=>setPicked(kind)}/>
-        <span><strong>{kind==="link"&&row.offer.source.startsWith("ebay")?"Buy on eBay ↗":ROUTE_TEXT[kind].title}</strong><small>{ROUTE_TEXT[kind].note(row)}</small></span>
+        <span><strong>{kind==="link"&&setAside(row)?"See the listing ↗":kind==="link"&&row.offer.source.startsWith("ebay")?"Buy on eBay ↗":ROUTE_TEXT[kind].title}</strong><small>{kind==="link"&&setAside(row)?`It isn’t the card or grade you asked for. It opens on ${row.platform}.`:ROUTE_TEXT[kind].note(row)}</small></span>
       </label>):<p className={s.fine}>This offer can’t be bought through Pot right now.</p>}
       {unquoted&&<p className={s.fine} role="note">{unquoted}</p>}
     </fieldset>
@@ -157,7 +160,7 @@ function OfferDetail({row,research,clock,quotable,storeCheckout,onBack,onQuote,o
       </>}
       {route==="store"&&<button type="button" className={s.primary} disabled={busy||!onStoreCheckout} onClick={()=>onStoreCheckout?.(row.offer)}>Continue to store checkout</button>}
       {route==="link"&&link&&<>
-        <a className={s.primary} href={link.url} target="_blank" rel="noopener noreferrer" onClick={()=>onOutside?.(row.offer,row.platform,link.url)}>{row.offer.source.startsWith("ebay")?"Buy on eBay":`Buy on ${row.platform}`}<ArrowUpRight size={15} aria-hidden="true"/></a>
+        <a className={s.primary} href={link.url} target="_blank" rel="noopener noreferrer" onClick={()=>onOutside?.(row.offer,row.platform,link.url)}>{setAside(row)?`See listing on ${row.platform}`:row.offer.source.startsWith("ebay")?"Buy on eBay":`Buy on ${row.platform}`}<ArrowUpRight size={15} aria-hidden="true"/></a>
         <p className={s.fine}>{link.disclosure?link.disclosure+" ":""}The site shows the final price, including delivery.</p>
       </>}
     </div>

@@ -14,8 +14,12 @@ function platformLabel(source) {
   return PLATFORMS[source] || (typeof source === "string" && source ? source : "Marketplace");
 }
 
-function listedFields(fields) {
-  const names = (Array.isArray(fields) ? fields : []).map(f => FIELD_NAMES[f]).filter(Boolean);
+// A conflict names rarity too (a Shopify title's rarity word, listingEvidence.cjs); a rarity the title doesn't name is
+// no extra thing to check, so the missing list leaves it out.
+const CONFLICT_NAMES = {...FIELD_NAMES, rarity: "rarity"};
+
+function listedFields(fields, names_ = FIELD_NAMES) {
+  const names = (Array.isArray(fields) ? fields : []).map(f => names_[f]).filter(Boolean);
   if (!names.length) return "";
   return names.length === 1 ? names[0] : names.slice(0, -1).join(", ") + " and " + names[names.length - 1];
 }
@@ -28,6 +32,10 @@ function matchLine({offer, section, reasons = [], labels = []}) {
     const matched = listedFields(e?.matched_fields);
     return {tone: "ok", text: matched ? `Matches ${matched}` : "Exact match", said: []};
   }
+  // Live check (2026-12-10): a set-aside "Mew ex SR #195/165" said only "Printing or language evidence conflicts".
+  // It names what the listing says differently, where the evidence records it.
+  const conflicts = section === "excluded" && reasons[0] === "identity_conflict" ? listedFields(e?.conflicting_fields, CONFLICT_NAMES) : "";
+  if (conflicts) return {tone: "other", text: `${e.basis === "merchant_title_claim" ? "The seller’s title" : "The listing"} names another ${conflicts}`, said: ["identity_conflict"]};
   if (section !== "review") return first;
   // SNKRDUNK's own product page names the set and number. That isn't the listing proving language, finish and
   // edition, so the row still needs a check, but it says what does match (walkthrough 3, 2026-12-09: a title reading

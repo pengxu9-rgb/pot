@@ -26,9 +26,11 @@ function ago(iso, clock) {
 }
 
 // How the shopper would buy this offer. A forwarder quote is only offered
-// where the caller says the listing can be quoted right now.
-function buyRoute(offer, {quotable, storeCheckout}) {
+// where the caller says the listing can be quoted right now. A set-aside or sold listing is never offered to buy: the
+// store checkout refuses it anyway (shopifyBuying.cjs), and live (2026-12-10) such rows still said "Store checkout".
+function buyRoute(offer, {quotable, storeCheckout, section}) {
   const source = offer?.source;
+  if (section === "excluded" || section === "sold") return {kind: "link", label: "See listing ↗"};
   if (FORWARDED.includes(source)) {
     return quotable ? {kind: "forwarder", label: "Buy&Ship buys it"} : {kind: "link", label: "See listing ↗"};
   }
@@ -88,7 +90,7 @@ function row(entry, options) {
     reasons,
     labels,
     details: rowDetails(entry, match),
-    route: buyRoute(offer, {quotable: quotable(offer), storeCheckout}),
+    route: buyRoute(offer, {quotable: quotable(offer), storeCheckout, section}),
     fresh: {label: ago(offer.observed_at, clock), stale: Number.isFinite(freshUntil) && freshUntil <= clock},
     overBudget: !!(budget && minor !== null && budget.currency === offer.currency && (fee ? fee.estimatedMinor : minor) > budget.minor),
   };
