@@ -18,12 +18,16 @@ test("every listing reads the same line on the card hub and on the offer board",
     const list = cardHubOffers(offers, {cardId, clock, requestedPsaGrade: grade});
     const rows = [...list.exact, ...list.check, ...list.other];
     assert.equal(rows.length, offers.length, "every listing is a hub row");
-    const shown = articles(board({initialSection: "all", offers, cardId, clock, requestedPsaGrade: grade}).html);
-    for (const row of rows) {
-      const article = shown[row.offer.native_id];
-      assert.ok(article, `the board shows ${row.offer.native_id}`);
-      assert.ok(unescape(article).includes(row.match.text), `${row.offer.native_id}: the board says “${row.match.text}”`);
-      tones.add(row.match.tone);
+    // The board's table and its card layout (the shopper page's) both show the line.
+    for (const cardLayout of [false, true]) {
+      const shown = articles(board({initialSection: "all", offers, cardId, clock, requestedPsaGrade: grade, cardLayout}).html);
+      for (const row of rows) {
+        const article = shown[row.offer.native_id];
+        assert.ok(article, `the board shows ${row.offer.native_id}`);
+        if (cardLayout && /^[^>]*data-recommended/.test(article)) continue; // its card says why it is recommended instead
+        assert.ok(unescape(article).includes(row.match.text), `${row.offer.native_id}${cardLayout ? " (cards)" : ""}: the board says “${row.match.text}”`);
+        tones.add(row.match.tone);
+      }
     }
   }
   assert.deepEqual([...tones].sort(), ["check", "ok", "other"], "exact, to-check and other rows are all compared");

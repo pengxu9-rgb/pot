@@ -15,6 +15,16 @@ test("a named rarity mark puts the printings it names first and keeps every card
   assert.deepEqual(order(rarityFirst(mew, "Mew ex SR")), ["195/165", "151/165", "205/165", "208/165"], "the provider's Ultra Rare is the Japanese SR");
 });
 
+// A card that shows no Japanese code is ordered by the catalog names the mark may mean (rarityTiers.cjs, "mark").
+test("a mark orders English cards by the catalog rarity names it may mean", () => {
+  const en = [["151/165", "Double Rare"], ["193/165", "Ultra Rare"], ["205/165", "Special Illustration Rare"], ["207/165", "Hyper Rare"]]
+    .map(([n, rarity]) => ({card_id: "en:SV3PT5:" + n + ":holo", language: "en", set_code: "SV3PT5", collector_number: n, rarity}));
+  assert.equal(order(rarityFirst(en, "Mew ex SAR"))[0], "205/165");
+  assert.equal(order(rarityFirst(en, "Mew ex HR"))[0], "207/165");
+  assert.deepEqual(order(rarityFirst(en, "Mew ex UR")).slice(0, 2), ["193/165", "207/165"], "UR may be an English Ultra Rare or Hyper Rare");
+  assert.equal(order(rarityFirst(en, "Mew ex RR"))[0], "151/165");
+});
+
 test("no mark, two marks, a word that only contains a mark, or a mark nothing matches leaves the order alone", () => {
   for (const text of ["Japanese Mew ex 151 PSA 10", "Mew ex SAR or AR", "Mew ex STAR", "Mew ex CSR", undefined])
     assert.deepEqual(order(rarityFirst(mew, text)), order(mew), String(text));

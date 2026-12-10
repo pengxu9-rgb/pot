@@ -211,7 +211,7 @@ test("the private Dark Charizard comparison displays both available Shopify card
   for(const label of ["View listing", "Grade unknown"]){
     assert.ok(firstCard.indexOf(label)>=0 && firstCard.indexOf(label)<details,label+" is visible before listing details");
   }
-  assert.match(firstCard.slice(0,details),/Check the finish|Check the set and number/);
+  assert.match(firstCard.slice(0,details),/Check the language, set, finish and edition/);
   assert.match(firstCard.slice(details),/Compare details/);
   assert.ok(h.html.indexOf("Offer sort order")>h.html.lastIndexOf("</article>"));
 

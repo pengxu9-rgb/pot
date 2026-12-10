@@ -96,6 +96,9 @@ test('rarity words in a title must agree with the catalog rarity, given as a cod
     card_id: 'ja:SV2A:208/165:holo', rarity: 'Mega Hyper Rare'}, '10');
   assert.equal(matches(gold, 'Mew ex Hyper Rare Gold 208/165 SV2a Japanese PSA 10'), true);
   assert.equal(matches(gold, 'Mew ex Special Art Rare 208/165 SV2a Japanese PSA 10'), false);
+  // A Japanese card stored as the code HR accepts "Hyper Rare" too: the words mean UR or HR.
+  assert.equal(matches(mew('HR'), 'Mew ex Hyper Rare 205/165 SV2a Japanese PSA 10'), true);
+  assert.equal(matches(mew('HR'), 'Mew ex SAR 205/165 SV2a Japanese PSA 10'), false);
   // A rarity the catalog doesn't name in a known way checks nothing, as before.
   assert.equal(matches(mew('Promo'), 'Mew ex Hyper Rare 205/165 SV2a Japanese PSA 10'), true);
 });
