@@ -112,3 +112,20 @@ test("a set-aside choice doesn't ask to confirm changes or to choose the listing
   assert.doesNotMatch(ui.html, /choose the listing again/);
   ui.dispose();
 });
+
+test("a remembered offer counts only for the same choice version and listing", async t => {
+  const offers = normalizeCatalog({products: [product()]}, card).offers, offer = offers[0];
+  let restore = null;
+  const props = {enabled: true, conversationId: conversation, cardId: card.card_id, offers, requestedGrade: "10",
+    transport: async (_op, p) => p.action === "current" ? (restore || empty()) : response(offer)};
+  const h = harness("shopper/useShopifyChoice.ts", {props}); t.after(() => h.dispose()); await h.settle();
+  await h.value.choose(offer); await h.settle();
+  await regrade(h, props, "9"); h.value.release(); await h.settle();
+  assert.ok(h.value.setAside, "the same choice, released: still set aside");
+  // The server now holds a newer choice under the same id (another listing chosen elsewhere): read it again first.
+  const newer = await response(offer); delete newer.offer; delete newer.warnings;
+  restore = {...newer, status: "needs_recheck", version: 3, choice: {...newer.choice, version: 3, variant_id: "gid://shopify/ProductVariant/2"}};
+  await h.value.restore(); await h.settle();
+  assert.equal(h.value.result.choice.version, 3);
+  assert.equal(h.value.setAside, null);
+});

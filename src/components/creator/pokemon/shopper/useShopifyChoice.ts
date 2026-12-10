@@ -10,10 +10,12 @@ const {comparisonAssessment} = require("@/lib/pokemon/comparisonQuality.cjs");
 // or null. The server can't tell, since it doesn't know the grade asked for, so the panel offers no buying for it.
 // After the panel releases the offer (60 s, a hidden tab), the last offer seen for this choice still decides: the
 // panel would otherwise offer buying again, and its buttons would ask the server for a link (review, 2026-12-10).
-type Seen = {choiceId: string; offer: Offer} | null;
+// Keyed by the choice's id, version and variant: the server can keep a choice id when another listing is chosen.
+type Seen = {key: string; offer: Offer} | null;
+const seenKey = (choice: NonNullable<ShopifyChoiceResponse["choice"]>) => `${choice.choice_id}:${choice.version}:${choice.variant_id}`;
 function setAsideFor(value: ShopifyChoiceResponse, requestedGrade: string, seen: Seen, certificateResults: Record<string, unknown> = {}) {
   if (!value.choice) return null;
-  const offer = value.offer || (seen?.choiceId === value.choice.choice_id ? seen.offer : null);
+  const offer = value.offer || (seen?.key === seenKey(value.choice) ? seen.offer : null);
   if (!offer) return null;
   const assessment = comparisonAssessment(offer, value.choice.card_id, Date.now(), certificateResults[offer.offer_id], requestedGrade);
   return assessment.section === "excluded" || assessment.section === "sold" ? {offer, ...assessment} : null;
@@ -61,7 +63,7 @@ export default function useShopifyChoice({enabled, conversationId, cardId, offer
 
   function show(value: ShopifyChoiceResponse) {
     if (!value.choice) seen.current = null;
-    else if (value.offer) seen.current = {choiceId: value.choice.choice_id, offer: value.offer};
+    else if (value.offer) seen.current = {key: seenKey(value.choice), offer: value.offer};
     current.current = value; setResult(value);
   }
   function referenceOnly(value = current.current): ShopifyChoiceResponse {
