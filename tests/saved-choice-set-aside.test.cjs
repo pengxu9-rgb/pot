@@ -67,3 +67,48 @@ test("a store checkout link already shown goes away when the search moves to ano
   assert.doesNotMatch(ui.html, /Open merchant checkout/);
   assert.equal(h.value.guard(h.value.result, "direct"), false);
 });
+
+// Review of this fix (2026-12-10): the panel drops the offer after 60 s or when the tab hides. The set-aside call must
+// outlast that, or the panel offers buying again and its buttons ask the server for a checkout link.
+test("a released set-aside choice stays set aside and asks the server for nothing until it is read again", async t => {
+  const {h, calls, props} = await chosen(t, o => response(o));
+  const ui = component("ShopifyBuyingPaths.tsx", {controller: h.value}); t.after(() => ui.dispose());
+  ui.click("Buy from the store");
+  await regrade(h, props, "9"); h.value.release(); await h.settle(); ui.update({controller: h.value});
+  assert.equal(h.value.result.offer, undefined, "the price and photos are released");
+  assert.match(ui.html, /Set aside for this search/);
+  assert.doesNotMatch(ui.html, /Buy from the store|Check store checkout|Use Buy&amp;Ship|Buy&amp;Ship quote/);
+  assert.match(ui.html, /Refresh this listing for its current price and photos\./);
+  await h.value.direct(); await h.value.bns({country: "HK"}); await h.settle();
+  assert.deepEqual(calls, ["current", "select"]);
+  // A recheck reads it again, and the search back at PSA 10 offers buying again.
+  await regrade(h, props, "10"); ui.update({controller: h.value});
+  assert.match(ui.html, /Buy from the store/);
+  await h.value.recheck(); await h.settle();
+  assert.deepEqual(calls, ["current", "select", "recheck"]);
+});
+
+test("a PSA record that conflicts sets the saved choice aside, as it does the hub's row", async t => {
+  const {h, offer, props} = await chosen(t, o => response(o));
+  const ui = component("ShopifyBuyingPaths.tsx", {controller: h.value}); t.after(() => ui.dispose());
+  props.certificateResults = {[offer.offer_id]: {status: "not_found"}}; h.render(); await h.settle(); ui.update({controller: h.value});
+  assert.deepEqual(h.value.setAside.reasons, ["certificate_conflict"]);
+  assert.match(ui.html, /Set aside for this search/);
+  assert.equal(h.value.guard(h.value.result, "direct"), false);
+});
+
+test("a set-aside choice doesn't ask to confirm changes or to choose the listing again", async () => {
+  const offers = normalizeCatalog({products: [product()]}, card).offers, offer = offers[0];
+  const changed = {...await response(offer, "needs_confirmation"), offer};
+  changed.choice.candidate_fingerprint = changed.choice.fingerprint;
+  const aside = {offer, section: "excluded", reasons: ["grade_mismatch"], labels: ["Seller grade claim differs from the requested PSA grade"]};
+  const controller = {result: changed, setAside: aside, pending: "", error: "", hidden: false, guard: () => true, clear() {}, release() {}, restore() {}, recheck() {}, confirm() {}, direct() {}, bns() {}};
+  const ui = component("ShopifyBuyingPaths.tsx", {controller});
+  assert.match(ui.html, /Set aside for this search/);
+  assert.doesNotMatch(ui.html, /The offer changed|Confirm changes/);
+  const expired = {...changed, status: "expired", offer: undefined, warnings: undefined};
+  ui.update({controller: {...controller, result: expired}});
+  assert.match(ui.html, /This choice expired\./);
+  assert.doesNotMatch(ui.html, /choose the listing again/);
+  ui.dispose();
+});
