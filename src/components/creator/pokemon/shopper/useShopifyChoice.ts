@@ -33,7 +33,8 @@ function setAsideFor(value: ShopifyChoiceResponse, requestedGrade: string, seen:
 const EMPTY: ShopifyChoiceResponse = {schema: "pokemon.shopify-choice.v1", status: "empty", version: 0, busy: false, choice: null};
 
 // Shopify's keyless catalog refusing a read is not a broken choice: say so, and say how long Shopify asked to wait.
-export const SET_ASIDE_TEXT = "This listing doesn’t fit your search now, so Pot won’t check out or prepare Buy&Ship details for it. Refresh it to see why.";
+// Review 2026-12-10: no refresh button shows with an error, and a refused select is no checkout: say only what Pot won’t do.
+export const SET_ASIDE_TEXT = "This listing doesn’t fit your search now. Pot won’t choose it, check out or prepare Buy&Ship details for it.";
 export function choiceError(failure: unknown) {
   const {code, retryAfter} = (failure || {}) as {code?: unknown; retryAfter?: unknown};
   if (code === "shopify_choice_set_aside") return SET_ASIDE_TEXT;

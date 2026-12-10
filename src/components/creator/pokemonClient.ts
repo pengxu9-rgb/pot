@@ -8,7 +8,7 @@ const ERRORS: Record<string, string> = {
   shopify_choice_expired:"This choice needs a new check before continuing.",
   shopify_choice_identity_changed:"The product, seller or variant changed. Choose the listing again.",
   shopify_choice_identity_conflict:"This listing conflicts with the selected catalog card. Choose another listing.",
-  shopify_choice_set_aside:"This listing doesn’t fit your search, so Pot won’t check out or prepare Buy&Ship details for it.",
+  shopify_choice_set_aside:"This listing doesn’t fit your search. Pot won’t choose it, check out or prepare Buy&Ship details for it.",
   shopify_choice_offer_unavailable:"Current stock and price could not be confirmed. Choose another listing or explicitly check again.",
   shopify_choice_evidence_expired:"The displayed evidence expired. Read the listing again before choosing it.",
   shopify_choice_unavailable:"The selected listing could not be safely checked. No checkout or BNS handoff was accepted.",

@@ -77,7 +77,7 @@ test('the route answers a set-aside refusal as a 409 the page explains',async()=
  const conflicts=source.match(/\[([^\]]*shopify_choice_identity_conflict[^\]]*)\]\.includes\(code\)\)return json\(409/);
  assert.ok(conflicts);assert.match(conflicts[1],/"shopify_choice_set_aside"/);
  const client=require('node:fs').readFileSync(require('node:path').resolve(__dirname,'../src/components/creator/pokemonClient.ts'),'utf8');
- assert.match(client,/shopify_choice_set_aside:"This listing doesn’t fit your search/);
+ assert.match(client,/shopify_choice_set_aside:"This listing doesn’t fit your search\. Pot won’t choose it/);
 });
 
 test('the actual hook sends the hub grade with select, checkout and Buy&Ship, and shows the refusal',async t=>{
@@ -87,10 +87,16 @@ test('the actual hook sends the hub grade with select, checkout and Buy&Ship, an
  const h=harness('shopper/useShopifyChoice.ts',{props});t.after(()=>h.dispose());await h.settle();
  await h.value.choose(offers[0]);await h.settle();assert.equal(h.value.result.status,'selected');
  await h.value.direct();await h.settle();assert.equal(h.value.result.status,'direct_ready');
+ await h.value.bns({country:'HK'});await h.settle();assert.equal(h.value.result.status,'bns_manual');
  await h.value.recheck();await h.settle();
- assert.deepEqual(sent.map(p=>[p.action,p.requested_grade]),[['current',undefined],['select','10'],['direct','10'],['recheck',undefined]]);
+ assert.deepEqual(sent.map(p=>[p.action,p.requested_grade]),[['current',undefined],['select','10'],['direct','10'],['bns','10'],['recheck',undefined]]);
  // The store renames the listing between reads: the hub row still fits, the server's fresh read doesn't.
  f.transform(otherMirror);await h.value.direct();await h.settle();
- assert.equal(sent.at(-1).action,'direct');assert.match(h.value.error,/doesn’t fit your search now/);
+ assert.equal(sent.at(-1).action,'direct');assert.match(h.value.error,/doesn’t fit your search now\. Pot won’t choose it/);
  assert.equal(h.value.result.direct,undefined);
+ // Buy&Ship too: a read that fits, then the store renames the listing before the shopper asks for Buy&Ship details.
+ f.transform(v=>v);await h.value.restore();await h.settle();await h.value.recheck();await h.settle();assert.equal(h.value.error,'');
+ f.transform(otherMirror);const before=f.quotes;await h.value.bns({country:'HK'});await h.settle();
+ assert.deepEqual([sent.at(-1).action,sent.at(-1).requested_grade],['bns','10']);assert.match(h.value.error,/doesn’t fit your search now/);
+ assert.equal(f.quotes,before,'Buy&Ship is never asked');assert.equal(h.value.result.bns,undefined);
 });
