@@ -98,7 +98,8 @@ function readTitle(title){
   languages:LANGUAGES.filter(([,pattern])=>pattern.test(text)).map(([code])=>code),
   languageNegated:LANGUAGE_NEGATED.test(text),
   coordinateNegated:COORDINATE_NEGATED.test(text),
-  setCodes:setCodes.length?setCodes:PROMO.test(releaseText)?['SWSHP']:[],
+  // A promo number is read with full numbers removed ("SWSH 189/203" is no promo) but "#SWSH203" kept.
+  setCodes:setCodes.length?setCodes:PROMO.test(text.replace(NUMBERS,' '))?['SWSHP']:[],
   numbers,marked,
   finishes:FINISHES.filter(([pattern])=>pattern.test(text)).map(([,finish])=>finish),
   holo:HOLO_WORD.test(text)&&!FINISHES[3][0].test(text),

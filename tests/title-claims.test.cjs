@@ -44,6 +44,7 @@ const CORPUS = [
   [UMBREON, "Umbreon V 189/203 SWSH11 PSA 9", {set_code: "conflict", collector_number: "match"}],
   [UMBREON, "Umbreon V - 2021 Pokémon Sword & Shield #094 - PSA 9 (PSA-0021)", {collector_number: "conflict"}],
   [UMBREON, "Umbreon V SWSH203 PSA 9 Promo V Heroes Tin Pokémon Card 2022 Single Strike Holo", {set_code: "conflict", finish: "match"}],
+  [UMBREON, "Umbreon V #SWSH203 Promo PSA 9", {set_code: "conflict", collector_number: "conflict"}],
   [UMBREON, "Umbreon V 189/203 #189 PSA 9", {collector_number: "match"}],
   [UMBREON, "Umbreon V #189 PSA 9", {}],
   [UMBREON, "Umbreon V 189/203 Evolving Skies No Reserve", {set_code: "match", collector_number: "match"}],
@@ -98,8 +99,10 @@ test("a Shopify row is set aside for every identity field the reader finds anoth
     const e = offer.identity_evidence;
     for (const f of identity) {
       if (fields[f].status !== "match") assert.ok(!e.matched_fields.includes(f), `${title}: ${f} not matched`);
-      // "Chinese" with no script, a "1st Edition" or "stamped" have no value in the identity record; the row still asks.
-      const recordable = !(f === "language" && fields[f].claim === "zh") && !(f === "finish" && ["1st_edition", "unlimited", "both editions", "stamp", "shadowless"].includes(fields[f].claim));
+      // "Chinese" with no script, a "1st Edition", "stamped" or a promo number "SWSH203" have no value in the identity
+      // record; the row still asks (and "#SWSH203" is set aside by its set).
+      const recordable = !(f === "language" && fields[f].claim === "zh") && !(f === "finish" && ["1st_edition", "unlimited", "both editions", "stamp", "shadowless"].includes(fields[f].claim)) &&
+        !(f === "collector_number" && !/^[A-Z]?[0-9]{1,4}[A-Z]?(?:\/[A-Z]?[0-9]{1,4}[A-Z]?)?$/.test(fields[f].claim));
       if (fields[f].status === "conflict" && recordable) {
         assert.ok(e.conflicting_fields.includes(f), `${title}: ${f} conflicts`);
         assert.equal(offer.identity_status, "identity_conflict", title);
@@ -119,6 +122,7 @@ test("Shopify now sees what only eBay used to: another set family, a second set,
   assert.deepEqual([giratina.conflicting_fields, giratina.claims.finish], [["finish"], "reverse"]);
   assert.deepEqual(shopify(GIRATINA, "Giratina V 186/196 Lost Origin Holo PSA 10").identity_evidence.matched_fields, ["set_code", "collector_number", "finish"]);
   assert.deepEqual(shopify(PIKACHU, "Pikachu SV4a M6a 236/190 Japanese").identity_evidence.conflicting_fields, ["set_code"]);
+  assert.deepEqual(umbreon("Umbreon V #SWSH203 Promo PSA 9").conflicting_fields, ["set_code"], "a promo written with #");
   assert.deepEqual(umbreon("Umbreon V 189/203 Evolving Skies No Reserve").matched_fields, ["set_code", "collector_number"], "a word after \"no\" is no number");
 });
 
