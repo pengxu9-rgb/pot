@@ -32,8 +32,20 @@ const fail = code => { throw Object.assign(new Error(code), { code }); };
 const record = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const boundedText = (value, max) => typeof value === 'string' && value.length > 0 &&
   value.length <= max && value === value.trim() && !controlCharacters.test(value);
-const sameProof = (left, right) => record(left) && record(right) &&
-  Object.keys(left).length === Object.keys(right).length && Object.keys(left).every(key => left[key] === right[key]);
+// The deletion ledger as the search found it at its lookup, against the ledger when the search began. Every eBay
+// deletion notice the receiver accepts raises the ledger's epoch, about one a minute (1,561 on 2026-12-09/10), so an
+// exact match withheld ~4% of searches whose ~2.4 s eBay reads overlapped one (walkthrough 6 2026-12-09 08:35:42,
+// step 4 live check 2026-12-10 08:05:47). The lookup is one consistent read that already includes such a deletion, so a
+// larger epoch is fine; the same restore (key, store, restore epoch, open mode) is required, as the ledger itself
+// requires (ebayFirestoreDeletion.cjs), and an unchanged epoch must be the same control write.
+const sameKeys = (left, right) => Object.keys(left).length === Object.keys(right).length && Object.keys(right).every(key => key in left);
+const restoreFields = ['identityKeyId', 'storeBinding', 'restoreEpoch', 'mode'];
+const sameRestoreSince = (now, before) => record(now) && record(before) && sameKeys(now, before) &&
+  restoreFields.every(key => key in before && now[key] === before[key]) && now.mode === 'open' &&
+  Number.isSafeInteger(now.epoch) && Number.isSafeInteger(before.epoch) &&
+  (now.epoch > before.epoch || now.epoch === before.epoch && now.controlUpdateTime === before.controlUpdateTime);
+// A guard refusal names which check refused, for the search's diagnostic line; the caller still sees only "unavailable".
+const refuse = reason => { throw Object.assign(new Error(unavailable), { code: unavailable, reason }); };
 
 function liveConfiguration(env, startedAt) {
   const until = Date.parse(env.POT_EBAY_INVITE_OFFERS_READ_UNTIL);
@@ -66,12 +78,15 @@ function createEbayInviteDeletionGuard({ queue, ledger, hashKey, restoreEpoch })
     const byHash = new Map(sellers.map(seller => [identityHash(seller, hashKey, 'userId'), seller]));
     const queries = [...byHash.keys()].map(hash => ({ kind: 'userId', hash }));
     const view = await ledger.lookup(queries, { deadline });
-    if (!sameProof(view.proof, before.proof) || !Array.isArray(view.deleted) ||
-        view.deleted.some(entry => entry?.kind !== 'userId' || !byHash.has(entry.hash))) fail(unavailable);
+    if (!sameRestoreSince(view.proof, before.proof)) refuse('deletion_restore_changed');
+    if (!Array.isArray(view.deleted) || view.deleted.some(entry => entry?.kind !== 'userId' || !byHash.has(entry.hash))) refuse('deletion_lookup_invalid');
     signal?.throwIfAborted();
-    if ((await readGate(deadline)).generation !== before.generation) fail(unavailable);
+    if ((await readGate(deadline)).generation !== before.generation) refuse('deletion_gate_changed');
     signal?.throwIfAborted();
-    await ledger.assertControl(before.proof, { deadline });
+    // Nothing may change between the lookup and the answer: that window is the lookup's own few reads.
+    // Only a control change is named as one; a Firestore timeout or outage keeps its own reason.
+    try { await ledger.assertControl(view.proof, { deadline }); }
+    catch (error) { if (error?.reason === 'firestore_control_changed') refuse('deletion_control_changed'); throw error; }
     return new Set(view.deleted.map(entry => byHash.get(entry.hash)));
   }
   return { begin, suppressed };
@@ -297,6 +312,9 @@ function createEbayInviteOffers({ env = process.env, fetchImpl = fetch, now = Da
     } catch (error) {
       if (regular && error?.code === 'beta_usage_limit') { diagnostic.outcome = 'usage_limit'; throw error; }
       if (regular && error?.code === 'ebay_upstream_usage_limit') { diagnostic.outcome = 'upstream_usage_limit'; throw error; }
+      // A fixed word only (a guard check or an error code), never listing or seller text.
+      const reason = error?.reason ?? error?.code;
+      if (typeof reason === 'string' && /^[A-Za-z_]{3,64}$/.test(reason)) diagnostic.reason = reason;
       fail(unavailable);
     } finally {
       if (!regular) inFlight = false;
