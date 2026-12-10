@@ -32,8 +32,13 @@ test("a bare #number naming another card is a conflict; the card's own bare numb
   assert.ok(own.identity_evidence.missing_fields.includes("collector_number"));
 });
 
-test("a full number still wins, and certificate numbers and two bare numbers are no claim", () => {
-  assert.equal(offerFor(`${base} 349/190 #094 PSA 10`).identity_evidence.claims.collector_number, "349/190");
+test("two different numbers are unclear, and certificate numbers and two bare numbers are no claim", () => {
+  // Step 4 (2026-12-10): Shopify used to trust the full number here while eBay dropped the listing; the one title
+  // reader calls two different numbers unclear, so the row asks for a number check instead of claiming a match.
+  const two = offerFor(`${base} 349/190 #094 PSA 10`);
+  assert.equal(two.identity_evidence.claims.collector_number, null);
+  assert.ok(two.identity_evidence.missing_fields.includes("collector_number"));
+  assert.equal(offerFor(`${base} 349/190 #349 PSA 10`).identity_evidence.claims.collector_number, "349/190", "its own number twice");
   assert.equal(offerFor(`${base} PSA 10 #105988558`).identity_evidence.claims.collector_number, null, "a certificate number");
   assert.equal(offerFor(`${base} #12 #349 PSA 10`).identity_evidence.claims.collector_number, null, "two bare numbers");
   assert.equal(offerFor(`${base} PSA-0021 PSA 10`).identity_evidence.claims.collector_number, null, "no #");

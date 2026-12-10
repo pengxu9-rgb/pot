@@ -4,6 +4,7 @@
 // Prices remain actionable for 60 seconds. Displayed prices live only in the active view.
 const SOURCE="shopify",TTL=60000,MAX_OFFERS=60,SCHEMA="pokemon.shopify-evidence.v1";
 const FIELDS=["language","set_code","collector_number","finish","edition"];
+const {readTitle,printingTarget,compareTitle,gradeClaim,titleCertificate}=require("./titleClaims.cjs");
 const fail=(code="invalid_commerce_response")=>{throw Object.assign(Error(code),{code});};
 const text=(v,n=2048)=>typeof v==="string"&&v.trim().length>0&&v.length<=n&&!/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(v);
 const clean=(v,n=2048)=>text(v,n)?v.trim():null;
@@ -45,32 +46,36 @@ function shopifyRequest(p){
  return p;
 }
 const normalNumber=v=>v.replace(/[0-9]+/g,n=>String(Number(n)));
+// Titles are read once, in titleClaims.cjs, for Shopify rows and the eBay filter alike.
+const CANONICAL={language:v=>["ja","en","zh-Hans","zh-Hant","ko","fr","de","es","it","pt"].includes(v),set_code:v=>/^[A-Z0-9][A-Z0-9._-]{0,39}$/.test(v),
+ collector_number:v=>/^[A-Z]?[0-9]{1,4}[A-Z]?(?:\/[A-Z]?[0-9]{1,4}[A-Z]?)?$/.test(v)&&normalNumber(v)===v};
+const canonical=(field,v)=>typeof v==="string"&&CANONICAL[field](v)?v:null;
+// What a title claims with no card in mind: one language, one set, one number, or nothing.
 function claimsFromTitle(title){
- const s=title.normalize("NFKC"),numbers=[...new Set([...s.matchAll(/\b([A-Z]?[0-9]{1,4}[A-Z]?\/[A-Z]?[0-9]{1,4}[A-Z]?)\b/gi)].map(m=>normalNumber(m[1].toUpperCase())))],sets=[...new Set([...s.matchAll(/\b(SV[0-9]{1,2}[A-Z]?|S[0-9]{1,2}[A-Z]?|XY[0-9]{1,2}|CP[0-9])\b/gi)].map(m=>m[1].toUpperCase()))];
- const ja=/\b(?:Japanese|JPN|JP)\b|日本語|日文/i.test(s),en=/\b(?:English|ENG)\b|英文/i.test(s),negated=/\b(?:not|no|non|except|excluding|without)\s+(?:Japanese|JPN|JP|English|ENG)\b|非日文|不是日文|日本語ではない|非英文/i.test(s),coordinateNegated=/\b(?:not|except|excluding|without)\s+(?:SV\d|S\d|XY\d|CP\d|[0-9]+\/)/i.test(s);
+ const read=readTitle(title),full=read.numbers.filter(n=>/\d/.test(n));
  // Walkthrough 8 (2026-12-09): for Umbreon V 189/203 the cheapest rows to check were "Umbreon V … #094 - PSA 9" at $40
- // (the 094/203 card) and "Umbreon V SWSH203 … Promo" at $20, while a title spelling "094/203" was set aside as a
- // conflict. A title with no full number may still name one: a lone "#094" is the card's number, and "SWSH203" is a
- // Sword & Shield Black Star promo (catalog set SWSHP). Either claim conflicts with another card's; a "#189" naming
- // the target's own number is compared in identity() and is never a match on its own.
- const hashes=numbers.length?[]:[...new Set([...s.matchAll(/(?:^|[\s(\[])#\s?([0-9]{1,3})(?![0-9/])/g)].map(m=>String(Number(m[1]))))];
- const promo=!sets.length&&/\bSWSH\s?-?[0-9]{3}\b/i.test(s);
- return {language:negated?null:ja&&!en?"ja":en&&!ja?"en":null,set_code:coordinateNegated?null:sets.length===1?sets[0]:promo?"SWSHP":null,collector_number:coordinateNegated?null:numbers.length===1?numbers[0]:hashes.length===1?hashes[0]:null,finish:null,edition:null};
+ // (the 094/203 card) and "Umbreon V SWSH203 … Promo" at $20. A lone "#094" is a number claim and "SWSH203" is a
+ // Sword & Shield Black Star promo (catalog set SWSHP).
+ const number=full.length?(full.length===1?full[0]:null):read.marked.length===1?read.marked[0]:null;
+ return {language:read.languageNegated||read.languages.length!==1?null:canonical("language",read.languages[0]),
+  set_code:read.coordinateNegated||read.setCodes.length!==1?null:canonical("set_code",read.setCodes[0]),
+  collector_number:read.coordinateNegated?null:canonical("collector_number",number),finish:null,edition:null};
 }
-// A certificate number the seller wrote right after the grade ("PSA 10 105988558", "PSA 10 #105988558", "PSA 10 Cert
-// 105988558"). Walkthrough 6 (2026-12-09) showed that title as "Not in the seller's text". One grade and one such
-// number only; it stays a seller claim, not a checked certificate.
-function titleCertificate(title){
- const s=String(title||"").normalize("NFKC"),grade=gradeClaim(s);
- if(grade.kind!=="slab"||grade.company!=="PSA")return null;
- const found=[...new Set([...s.matchAll(/\bPSA\s*(?:10|[1-9](?:\.5)?)\s+(?:#\s*|cert(?:ificate)?\s*(?:no\.?|number|#)?\s*)?([0-9]{8,10})\b/gi)].map(m=>m[1]))];
- return found.length===1&&[...s.matchAll(/\b[0-9]{8,10}\b/g)].length===1?found[0]:null;
-}
-function gradeClaim(title){
- const found=[...title.normalize("NFKC").matchAll(/\b(PSA|BGS|CGC|ARS)\s*(10|[1-9](?:\.5)?)\b(?![.\d])/gi)].map(m=>[m[1].toUpperCase(),m[2]]),unique=[...new Set(found.map(v=>v.join(":")))];
- const qualified=found.length>0&&(/\b(?:not|no|non|ungraded|raw|potential|candidate|possible|regrade|submit|submission|expected|equivalent|estimate|chance)\b|未鑑定|未鉴定|不是|非PSA|ではありません|相当/i.test(title.normalize('NFKC'))||/\b(?:PSA|BGS|CGC|ARS)\s*\d+(?:\.\d+)?\s*(?:\/|or\b|[-–])\s*(?:(?:PSA|BGS|CGC|ARS)\s*)?\d/i.test(title.normalize('NFKC')));
- const special=/\b(?:black label|pristine|perfect)\b/i.exec(title)?.[0]?.toLowerCase()||null;
- return {company:unique.length===1&&!qualified?found[0][0]:null,value:unique.length===1&&!qualified?found[0][1]:null,kind:unique.length===1&&!qualified?"slab":"unknown",certificate_verified:false,evidence:unique.length>1||qualified?"ambiguous_seller_title_claim":unique.length?"seller_title_claim":"no_grade_claim",review_required:unique.length>1||qualified,review_reasons:[...(unique.length>1?["ambiguous_grade_claim"]:[]),...(qualified?["grade_claim_qualified"]:[])],special_label:special};
+const FINISH_WORDS={masterball:"reverse_masterball",pokeball:"reverse_pokeball",reverse:"reverse",normal:"normal",cosmos:"cosmos_holo",holo:"holo"};
+const EDITION_WORDS={"1st_edition":"first_edition",unlimited:"unlimited",shadowless:"shadowless"};
+// What a title claims about one catalog card: the card's own value where the title names it, the other value where the
+// title names another, else nothing.
+function titleIdentityClaims(title,card,target){
+ const printing=printingTarget(card);
+ if(!printing)return claimsFromTitle(title);
+ const read=readTitle(title),v=compareTitle(read,printing);
+ const pick=(field,own)=>v[field].status==="match"?own:v[field].status==="conflict"?canonical(field,v[field].claim):null;
+ const words=new Set([...read.finishes.map(f=>FINISH_WORDS[f]).filter(Boolean),...(read.holo?["holo"]:[])]);
+ // A finish word the card does not carry wins over "Holo" ("Reverse Holo" on a holo card is the reverse).
+ const finish=v.finish.status==="conflict"?FINISH_WORDS[v.finish.claim]||null:target.finish&&words.has(target.finish)?target.finish:null;
+ const editions=read.finishes.map(f=>EDITION_WORDS[f]).filter(Boolean);
+ return {language:pick("language",target.language),set_code:read.coordinateNegated?null:pick("set_code",target.set_code),
+  collector_number:read.coordinateNegated?null:pick("collector_number",target.collector_number),finish,edition:editions.length===1?editions[0]:null};
 }
 const NON_CARD_TITLE=/\b(?:sneakers?|shoes?|footwear|sandals?|sliders|jeans|joggers?|trousers|pants|leggings|t\s*shirts?|tees?|hoodies?|sweatshirts?|plush(?:ies)?|action figures?|phone cases?|keychains?|posters?|card sleeves?|deck box(?:es)?|card binders?|play ?mats?|booster box(?:es)?|booster packs?|starter decks?)\b|スニーカー|サンダル|ジーンズ|ぬいぐるみ|プレイマット|カードスリーブ/iu;
 const POKEMON_CARD_TITLE=/\bpokemon\s+(?:(?:trading\s+)?cards?|tcg)\b|ポケモンカード|ポケカ|宝可梦卡|寶可夢卡/iu;
@@ -104,10 +109,10 @@ function relevantCardVariant(productTitle,variantTitle,names){
  // a shared set/number never supplies the missing Pokémon or trainer name.
  return matches(variantTitle)||isVariantOption(variantTitle)&&matches(parent);
 }
-function identity(card,claims,url,stamp,reference){
+function identity(card,title,url,stamp,reference){
  const id=card.card_id,parts=id.split(":"),number=normalNumber(card.collector_number?.toUpperCase()||""),set=card.set_code?.toUpperCase(),target={language:card.language,set_code:/^[A-Z0-9][A-Z0-9._-]{0,39}$/.test(set||'')?set:null,collector_number:/^[A-Z]?[0-9]{1,4}[A-Z]?(?:\/[A-Z]?[0-9]{1,4}[A-Z]?)?$/.test(number)?number:null,finish:["normal","holo","reverse","reverse_masterball","reverse_pokeball","cosmos_holo","alternate_holo"].includes(parts[3])?parts[3]:null,edition:null,evidence_ref:"catalog:"+id};
  // A bare number ("#189") that is the target's own number before its "/" proves nothing more: it is no claim.
- if(claims.collector_number&&!claims.collector_number.includes("/")&&target.collector_number?.includes("/")&&target.collector_number.split("/")[0]===claims.collector_number)claims={...claims,collector_number:null};
+ const claims=titleIdentityClaims(title,card,target);
  const matched=FIELDS.filter(k=>target[k]!=null&&claims[k]!=null&&target[k]===claims[k]),conflicts=FIELDS.filter(k=>target[k]!=null&&claims[k]!=null&&target[k]!==claims[k]),missing=FIELDS.filter(k=>!matched.includes(k)&&!conflicts.includes(k));
  // Title parsing stays candidate evidence, even when every visible coordinate
  // happens to agree. It cannot satisfy exact_listing_structured proof.
@@ -131,7 +136,7 @@ function normalizeCatalog(sc,card,{now=Date.now(),detail=null,product=null,cardN
    if(!seller||listing.hostname.replace(/^www\./,"")!==seller.hostname.replace(/^www\./,""))fail();
    if(detail&&(p.id!==detail.product_id||v.seller.id!==detail.merchant_id))fail("shopify_listing_changed");
    if(seen.has(v.id))fail();seen.add(v.id);
-   const ref="shopify-catalog:"+v.id,claims=claimsFromTitle(title),proof=identity(card,claims,v.url,stamp,ref),grade=gradeClaim(title);
+   const ref="shopify-catalog:"+v.id,proof=identity(card,title,v.url,stamp,ref),grade=gradeClaim(title);
    const description=typeof v.description?.plain==="string"?v.description.plain:typeof p.description?.plain==="string"?p.description.plain:"";
    const varies=/certific(?:ate|ation)\s+number.{0,120}(?:vary|differ)|(?:vary|differ).{0,80}certific(?:ate|ation)\s+number/is.test(description),stock=/stock\s+photo|representative\s+(?:photo|image)|sample\s+(?:photo|image)/i.test(description);
    const certOptions=(Array.isArray(v.options)?v.options:[]).filter(o=>/certif(?:icate|cate|ication)\s*(?:number|no\.?|#)/i.test(o.name||""));
