@@ -127,15 +127,7 @@ export default function useShopifyChoice({enabled, conversationId, cardId, offer
       if (mine !== generation.current || controller.signal.aborted) return;
       if (action !== "current") resyncAfter = true;
       if (action === "current" && (failure as {code?: unknown})?.code === "logical_turn_in_progress") {
-        if (busyTries.current++ < BUSY_RETRIES) {
-          stopBusyRetry();
-          // Tied to the conversation, not this request: opening a card releases the panel, which must not drop the read.
-          busyRetry.current = setTimeout(() => {
-            busyRetry.current = null;
-            const now = context.current, shown = current.current;
-            if (now.enabled && now.conversationId === ctx.conversationId && !running.current && !shown.offer && !shown.direct && !shown.bns) void request("current");
-          }, BUSY_RETRY_MS);
-        } else setError(STILL_BUSY_TEXT);
+        if (!readLater(ctx.conversationId!)) setError(STILL_BUSY_TEXT);
         return;
       }
       setError(choiceError(failure));
@@ -143,6 +135,19 @@ export default function useShopifyChoice({enabled, conversationId, cardId, offer
       if (mine === generation.current) {running.current = ""; selecting.current = ""; setPending("");}
     }
     if (resyncAfter && mine === generation.current) void resync(ctx.conversationId!, mine);
+  }
+
+  // Reads the saved choice again once a check holding it has had time to finish; false once the tries are used up.
+  function readLater(conversation: string) {
+    if (busyTries.current++ >= BUSY_RETRIES) return false;
+    stopBusyRetry();
+    // Tied to the conversation, not a request: opening a card releases the panel, which must not drop the read.
+    busyRetry.current = setTimeout(() => {
+      busyRetry.current = null;
+      const now = context.current, shown = current.current;
+      if (now.enabled && now.conversationId === conversation && !running.current && !shown.offer && !shown.direct && !shown.bns) void request("current");
+    }, BUSY_RETRY_MS);
+    return true;
   }
 
   // A refused or failed action can still have moved the saved choice's version on: the server reserves the choice,
@@ -158,6 +163,9 @@ export default function useShopifyChoice({enabled, conversationId, cardId, offer
       if (mine !== generation.current || running.current || !now.enabled || now.conversationId !== conversation) return;
       if (value.choice && value.choice.conversation_id !== conversation) return;
       show(referenceOnly(value));
+      // Another tab's action still holds the choice: choosing waits while it's busy, so read it again once that ends
+      // (review 2026-12-10: the hub's choose buttons otherwise did nothing, silently).
+      if (value.busy) readLater(conversation);
     } catch {
       // The error already shown stands; Reopen saved listing reads the choice again.
     }

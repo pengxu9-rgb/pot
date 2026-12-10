@@ -108,6 +108,36 @@ test("a failed read of the saved choice is not read again, and a failed read-aga
   assert.deepEqual(calls.map(c => c.action), ["current", "select", "current"]);
 });
 
+test("a read-again that finds the choice busy in another tab reads it again once that ends, so choosing works", async t => {
+  const state = {version: 2}; let busy = true;
+  const {h, offer, calls} = mount(t, state, async (p, o) => {
+    if (busy) throw refusal("shopify_choice_busy");
+    state.version += 2; return selected(o, state.version);
+  });
+  await h.settle();
+  state.current = () => ({...empty(state.version), busy});
+  await h.value.choose(offer); await h.settle();
+  assert.equal(h.value.result.busy, true);
+  assert.deepEqual(h.timerDelays(), [3000], "a later read is scheduled");
+  busy = false; h.advance(3000); await h.settle();
+  assert.equal(h.value.result.busy, false);
+  await h.value.choose(offer); await h.settle();
+  assert.deepEqual(calls.map(c => c.action), ["current", "select", "current", "current", "select"]);
+  assert.equal(h.value.result.status, "selected");
+});
+
+test("a read-again for a conversation the page has left is dropped", async t => {
+  const state = {version: 2}; let release;
+  const {h, offer, props} = mount(t, state, async () => {state.version += 2; throw refusal("shopify_choice_unavailable");});
+  await h.settle();
+  state.current = () => {state.current = null; return new Promise(resolve => {release = () => resolve(empty(99));});};
+  await h.value.choose(offer); await h.settle();
+  assert.equal(typeof release, "function");
+  props.conversationId = "33333333-3333-4333-8333-333333333333"; h.render(); await h.settle();
+  release(); await h.settle();
+  assert.notEqual(h.value.result.version, 99);
+});
+
 // Each check the normalizer makes, broken once, names itself.
 const variant = p => p.variants[0];
 const BREAKS = {
@@ -157,6 +187,7 @@ test("the read's own refusals and the response contract name themselves too; oth
   const lines = captureWarnings(t);
   await assert.rejects(server.query(search(), {card, now, fetchImpl: reply("not json")}), {code: "invalid_commerce_response"});
   await assert.rejects(server.query(search(), {card, now, fetchImpl: reply({result: {content: [{type: "image"}]}})}), {code: "invalid_commerce_response"});
+  await assert.rejects(server.query(search(), {card, now, fetchImpl: reply("x".repeat(2097153))}), {code: "invalid_commerce_response"});
   // The response contract refusing what the normalizer returned (simulated: no real catalog shape gets past one and not
   // the other today).
   const contract = require("../src/lib/pokemon/commerceContract.cjs"), original = contract.validateCommerceResponse;
@@ -164,7 +195,7 @@ test("the read's own refusals and the response contract name themselves too; oth
   await assert.rejects(server.query(search(), {card, now, fetchImpl: reply(response())}), {code: "invalid_commerce_response"});
   contract.validateCommerceResponse = original;
   assert.deepEqual(lines.map(l => [JSON.parse(l).tool, JSON.parse(l).reason]),
-    [["search_catalog", "body_not_json"], ["search_catalog", "content_shape"], ["search_catalog", "response_contract"]]);
+    [["search_catalog", "body_not_json"], ["search_catalog", "content_shape"], ["search_catalog", "body_over_limit"], ["search_catalog", "response_contract"]]);
   lines.length = 0;
   // Other codes keep their own handling: a listing that isn't there anymore, or Shopify unavailable, is no refusal line.
   const other = product({id: "2"});
