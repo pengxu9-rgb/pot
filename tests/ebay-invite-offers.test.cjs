@@ -222,6 +222,7 @@ test('a deletion notice accepted while eBay listings load is applied, not a reas
 test('a restore, a rewritten control, a smaller epoch or a closed ledger between the search start and its lookup still withholds it', async () => {
   const cases = [
     ['restore', db => db.put(CONTROL, { ...db.map.get(CONTROL).value, restoreEpoch: 2 }), 'deletion_restore_changed'],
+    ['restore with a larger epoch', db => db.put(CONTROL, { ...db.map.get(CONTROL).value, restoreEpoch: 2, epoch: 1 }), 'deletion_restore_changed'],
     ['same epoch, another control write', db => db.put(CONTROL, { ...db.map.get(CONTROL).value }), 'deletion_restore_changed'],
     ['smaller epoch', db => db.put(CONTROL, { ...db.map.get(CONTROL).value, epoch: 1 }), 'deletion_restore_changed', 2],
     ['closed', db => db.put(CONTROL, { ...db.map.get(CONTROL).value, mode: 'closed' }), 'firestore_restore_blocked'],
@@ -257,6 +258,16 @@ test('a notice accepted inside the lookup, or a changed restore gate, still with
   }, log: line => gateLines.push(line) });
   await assert.rejects(changed.provider.search(query), unavailable);
   assert.equal(gateLines[0].reason, 'deletion_gate_changed');
+});
+
+test('a ledger outage at the final control check still withholds the search, under its own reason', async () => {
+  const db = firestoreMemory({ now: () => NOW });
+  db.put(CONTROL, { ...db.map.get(CONTROL).value, mode: 'open', restoreEpoch: 1 });
+  const queue = { read: async () => ({ generation: '12', value: { schema: 'pot.ebay-restore-gate.v2', identityKeyId: identityKeyId(KEY), mode: 'open' } }) };
+  const outage = Object.assign(new Error('state_unavailable'), { code: 'state_unavailable', reason: 'firestore_deadline', transient: true });
+  const guard = createEbayInviteDeletionGuard({ queue, ledger: { ...db.ledger, assertControl: async () => { throw outage; } }, hashKey: KEY, restoreEpoch: 1 });
+  const before = await guard.begin(NOW + 5000);
+  await assert.rejects(guard.suppressed(before, [sellerFor(1)], NOW + 5000), error => error === outage);
 });
 
 test('withholds foreign, unbound, redirect-like and variant destination URLs without requesting them', async () => {

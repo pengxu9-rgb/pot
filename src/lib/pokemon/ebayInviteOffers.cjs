@@ -84,7 +84,9 @@ function createEbayInviteDeletionGuard({ queue, ledger, hashKey, restoreEpoch })
     if ((await readGate(deadline)).generation !== before.generation) refuse('deletion_gate_changed');
     signal?.throwIfAborted();
     // Nothing may change between the lookup and the answer: that window is the lookup's own few reads.
-    try { await ledger.assertControl(view.proof, { deadline }); } catch { refuse('deletion_control_changed'); }
+    // Only a control change is named as one; a Firestore timeout or outage keeps its own reason.
+    try { await ledger.assertControl(view.proof, { deadline }); }
+    catch (error) { if (error?.reason === 'firestore_control_changed') refuse('deletion_control_changed'); throw error; }
     return new Set(view.deleted.map(entry => byHash.get(entry.hash)));
   }
   return { begin, suppressed };
