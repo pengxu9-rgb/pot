@@ -53,8 +53,9 @@ const FINISHES=[
 ];
 const EDITIONS=new Set(['1st_edition','unlimited']);
 const HOLO_WORD=/\b(?:holo(?:graphic)?|foil)\b/iu;
-// "PSA 10/10", a certificate or serial number, or a Pokédex number is not a collector number.
-const NOT_A_NUMBER=/\b(?:PSA|BGS|CGC|ARS)\s*\d+(?:\.5)?\s*\/\s*10\b|\b(?:cert(?:ificate)?|serial|pok[ée]dex)\s*(?:no\.?|number|#)?\s*[a-z\d]+(?:\s*\/\s*[a-z\d]+)?/giu;
+// A grade pair ("PSA 10/10", "PSA 10 / PSA 9", "PSA 9/10"), a certificate or serial number, or a Pokédex number is not a
+// collector number. The full suite caught "PSA 10 / PSA 9" read as a number "10/PSA" (2026-12-10).
+const NOT_A_NUMBER=/\b(?:PSA|BGS|CGC|ARS)\s*\d+(?:\.5)?\s*\/\s*(?:(?:PSA|BGS|CGC|ARS)\s*)?\d+(?:\.5)?\b|\b(?:cert(?:ificate)?|serial|pok[ée]dex)\s*(?:no\.?|number|#)?\s*[a-z\d]+(?:\s*\/\s*[a-z\d]+)?/giu;
 
 function mentions(text,word){
  if(!word)return false;

@@ -45,6 +45,8 @@ const CORPUS = [
   [UMBREON, "Umbreon V SWSH203 PSA 9 Promo V Heroes Tin Pokémon Card 2022 Single Strike Holo", {set_code: "conflict", finish: "match"}],
   [UMBREON, "Umbreon V 189/203 #189 PSA 9", {collector_number: "match"}],
   [UMBREON, "Umbreon V #189 PSA 9", {}],
+  [UMBREON, "Umbreon V 189/203 PSA 10 / PSA 9", {collector_number: "match"}],
+  [UMBREON, "Umbreon V 189/203 BGS 9.5/10", {collector_number: "match"}],
   [UMBREON, "Umbreon V 189/203 Evolving Skies Korean PSA 9", {language: "conflict", set_code: "match", collector_number: "match"}],
   [GIRATINA, "Giratina V 186/196 Lost Origin Alt Art PSA 10", {set_code: "match", collector_number: "match"}],
   [GIRATINA, "Giratina V 186/196 Lost Origin Reverse Holo PSA 10", {set_code: "match", collector_number: "match", finish: "conflict"}],
