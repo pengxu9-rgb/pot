@@ -6,7 +6,7 @@ const {configuration,workerConfiguration,createPublicKeyProvider,createReceiver,
 const {createRuntimeDeletionLedger}=require('../../src/lib/pokemon/ebayDeletionRuntime.cjs');
 const {FIRESTORE_REPLAY_SCHEMA}=require('../../src/lib/pokemon/ebayFirestoreDeletion.cjs');
 const {createGoogleObjectBackend}=require('../../src/lib/pokemon/googleObjectBackend.cjs');
-const {createStateEraser,requireGate,GATE}=require('../../src/lib/pokemon/ebayDeletionStore.cjs');
+const {createStateEraser,requireGate,inspectIndependentManagedScope,GATE}=require('../../src/lib/pokemon/ebayDeletionStore.cjs');
 const REPLAY='ebay-deletion/v1/tasks/state-progress/firestore-replay.json';
 const alert=record=>process.stderr.write(JSON.stringify(record)+'\n');
 const fail=reason=>{throw Object.assign(Error('state_unavailable'),{code:'state_unavailable',reason});};
@@ -34,7 +34,7 @@ function createController({ledger,queue,state,hashKey,now=Date.now,emit=alert}){
   try{
    await validateControl({deadline,replay:false});await requireGate(queue,['open'],deadline,hashKey);
    const reviewQueue=await ledger.reviewBacklog({limit:1,deadline});
-   if(reviewQueue.jobs.length)emit({event:'ebay_deletion_backlog',severity:'ERROR',status:'awaiting_review'});
+   if(reviewQueue.jobs.length)emit({event:'ebay_deletion_backlog',severity:'WARNING',status:'awaiting_review'});
    const page=await ledger.pending({limit:20,deadline});
    for(const candidate of page.jobs){
     if(now()-candidate.receivedAt>3600000)emit({event:'ebay_deletion_backlog',severity:'ERROR'});
@@ -45,7 +45,7 @@ function createController({ledger,queue,state,hashKey,now=Date.now,emit=alert}){
      const result=await erase(claimed.job,{deadline:deadline-20000});
      const outcome=result.continueRequired?'continue':result.reviewRequired?'awaiting_review':'processed_current_scope';
      await ledger.finish(claimed,{outcome,result:metrics(result),deadline});processed++;
-     if(outcome==='awaiting_review'){review++;emit({event:'ebay_deletion_review_required',severity:'ERROR',status:'awaiting_review'});}
+     if(outcome==='awaiting_review'){review++;emit({event:'ebay_deletion_review_required',severity:'WARNING',status:'awaiting_review'});}
     }catch{
      failed++;
      if(claimed)try{await ledger.finish(claimed,{outcome:'retry',deadline});}catch{emit({event:'ebay_deletion_retry_persist_failed',severity:'CRITICAL'});}
@@ -97,15 +97,19 @@ function createController({ledger,queue,state,hashKey,now=Date.now,emit=alert}){
   const result={replayed:visited,sweepCompleted,continueRequired:!sweepCompleted,complete:false,reviewRequired:true,quiescenceVerified:false};
   emit({event:'ebay_deletion_restore_replayed',severity:'ERROR',status:'awaiting_review',...result});return result;
  }
- return Object.freeze({health,worker,replay});
+ const inspectCurrentScope=()=>inspectIndependentManagedScope({ledger,queue,state,hashKey,deadline:now()+25000});
+ return Object.freeze({health,worker,replay,inspectCurrentScope});
 }
 async function main(env=process.env){
- const worker=process.argv.includes('--worker'),replay=process.argv.includes('--replay-tombstones'),config=worker||replay?workerConfiguration(env):configuration(env);
+ const worker=process.argv.includes('--worker'),replay=process.argv.includes('--replay-tombstones'),inspect=process.argv.includes('--inspect-current-scope');
+ if(inspect&&(worker||replay))fail('deletion_scope_inspect_mode_conflict');
+ const config=worker||replay||inspect?workerConfiguration(env):configuration(env);
  if(config.bucket!=='pivota-prod-pot-ebay-deletion-388293626878')throw Object.assign(Error('deletion_configuration'),{code:'deletion_configuration'});
  const ledger=createRuntimeDeletionLedger(env),queue=createGoogleObjectBackend({bucket:config.bucket,ioMs:5000,mutationIntervalMs:1000,rateLimitRetryMs:1000});
  let state;
- if(worker||replay){if(env.EBAY_DELETION_STATE_BUCKET!=='pivota-prod-pot-beta-state-388293626878')fail('deletion_scope');state=createGoogleObjectBackend({bucket:env.EBAY_DELETION_STATE_BUCKET,ioMs:8000,mutationIntervalMs:1000,rateLimitRetryMs:1000});}
+ if(worker||replay||inspect){if(env.EBAY_DELETION_STATE_BUCKET!=='pivota-prod-pot-beta-state-388293626878')fail('deletion_scope');state=createGoogleObjectBackend({bucket:env.EBAY_DELETION_STATE_BUCKET,ioMs:8000,mutationIntervalMs:1000,rateLimitRetryMs:1000});}
  const controller=createController({ledger,queue,state,hashKey:config.hashKey});
+ if(inspect){const result=await controller.inspectCurrentScope();process.stdout.write(JSON.stringify(result)+'\n');return result;}
  if(worker)return controller.worker();if(replay)return controller.replay({maintenanceConfirmed:env.POKEMON_CREATOR_STATE_MAINTENANCE==='true'});
  const getKey=createPublicKeyProvider({clientId:env.EBAY_NOTIFICATION_CLIENT_ID,clientSecret:env.EBAY_NOTIFICATION_CLIENT_SECRET,networkEnabled:env.EBAY_DELETION_PUBLIC_KEY_NETWORK_ENABLED==='true'});
  const receive=createReceiver({config,backend:queue,getKey,includeIdentityHashes:true,alert,commitNotification:n=>ledger.accept(n,{deadline:Date.now()+20000})});

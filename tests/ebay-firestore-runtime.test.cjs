@@ -23,7 +23,7 @@ test('Firestore-backed worker discovers durable task after full auxiliary queue 
  h.q.map.clear();await gate(h.q,'open');assert.equal(h.q.map.has('ebay-deletion/v1/tasks/'+n.id+'.json'),false);
  const r=await h.c.worker();assert.equal(r.processed,1);assert.equal(r.complete,false);assert.deepEqual((await h.s.read(stateKey())).value.offers,mixed().offers.slice(1));
  assert.equal(h.map.get(JOBS+n.id).value.status,'awaiting_review');assert.equal(await h.c.health(),true);
- assert.ok(h.events.some(e=>e.event==='ebay_deletion_review_required'&&e.severity==='ERROR'));
+ assert.ok(h.events.some(e=>e.event==='ebay_deletion_review_required'&&e.severity==='WARNING'));
 });
 test('indexed guard uses candidate lookups without GCS history lists and fences a new notification before a stale mutation',async()=>{
  const h=await harness();await h.s.write(stateKey(),mixed(),'0');await h.ledger.accept(normalized());h.q.operations.length=0;
@@ -55,10 +55,10 @@ test('missing authority leaves proven non-eBay access available but unknown/lega
  assert.deepEqual((await h.guarded.read(name)).value,value);await assert.rejects(h.guarded.read(stateKey()),{code:'state_unavailable'});
 });
 
-test('old pending work and unresolved review keep producing explicit backlog alerts',async()=>{
+test('old pending work alerts as an error and unresolved review remains a warning',async()=>{
  const h=await harness();await h.ledger.accept(normalized());h.tick(3600001);await h.c.worker();
  assert.ok(h.events.some(e=>e.event==='ebay_deletion_backlog'&&e.severity==='ERROR'));
- h.events.length=0;await h.c.worker();assert.ok(h.events.some(e=>e.event==='ebay_deletion_backlog'&&e.status==='awaiting_review'&&e.severity==='ERROR'));
+ h.events.length=0;await h.c.worker();assert.ok(h.events.some(e=>e.event==='ebay_deletion_backlog'&&e.status==='awaiting_review'&&e.severity==='WARNING'));
 });
 test('historical replay cursor advances while new notifications arrive and then catches the delta',async()=>{
  const h=await harness();for(let i=1;i<=30;i++)await h.ledger.accept(normalized('replay-'+i,'synthetic-user-'+i));

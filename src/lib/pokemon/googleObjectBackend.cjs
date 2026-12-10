@@ -101,6 +101,22 @@ function createGoogleObjectBackend({bucket,endpoint='https://storage.googleapis.
     finally{clearTimeout(timer);if(entry){entry.pending--;release();}}
   }
   const backend={
+    async ownerGenerationPage(deadline){return transaction(async request=>{
+      const prefix='beta-v1/owners/';
+      const data=await request('/storage/v1/b/'+bucket+'/o?prefix='+encodeURIComponent(prefix)+'&maxResults=200&fields=items(name,generation,metageneration),nextPageToken');
+      if(!data||typeof data!=='object'||Array.isArray(data)||Object.keys(data).some(key=>!['items','nextPageToken'].includes(key)))fail('state_unavailable');
+      const items=Object.hasOwn(data,'items')?data.items:[];
+      const cursor=Object.hasOwn(data,'nextPageToken')?data.nextPageToken:null;
+      if(!Array.isArray(items)||items.length>200||cursor!==null&&(typeof cursor!=='string'||!cursor||cursor.length>8192))fail('state_unavailable');
+      const names=new Set();
+      const entries=items.map(item=>{
+        if(!item||Object.keys(item).sort().join(',')!=='generation,metageneration,name'||typeof item.name!=='string'||
+          !item.name.startsWith(prefix)||item.name.length>1024||names.has(item.name)||
+          ![item.generation,item.metageneration].every(v=>typeof v==='string'&&/^[1-9]\d{0,31}$/.test(v)))fail('state_unavailable');
+        names.add(item.name);return [item.name,item.generation,item.metageneration];
+      });
+      return {entries,cursor};
+    },deadline,'list');},
     async listPage(prefix,cursor,deadline){return transaction(async request=>{
       const data=await request('/storage/v1/b/'+bucket+'/o?prefix='+encodeURIComponent(prefix)+'&maxResults=200&fields=items(name),nextPageToken'+(cursor?'&pageToken='+encodeURIComponent(cursor):''));
       if(!data)fail('state_unavailable');

@@ -7,7 +7,9 @@ const {identityKeyId}=require('../../src/lib/pokemon/ebayDeletion.cjs');
 const {createGoogleObjectBackend,getObjectBackendIdentity}=require('../../src/lib/pokemon/googleObjectBackend.cjs');
 const {createRuntimeDeletionLedger}=require('../../src/lib/pokemon/ebayDeletionRuntime.cjs');
 const {getFirestoreDeletionIdentity,storeBinding}=require('../../src/lib/pokemon/ebayFirestoreDeletion.cjs');
+const {inspectIndependentManagedScope}=require('../../src/lib/pokemon/ebayDeletionStore.cjs');
 const PROJECT='pivota-prod',DATABASE='projects/pivota-prod/databases/pot-ebay-deletion',QUEUE='pivota-prod-pot-ebay-deletion-388293626878';
+const STATE='pivota-prod-pot-beta-state-388293626878';
 const GATE='ebay-deletion/v1/control/restore-gate.json',REQUEST_SCHEMA='pot.ebay-deletion-admin-request.v1';
 const BASE=['schema','action','projectId','database','queueBucket'],PROOF=['identityKeyId','storeBinding','controlUpdateTime','epoch','restoreEpoch','mode'];
 const HEX=/^[a-f0-9]{64}$/,GEN=/^[1-9][0-9]{0,31}$/;
@@ -15,6 +17,7 @@ const plain=v=>v&&typeof v==='object'&&!Array.isArray(v)&&[Object.prototype,null
 const exact=(v,keys)=>plain(v)&&isDeepStrictEqual(Object.keys(v).sort(),[...keys].sort());
 const stamp=v=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z$/.test(v)&&Number.isFinite(Date.parse(v));
 const integer=v=>Number.isSafeInteger(v)&&v>=0;
+const resolvesScope=action=>action==='resolve_current_scope'||action==='resolve_proven_current_scope';
 class AdminError extends Error{constructor(code){super(code);this.adminCode=code;}}
 const fail=code=>{throw new AdminError(code);};
 function validProof(v,keyId){return exact(v,PROOF)&&v.identityKeyId===keyId&&v.storeBinding===storeBinding(DATABASE)&&stamp(v.controlUpdateTime)&&integer(v.epoch)&&integer(v.restoreEpoch)&&['open','closed','replay'].includes(v.mode);}
@@ -27,14 +30,14 @@ function validateRequest(r){
  const keys=[...BASE,'identityKeyId','maintenanceConfirmed'];
  if(r.action==='bootstrap_closed')keys.push('noConcurrentWritersConfirmed');
  else if(r.action==='set_mode')keys.push('expectedProof','expectedGateGeneration','mode','externalQuiescenceConfirmed');
- else if(r.action==='resolve_current_scope')keys.push('expectedProof','expectedGateGeneration','externalQuiescenceConfirmed',
+ else if(resolvesScope(r.action))keys.push('expectedProof','expectedGateGeneration','externalQuiescenceConfirmed',
   'jobId','expectedJobUpdateTime','expectedReceiptUpdateTime','evidenceSha256','targetAbsentFromCurrentManagedScopeConfirmed');
  else fail('admin_request_invalid');
  if(!exact(r,keys)||typeof r.identityKeyId!=='string'||!HEX.test(r.identityKeyId))fail('admin_request_invalid');
  if(r.maintenanceConfirmed!==true)fail('admin_maintenance_required');
  if(r.action==='bootstrap_closed'){if(r.noConcurrentWritersConfirmed!==true)fail('admin_bootstrap_quiescence_required');return;}
  if(!validProof(r.expectedProof,r.identityKeyId)||typeof r.expectedGateGeneration!=='string'||!GEN.test(r.expectedGateGeneration)||typeof r.externalQuiescenceConfirmed!=='boolean')fail('admin_request_invalid');
- if(r.action==='resolve_current_scope'){
+ if(resolvesScope(r.action)){
   if(r.expectedProof.mode!=='open'||[r.jobId,r.evidenceSha256].some(v=>typeof v!=='string'||!HEX.test(v))||
      !stamp(r.expectedJobUpdateTime)||!stamp(r.expectedReceiptUpdateTime)||r.targetAbsentFromCurrentManagedScopeConfirmed!==true)fail('admin_request_invalid');
   if(r.externalQuiescenceConfirmed!==true)fail('admin_external_quiescence_required');return;
@@ -57,7 +60,7 @@ function checkedGate(row,keyId){
 const sameProof=(a,b)=>isDeepStrictEqual(a,b);
 const sameRestore=(a,b)=>a&&b&&['identityKeyId','storeBinding','restoreEpoch','mode'].every(key=>a[key]===b[key]);
 const transitioned=(next,prior,mode)=>validProof(next,prior.identityKeyId)&&next.epoch===prior.epoch&&next.restoreEpoch===prior.restoreEpoch+1&&next.mode===mode;
-async function runAdmin({request,approvedRequestSha256,env=process.env,ledger:injectedLedger,queue:injectedQueue,now=Date.now}={}){
+async function runAdmin({request,approvedRequestSha256,env=process.env,ledger:injectedLedger,queue:injectedQueue,state:injectedState,now=Date.now}={}){
  let digest,action,ledger,queue,keyId,last,review,reviewOwnership,reviewCompensation,stage='validate',changed=false,attempted=false,configured=false,afterOpenProof,ownedOpenGate;
  const deadline=()=>now()+25000;
  let end;
@@ -120,9 +123,21 @@ async function runAdmin({request,approvedRequestSha256,env=process.env,ledger:in
    if(!sameProof(review.proof,last.proof))fail('admin_precondition_changed');
    return output(true,null,true);
   }
-  if(action==='resolve_current_scope'){
+  if(resolvesScope(action)){
    const gateMatches=state=>sameRestore(state.proof,request.expectedProof)&&state.gate?.value.mode==='open'&&state.gate.generation===request.expectedGateGeneration;
    if(!gateMatches(last))fail('admin_precondition_changed');
+   let verifyScope;
+   if(action==='resolve_proven_current_scope'){
+    if(env.EBAY_DELETION_STATE_BUCKET!==STATE)fail('admin_backend_scope_invalid');
+    const state=injectedState||createGoogleObjectBackend({bucket:STATE,ioMs:4000});
+    verifyScope=async code=>{
+     const observation=await inspectIndependentManagedScope({ledger,queue,state,hashKey:env.EBAY_DELETION_HASH_KEY,deadline:end});
+     if(observation.status!=='observed_no_match_in_current_scope'||observation.evidenceSha256!==request.evidenceSha256||
+       observation.storeBinding!==request.expectedProof.storeBinding||observation.restoreEpoch!==request.expectedProof.restoreEpoch||
+       observation.gateGeneration!==request.expectedGateGeneration)fail(code);
+    };
+    stage='prove_scope';await verifyScope('admin_current_scope_evidence_unverified');
+   }
    stage='resolve_review';attempted=true;
    try{
     const {ownership,...result}=await ledger.resolveCurrentScope({id:request.jobId,expectedProof:request.expectedProof,
@@ -140,6 +155,7 @@ async function runAdmin({request,approvedRequestSha256,env=process.env,ledger:in
    // this invocation's exact committed job and retain its audit history.
    stage='verify';last=await inspect();
    if(!gateMatches(last))fail('admin_postcondition_changed');
+   if(verifyScope)await verifyScope('admin_postcondition_changed');
    const afterGate=await ledger.healthProof({deadline:end});
    if(!validProof(afterGate,keyId)||!sameRestore(last.proof,afterGate))fail('admin_postcondition_changed');
    last.proof=afterGate;
@@ -173,7 +189,7 @@ async function runAdmin({request,approvedRequestSha256,env=process.env,ledger:in
   if(!sameProof(last.proof,proof)||last.gate?.generation!==gate.generation||last.gate.value.mode!==request.mode)fail('admin_postcondition_changed');
   return output(true,null,true);
  }catch(error){
-  if(action==='resolve_current_scope'&&review&&stage==='verify'){
+  if(resolvesScope(action)&&review&&stage==='verify'){
    reviewCompensation='unconfirmed';
    if(reviewOwnership)try{
     await ledger.invalidateCurrentScope({id:request.jobId,decisionId:review.decisionId,requestSha256:digest,
