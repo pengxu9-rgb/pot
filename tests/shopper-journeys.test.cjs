@@ -166,3 +166,40 @@ test("walkthrough 10 (W10-3): answers the page gives itself stay in the chat aft
     } finally { after.close(); }
   } finally { page.close(); }
 });
+
+test("a seller check stays open across a reload after a question Pot answers itself", async () => {
+  const {backend, page} = shop();
+  try {
+    await page.settle();
+    await page.say("Umbreon VMAX alt art Evolving Skies PSA 9 under $1500");
+    await page.tapIn("215/203 Secret Rare · Alternate art", "Compare buying options");
+    assert.match(page.hub, /5 offers/);
+    await page.say("track this price for me");
+    assert.match(page.text, /Pot can't track prices or send alerts yet/);
+    const after = await page.reload();
+    try {
+      assert.match(after.text, /track this price for me[\s\S]*Pot can't track prices or send alerts yet/, "the answer is in the chat");
+      // The answer kept in the chat does not end the seller check: the card comes back to check again.
+      assert.match(after.text, /Umbreon VMAX · 215\/203 Check this card for current seller listings\. Check fresh listings/);
+      const id = new URL(after.browser.url, "https://pot.journey").searchParams.get("conversation");
+      const chat = await backend.chats.get(backend.owner, {id});
+      assert.equal(chat.research_resume?.card_id, "en:SWSH7:215/203:holo", "the server still offers the check to resume");
+      assert.equal(chat.research_resume?.grade_filter, "9");
+      nothingUnscripted(backend);
+    } finally { after.close(); }
+  } finally { page.close(); }
+});
+
+test("a card looked up by its number keeps the grade and limit typed with it, for the chat", async () => {
+  const {backend, page} = shop();
+  try {
+    await page.settle();
+    await page.say("Umbreon VMAX 215/203 PSA 9 under $1200");
+    assert.match(page.text, /CURRENT PRINTING CHOICE/, "the page looked the card up itself");
+    assert.equal(sends(backend), 0);
+    await page.tapIn("215/203 Secret Rare · Alternate art", "Compare buying options");
+    assert.match(page.hub, /GradePSA 9/);
+    assert.match(page.hub, /Budget\$1,200\.00 · this chat/, "the limit typed with the lookup is the chat's");
+    nothingUnscripted(backend);
+  } finally { page.close(); }
+});

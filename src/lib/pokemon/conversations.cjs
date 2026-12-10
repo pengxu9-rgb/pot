@@ -143,6 +143,8 @@ function assistantReply(workspace,action,now,shown,request=null) {
 }
 const NOT_FOUND_HINT='Search with the card’s name, set code and number as printed at the bottom of the card, for example “Charizard ex SV4a 349/190” or “ピカチュウ SV2a 173/165”. Leave out rarity marks such as SAR and grades such as PSA 10: you choose the grade when you compare offers. Your next message starts a new search.';
 const NEW_CARD_HINT='To look up a different card, type “New question:” followed by its name, set code and number (for example “New question: Pikachu SV2a 025/165”), or start a new chat.';
+// The shopper's latest catalog question: not a commerce event, and not a turn the page answered itself (localTurn.cjs).
+function lastShopperQuestion(messages){return messages.findLast(message=>message.role==='user'&&!message.commerce&&!message.local);}
 function previousCatalogAnswer(messages){
   return messages.findLast(message=>message.role==='assistant'&&message.status==='accepted'&&!message.commerce&&!message.local);
 }
@@ -296,7 +298,7 @@ function createConversationService({workspace,authenticate,store,now=Date.now,re
     try {
       doc=await read(user,payload.id);if(doc.commercePending)fail('logical_turn_in_progress');if(doc.version!==payload.version)fail('chat_version_conflict');
       current=doc.workspaceId?await workspace.get(context,doc.workspaceId):null;
-      const interpreted=textMode?conversationText(catalogText,current?.result,(previous=>previous?.catalogText??previous?.text)([...doc.messages].reverse().find(message=>message.role==='user'&&!message.commerce&&!message.local))):null;
+      const interpreted=textMode?conversationText(catalogText,current?.result,(previous=>previous?.catalogText??previous?.text)(lastShopperQuestion(doc.messages))):null;
       const action=interpreted?interpreted.action:copy(payload.action);notice=[translatedNotice,interpreted?.notice].filter(Boolean).join('\n\n');
       if(action.type==='reply'&&action.text.length>200)fail('chat_reply_too_long');
       const text=textMode?payload.text.trim():actionText(action);
@@ -440,4 +442,4 @@ function createConversationService({workspace,authenticate,store,now=Date.now,re
     async compareBookmarks(context,payload,options){if(!exact(payload,['left_id','right_id'])||payload.left_id===payload.right_id)fail('invalid_chat_request');const left=await readBookmark(context,payload.left_id),right=await readBookmark(context,payload.right_id),doc=await create(context);return operate(context,{id:doc.id,version:doc.version,text:'Compare '+left.card.card_id+' and '+right.card.card_id},options,true);},
   };
 }
-module.exports={createConversationFileStore,createConversationService};
+module.exports={createConversationFileStore,createConversationService,lastShopperQuestion};

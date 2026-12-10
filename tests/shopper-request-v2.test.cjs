@@ -116,6 +116,36 @@ test("the server keeps a page-answered turn in the chat, refuses one it would no
   assert.deepEqual(chat.messages.at(-1).cards.map(c => c.card_id), control.messages.at(-1).cards.map(c => c.card_id));
 });
 
+test("a new question, and only a new one, starts without the earlier question's printing words", async () => {
+  const {chats, owner} = createBackend({catalog: scenes.catalog()});
+  let chat = await chats.create(owner, {});
+  chat = await chats.send(owner, {id: chat.id, version: chat.version, text: "Umbreon VMAX alt art Evolving Skies"});
+  assert.equal(chat.shopper_request.qualifiers.alt_art, true);
+  chat = await chats.send(owner, {id: chat.id, version: chat.version, text: "the Evolving Skies ones"});
+  assert.equal(chat.shopper_request.qualifiers.alt_art, true, "a follow-up keeps them");
+  chat = await chats.send(owner, {id: chat.id, version: chat.version, text: "Giratina V Lost Origin SWSH11 186/196"});
+  assert.equal(chat.shopper_request.qualifiers.alt_art, false, "a new question does not");
+});
+
+test("species the shopper declined stay out of the shown results after a turn Pot answered itself", async () => {
+  const {chats, owner} = createBackend({catalog: scenes.catalog()});
+  let chat = await chats.create(owner, {});
+  chat = await chats.send(owner, {id: chat.id, version: chat.version, text: "Umbreon"});
+  chat = await chats.send(owner, {id: chat.id, version: chat.version, text: "no Umbreon"});
+  const names = c => (c.workspace?.result?.candidate_cards || []).map(card => card.name);
+  assert.ok(!names(chat).some(n => /Umbreon/.test(n)), "declined");
+  chat = await chats.action(owner, {id: chat.id, version: chat.version, action: {type: "note", kind: "unsupported", text: "track this price for me",
+    answer: shared.unsupportedAnswer("alerts")}});
+  assert.ok(!names(chat).some(n => /Umbreon/.test(n)), "still declined after the kept turn");
+});
+
+test("the previous catalog question is the shopper's own, never a turn the page answered", () => {
+  const {lastShopperQuestion} = require("../src/lib/pokemon/conversations.cjs");
+  const messages = [{role: "user", text: "Japanese Umbreon VMAX SWSH7 215/203"}, {role: "assistant", text: "…"}, {role: "user", text: "research", commerce: {}},
+    ...L.turnMessages("unsupported", "track this price for me", shared.unsupportedAnswer("alerts"), {ids: ["a", "b"], time: 1})];
+  assert.equal(lastShopperQuestion(messages).text, "Japanese Umbreon VMAX SWSH7 215/203");
+});
+
 test("a chat with kept local turns and the v2 request still passes the eBay deletion worker's seal check", () => {
   const {sealNonEbayState, verifyNonEbaySeal} = require("../src/lib/pokemon/ebayStateProvenance.cjs");
   const {KEY, stateKey} = require("./helpers/ebay-memory.cjs");
