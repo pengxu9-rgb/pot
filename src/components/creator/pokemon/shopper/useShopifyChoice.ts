@@ -6,6 +6,13 @@ import type {ShopifyChoiceDestination, ShopifyChoiceResponse} from "./shopifyCho
 
 const {fingerprint, validateResponse, validateBns} = require("@/lib/pokemon/shopifyBuying.cjs");
 const {comparisonAssessment} = require("@/lib/pokemon/comparisonQuality.cjs");
+// A saved choice the hub now sets aside (the shopper changed the grade, say, or the listing sold): its assessment,
+// or null. The server can't tell, since it doesn't know the grade asked for, so the panel offers no buying for it.
+function setAsideFor(value: ShopifyChoiceResponse, requestedGrade: string) {
+  if (!value.choice || !value.offer) return null;
+  const assessment = comparisonAssessment(value.offer, value.choice.card_id, Date.now(), undefined, requestedGrade);
+  return assessment.section === "excluded" || assessment.section === "sold" ? {offer: value.offer, ...assessment} : null;
+}
 const EMPTY: ShopifyChoiceResponse = {schema: "pokemon.shopify-choice.v1", status: "empty", version: 0, busy: false, choice: null};
 
 // Shopify's keyless catalog refusing a read is not a broken choice: say so, and say how long Shopify asked to wait.
@@ -116,7 +123,9 @@ export default function useShopifyChoice({enabled, conversationId, cardId, offer
       action === "direct" ? value.status === "direct_ready" && value.direct?.status === "ready" :
         value.status === "bns_manual" && value.bns?.status === "manual" && !!destination &&
         value.bns.handoff?.destination?.country === destination.country && value.bns.handoff?.destination?.state === destination.state);
-    if (!valid || !pathValid) {
+    // Opening the listing stays allowed; a checkout link, Buy&Ship details or the copied packet don't.
+    const setAside = action !== "review" && !!setAsideFor(value, ctx.requestedGrade);
+    if (!valid || !pathValid || setAside) {
       if (document.visibilityState === "hidden") setHidden(true);
       release(); return false;
     }
@@ -165,7 +174,7 @@ export default function useShopifyChoice({enabled, conversationId, cardId, offer
     return () => clearTimeout(timer);
   }, [result, release]);
 
-  return {result, pending, error, hidden, choose, release, guard,
+  return {result, pending, error, hidden, choose, release, guard, setAside: setAsideFor(result, requestedGrade),
     restore: () => request("current"), recheck: () => bound("recheck"),
     confirm: async () => {
       const value = current.current;
