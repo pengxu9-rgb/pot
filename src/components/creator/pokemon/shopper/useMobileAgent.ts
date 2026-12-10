@@ -89,10 +89,9 @@ export default function useMobileAgent({selectedMarketSources,customGradeFilter,
     return lang==="unknown"?previous:lang;
   };
   const said=(asked:string,answer:string)=>{const lang=languageOf(asked);return {asked,answer:shared.localize(answer,lang),lang};};
-  // The chat's grade is the one the server read from the shopper's words and keeps with the chat (shopper_request):
-  // null when none was typed in this chat (saved preferences apply), "" when the shopper withdrew it.
-  // The grade the shopper typed in this chat ("" for any grade), or null when they typed none.
-  function chatGrade(value:Conversation|null=threadRef.current):string|null{return value?.shopper_request?.grade??null;}
+  // The grade the server read from the shopper's words and keeps with the chat (shopper_request): null when none was
+  // typed in this chat (saved preferences apply), "" when the shopper withdrew it. Read as shopGrade reads it.
+  function chatGrade(value:Conversation|null=threadRef.current):string|null{return requestRecord.currentShopperRequest(value?.shopper_request).grade;}
   // The grade this chat shops at (shopperRequest.cjs chatGrade): the one place it is chosen.
   function shopGrade(value:Conversation|null=threadRef.current):string{return requestRecord.chatGrade(value?.shopper_request,value?.workspace?.result?.preferences);}
   // A turn the page answers itself (a grade change, "which one is the alt art?", a request Pot cannot do) is kept in the

@@ -14,7 +14,7 @@ let noteConflicts=0;
 let sendFailures=0;
 // The requests made since `before`, other than keeping an answered turn in the chat (and making the chat for it).
 function asked(h,before){return h.requests.slice(before).filter(r=>!(r.operation==='chat-action'&&r.payload.action?.type==='note')&&r.operation!=='chat-create').map(r=>r.operation);}
-const savedGrade=chat=>{const p=chat?.workspace?.result?.preferences;return p?.grade_company==='PSA'&&p.grade_value!=null?String(p.grade_value):'';};
+const savedGrade=chat=>requestRecord.savedPsaGrade(chat?.workspace?.result?.preferences);
 function answered(h){
   if(h.value.localTurn)return h.value.localTurn;
   const m=h.value.thread?.messages||[],[asked,answer]=m.slice(-2);

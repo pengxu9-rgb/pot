@@ -43,4 +43,10 @@ test('a seller check recorded before its grade was kept resumes at the chat grad
   assert.deepEqual(shared.researchResumeContext(chat(undefined)), {cardId: A, grade: '9'});
   const recorded = {...chat(typed('8')), research_resume: {event_id: message.id, card_id: A, grade_filter: '10'}};
   assert.deepEqual(shared.researchResumeContext(recorded), {cardId: A, grade: '10'}, 'a check that recorded its grade resumes at that grade');
+  // A chat whose only record of the card is its saved catalog target resumes that card at the chat grade too.
+  const targeted = request => ({id: 'B', version: 2, title: 'Saved target', messages: [], busy: false, requiresRestart: false, shopper_request: request,
+    target: {card_id: A, transaction_ready: false},
+    workspace: {busy: false, needs_reconfirmation: false, saved_decision: {card_id: A}, result: {selected_catalog_target: {card_id: A}, preferences: pref('9')}}});
+  assert.deepEqual(shared.researchResumeContext(targeted(typed('8'))), {cardId: A, grade: '8'});
+  assert.deepEqual(shared.researchResumeContext(targeted(undefined)), {cardId: A, grade: '9'});
 });
