@@ -35,8 +35,8 @@ function validateIdentityEvidence(o) {
   const e=o?.identity_evidence;
   if(e===undefined) { if(o?.identity_status==="exact_match" || o?.identity_status==="identity_conflict") fail(); return; }
   const fields=evidenceFields(e);
-  // A rarity is only a seller title's claim, against a printing's single code.
-  if(fields.length>5&&(e.basis!=="merchant_title_claim"||e.target===null||typeof e.target.rarity!=="string"||e.target.rarity.includes("/")))fail();
+  // A rarity is only a seller title's claim, against a Japanese printing's single code.
+  if(fields.length>5&&(e.basis!=="merchant_title_claim"||e.target?.language!=="ja"||typeof e.target.rarity!=="string"||e.target.rarity.includes("/")))fail();
   if(!exact(e,["status","target_card_id","target","claims","matched_fields","missing_fields","conflicting_fields","listing_url","evidence_ref","observed_at","basis","authenticity_verified"]) ||
      !["exact_match","candidate","conflict"].includes(e.status) || !["exact_listing_structured","unavailable","merchant_title_claim"].includes(e.basis) ||
      e.authenticity_verified!==false || !before(e.observed_at,o.observed_at) ||

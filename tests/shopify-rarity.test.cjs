@@ -35,6 +35,8 @@ test("a Shopify title naming another rarity of the asked Japanese printing is se
   // The bare code counts as well.
   const sr = research(MEW, "Mew ex SR 205/165 SV2a Japanese PSA 10").identity_evidence;
   assert.deepEqual([sr.conflicting_fields, sr.claims.rarity], [["rarity"], "SR"]);
+  // A title naming its own code and another claims the other one only.
+  assert.equal(research(MEW, "Mew ex SAR 205/165 SV2a Japanese PSA 10 Super Rare").identity_evidence.claims.rarity, "SR");
 });
 
 test("a title naming the printing's own rarity matches it, and one naming none leaves the row's line as it was", () => {
@@ -83,6 +85,27 @@ test("the evidence contract refuses a rarity outside a Shopify title's evidence 
     "a target with no rarity": variant(e => { delete e.target.rarity; }),
     "a claim with no rarity": variant(e => { delete e.claims.rarity; }),
     "rarity in no field list": variant(e => { e.conflicting_fields = []; e.matched_fields = []; }),
+    "an English target": variant(e => { e.target.language = "en"; e.claims.language = null; e.missing_fields.push("language"); e.matched_fields = e.matched_fields.filter(f => f !== "language"); }),
+    "no target key": variant(e => { delete e.target; }),
   };
-  for (const [name, offer] of Object.entries(cases)) assert.throws(() => validateIdentityEvidence(offer), /invalid_commerce_response/, name);
+  for (const [name, offer] of Object.entries(cases)) assert.throws(() => validateIdentityEvidence(offer), {code: "invalid_commerce_response"}, name);
+});
+
+// Review of this change (2026-12-10): each is the asked printing and must stay under Needs checking, not be set aside.
+test("rarity words that are the asked printing's own, denied, or not a rarity are no conflict", () => {
+  const CHARIZARD = card("ja", "SV4A", "349/190", "リザードンex", {set_name: "シャイニートレジャーex", rarity: "SSR", en: "Charizard ex"});
+  const GOLD = card("ja", "SV2A", "208/165", "ミュウex", {set_name: "ポケモンカード151", rarity: "Mega Hyper Rare", en: "Mew ex"});
+  for (const [c, title] of [
+    [CHARIZARD, "Charizard ex Shiny Super Rare 349/190 SV4a Japanese PSA 10"],
+    [GOLD, "Mew ex 208/165 Gold HR SV2a Japanese PSA 10"],
+    [GOLD, "Mew ex Gold Hyper Rare HR 208/165 SV2a Japanese PSA 10"],
+    [MEW, "Mew ex Special  Art Rare 205/165 SV2a Japanese PSA 10"],
+    [MEW, "Mew ex Special-Illustration Rare 205/165 SV2a Japanese PSA 10"],
+    [MEW, "Mew ex SAR 205/165 SV2a Japanese PSA 10 - not SR"],
+    [MEW, "Mew ex SAR 205/165 SV2a Japanese PSA 10 Ships in 24 HR"],
+  ]) {
+    const offer = research(c, title);
+    assert.deepEqual(offer.identity_evidence.conflicting_fields, [], title);
+    assert.equal(section(c, offer), "review", title);
+  }
 });

@@ -16,20 +16,21 @@
 //   different tiers across languages and eras, so they are not read. titleCode: the bare code counts in a title.
 const TIERS = Object.freeze([
   {code: "SAR", label: "Special Art Rare", japanese: [/^special (?:illustration|art) rare$/], mark: [/^special illustration rare$/],
-    title: {words: /\bspecial\s+(?:illustration|art)\s+rare\b/iu, codes: ["SAR"]}, titleCode: true},
+    title: {words: /\bspecial[\s-]+(?:illustration|art)[\s-]+rare\b/iu, codes: ["SAR"]}, titleCode: true},
   {code: "AR", label: "Art Rare", japanese: [/^(?:illustration|art) rare$/], mark: [/^illustration rare$/],
-    title: {words: /(?<!special\s)\b(?:illustration|art)\s+rare\b/iu, codes: ["AR"]}, titleCode: true},
+    title: {words: /(?<!special[\s-]+)\b(?:illustration|art)[\s-]+rare\b/iu, codes: ["AR"]}, titleCode: true},
   {code: "SR", label: "Super Rare", japanese: [/^(?:super|ultra) rare$/], mark: [/^super rare$/, /^ultra rare$/],
-    title: {words: /\bsuper\s+rare\b/iu, codes: ["SR"]}, titleCode: true},
+    title: {words: /(?<!shiny[\s-]+)\bsuper[\s-]+rare\b/iu, codes: ["SR"]}, titleCode: true},
   // "Hyper Rare" is the gold UR in Japanese sets and HR in English ones: a title saying it can mean either.
   {code: "UR", label: "gold", japanese: [/^(?:mega )?hyper rare$/], mark: [/hyper rare$/, /^ultra rare$/],
-    title: {words: /\bhyper\s+rare\b/iu, codes: ["UR", "HR"]}, titleCode: true},
-  {code: "HR", label: null, japanese: [], mark: [/hyper rare$/], titleCode: true},
+    title: {words: /\bhyper[\s-]+rare\b/iu, codes: ["UR", "HR"]}, titleCode: true},
+  // English-market sellers call the Japanese gold UR "HR" too ("Mew ex 208/165 Gold HR"): the bare code can mean either.
+  {code: "HR", label: null, japanese: [], mark: [/hyper rare$/], titleCode: true, titleCodes: ["HR", "UR"]},
   {code: "RR", label: "Double Rare", japanese: [/^double rare$/], mark: [/^double rare$/],
-    title: {words: /\bdouble\s+rare\b/iu, codes: ["RR"]}, titleCode: true},
+    title: {words: /\bdouble[\s-]+rare\b/iu, codes: ["RR"]}, titleCode: true},
   {code: "RRR", label: null, japanese: [], mark: [/^triple rare$/], titleCode: true},
   {code: "S", label: null, japanese: [], mark: [], titleCode: false},
-  {code: "SSR", label: null, japanese: [], mark: [], titleCode: true},
+  {code: "SSR", label: null, japanese: [], mark: [], title: {words: /\bshiny[\s-]+super[\s-]+rare\b/iu, codes: ["SSR"]}, titleCode: true},
   {code: "CHR", label: null, japanese: [], mark: [/^character (?:holo )?rare$/], titleCode: false},
   {code: "CSR", label: null, japanese: [], mark: [/^character super rare$/], titleCode: false},
   {code: "ACE", label: null, japanese: [], mark: [/^ace spec rare$/], titleCode: false},
@@ -57,13 +58,17 @@ function markMayName(mark, rarity) {
   return !!name && (byCode.get(mark)?.mark || []).some(pattern => pattern.test(name));
 }
 // The codes a seller's title names: one list per code or rarity phrase it contains, each the codes that phrase can mean.
+// A word the seller denies ("not SR") or a shipping time ("Ships in 24 HR") names no tier (review of the Shopify rarity
+// field, 2026-12-10: since then a rarity conflict sets a Shopify row aside, not only an eBay listing).
 function titleRarities(title) {
   const raw = typeof title === "string" ? title : "";
-  const found = [...raw.matchAll(TITLE_CODE)].map(hit => [hit[1]]);
-  for (const tier of TIERS) if (tier.title?.words.test(raw)) found.push(tier.title.codes);
+  const found = [...raw.matchAll(TITLE_CODE)].map(hit => byCode.get(hit[1]).titleCodes || [hit[1]]);
+  for (const [words, codes] of TITLE_WORDS) if (words.test(raw)) found.push(codes);
   return found;
 }
-const TITLE_CODE = new RegExp(`\\b(${TIERS.filter(t => t.titleCode).map(t => t.code).sort((a, b) => b.length - a.length).join("|")})\\b`, "g");
+const NOT_NAMED = String.raw`(?<!\b(?:not|no|non|without)[\s-]+)(?<!\b(?:in|within)\s+\d{1,3}\s*)`;
+const TITLE_CODE = new RegExp(`${NOT_NAMED}\\b(${TIERS.filter(t => t.titleCode).map(t => t.code).sort((a, b) => b.length - a.length).join("|")})\\b`, "g");
+const TITLE_WORDS = TIERS.filter(t => t.title).map(t => [new RegExp(NOT_NAMED + t.title.words.source, t.title.words.flags), t.title.codes]);
 const MARK_NAMES = Object.freeze(TIERS.filter(t => t.mark.length).map(t => t.code));
 
 module.exports = {TIERS, MARK_NAMES, japaneseCode, codeLabel, markMayName, titleRarities};
