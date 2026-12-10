@@ -17,7 +17,7 @@ export default function EbayOfferDetails({offer,description,onFindPrinting,match
   const [open,setOpen]=useState(false);
   const [photoIndex,setPhotoIndex]=useState(0);
   const photo=offer.photoUrls?.[photoIndex];
-  const grade=gradeClaim(offer.title.replace(/\b(PSA|BGS|CGC|ARS)[ -]+(?:graded[ -]+)?(?:gem[ -]?(?:mint|mt)|mint)[ -]+/giu,"$1 "));
+  const grade=gradeClaim(offer.title);
   const gradeContext=grade.kind==="slab"?`${grade.company} ${grade.value} · seller claim`:grade.review_required?"Grade claim needs checking":"Grade not confirmed";
   const link=<a href={offer.url} target="_blank" rel="noopener noreferrer">{featured?"View listing ↗":"Original eBay listing ↗"}</a>;
   const details=<details className={styles.offerDetails} open={open} onToggle={event=>{if(event.target===event.currentTarget)setOpen(event.currentTarget.open);}}>

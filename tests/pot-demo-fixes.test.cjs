@@ -153,7 +153,12 @@ test('a title naming one mirror pattern leaves a card of another finish\'s compa
  const now=Date.now(),titled=(id,amount,title)=>{const p=product({id,shop:id,amount});p.title=p.variants[0].title=title;return p;};
  const base='Synthetic Japanese Charizard ex SV4a 349/190';
  const research=normalizeCatalog({products:[titled('1',30000,base+' PSA 10'),titled('2',250000,base+' Master Ball Mirror PSA 10')]},card,{now});
- assert.ok(research.offers.every(o=>o.identity_evidence.status==='candidate'),'no identity evidence is rewritten (the gateway validates it)');
+ // Step 4 (2026-12-10): the one title reader now reads the mirror words, so the Shopify reader itself names that listing
+ // a different finish; the board still leaves it out of the comparison.
+ const [plain,mirror]=research.offers;
+ assert.equal(plain.identity_evidence.status,'candidate');
+ assert.equal(mirror.identity_evidence.status,'conflict');assert.deepEqual(mirror.identity_evidence.conflicting_fields,['finish']);
+ assert.equal(mirror.identity_evidence.claims.finish,'reverse_masterball');
  const h=board({offers:research.offers,research,cardId:card.card_id,clock:now,requestedPsaGrade:'10'});t.after(()=>h.dispose());
  const excluded=h.html.indexOf('Shopify stores · Excluded from comparison');
  assert.ok(excluded>0);assert.ok(h.html.indexOf('$2,500.00')>excluded,'the mirror listing is excluded');assert.match(h.html,/The listing title names a different printing of this card/);assert.ok(h.html.indexOf('$300.00')<excluded,'the PSA 10 claim for this card stays');
