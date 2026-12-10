@@ -12,7 +12,7 @@ const {japaneseCode,titleRarities}=require('./rarityTiers.cjs');
 const RELEASE_NAMES={...SET_NAMES,'ja:SV4A':'Shiny Treasure ex'};
 // NFKC, and Latin accents dropped ("Pokémon" reads as "Pokemon"). Only marks on a Latin letter go: a katakana sound
 // mark is a different letter.
-const titleText=value=>typeof value==='string'?value.normalize('NFD').replace(/([A-Za-z])[̀-ͯ]+/g,'$1').normalize('NFKC').trim():'';
+const titleText=value=>typeof value==='string'?value.normalize('NFD').replace(/([A-Za-z])[\u0300-\u036f]+/g,'$1').normalize('NFKC').trim():'';
 const escape=value=>value.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
 const stripPadding=digits=>digits.replace(/^0+(?=\d)/u,'');
 const numberKey=value=>titleText(value).toUpperCase().replace(/\s+/g,'').replace(/\d+/g,stripPadding);
