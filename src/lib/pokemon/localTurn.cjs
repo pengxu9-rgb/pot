@@ -39,9 +39,13 @@ function answers(kind, text, messages) {
   return [];
 }
 
+// Words naming eBay are never kept in a chat: the eBay deletion worker's seal refuses any chat text naming it
+// (ebayStateProvenance.cjs), and these turns used to stay on the page only. The page shows them unsaved instead.
+const keepsText = text => typeof text === "string" && !/ebay/iu.test(text.normalize("NFKC"));
+
 // The chat's shopper request after this turn, or null when the turn is not one Pot answers this way.
 function record(kind, text, answer, {messages = [], request, savedGrade = "", messageId = null} = {}) {
-  if (!KINDS.includes(kind) || typeof text !== "string") return null;
+  if (!KINDS.includes(kind) || !keepsText(text)) return null;
   if (kind === "lookup") return {request: foldShopperRequest(request, text, {messageId: null, savedGrade, fresh: true})};
   if (!answers(kind, text, messages).includes(answer)) return null;
   const folded = foldShopperRequest(request, text, {messageId, savedGrade});
@@ -61,4 +65,4 @@ function turnMessages(kind, text, answer, {messages = [], ids, time}) {
     createdAt: time, cards: [], reasons: {}, comparison: null}];
 }
 
-module.exports = {KINDS, record, turnMessages, typedGrade, shownCards};
+module.exports = {KINDS, record, turnMessages, typedGrade, shownCards, keepsText};

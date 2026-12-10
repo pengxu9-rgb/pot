@@ -147,8 +147,11 @@ test("walkthrough 10 (W10-3): answers the page gives itself stay in the chat aft
   try {
     await page.settle();
     await page.say("Giratina V alt art Lost Origin PSA 10 under $800");
-    const before = sends(backend);
+    const before = sends(backend), actions = page.buttons("Set catalog target").length;
+    assert.ok(actions > 0);
     await page.say("Which one is the alt art?");
+    // The cards of the answer above keep their actions: the kept answer is not the latest catalog answer.
+    assert.equal(page.buttons("Set catalog target").length, actions, "the shown cards keep their actions");
     await page.say("actually PSA 9");
     assert.equal(sends(backend), before, "neither goes to the catalog");
     assert.match(page.text, /Got it: PSA 9\./);

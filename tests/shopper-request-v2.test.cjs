@@ -66,6 +66,12 @@ test("a turn the page answered is kept only with an answer the page gives for th
   assert.equal(L.record("unsupported", "Pikachu ex 151", shared.unsupportedAnswer("alerts"), {request: R.EMPTY}), null, "words that are not that request");
   assert.equal(L.record("buying_advice", "should I buy this?", shared.BUYING_ADVICE, {request: R.EMPTY})?.request, R.EMPTY);
   assert.equal(L.record("weather", "hi", "hello", {request: R.EMPTY}), null);
+  // Words naming eBay are never kept: the eBay deletion worker refuses chat text naming it.
+  for (const text of ["can you buy it on ebay for me?", "track the price on eBay", "alert me when it drops on ｅＢａｙ"]) {
+    assert.ok(shared.unsupportedAsk(text), text);
+    assert.equal(L.record("unsupported", text, shared.unsupportedAnswer(shared.unsupportedAsk(text)), {request: R.EMPTY}), null, text);
+  }
+  assert.equal(L.record("lookup", "Umbreon VMAX ebay PSA 9", undefined, {request: R.EMPTY}), null);
   // A grade turn: the grade is the chat's from now on, with any of the page's answers for it.
   const nine = L.record("grade", "actually PSA 9", shared.gradeOnlyNotice("9", {listings: true, started: true}), {request: R.EMPTY, messageId: "g"});
   assert.deepEqual([nine.request.grade, nine.request.from_message], ["9", "g"]);

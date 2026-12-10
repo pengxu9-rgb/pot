@@ -8,6 +8,8 @@ const shared=require('../src/lib/pokemon/mobileAgent.cjs');
 const requestRecord=require('../src/lib/pokemon/shopperRequest.cjs'),localTurn=require('../src/lib/pokemon/localTurn.cjs');
 // The turn Pot answered without the catalog: kept in the chat as its last pair (localTurn.cjs), or shown on the page
 // beside the message when it is not kept.
+// A note the fake server refuses once as written by another tab, as the server does on a version conflict.
+let noteConflicts=0;
 // The requests made since `before`, other than keeping an answered turn in the chat (and making the chat for it).
 function asked(h,before){return h.requests.slice(before).filter(r=>!(r.operation==='chat-action'&&r.payload.action?.type==='note')&&r.operation!=='chat-create').map(r=>r.operation);}
 const savedGrade=chat=>{const p=chat?.workspace?.result?.preferences;return p?.grade_company==='PSA'&&p.grade_value!=null?String(p.grade_value):'';};
@@ -39,6 +41,7 @@ function harness(catalog,extra={},savedThread=null,onChatAction=null,firstWorksp
     // As the server does: the shopper's words are read into the chat's request, and a turn the page answered is kept
     // with its answer (localTurn.cjs).
     if(operation==='chat-action'&&payload.action?.type==='note'){const before=thread??conversation(),a=payload.action;
+      if(noteConflicts>0){noteConflicts--;thread={...before,version:before.version+1};throw Object.assign(Error('chat_version_conflict'),{code:'chat_version_conflict'});}
       const recorded=localTurn.record(a.kind,a.text,a.answer,{messages:before.messages,request:requestRecord.currentShopperRequest(before.shopper_request),savedGrade:savedGrade(before),messageId:'n'+before.version});
       if(!recorded)throw Object.assign(Error('invalid_chat_request'),{code:'invalid_chat_request'});
       thread={...before,version:before.version+1,shopper_request:recorded.request,messages:[...before.messages,...localTurn.turnMessages(a.kind,a.text,a.answer,{messages:before.messages,ids:['n'+before.version,'r'+before.version],time:3})]};
@@ -746,4 +749,21 @@ test('applying a delivered budget from new or explorer-only chat starts its actu
     assert.equal(writes.at(-2).payload.id,writes.at(-1).payload.id);
     assert.equal(writes.at(-1).payload.action.preferences.budget_minor,15000);
   }
+});
+
+test('a grade change written while another tab wrote the chat is sent again and kept, and eBay words stay on the page', async () => {
+  const h = harness({});
+  await h.settle();
+  await h.value.send('Pikachu ex');await h.settle();
+  noteConflicts = 1;
+  await h.value.send('actually PSA 9');await h.settle();
+  assert.equal(noteConflicts, 0);
+  assert.equal(h.value.typedGrade, '9', 'the chat keeps the grade');
+  assert.equal(h.value.localTurn, null, 'kept, not shown as unsaved');
+  assert.equal(h.requests.filter(r => r.operation === 'chat-action' && r.payload.action?.type === 'note').length, 2);
+  const notes = h.requests.length;
+  await h.value.send('can you buy it on ebay for me?');await h.settle();
+  assert.deepEqual(h.requests.slice(notes).map(r => r.operation), [], 'not sent');
+  assert.match(answered(h).answer, /Pot can't buy a card for you/);
+  assert.equal(h.value.localTurn.asked, 'can you buy it on ebay for me?', 'shown beside the message, unsaved');
 });

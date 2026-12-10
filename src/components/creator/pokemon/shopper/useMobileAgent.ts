@@ -11,6 +11,7 @@ import type {Offer} from "@/lib/pokemon/commerceTypes";
 import type {Card,Conversation,ConversationSummary,Bookmark,CollectorAction} from "@/lib/pokemon/types";
 const shared=require("@/lib/pokemon/mobileAgent.cjs");
 const requestRecord=require("@/lib/pokemon/shopperRequest.cjs");
+const localTurns=require("@/lib/pokemon/localTurn.cjs");
 const {languageAfterRefresh}=require("@/lib/pokemon/replyLanguage.cjs");
 const {variantLabel}=require("@/lib/pokemon/variantLabel.cjs");
 const {changeBookmark}=require("@/lib/pokemon/bookmarkChange.cjs");
@@ -96,38 +97,44 @@ export default function useMobileAgent({selectedMarketSources,customGradeFilter,
   // the answer still shows beside the message, marked as not saved.
   // The card and seller listings on screen stay, as they did for these answers before.
   async function noteTurn(kind:string,text:string,answer:string):Promise<boolean>{
-    let kept=false;
+    let kept=false,shown=true;
+    // Words naming eBay are not kept in a chat (localTurn.cjs): the answer shows beside them, unsaved, as before.
+    if(!localTurns.keepsText(text)){setLocalTurn(said(text,answer));return false;}
     if(canAct())setSending({text,after:threadRef.current?.messages.length??0});
     try{await task("agent",async(signal,current)=>{
+      kept=await keepNote({type:"note",kind,text,answer},signal,current);shown=current();
+    });}finally{setSending(null);}
+    if(!kept&&shown)setLocalTurn(said(text,answer));
+    return kept;
+  }
+  // Sends a note to the chat (made first when there is none). Another tab's newer write is read and the note sent once
+  // more; any other failure re-reads the chat so the next turn starts from its real version.
+  async function keepNote(action:CollectorAction,signal:AbortSignal,current:()=>boolean):Promise<boolean>{
+    for(let attempt=0;attempt<2;attempt++){
       try{
         const active=threadRef.current??await shared.boundedTurn({send:(s:AbortSignal)=>api<Conversation>("chat-create",{},s),signal});
-        const value=await shared.boundedTurn({send:(s:AbortSignal)=>api<Conversation>("chat-action",{id:active.id,version:active.version,action:{type:"note",kind,text,answer}},s),signal});
-        if(current()){adopt(value);kept=true;}
-      }catch{
-        if(!current())return;
+        const value=await shared.boundedTurn({send:(s:AbortSignal)=>api<Conversation>("chat-action",{id:active.id,version:active.version,action},s),signal});
+        if(!current())return false;
+        adopt(value);return true;
+      }catch(e){
+        if(!current())return false;
         const id=threadRef.current?.id;
-        if(id){try{const latest=await shared.boundedTurn({send:(s:AbortSignal)=>api<Conversation>("chat-get",{id},s),signal,deadlineMs:5000});if(current())adopt(latest);}catch{}}
+        if(id){try{const latest=await shared.boundedTurn({send:(s:AbortSignal)=>api<Conversation>("chat-get",{id},s),signal,deadlineMs:5000});if(!current())return false;adopt(latest);}catch{return false;}}
+        if((e as {code?:string})?.code!=="chat_version_conflict")return false;
       }
-    });}finally{setSending(null);}
-    if(!kept)setLocalTurn(said(text,answer));
-    return kept;
+    }
+    return false;
   }
   // A card question the page looks up itself (findCatalog) is read into the chat's request as well: its grade, price
   // limit, card language and printing words. Nothing is kept when it changes nothing; a chat is made for it otherwise.
-  async function noteLookup(text:string,signal:AbortSignal){
+  async function noteLookup(text:string,signal:AbortSignal,current:()=>boolean){
     const active=threadRef.current;
     const preferences=active?.workspace?.result?.preferences;
     const savedGrade=preferences?.grade_company==="PSA"&&preferences.grade_value!=null?String(preferences.grade_value):"";
     const before=requestRecord.currentShopperRequest(active?.shopper_request);
-    if(JSON.stringify(requestRecord.foldShopperRequest(before,text,{savedGrade,fresh:true}))===JSON.stringify(before))return;
-    try{
-      const chat=active??await shared.boundedTurn({send:(s:AbortSignal)=>api<Conversation>("chat-create",{},s),signal});
-      adopt(await shared.boundedTurn({send:(s:AbortSignal)=>api<Conversation>("chat-action",{id:chat.id,version:chat.version,action:{type:"note",kind:"lookup",text}},s),signal}));
-    }catch{
-      // The lookup goes on; the chat is read again so the next turn starts from its real version.
-      const id=threadRef.current?.id;
-      if(id){try{adopt(await shared.boundedTurn({send:(s:AbortSignal)=>api<Conversation>("chat-get",{id},s),signal,deadlineMs:5000}));}catch{}}
-    }
+    if(!localTurns.keepsText(text)||JSON.stringify(requestRecord.foldShopperRequest(before,text,{savedGrade,fresh:true}))===JSON.stringify(before))return;
+    // The lookup goes on whatever happens here.
+    await keepNote({type:"note",kind:"lookup",text},signal,current);
   }
   // A price limit typed in a card question ("… PSA 9 under $1500", "under ¥50,000") is kept for this chat and is newer
   // than the saved budget (walkthroughs 7 and 10). The server reads it and keeps it with the chat (shopper_request);
@@ -289,7 +296,7 @@ export default function useMobileAgent({selectedMarketSources,customGradeFilter,
     // before a question goes on to the catalog agent (live walkthrough 2026-12-09).
     if(canAct())setSending({text,after:threadRef.current?.messages.length??0});
     try{await task("catalog",async(signal,current)=>{
-      await noteLookup(text,signal);if(!current())return;
+      await noteLookup(text,signal,current);if(!current())return;
       let result=await api<{cards:Card[]}>("catalog/search",{q,offset:0,printing_lookup:true},signal),relaxed="";
       // Nothing matched every word: try once more without the question's own words, and say so beside the choices.
       // Without a URL, that second try is used only when it still names a printing by its number.
@@ -482,7 +489,7 @@ export default function useMobileAgent({selectedMarketSources,customGradeFilter,
   function resume(id:string){if(running.current||flow.running.current||shopify.running.current||psaPending||transportRunning.current)return;setSheet(null);if(id!==thread?.id)router.replace(ROOT+"?conversation="+encodeURIComponent(id),{scroll:false});}
   function toggleCompare(id:string){if(!canAct())return;setCompareIds(prev=>prev.includes(id)?prev.filter(v=>v!==id):prev.length<2?[...prev,id]:[prev[1],id]);}
   const messages=thread?.messages||[],cards=[...new Map([...messages.flatMap(m=>m.cards||[]),...(draft?.cards||[]),...bookmarks.map(b=>b.card),...(card?[card]:[])].map(c=>[c.card_id,c])).values()].slice(0,100),
-    latestCatalogMessage=[...messages].reverse().find(m=>m.role==="assistant"&&!m.commerce&&m.status==="accepted"),feedback=thread?.workspace?.collecting_feedback||{};
+    latestCatalogMessage=[...messages].reverse().find(m=>m.role==="assistant"&&!m.commerce&&!m.local&&m.status==="accepted"),feedback=thread?.workspace?.collecting_feedback||{};
   // A full history or shortlist must leave room for the printing currently open in seller comparison.
   if (card && cards.length===100 && !cards.some(item=>item.card_id===card.card_id)) cards[cards.length-1]=card;
   const restoringConversation=!ready&&!!desired&&!thread;
