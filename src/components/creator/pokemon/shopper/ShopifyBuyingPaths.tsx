@@ -5,12 +5,15 @@ import s from "./ShopifyBuyingPaths.module.css";
 
 const {money} = require("@/lib/pokemon/mobileAgent.cjs");
 const {absoluteTime: time} = require("@/lib/pokemon/displayTime.cjs");
+const {rowLine} = require("@/lib/pokemon/offerRowText.cjs");
 
 export default function ShopifyBuyingPaths({controller, disabled = false}: {
   controller: ShopifyChoiceController;
   disabled?: boolean;
 }) {
   const {result, pending, error, hidden} = controller;
+  // Hand-made controllers in older callers carry no assessment: treat that as not set aside.
+  const setAside = controller.setAside || null;
   const [path, setPath] = useState<"direct" | "bns" | null>(null);
   const [country, setCountry] = useState("HK"), [state, setState] = useState("");
   const [copyStatus, setCopyStatus] = useState("");
@@ -90,14 +93,18 @@ export default function ShopifyBuyingPaths({controller, disabled = false}: {
           {!!offer.shopify_catalog?.product_images.length && <><strong>Shared catalog images</strong><ul>{offer.shopify_catalog.product_images.map((url, index) => <li key={url}><a href={url} target="_blank" rel="noopener noreferrer" onClick={event => follow(event)}><img src={url} alt={`Shared catalog reference ${index + 1}`} loading="lazy" referrerPolicy="no-referrer"/>Open shared catalog image {index + 1} ↗</a></li>)}</ul></>}
         </div>
       </details>}
-      {needsRecheck && !confirmation && <div className={s.recheck} role="status"><p>{expired ? "This choice expired. Refresh Shopify and choose the listing again." : "Refresh this listing for its current price and photos."}</p>{!expired && <button type="button" disabled={busy} onClick={controller.recheck}>Refresh this listing</button>}</div>}
+      {needsRecheck && !confirmation && <div className={s.recheck} role="status"><p>{expired ? setAside ? "This choice expired." : "This choice expired. Refresh Shopify and choose the listing again." : "Refresh this listing for its current price and photos."}</p>{!expired && <button type="button" disabled={busy} onClick={controller.recheck}>Refresh this listing</button>}</div>}
       <dl className={s.costs} aria-label="Separate buying costs">
         <div><dt>Item price</dt><dd>{offer ? money(offer.price_minor, offer.currency) : "Refresh needed"}</dd><small>{offer?.currency ? `${offer.currency} · ` : ""}Before shipping and fees</small></div>
-        <div><dt>Buy&amp;Ship quote</dt><dd>Not quoted</dd><small>Ask Buy&amp;Ship for a quote.</small></div>
-        <div><dt>International shipping</dt><dd>Not quoted</dd><small>Check delivery, taxes and duties for your destination.</small></div>
+        {!setAside && <><div><dt>Buy&amp;Ship quote</dt><dd>Not quoted</dd><small>Ask Buy&amp;Ship for a quote.</small></div>
+        <div><dt>International shipping</dt><dd>Not quoted</dd><small>Check delivery, taxes and duties for your destination.</small></div></>}
       </dl>
-      {confirmation && <div className={s.changed} role="alert"><strong>The offer changed</strong><p>Review the updated price, availability and listing details before you continue.</p>
+      {confirmation && !setAside && <div className={s.changed} role="alert"><strong>The offer changed</strong><p>Review the updated price, availability and listing details before you continue.</p>
         <button type="button" disabled={busy || !offer} onClick={() => void controller.confirm()}>Confirm changes</button></div>}
+      {setAside ? <div className={s.changed} role="status"><strong>Set aside for this search</strong>
+        <p>{rowLine(setAside).text}. Pot won’t check out or prepare Buy&amp;Ship details for it.</p>
+        {offer && <a href={offer.url} target="_blank" rel="noopener noreferrer" onClick={event => follow(event)}>See the listing ↗</a>}
+      </div> : <>
       <div className={s.paths} role="group" aria-label="Choose a Shopify buying path">
         <button type="button" aria-pressed={path === "direct"} disabled={busy} onClick={() => setPath("direct")}><strong>Buy from the store</strong><span>Check for a store checkout link.</span></button>
         <button type="button" aria-pressed={path === "bns"} disabled={busy} onClick={() => setPath("bns")}><strong>Use Buy&amp;Ship</strong><span>Prepare details for a Buy&amp;Ship request.</span></button>
@@ -118,6 +125,7 @@ export default function ShopifyBuyingPaths({controller, disabled = false}: {
           <p>{country === "US" ? "For US delivery, open Buy&Ship Global and ask about this listing. Enter the details yourself." : "Paste the listing URL and option details into the form, then request a quote from Buy&Ship."}</p>{copyStatus && <p role="status">{copyStatus}</p>}
         </div>}
       </section>}
+      </>}
     </>}
     {error && <p className={s.changed} role="alert">{error} <button type="button" disabled={!!pending || disabled} onClick={() => void controller.restore()}>Reopen saved listing</button></p>}
     <p className={s.scope}>Refresh after 60 seconds for current prices and photos. Orders and payments are handled by the store or Buy&Ship.</p>

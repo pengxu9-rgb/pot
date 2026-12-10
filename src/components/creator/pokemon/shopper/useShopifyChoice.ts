@@ -6,6 +6,20 @@ import type {ShopifyChoiceDestination, ShopifyChoiceResponse} from "./shopifyCho
 
 const {fingerprint, validateResponse, validateBns} = require("@/lib/pokemon/shopifyBuying.cjs");
 const {comparisonAssessment} = require("@/lib/pokemon/comparisonQuality.cjs");
+// A saved choice the hub now sets aside (the shopper changed the grade, say, or the listing sold): its assessment,
+// or null. The server can't tell, since it doesn't know the grade asked for, so the panel offers no buying for it.
+// After the panel releases the offer (60 s, a hidden tab), the last offer seen for this choice still decides: the
+// panel would otherwise offer buying again, and its buttons would ask the server for a link (review, 2026-12-10).
+// Keyed by the choice's id, version and variant: the server can keep a choice id when another listing is chosen.
+type Seen = {key: string; offer: Offer} | null;
+const seenKey = (choice: NonNullable<ShopifyChoiceResponse["choice"]>) => `${choice.choice_id}:${choice.version}:${choice.variant_id}`;
+function setAsideFor(value: ShopifyChoiceResponse, requestedGrade: string, seen: Seen, certificateResults: Record<string, unknown> = {}) {
+  if (!value.choice) return null;
+  const offer = value.offer || (seen?.key === seenKey(value.choice) ? seen.offer : null);
+  if (!offer) return null;
+  const assessment = comparisonAssessment(offer, value.choice.card_id, Date.now(), certificateResults[offer.offer_id], requestedGrade);
+  return assessment.section === "excluded" || assessment.section === "sold" ? {offer, ...assessment} : null;
+}
 const EMPTY: ShopifyChoiceResponse = {schema: "pokemon.shopify-choice.v1", status: "empty", version: 0, busy: false, choice: null};
 
 // Shopify's keyless catalog refusing a read is not a broken choice: say so, and say how long Shopify asked to wait.
@@ -23,12 +37,14 @@ export function choiceError(failure: unknown) {
 export const BUSY_RETRY_MS = 3000, BUSY_RETRIES = 15;
 export const STILL_BUSY_TEXT = "Your saved Shopify choice can be reopened once the current check finishes.";
 
-export default function useShopifyChoice({enabled, conversationId, cardId, offers = [], requestedGrade = "", transport = pokemonApi}: {
+export default function useShopifyChoice({enabled, conversationId, cardId, offers = [], requestedGrade = "", certificateResults = {}, transport = pokemonApi}: {
   enabled: boolean;
   conversationId?: string;
   cardId?: string;
   offers?: Offer[];
   requestedGrade?: string;
+  // The PSA record lookups the hub uses: a record that conflicts sets the row aside there, so it does here too.
+  certificateResults?: Record<string, unknown>;
   transport?: CommerceTransport;
 }) {
   const [result, setResult] = useState<ShopifyChoiceResponse>(EMPTY);
@@ -40,10 +56,16 @@ export default function useShopifyChoice({enabled, conversationId, cardId, offer
   const busyRetry = useRef<ReturnType<typeof setTimeout> | null>(null), busyTries = useRef(0);
   function stopBusyRetry() {if (busyRetry.current) clearTimeout(busyRetry.current); busyRetry.current = null;}
   const seenCard = useRef(cardId);
-  const context = useRef({enabled, conversationId, cardId, offers, requestedGrade});
-  context.current = {enabled, conversationId, cardId, offers, requestedGrade};
+  const context = useRef({enabled, conversationId, cardId, offers, requestedGrade, certificateResults});
+  context.current = {enabled, conversationId, cardId, offers, requestedGrade, certificateResults};
+  const seen = useRef<Seen>(null);
+  const setAsideNow = () => setAsideFor(current.current, context.current.requestedGrade, seen.current, context.current.certificateResults);
 
-  function show(value: ShopifyChoiceResponse) {current.current = value; setResult(value);}
+  function show(value: ShopifyChoiceResponse) {
+    if (!value.choice) seen.current = null;
+    else if (value.offer) seen.current = {key: seenKey(value.choice), offer: value.offer};
+    current.current = value; setResult(value);
+  }
   function referenceOnly(value = current.current): ShopifyChoiceResponse {
     return {schema: EMPTY.schema, status: value.choice ? "needs_recheck" : "empty", version: value.version, busy: value.busy, choice: value.choice};
   }
@@ -116,7 +138,9 @@ export default function useShopifyChoice({enabled, conversationId, cardId, offer
       action === "direct" ? value.status === "direct_ready" && value.direct?.status === "ready" :
         value.status === "bns_manual" && value.bns?.status === "manual" && !!destination &&
         value.bns.handoff?.destination?.country === destination.country && value.bns.handoff?.destination?.state === destination.state);
-    if (!valid || !pathValid) {
+    // Opening the listing stays allowed; a checkout link, Buy&Ship details or the copied packet don't.
+    const setAside = action !== "review" && !!setAsideFor(value, ctx.requestedGrade, seen.current, ctx.certificateResults);
+    if (!valid || !pathValid || setAside) {
       if (document.visibilityState === "hidden") setHidden(true);
       release(); return false;
     }
@@ -128,7 +152,7 @@ export default function useShopifyChoice({enabled, conversationId, cardId, offer
     if (!ctx.enabled || !ctx.conversationId || current.current.busy || !ctx.cardId || offer.source !== "shopify" || offer.card_id !== ctx.cardId || !evidence) return;
     const live = ctx.offers.find(row => row.offer_id === offer.offer_id && row.shopify_catalog?.merchant_id === evidence.merchant_id && row.shopify_catalog?.product_id === evidence.product_id && row.shopify_catalog?.variant_id === evidence.variant_id);
     if (!live || live !== offer || !Number.isFinite(Date.parse(offer.fresh_until || "")) || Date.parse(offer.fresh_until!) <= now) return;
-    const section = comparisonAssessment(offer, ctx.cardId, now, undefined, ctx.requestedGrade).section;
+    const section = comparisonAssessment(offer, ctx.cardId, now, ctx.certificateResults[offer.offer_id], ctx.requestedGrade).section;
     if (section === "excluded" || section === "sold" || offer.availability !== "available") return;
     if (running.current === "select" && selecting.current === offer.offer_id) return;
     stopBusyRetry();
@@ -165,7 +189,7 @@ export default function useShopifyChoice({enabled, conversationId, cardId, offer
     return () => clearTimeout(timer);
   }, [result, release]);
 
-  return {result, pending, error, hidden, choose, release, guard,
+  return {result, pending, error, hidden, choose, release, guard, setAside: setAsideFor(result, requestedGrade, seen.current, certificateResults),
     restore: () => request("current"), recheck: () => bound("recheck"),
     confirm: async () => {
       const value = current.current;
@@ -175,7 +199,9 @@ export default function useShopifyChoice({enabled, conversationId, cardId, offer
         if (mine === generation.current && current.current === value) return bound("confirm", {expected_fingerprint: expected});
       } catch {setError("Read the selected offer again before confirming its changes.");}
     },
-    direct: () => bound("direct"), bns: (destination: ShopifyChoiceDestination, variantKey?: string) => bound("bns", {destination, ...(variantKey ? {variant_key: variantKey} : {})}),
+    // A set-aside choice asks the server for no checkout link or Buy&Ship details; a recheck reads it again.
+    direct: () => setAsideNow() ? undefined : bound("direct"),
+    bns: (destination: ShopifyChoiceDestination, variantKey?: string) => setAsideNow() ? undefined : bound("bns", {destination, ...(variantKey ? {variant_key: variantKey} : {})}),
     clear: () => request("clear", {choice_id: current.current.choice?.choice_id || null, version: current.current.version}, true)};
 }
 
