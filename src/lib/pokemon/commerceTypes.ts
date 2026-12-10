@@ -5,8 +5,9 @@ export type SellerReputation={rating:{value:number;scale:number}|null;review_cou
 export type SellerEvidence={id:string|null;display_name:string|null;url:string|null;userId?:string;evidence_ref:string;observed_at:string;reputation:SellerReputation|null};
 export type SellerSummary={schema:"pokemon.snkr-seller-summary.v1";source:"snkrdunk";listing_url:string;observed_at:string;evidence_ref:string;account_id_check_reported:boolean|null;business_account_reported:boolean|null;completed_transactions:number|null;average_dispatch_claim:string|null;summary_parse_status:"parsed"|"missing"|"unrecognized"};
 export type CatalogCoordinateMatch={schema:"pokemon.catalog-coordinate-match.v1";target_card_id:string;source_product_id:string;status:"coordinates_match"|"conflict"|"unavailable";matched_fields:IdentityField[];conflicting_fields:IdentityField[];missing_fields:IdentityField[];source_evidence_ref:string;catalog_evidence_ref:string;printing_verified:false;physical_copy_verified:false};
-export type IdentityField='language'|'set_code'|'collector_number'|'finish'|'edition';
-export type IdentityClaims=Record<IdentityField,string|null>;
+// rarity: only a Shopify title's evidence carries it (listingEvidence.cjs); the other five are always present.
+export type IdentityField='language'|'set_code'|'collector_number'|'finish'|'edition'|'rarity';
+export type IdentityClaims=Record<Exclude<IdentityField,'rarity'>,string|null>&{rarity?:string|null};
 export type IdentityEvidence={status:'exact_match'|'candidate'|'conflict';target_card_id:string|null;target:(IdentityClaims&{evidence_ref:string})|null;claims:IdentityClaims;matched_fields:IdentityField[];missing_fields:IdentityField[];conflicting_fields:IdentityField[];listing_url:string|null;evidence_ref:string|null;observed_at:string;basis:'exact_listing_structured'|'unavailable'|'merchant_title_claim';authenticity_verified:false};
 export type ListingPhoto={url:string;role:'listing_photo';listing_url:string;evidence_ref:string;observed_at:string};
 export type ResearchCoverage={returned_listings:number;exact_match_listings:number;candidate_listings:number;conflicting_listings:number;sold_listings:number;listings_with_photos:number;search_limit_per_source:3|null;exhaustive:false;live_coverage_verified:false};

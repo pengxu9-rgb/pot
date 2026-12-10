@@ -163,7 +163,9 @@ function compareTitle(read,target){
  out.edition=editions.length===1?verdict(target.finish.includes(editions[0])?'match':unspecifiedEdition?null:'conflict',editions[0]):verdict(null);
  // Rarity (Japanese printings): rarity words count as their codes. Walkthrough 4 (2026-12-09): "Mew ex Hyper Rare
  // … 205/165" was the gold 208/165.
- out.rarity=target.rarity&&read.rarities.length?read.rarities.some(codes=>!codes.includes(target.rarity))?verdict('conflict'):verdict('match',target.rarity):verdict(null);
+ // A conflict's claim is the codes of the first rarity word that rules the card out ("Hyper Rare" is UR or HR: "UR/HR").
+ const otherRarity=target.rarity?read.rarities.find(codes=>!codes.includes(target.rarity)):null;
+ out.rarity=target.rarity&&read.rarities.length?otherRarity?verdict('conflict',otherRarity.join('/')):verdict('match',target.rarity):verdict(null);
  return out;
 }
 
