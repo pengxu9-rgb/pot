@@ -298,7 +298,7 @@ export default function OfferEvidenceBoard({offers,cardId,cardName,selectedId=""
         <div className={s.evidenceCell}>
           <strong>{gradeClaim(e)}</strong>
           {(e.gradeKind!=="raw"||cert.label!=="Number not reported")&&<span className={cert.blocked?s.danger:cert.matched?s.matched:s.warning}>{certificateLabel(cert.label)}</span>}
-          <span className={wrongVersion||versionConflict?s.dangerText:line.tone==="ok"?s.matchText:s.muted}>{line.text}</span>
+          <span className={wrongVersion||versionConflict?s.dangerText:e.identityStatus==="exact_match"?s.matchText:s.muted}>{line.text}</span>
           {qualification.reasons.includes("grade_mismatch")&&!line.said.includes("grade_mismatch")&&<span className={s.dangerText}>Different grade than requested</span>}
         </div>
         <div className={s.stockCell}>

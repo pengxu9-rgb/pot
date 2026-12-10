@@ -49,3 +49,13 @@ test("a hub row carries its reason codes, and its detail lists only what its lin
   assert.equal(row.match.text, "Set and number match SNKRDUNK’s product page · check the language, finish and edition · the seller’s text names no grade");
   assert.ok(!row.details.includes("Seller grade claim is missing or ambiguous"));
 });
+
+// Review of this change: an exact match waiting for a fresh check keeps the board's match colour; only its words are shared.
+test("on the board, an exact-match listing that needs a fresh check keeps its match colour", () => {
+  const {listing} = require("./comparisonQualitySamples.cjs");
+  const stale = listing("stale-exact", {fresh_until: "2026-11-02T23:59:58Z"});
+  const row = cardHubOffers([stale], {cardId, clock, requestedPsaGrade: "10"}).check[0];
+  assert.ok(row?.reasons.includes("stale"), "the listing is to check because it is stale");
+  const article = articles(board({initialSection: "all", offers: [stale], cardId, clock, requestedPsaGrade: "10"}).html)["stale-exact"];
+  assert.match(article, new RegExp(`<span class="matchText">${row.match.text}</span>`));
+});
