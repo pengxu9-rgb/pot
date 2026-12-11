@@ -309,6 +309,9 @@ export default function useShopifyChoice({enabled, conversationId, cardId, offer
 
   return {result, pending, error, errorSettled: !!error && settled, notice, hidden, choose, release, guard, setAside: setAsideFor(result, requestedGrade, seen.current, offers, certificateResults),
     offerKnown: !!offerFor(result, seen.current, offers),
+    // The listing as Pot last read it for this choice: still known after the panel releases the offer (60 s, a hidden
+    // tab), so the filters keep judging it rather than the older search row (review 2026-12-11, cardlog1).
+    lastRead: result.choice ? result.offer || (seen.current?.key === seenKey(result.choice) ? seen.current.offer : null) : null,
     restore: () => request("current"), recheck: () => bound("recheck"),
     confirm: async () => {
       const value = current.current;

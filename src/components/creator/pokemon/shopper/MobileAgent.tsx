@@ -86,8 +86,9 @@ export default function MobileAgent({Workspace,listingFilters,marketReadPreview=
   const shopChoice=shopifyChoice?.result?.choice;
   const inFilters=(offer:import("@/lib/pokemon/commerceTypes").Offer)=>(!listingFilters || listingFilters.matches(offer)) && (!scope || (status=>status==="matching" || showNeedsCheck && status==="needs_check")(gradedOfferScope(offer,a.card,scope)));
   const choicePanel:{show:boolean;filteredOut:"other_card"|"filters"|"not_listed"|null}=require("@/lib/pokemon/shopifyChoicePanel.cjs").choicePanelView({choice:shopChoice,cardId:a.card?.card_id,filtered:!!scope || !!listingFilters?.customized,
-    showShopify:listingFilters?.showShopify!==false,offers:combined?.offers||[],matchingOffers,freshOffer:shopifyChoice?.result?.offer||null,inFilters,
+    showShopify:listingFilters?.showShopify!==false,offers:combined?.offers||[],matchingOffers,freshOffer:shopifyChoice?.lastRead||shopifyChoice?.result?.offer||null,inFilters,
     pending:shopifyChoice?.pending,error:shopifyChoice?.error,busy:shopifyChoice?.result?.busy});
+  const savedCard:string|null=choicePanel.filteredOut==="other_card"?require("@/lib/pokemon/shopifyChoicePanel.cjs").savedCardLabel(shopChoice,[...a.cards,...a.bookmarks.map(b=>b.card)]):null;
   const filteredSelection=!!a.flow.chosen && ((!!listingFilters && !listingFilters.matches(a.flow.chosen)) || (!!scope && !matchingOffers.some(o=>o.offer_id===a.flow.chosen!.offer_id)));
   const allCurrencies:string[]=[...new Set<string>(combined?.offers.map((o:import("@/lib/pokemon/commerceTypes").Offer)=>o.currency||"unreported")||[])];
   const effectiveComparisonCurrency:string=currencyForView(comparisonCurrency,allCurrencies);
@@ -301,7 +302,7 @@ export default function MobileAgent({Workspace,listingFilters,marketReadPreview=
           {!selectedSources.length&&!manualEbay&&<p role="status">Select a marketplace to check seller listings.</p>}{changedMarkets&&selectedSources.length>0&&<p role="status">Refresh to check the current marketplace selection.</p>}{f.research&&matchingOffers.length!==f.research.offers.length&&<p role="status">{matchingOffers.length} of {f.research.offers.length} listings match your filters.</p>}
         </div>}
         {(a.sheet==="compare"||a.sheet==="handoff")&&filteredSelection&&<p className={s.evidenceNotice} role="status">The selected seller is outside your current filters. <button onClick={()=>a.setSheet("compare")}>Review seller listings</button></p>}
-        {a.sheet==="compare"&&shopifyBuyingEnabled&&choicePanel.show&&<ShopifyBuyingPaths controller={shopifyChoice} filteredOut={choicePanel.filteredOut} disabled={!!a.pending||!a.ready}/>}
+        {a.sheet==="compare"&&shopifyBuyingEnabled&&choicePanel.show&&<ShopifyBuyingPaths controller={shopifyChoice} filteredOut={choicePanel.filteredOut} savedCard={savedCard} disabled={!!a.pending||!a.ready}/>}
         {(a.sheet==="compare"||a.sheet==="handoff")&&a.card&&<>{!(listingFilters&&a.sheet==="compare")&&cardIdentity}
           {a.sheet==="compare"&&listingFilters&&!hub&&<div className={s.offerTools}>
             {channelStrip&&<button type="button" onClick={showSourceChecks}>Market checks{sourcesNeedingReview.length>0&&` · ${sourcesNeedingReview.length} to review`}</button>}

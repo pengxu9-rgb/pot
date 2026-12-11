@@ -33,7 +33,7 @@ function logRefusal(tool,response,started,now){
 }
 // One line per catalog response Pot refuses (which check, as a fixed word) or that names no listing (not_found).
 // Never ids, titles or bodies.
-const READ_REFUSALS=[...require('./shopifyCatalog.cjs').REFUSALS,'body_over_limit','body_not_json','content_shape','response_contract'];
+const READ_REFUSALS=[...require('./shopifyCatalog.cjs').REFUSALS,'body_over_limit','body_not_json','body_shape','content_shape','response_contract'];
 function logRefused(tool,error,started,now){
  if(error?.code==='shopify_listing_unavailable'&&error.reason==='not_found'){
   try{console.warn(JSON.stringify({kind:'shopify_catalog_read',tool,outcome:'not_found',duration_ms:Math.max(0,now()-started)}));}catch{}
@@ -45,15 +45,15 @@ function logRefused(tool,error,started,now){
 }
 // A read that never got an answer: the request or its body failed, timed out, or the shopper's request was stopped.
 // Before this, a failed read left only a 503 with no reason (review 2026-12-11, panel1). Fixed words, never the error.
-function logFailure(tool,signal,c,started,now){
- const reason=signal?.aborted?'caller_aborted':c?.aborted?'timeout':'network';
+function logFailure(tool,signal,c,started,now,otherwise='network'){
+ const reason=signal?.aborted?'caller_aborted':c?.aborted?'timeout':otherwise==='empty_body'?'empty_body':'network';
  try{console.warn(JSON.stringify({kind:'shopify_catalog_read',tool,outcome:'failed',reason,duration_ms:Math.max(0,now()-started)}));}catch{}
 }
 // Shopify answered 200 with a JSON-RPC error or a tool error: only its numeric code, never its message or body.
 function logProviderError(tool,result,started,now){
  const code=result?.error?.code;
  try{console.warn(JSON.stringify({kind:'shopify_catalog_read',tool,outcome:'provider_error',rpc_code:Number.isSafeInteger(code)?code:null,
-  tool_error:result?.result?.isError===true,duration_ms:Math.max(0,now()-started)}));}catch{}
+  tool_error:!!result?.result?.isError,duration_ms:Math.max(0,now()-started)}));}catch{}
 }
 // A search that left malformed rows out: how many, by check, as fixed words. Never ids, titles or bodies.
 function logSkipped(tool,counts,started,now){
@@ -88,9 +88,17 @@ async function readCatalog(catalog,{signal,fetchImpl=fetch,clock=Date.now}={}){
  try{response=await fetchImpl(ENDPOINT,{method:'POST',redirect:'error',cache:'no-store',credentials:'omit',signal:c,headers:{'Content-Type':'application/json',Accept:'application/json'},body:JSON.stringify({jsonrpc:'2.0',method:'tools/call',id:1,params:{name:tool,arguments:{meta:{'ucp-agent':{profile:PROFILE}},catalog}}})});}
  catch(error){logFailure(tool,signal,c,started,clock);throw error;}
  if(!response.ok)logRefusal(tool,response,started,clock);
- // Our own refusals (a code string) are logged by their caller; a body that stops or a timeout is logged here.
+ // Pot's own refusals are logged once elsewhere: a malformed body by the caller, an HTTP refusal above. Anything else
+ // here (a body that stops, whatever its error code; a 200 with no body; a timeout) is a failed read, logged here
+ // (review 2026-12-11, cardlog1: any string code used to count as Pot's own, so a reset socket logged nothing).
  try{result=await readJson(response,c);c.throwIfAborted();}
- catch(error){if(typeof error?.code!=='string')logFailure(tool,signal,c,started,clock);throw error;}
+ catch(error){
+  const own=error?.code==='invalid_commerce_response'||!response.ok&&(error?.code==='shopify_unavailable'||error?.code==='shopify_rate_limited');
+  if(!own)logFailure(tool,signal,c,started,clock,response.ok&&!response.body?'empty_body':'network');
+  throw error;
+ }
+ // A JSON body that isn't an object (null, a number, a list) is malformed, not a crash with no reason logged.
+ if(!result||typeof result!=='object'||Array.isArray(result))fail('invalid_commerce_response',{reason:'body_shape'});
  if(result.error||result.result?.isError){logProviderError(tool,result,started,clock);fail('shopify_unavailable');}
  let sc=result.result?.structuredContent;
  if(!sc){try{const content=result.result?.content;if(!Array.isArray(content)||content.length!==1||content[0].type!=='text')fail('invalid_commerce_response');sc=JSON.parse(content[0].text);}catch{fail('invalid_commerce_response',{reason:'content_shape'});}}

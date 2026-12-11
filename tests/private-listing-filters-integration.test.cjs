@@ -84,6 +84,7 @@ test("the private comparison intersects marketplace and grade choices with Shopi
   assert.deepEqual(h.sheet(ShopifyPaths).map(p=>p.props.filteredOut),["filters"],"the pre-filter Shopify variant may not continue");
   h.shopChoice.result.choice=ref(h.shop9);h.render();
   assert.deepEqual(h.sheet(ShopifyPaths).map(p=>p.props.filteredOut),[null],"the matching Shopify variant keeps its buying path");
+  assert.deepEqual(h.sheet(ShopifyPaths).map(p=>p.props.savedCard),[null],"only another card's choice names a card");
   // The listing as Pot last read it decides too: a recheck that shows a PSA 10 title is outside a PSA 9 filter, even if
   // the search row said PSA 9 (review 2026-12-11, panel1).
   h.shopChoice.result.offer=h.shop10;h.render();
@@ -91,9 +92,26 @@ test("the private comparison intersects marketplace and grade choices with Shopi
   h.shopChoice.result.offer=h.shop9;h.render();
   assert.deepEqual(h.sheet(ShopifyPaths).map(p=>p.props.filteredOut),[null]);
   delete h.shopChoice.result.offer;
-  // A choice saved for another card doesn't continue on this one.
+  // Once the panel releases the offer (60 s, a hidden tab), the listing as Pot last read it still decides, not the
+  // older search row (review 2026-12-11, cardlog1).
+  h.shopChoice.lastRead=h.shop10;h.render();
+  assert.deepEqual(h.sheet(ShopifyPaths).map(p=>p.props.filteredOut),["filters"],"the last read is still outside the filters");
+  h.shopChoice.lastRead=h.shop9;h.render();
+  assert.deepEqual(h.sheet(ShopifyPaths).map(p=>p.props.filteredOut),[null]);
+  delete h.shopChoice.lastRead;
+  // A choice saved for another card doesn't continue on this one; the note names that card when Pot has shown it.
   h.shopChoice.result.choice={...ref(h.shop9),card_id:"another-card"};h.render();
   assert.deepEqual(h.sheet(ShopifyPaths).map(p=>p.props.filteredOut),["other_card"]);
+  assert.deepEqual(h.sheet(ShopifyPaths).map(p=>p.props.savedCard),[null],"a card Pot hasn't shown is not named");
+  h.state.bookmarks=[{id:"b1",card:{card_id:"another-card",name:"Synthetic Other",collector_number:"9/9"}}];h.render();
+  assert.deepEqual(h.sheet(ShopifyPaths).map(p=>p.props.savedCard),["Synthetic Other 9/9"]);
+  h.state.bookmarks=[];h.state.cards=[{card_id:"another-card",name:"Synthetic Shown",collector_number:"8/9"}];h.render();
+  assert.deepEqual(h.sheet(ShopifyPaths).map(p=>p.props.savedCard),["Synthetic Shown 8/9"]);
+  // Only another card's choice names a card: this card's choice, shown among the results, doesn't.
+  h.shopChoice.result.choice=ref(h.shop9);h.state.cards=[{card_id:h.state.card.card_id,name:"Synthetic This",collector_number:"1/9"}];h.render();
+  assert.deepEqual(h.sheet(ShopifyPaths).map(p=>[p.props.filteredOut,p.props.savedCard]),[[null,null]]);
+  h.shopChoice.result.choice={...ref(h.shop9),card_id:"another-card"};
+  h.state.cards=[];
   // Under the filters, a listing the current offers don't name at all can't be judged: it is not_listed.
   h.shopChoice.result.choice={...ref(h.shop9),variant_id:"gid://shopify/ProductVariant/999999"};h.render();
   assert.deepEqual(h.sheet(ShopifyPaths).map(p=>p.props.filteredOut),["not_listed"]);
