@@ -17,6 +17,10 @@ const {comparisonAssessment} = require("@/lib/pokemon/comparisonQuality.cjs");
 //   Shopify's answer is. Where the read sets the listing aside, the panel offers Refresh this listing instead, which
 //   reads it again (review 2026-12-11, newest1: a newer search row brought the buying buttons back for a listing the
 //   read set aside, and the server refused them each time; a row stamped in the future beat every later read).
+// - Lag argues only against a row that says the listing fits. A row newer than the read that says it isn't available
+//   (sold, withdrawn, stock unknown) still decides, so the panel offers no buying while the hub shows it sold
+//   (review 2026-12-11, readsrc1: a read that fitted kept Buy from the store and Use Buy&Ship up beside a newer sold
+//   row; only the server refused). A row stamped more than a minute ahead of this clock never counts as newer.
 // - The last read outlives the panel releasing the offer (60 s, a hidden tab) and version moves (a tab hidden while a
 //   read came back, a failed action's resync, another tab): otherwise the older search row would decide again
 //   (reviews 2026-12-10, 2026-12-11).
@@ -35,13 +39,18 @@ function remember(seen: {current: Seen}, value: ShopifyChoiceResponse) {
 const hubRow = (choice: Choice, offers: Offer[]) => offers.find(row => row.source === "shopify" && row.card_id === choice.card_id &&
   row.shopify_catalog?.merchant_id === choice.merchant_id && row.shopify_catalog?.product_id === choice.product_id &&
   row.shopify_catalog?.variant_id === choice.variant_id) || null;
+const observed = (offer: Offer) => {
+  const at = Date.parse(offer.observed_at || "");
+  return Number.isFinite(at) && at <= Date.now() + 60000 ? at : -Infinity;
+};
 // Where the listing as Pot knows it comes from: the server just now, Pot's remembered read, or the hub's search row.
 type ReadSource = "server" | "read" | "row";
 function knownOffer(value: ShopifyChoiceResponse, seen: Seen, offers: Offer[] = []): {offer: Offer; source: ReadSource} | null {
   if (!value.choice) return null;
   if (value.offer) return {offer: value.offer, source: "server"};
-  if (seen?.listing === listingKey(value.choice)) return {offer: seen.offer, source: "read"};
   const row = hubRow(value.choice, offers);
+  if (seen?.listing === listingKey(value.choice))
+    return row && row.availability !== "available" && observed(row) > observed(seen.offer) ? {offer: row, source: "row"} : {offer: seen.offer, source: "read"};
   return row ? {offer: row, source: "row"} : null;
 }
 const offerFor = (value: ShopifyChoiceResponse, seen: Seen, offers: Offer[] = []) => knownOffer(value, seen, offers)?.offer || null;
@@ -78,8 +87,9 @@ export const CHOICE_ERROR_TEXT: Record<string, string> = {
 // Once the read-again has the server's version, a version conflict needs no Reopen: say so.
 export const VERSION_RECOVERED_TEXT = "Your choice changed in another tab or check. Pot has read it again; try once more.";
 export const UNKNOWN_CHOICE_ERROR = "This choice could not be checked. Reopen the saved choice or try again explicitly.";
-// Pot's own beta allowance for this account is used up (per minute or per day): say so, and when it resets, not
-// "could not be checked" (live 2026-12-11, newest1: the daily allowance ran out and the panel said only that).
+// Pot's beta allowance is used up (per minute or per day; the account's or the whole beta's, which the server doesn't
+// say): say so, and when it resets, not "could not be checked" (live 2026-12-11, newest1: the daily allowance ran out
+// and the panel said only that). Not "your account": the beta-wide limit sends the same code (review readsrc1).
 export const BETA_LIMIT_UNAVAILABLE_TEXT = "Pot couldn’t check its usage limit just now. Try again shortly.";
 function waitText(seconds: number) {
   return seconds < 90 ? `in about ${seconds} seconds` : seconds < 5400 ? `in about ${Math.ceil(seconds / 60)} minutes` : `in about ${Math.round(seconds / 3600)} hours`;
@@ -90,7 +100,7 @@ export function choiceError(failure: unknown) {
   if (code === "beta_limit_unavailable") return BETA_LIMIT_UNAVAILABLE_TEXT;
   if (code === "beta_usage_limit") {
     const wait = Number.isSafeInteger(retryAfter) && (retryAfter as number) > 0 && (retryAfter as number) <= 86400 ? retryAfter as number : 0;
-    return `Pot’s beta usage limit for your account is reached. Try again ${wait ? waitText(wait) : "later"}.`;
+    return `Pot’s beta usage limit is reached. Try again ${wait ? waitText(wait) : "later"}.`;
   }
   if (code !== "shopify_rate_limited") return UNKNOWN_CHOICE_ERROR;
   const wait = Number.isSafeInteger(retryAfter) && (retryAfter as number) > 0 && (retryAfter as number) <= 3600 ? retryAfter as number : 0;

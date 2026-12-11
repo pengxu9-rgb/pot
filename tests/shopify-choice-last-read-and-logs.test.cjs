@@ -235,6 +235,32 @@ test("Pot's read of the listing decides over any search row, for the filters and
   assert.equal(h.value.lastRead, h.value.result.offer);
   assert.equal(h.value.lastReadSource, "server");
   assert.equal(h.value.setAside, null);
+  // The version moves on again; that read (it fits) is remembered and decides.
+  const fitted = h.value.result.offer;
+  state.version += 3; void h.value.restore(); await settle();
+  assert.equal(h.value.result.offer, undefined);
+  assert.equal(h.value.lastRead, fitted);
+  assert.equal(h.value.lastReadSource, "read");
+  assert.equal(h.value.setAside, null);
+  // A search row newer than that read says it's sold: lag argues only against rows that say it fits, so the sold row
+  // decides and the panel offers no buying (review 2026-12-11, readsrc1).
+  const sold = {...row, availability: "sold_out", observed_at: iso(Date.parse(fitted.observed_at) + 2000)};
+  props.offers = [sold]; h.render(); await h.settle();
+  assert.equal(h.value.lastRead, sold);
+  assert.equal(h.value.lastReadSource, "row");
+  assert.equal(h.value.setAside?.section, "sold");
+  let sent = 0; const transport = props.transport;
+  props.transport = async (...args) => {sent++; return transport(...args);}; h.render(); await h.settle();
+  assert.equal(h.value.direct(), undefined); assert.equal(h.value.bns({country: "HK"}), undefined); await settle();
+  assert.equal(sent, 0, "no buying request for a listing the hub shows sold");
+  props.transport = transport;
+  // Not when the sold row is older than the read, stamped more than a minute ahead, or has no readable time.
+  for (const [observed_at, why] of [[iso(Date.parse(fitted.observed_at) - 2000), "older"], [iso(Date.now() + 300000), "future"], ["not a time", "unreadable"]]) {
+    props.offers = [{...sold, observed_at}]; h.render(); await h.settle();
+    assert.equal(h.value.lastRead, fitted, why);
+    assert.equal(h.value.lastReadSource, "read", why);
+    assert.equal(h.value.setAside, null, why);
+  }
 });
 
 test("after a reload only the search row is known: it decides, but isn't offered as Pot's read to refresh", async t => {
@@ -258,7 +284,7 @@ test("after a reload only the search row is known: it decides, but isn't offered
 
 test("the beta usage limit says so and when to try again, not \"could not be checked\"", async t => {
   const options = transport => ({enabled: true, conversationId: conversation, cardId: card.card_id, offers: [], requestedGrade: "10", transport});
-  const limit = "Pot’s beta usage limit for your account is reached. Try again ";
+  const limit = "Pot’s beta usage limit is reached. Try again ";
   for (const [failure, expected] of [
     [{code: "beta_usage_limit", retryAfter: 43966}, limit + "in about 12 hours."],
     [{code: "beta_usage_limit", retryAfter: 40}, limit + "in about 40 seconds."],
