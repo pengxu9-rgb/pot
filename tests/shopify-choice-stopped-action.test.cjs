@@ -29,7 +29,7 @@ const deferred = () => {let resolve; const promise = new Promise(r => {resolve =
 // The server: every action reserves (+1) as it arrives, then finishes or withdraws (+1) when the test says so,
 // whatever the page does meanwhile.
 function mount(t, offers = normalizeCatalog({products: [product({id: "1"}), product({id: "2"})]}, card).offers) {
-  const server = {version: 2, saved: null, busy: false, held: []}, calls = [];
+  const server = {version: 2, saved: null, busy: false, held: [], answered: 0}, calls = [];
   const transport = async (_op, p) => {
     calls.push({action: p.action, version: p.version, choice_id: p.choice_id});
     if (p.action === "current") return server.saved ? savedAt(server.saved, server.version, server.busy) : empty(server.version, server.busy);
@@ -38,9 +38,10 @@ function mount(t, offers = normalizeCatalog({products: [product({id: "1"}), prod
     const step = deferred(); server.held.push(step);
     const outcome = await step.promise;
     server.version++; server.busy = false;
-    if (outcome === "withdraw") throw refusal("shopify_unavailable");
+    if (outcome === "withdraw") {server.answered++; throw refusal("shopify_unavailable");}
     const offer = p.action === "select" ? offers.find(o => o.shopify_catalog.variant_id === p.variant_id) : server.saved.offer;
     server.saved = await selected(offer, server.version, p.action === "select" ? (offer === offers[0] ? choiceA : choiceB) : server.saved.choice.choice_id);
+    server.answered++;
     return server.saved;
   };
   const props = {enabled: true, conversationId: conversation, cardId: card.card_id, offers, requestedGrade: "10", transport};
@@ -51,10 +52,14 @@ function mount(t, offers = normalizeCatalog({products: [product({id: "1"}), prod
     assert.ok(ready(), what);
   };
   const sent = async n => until(() => calls.length >= n, `request ${n} sent`);
+  // Lets the held action land, and waits (real turns: the answer fingerprints too) until the server has answered and
+  // the page has stopped waiting, rather than a fixed number of turns (a slow CI runner needed more).
   const finish = async (outcome = "finish") => {
     await until(() => server.held.length > 0, "an action is held on the server");
+    const answered = server.answered + 1;
     server.held.shift().resolve(outcome);
-    for (let i = 0; i < 20; i++) {await new Promise(r => setImmediate(r)); await h.settle();}
+    await until(() => server.answered >= answered && !h.value.pending, "the action answered and the page applied it");
+    for (let i = 0; i < 5; i++) {await new Promise(r => setImmediate(r)); await h.settle();}
   };
   return {h, offers, server, calls, finish, sent};
 }
