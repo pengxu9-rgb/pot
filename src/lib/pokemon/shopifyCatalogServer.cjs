@@ -31,9 +31,14 @@ function logRefusal(tool,response,started,now){
   rate_limit_headers:[...(response.headers?.keys?.()||[])].filter(k=>/ratelimit|rate-limit|retry/i.test(k)).sort().slice(0,8),
   duration_ms:Math.max(0,now()-started)}));}catch{}
 }
-// One line per catalog response Pot refuses: which tool and which check, as a fixed word. Never ids, titles or bodies.
+// One line per catalog response Pot refuses (which check, as a fixed word) or that names no listing (not_found).
+// Never ids, titles or bodies.
 const READ_REFUSALS=[...require('./shopifyCatalog.cjs').REFUSALS,'body_over_limit','body_not_json','content_shape','response_contract'];
 function logRefused(tool,error,started,now){
+ if(error?.code==='shopify_listing_unavailable'&&error.reason==='not_found'){
+  try{console.warn(JSON.stringify({kind:'shopify_catalog_read',tool,outcome:'not_found',duration_ms:Math.max(0,now()-started)}));}catch{}
+  return;
+ }
  if(error?.code!=='invalid_commerce_response')return;
  try{console.warn(JSON.stringify({kind:'shopify_catalog_read',tool,outcome:'refused',reason:READ_REFUSALS.includes(error.reason)?error.reason:'unknown',
   duration_ms:Math.max(0,now()-started)}));}catch{}

@@ -35,9 +35,12 @@ const EMPTY: ShopifyChoiceResponse = {schema: "pokemon.shopify-choice.v1", statu
 // Shopify's keyless catalog refusing a read is not a broken choice: say so, and say how long Shopify asked to wait.
 // Review 2026-12-10: no refresh button shows with an error, and a refused select is no checkout: say only what Pot won’t do.
 export const SET_ASIDE_TEXT = "This listing doesn’t fit your search now. Pot won’t choose it, check out or prepare Buy&Ship details for it.";
+// Shopify's catalog can no longer find the exact listing (live 2026-12-11: search still showed it). Say that, not "could not be checked".
+export const LISTING_GONE_TEXT = "Shopify can’t find this exact listing right now, so Pot won’t use it. Refresh offers, or pick another listing.";
 export function choiceError(failure: unknown) {
   const {code, retryAfter} = (failure || {}) as {code?: unknown; retryAfter?: unknown};
   if (code === "shopify_choice_set_aside") return SET_ASIDE_TEXT;
+  if (code === "shopify_listing_unavailable") return LISTING_GONE_TEXT;
   if (code !== "shopify_rate_limited") return "This choice could not be checked. Reopen the saved choice or try again explicitly.";
   const wait = Number.isSafeInteger(retryAfter) && (retryAfter as number) > 0 && (retryAfter as number) <= 3600 ? retryAfter as number : 0;
   const when = !wait ? "in a minute" : wait < 90 ? `in about ${wait} seconds` : `in about ${Math.ceil(wait / 60)} minutes`;

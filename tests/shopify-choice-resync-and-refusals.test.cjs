@@ -141,7 +141,9 @@ test("a read-again for a conversation the page has left is dropped", async t => 
 // Each check the normalizer makes, broken once, names itself.
 const variant = p => p.variants[0];
 const BREAKS = {
-  products_shape: () => ({products: "x"}),
+  products_missing: () => ({products: "x"}),
+  catalog_error: () => ({ucp: {status: "error"}, messages: [{type: "error", code: "invalid_request"}]}),
+  products_over_limit: () => ({products: Array.from({length: 51}, (_, i) => product({id: String(i + 1)}))}),
   product_id: () => {const p = product(); p.id = "not-a-product"; return {products: [p]};},
   variants_shape: () => {const p = product(); p.variants = null; return {products: [p]};},
   variants_over_limit: () => {const p = product(); p.variants = Array.from({length: 251}, () => variant(p)); return {products: [p]};},
@@ -202,4 +204,71 @@ test("the read's own refusals and the response contract name themselves too; oth
   await assert.rejects(server.query(detail(), {card, now, fetchImpl: reply(response([other]))}), {code: "shopify_listing_unavailable"});
   await assert.rejects(server.query(search(), {card, now, fetchImpl: reply({error: {code: -32001}})}), {code: "shopify_unavailable"});
   assert.deepEqual(lines, []);
+});
+
+// get_product's answer for an identifier it can't resolve (UCP catalog lookup, "Product Not Found"): no product key.
+const notFound = () => ({result: {structuredContent: {ucp: {version: "2026-04-08", status: "error"},
+  messages: [{type: "error", code: "not_found", content: "Product not found: gid://shopify/p/synthetic1", severity: "unrecoverable"}]}}});
+
+test("a listing get_product no longer finds is unavailable, not a broken response, and logs only not_found", async t => {
+  const lines = captureWarnings(t);
+  await assert.rejects(server.query(detail(), {card, now, fetchImpl: reply(notFound())}), {code: "shopify_listing_unavailable"});
+  const product_ = {card_id: card.card_id, query: "Charizard PSA 10", platforms: ["shopify"], shopify_product_request: {product_id: "gid://shopify/p/synthetic1"}};
+  await assert.rejects(server.query(product_, {card, now, fetchImpl: reply(notFound())}), {code: "shopify_listing_unavailable"});
+  assert.deepEqual(lines.map(l => {const v = JSON.parse(l); return [v.tool, v.outcome, Object.keys(v).sort().join()];}),
+    [["get_product", "not_found", "duration_ms,kind,outcome,tool"], ["get_product", "not_found", "duration_ms,kind,outcome,tool"]]);
+  assert.doesNotMatch(lines.join(), /synthetic|gid:/);
+});
+
+test("not_found counts only for a lookup with no product; a search or another error stays a refusal", async t => {
+  const lines = captureWarnings(t);
+  // A search answered with not_found and no products is no lookup: it is refused, as an error response.
+  await assert.rejects(server.query(search(), {card, now, fetchImpl: reply(notFound())}), {code: "invalid_commerce_response"});
+  // A lookup that also carries the product is read as usual.
+  const both = response(); both.result.structuredContent.messages = [{type: "info", code: "not_found"}];
+  assert.equal((await server.query(detail(), {card, now, fetchImpl: reply(both)})).offers.length, 1);
+  // Another error code on a lookup is a refusal, not an unavailable listing.
+  const other = notFound(); other.result.structuredContent.messages[0].code = "invalid_request";
+  await assert.rejects(server.query(detail(), {card, now, fetchImpl: reply(other)}), {code: "invalid_commerce_response"});
+  assert.deepEqual(lines.map(l => [JSON.parse(l).tool, JSON.parse(l).outcome, JSON.parse(l).reason]),
+    [["search_catalog", "refused", "catalog_error"], ["get_product", "refused", "catalog_error"]]);
+});
+
+test("a choice whose listing Shopify can't find says so, and the next choice carries the server's version", async t => {
+  const state = {version: 2}; let gone = true;
+  const {h, offer} = mount(t, state, async (p, o) => {
+    state.version += 2;
+    if (gone) {gone = false; throw refusal("shopify_listing_unavailable");}
+    return selected(o, state.version);
+  });
+  await h.settle(); await h.value.choose(offer); await h.settle();
+  assert.equal(h.value.error, "Shopify can’t find this exact listing right now, so Pot won’t use it. Refresh offers, or pick another listing.");
+  await h.value.choose(offer); await h.settle();
+  assert.equal(h.value.result.status, "selected");
+});
+
+test("the choice service refuses a listing get_product can't find as unavailable and leaves no choice; both routes answer 409", async t => {
+  captureWarnings(t);
+  const {createService, validateStored, RECORD_RETENTION_MS} = require("../src/lib/pokemon/shopifyBuyingServer.cjs");
+  const {createHash} = require("node:crypto"), user = {id: "owner-a"}, owner = createHash("sha256").update(user.id).digest("hex");
+  const rows = new Map(), key = (o, k, id) => [o, k, id].join("/");
+  const store = {async get(o, k, id) {return structuredClone(rows.get(key(o, k, id)) || null);},
+    async put(o, k, id, v) {if (k === "shopify_choices") validateStored(v, id); rows.set(key(o, k, id), structuredClone(v));},
+    async delete(o, k, id) {rows.delete(key(o, k, id));}};
+  rows.set(key(owner, "chats", conversation), {id: conversation, version: 1, expiresAt: Date.now() + RECORD_RETENTION_MS, pending: null, commercePending: null});
+  let lookup = false;
+  const service = createService({authenticate: async ctx => ctx?.id ? {id: ctx.id} : null, store, isEnabled: () => true,
+    getCard: async id => ({card: {...card, card_id: id}}),
+    readOffer: (p, o) => {lookup = !!p.shopify_request; return server.query(p, {...o, fetchImpl: reply(notFound())});}});
+  const listed = normalizeCatalog({products: [product()]}, card).offers[0], e = listed.shopify_catalog;
+  const current = await service.invoke(user, {action: "current", conversation_id: conversation});
+  await assert.rejects(service.invoke(user, {action: "select", conversation_id: conversation, choice_id: null, version: current.version, card_id: card.card_id,
+    product_id: e.product_id, variant_id: e.variant_id, merchant_id: e.merchant_id, expected_fingerprint: await fingerprint(listed)}), {code: "shopify_listing_unavailable"});
+  assert.ok(lookup, "the fresh read was a get_product lookup");
+  const after = await service.invoke(user, {action: "current", conversation_id: conversation});
+  assert.equal(after.choice, null); assert.equal(after.busy, false);
+  const read = f => require("node:fs").readFileSync(require("node:path").resolve(__dirname, "../src/app/api/creator-agent/pokemon-collector", f), "utf8");
+  const choice = read("shopify-choice/route.ts").match(/\[([^\]]*shopify_choice_identity_conflict[^\]]*)\]\.includes\(code\)\)return json\(409/);
+  assert.ok(choice); assert.match(choice[1], /"shopify_listing_unavailable"/);
+  assert.match(read("commerce/[operation]/route.ts"), /code\.startsWith\("shopify_listing_"\)\|\|code==="shopify_product_changed"\?409/);
 });
