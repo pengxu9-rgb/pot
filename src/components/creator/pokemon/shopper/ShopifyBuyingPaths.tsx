@@ -14,13 +14,15 @@ const SET_ASIDE_TEXT = {
   not_listed: "Your saved Shopify listing isn’t among the offers shown now. Refresh offers to continue with it, or clear it here.",
 } as const;
 
-export default function ShopifyBuyingPaths({controller, disabled = false, filteredOut = null, savedCard = null}: {
+export default function ShopifyBuyingPaths({controller, disabled = false, filteredOut = null, savedCard = null, refreshable = false}: {
   controller: ShopifyChoiceController;
   disabled?: boolean;
   // Why the saved listing doesn't fit what the shopper is looking at (see choicePanelView): no buying path shows.
   filteredOut?: keyof typeof SET_ASIDE_TEXT | null;
   // For other_card: the card the listing was saved for, as the shopper knows it (name and number), when Pot has it.
   savedCard?: string | null;
+  // For filters: the listing itself is outside them as Pot last knew it, so reading it again may bring it back.
+  refreshable?: boolean;
 }) {
   const {result, pending, error, hidden} = controller;
   // Hand-made controllers in older callers carry no assessment: treat that as not set aside.
@@ -78,6 +80,9 @@ export default function ShopifyBuyingPaths({controller, disabled = false, filter
     </header>
     {/* A set-aside listing doesn't continue: only why, its progress, messages and Clear choice show. */}
     {filteredOut && choice && <p role="status">{filteredOut === "other_card" && savedCard ? `Your saved Shopify listing is for another card, ${savedCard}. Open that card to continue with it, or clear it here.` : SET_ASIDE_TEXT[filteredOut]}</p>}
+    {/* Its price or title may have changed back since Pot read it: offer to read it again (review 2026-12-11, verlog1). */}
+    {filteredOut === "filters" && refreshable && choice && !expired && <div className={s.recheck}><p>The listing may have changed since Pot last read it.</p>
+      <button type="button" disabled={busy} onClick={controller.recheck}>Refresh this listing</button></div>}
     <p className={s.warning}>Card version, grade, certificate and authenticity still need checking.</p>
     {!!result.warnings?.length && <ul className={s.warning}>{result.warnings.map(warning => <li key={warning}>{warning}</li>)}</ul>}
     {pending && <p role="status">{pending === "current" ? "Opening your saved listing…" : pending === "select" ? "Checking the listing you chose…" : "Checking your listing…"}</p>}

@@ -8,29 +8,35 @@ const {fingerprint, validateResponse, validateBns} = require("@/lib/pokemon/shop
 const {comparisonAssessment} = require("@/lib/pokemon/comparisonQuality.cjs");
 // A saved choice the hub now sets aside (the shopper changed the grade, say, or the listing sold): its assessment,
 // or null. The server can't tell, since it doesn't know the grade asked for, so the panel offers no buying for it.
-// After the panel releases the offer (60 s, a hidden tab), the last offer seen for this choice still decides: the
-// panel would otherwise offer buying again, and its buttons would ask the server for a link (review, 2026-12-10).
-// Keyed by the choice's id, version and variant: the server can keep a choice id when another listing is chosen.
-// What the filters judge (lastRead) is the last read of the same listing, whatever version the choice has moved to
-// since: a tab hidden while a read came back, a failed action and its resync, or another tab all move the version on
-// without a read this page keeps, and the search row would then decide again (review 2026-12-11, lastread1).
-// After a page reload the server returns only the saved reference. The hub's own row for that listing then decides,
-// as the hub shows it; with no row and no read, Pot doesn't know yet whether the listing fits, and the panel offers
-// only a refresh (2026-12-10: after a reload the panel offered buying for a listing the search sets aside).
-type Seen = {key: string; listing: string; offer: Offer} | null;
+// The listing as Pot knows it now: the offer the server just returned; else whichever is newer (by observed_at) of
+// Pot's last read for this choice and the hub's own row for the listing. One rule for the filters (lastRead) and for
+// the buying checks (setAside, offerKnown), so they never judge different reads (review 2026-12-11, verlog1: after
+// another tab moved the version on, the filters judged an "unavailable" read while the buying checks fell back to an
+// older "available" row; and an old read outside the filters hid buying though a newer search row fitted).
+// - The last read outlives the panel releasing the offer (60 s, a hidden tab) and version moves (a tab hidden while a
+//   read came back, a failed action's resync, another tab): otherwise the older search row would decide again
+//   (reviews 2026-12-10, 2026-12-11).
+// - It is kept per choice id: the server gives every select a new one (shopifyBuyingServer), so a read is never
+//   another listing's. Merchant, product and variant are checked too.
+// - After a page reload the server returns only the saved reference: the hub's own row decides, as the hub shows it;
+//   with no row and no read, Pot doesn't know yet whether the listing fits, and the panel offers only a refresh
+//   (2026-12-10: after a reload the panel offered buying for a listing the search sets aside).
+type Seen = {listing: string; offer: Offer} | null;
 type Choice = NonNullable<ShopifyChoiceResponse["choice"]>;
-const seenKey = (choice: Choice) => `${choice.choice_id}:${choice.version}:${choice.variant_id}`;
 const listingKey = (choice: Choice) => `${choice.choice_id}:${choice.merchant_id}:${choice.product_id}:${choice.variant_id}`;
 function remember(seen: {current: Seen}, value: ShopifyChoiceResponse) {
   if (!value.choice) seen.current = null;
-  else if (value.offer) seen.current = {key: seenKey(value.choice), listing: listingKey(value.choice), offer: value.offer};
+  else if (value.offer) seen.current = {listing: listingKey(value.choice), offer: value.offer};
 }
 const hubRow = (choice: Choice, offers: Offer[]) => offers.find(row => row.source === "shopify" && row.card_id === choice.card_id &&
   row.shopify_catalog?.merchant_id === choice.merchant_id && row.shopify_catalog?.product_id === choice.product_id &&
   row.shopify_catalog?.variant_id === choice.variant_id) || null;
+const observed = (offer: Offer) => {const at = Date.parse(offer.observed_at || ""); return Number.isFinite(at) ? at : -Infinity;};
 function offerFor(value: ShopifyChoiceResponse, seen: Seen, offers: Offer[] = []) {
   if (!value.choice) return null;
-  return value.offer || (seen?.key === seenKey(value.choice) ? seen.offer : null) || hubRow(value.choice, offers);
+  if (value.offer) return value.offer;
+  const read = seen?.listing === listingKey(value.choice) ? seen.offer : null, row = hubRow(value.choice, offers);
+  return read && row ? (observed(row) > observed(read) ? row : read) : read || row;
 }
 function setAsideFor(value: ShopifyChoiceResponse, requestedGrade: string, seen: Seen, offers: Offer[] = [], certificateResults: Record<string, unknown> = {}) {
   const offer = offerFor(value, seen, offers);
@@ -317,9 +323,8 @@ export default function useShopifyChoice({enabled, conversationId, cardId, offer
 
   return {result, pending, error, errorSettled: !!error && settled, notice, hidden, choose, release, guard, setAside: setAsideFor(result, requestedGrade, seen.current, offers, certificateResults),
     offerKnown: !!offerFor(result, seen.current, offers),
-    // The listing as Pot last read it for this choice: still known after the panel releases the offer (60 s, a hidden
-    // tab), so the filters keep judging it rather than the older search row (review 2026-12-11, cardlog1).
-    lastRead: result.choice ? result.offer || (seen.current?.listing === listingKey(result.choice) ? seen.current.offer : null) : null,
+    // The listing as Pot knows it now (offerFor): what the filters judge, by the same rule as the buying checks.
+    lastRead: offerFor(result, seen.current, offers),
     restore: () => request("current"), recheck: () => bound("recheck"),
     confirm: async () => {
       const value = current.current;

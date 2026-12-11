@@ -19,14 +19,14 @@ const conversation = "11111111-1111-4111-8111-111111111111", choiceId = "2222222
 test("the panel shows a saved choice, a check in progress or its message even outside the filters", () => {
   const choice = {choice_id: choiceId, card_id: card.card_id, merchant_id: "m", product_id: "p", variant_id: "v"};
   const row = {shopify_catalog: {merchant_id: "m", product_id: "p", variant_id: "v"}};
-  assert.deepEqual(choicePanelView({}), {show: true, filteredOut: null});
-  assert.deepEqual(choicePanelView({choice, cardId: card.card_id}), {show: true, filteredOut: null});
-  assert.deepEqual(choicePanelView({filtered: true, showShopify: false}), {show: false, filteredOut: null}, "nothing to show");
-  assert.deepEqual(choicePanelView({filtered: true, showShopify: false, choice, cardId: card.card_id}), {show: true, filteredOut: "filters"});
-  assert.deepEqual(choicePanelView({filtered: true, choice, cardId: card.card_id, offers: [row], matchingOffers: []}), {show: true, filteredOut: "filters"});
-  assert.deepEqual(choicePanelView({filtered: true, choice, cardId: card.card_id, offers: [row], matchingOffers: [row]}), {show: true, filteredOut: null});
+  assert.deepEqual(choicePanelView({}), {show: true, filteredOut: null, refreshable: false});
+  assert.deepEqual(choicePanelView({choice, cardId: card.card_id}), {show: true, filteredOut: null, refreshable: false});
+  assert.deepEqual(choicePanelView({filtered: true, showShopify: false}), {show: false, filteredOut: null, refreshable: false}, "nothing to show");
+  assert.deepEqual(choicePanelView({filtered: true, showShopify: false, choice, cardId: card.card_id}), {show: true, filteredOut: "filters", refreshable: false});
+  assert.deepEqual(choicePanelView({filtered: true, choice, cardId: card.card_id, offers: [row], matchingOffers: []}), {show: true, filteredOut: "filters", refreshable: false});
+  assert.deepEqual(choicePanelView({filtered: true, choice, cardId: card.card_id, offers: [row], matchingOffers: [row]}), {show: true, filteredOut: null, refreshable: false});
   for (const active of [{pending: "select"}, {error: "This listing’s check is over a minute old."}, {busy: true}])
-    assert.deepEqual(choicePanelView({filtered: true, showShopify: false, ...active}), {show: true, filteredOut: null});
+    assert.deepEqual(choicePanelView({filtered: true, showShopify: false, ...active}), {show: true, filteredOut: null, refreshable: false});
 });
 
 async function savedController(t, {pending = false} = {}) {

@@ -16,16 +16,18 @@ const sameListing = (offer, choice) => offer?.shopify_catalog?.merchant_id === c
 
 function choicePanelView({choice = null, cardId = null, filtered = false, showShopify = true, offers = [], matchingOffers = [],
   freshOffer = null, inFilters = () => true, pending = false, error = "", busy = false}) {
-  let reason = null;
+  let reason = null, refreshable = false;
   if (choice) {
     if (cardId && choice.card_id !== cardId) reason = "other_card";
     else if (filtered && !showShopify) reason = "filters";
-    else if (freshOffer && !inFilters(freshOffer)) reason = "filters";
+    else if (freshOffer && !inFilters(freshOffer)) {reason = "filters"; refreshable = true;}
     else if (filtered && !matchingOffers.some(offer => sameListing(offer, choice)))
       reason = offers.some(offer => sameListing(offer, choice)) ? "filters" : "not_listed";
   }
   const active = !!choice || !!pending || !!error || !!busy;
-  return {show: (filtered ? showShopify : true) || active, filteredOut: reason};
+  // refreshable: the listing itself is outside the filters as Pot last knew it. Its price or title may have changed
+  // back since, so the panel offers to read it again, not only to change the filters (review 2026-12-11, verlog1).
+  return {show: (filtered ? showShopify : true) || active, filteredOut: reason, refreshable};
 }
 // Which card a choice saved for another card belongs to, as the shopper knows it: its name and number from the cards
 // Pot has shown them (current results, Watchlist). Unknown: null, and the note says only "another card"
@@ -33,12 +35,15 @@ function choicePanelView({choice = null, cardId = null, filtered = false, showSh
 // Name and number first; the set, printing and language follow only as far as needed to tell the saved card from the
 // open one. Two cards Pot can't tell apart get no name: the note says only "another card" (review 2026-12-11,
 // lastread1: a holo and a reverse holo of one card both read "Charizard ex 125/197").
-const LANGUAGES = {ja: "Japanese", en: "English", ko: "Korean", "zh-Hans": "Simplified Chinese", "zh-Hant": "Traditional Chinese"};
+const LANGUAGES = {ja: "Japanese", en: "English", ko: "Korean", "zh-Hans": "Simplified Chinese", "zh-Hant": "Traditional Chinese",
+  fr: "French", de: "German", es: "Spanish", it: "Italian", pt: "Portuguese"};
 const word = value => typeof value === "string" ? value.trim() : "";
 function cardParts(card) {
   if (!card || !word(card.name)) return [];
-  const code = typeof card.card_id === "string" ? card.card_id.split(":").slice(3).join(":") : "";
-  const printing = code.trim() ? require("./variantLabel.cjs").variantLabel(code) : "";
+  // Every part of the id after the number names the printing ("holo", "holo:promo"): each in words.
+  const {variantLabel} = require("./variantLabel.cjs");
+  const codes = typeof card.card_id === "string" ? card.card_id.split(":").slice(3).filter(code => code.trim()) : [];
+  const printing = codes.map(variantLabel).join(" ");
   return [[word(card.name), word(card.collector_number)].filter(Boolean).join(" "), word(card.set_code),
     printing, LANGUAGES[card.language] || word(card.language)];
 }
@@ -49,7 +54,9 @@ function savedCardLabel(choice, cards = [], openCard = null) {
   const saved = cardParts(card);
   if (!saved.length) return null;
   const open = openCard && openCard.card_id !== card.card_id ? cardParts(openCard) : [];
-  const at = saved.findIndex((part, i) => part && part !== open[i]);
+  // Text that differs only in letter case or width ("SV4a", "SV4A") reads the same to the shopper: no difference.
+  const same = (a, b) => typeof b === "string" && a.normalize("NFKC").toLowerCase() === b.normalize("NFKC").toLowerCase();
+  const at = saved.findIndex((part, i) => part && !same(part, open[i]));
   return at < 0 ? null : saved.slice(0, at + 1).filter(Boolean).join(" · ").slice(0, 120);
 }
 module.exports = {choicePanelView, savedCardLabel};

@@ -31,12 +31,12 @@ async function savedController(t) {
   await h.settle();
   void h.value.recheck();
   for (let i = 0; i < 20; i++) {await new Promise(r => setImmediate(r)); await h.settle();}
-  return {h, offer, props: state};
+  return {h, offer, props: state, hookProps: props};
 }
 
 // 1
 test("after the panel releases the offer, the listing as Pot last read it is still known; cleared, it is gone", async t => {
-  const {h, offer, props} = await savedController(t);
+  const {h, offer, props, hookProps} = await savedController(t);
   assert.equal(h.value.result.status, "selected");
   assert.equal(h.value.lastRead, h.value.result.offer);
   h.value.release(); await h.settle();
@@ -48,7 +48,9 @@ test("after the panel releases the offer, the listing as Pot last read it is sti
   for (let i = 0; i < 20; i++) {await new Promise(r => setImmediate(r)); await h.settle();}
   assert.equal(h.value.result.choice.version, 6);
   assert.equal(h.value.lastRead?.offer_id, offer.offer_id, "the same listing's last read, at whatever version");
-  // Another choice (another tab chose again): Pot hasn't read it, so nothing it read before decides.
+  // Another choice (another tab chose again): Pot hasn't read it, so nothing it read before decides (only a hub row
+  // would, and there is none here).
+  hookProps.offers = [];
   props.choiceId = "33333333-3333-4333-8333-333333333333"; props.version = 7; void h.value.restore();
   for (let i = 0; i < 20; i++) {await new Promise(r => setImmediate(r)); await h.settle();}
   assert.equal(h.value.result.choice.choice_id, props.choiceId);
@@ -188,4 +190,83 @@ test("a tool error is logged as one whatever form its flag takes; HTTP refusals 
   await server.query(search(), {card, now, fetchImpl: reply(response([product({id: "1"})]))});
   assert.deepEqual(reads(lines).map(line => [line.outcome, line.tool_error ?? line.http ?? line.reason]),
     [["provider_error", true], ["unavailable", 500], ["rate_limited", 429], ["refused", "body_not_json"]]);
+});
+
+// Readiness re-check on verlog1 (2026-12-11): the filters and the buying checks judged different reads after a version
+// move, and an older read outside the filters hid buying though a newer search row fitted.
+test("the newest of Pot's last read and the hub's row decides, for the filters and the buying checks alike", async t => {
+  const rows = normalizeCatalog({products: [product()]}, card, {now: Date.now()}).offers, row = rows[0];
+  const at = Date.now(), iso = ms => new Date(ms).toISOString();
+  const choice = version => ({choice_id: choiceId, version, conversation_id: conversation, card_id: card.card_id,
+    product_id: row.shopify_catalog.product_id, variant_id: row.shopify_catalog.variant_id, merchant_id: row.shopify_catalog.merchant_id,
+    fingerprint: null, candidate_fingerprint: null, observed_at: row.observed_at, selected_at: iso(at),
+    expires_at: iso(at + 1800000), retention_expires_at: iso(at + 86400000)});
+  const fp = await fingerprint(row);
+  const state = {version: 4, read: null};
+  const reply = (version, read) => ({schema: "pokemon.shopify-choice.v1", status: read ? "selected" : "needs_recheck", version, busy: false,
+    choice: {...choice(version), fingerprint: fp}, ...(read ? {offer: read, warnings: warnings(read)} : {})});
+  const props = {enabled: true, conversationId: conversation, cardId: card.card_id, offers: rows, requestedGrade: "10",
+    transport: async (_op, p) => p.action === "current" ? reply(state.version) : (state.version += 2, reply(state.version, state.read))};
+  const h = harness("shopper/useShopifyChoice.ts", {props}); t.after(() => h.dispose());
+  const settle = async () => {for (let i = 0; i < 20; i++) {await new Promise(r => setImmediate(r)); await h.settle();}};
+  await settle();
+  // A recheck reads the listing as sold, newer than the search row.
+  state.read = {...row, availability: "unavailable", observed_at: iso(Date.parse(row.observed_at) + 1000)};
+  void h.value.recheck(); await settle();
+  assert.equal(h.value.setAside?.section, "sold");
+  // Another tab moves the version on; the page keeps only the reference. Both checks still judge that read.
+  state.version += 3; void h.value.restore(); await settle();
+  assert.equal(h.value.result.offer, undefined);
+  assert.equal(h.value.lastRead.availability, "unavailable");
+  assert.equal(h.value.setAside?.section, "sold", "the buying checks judge the same read as the filters");
+  assert.equal(h.value.offerKnown, true);
+  // Refresh offers brings a newer search row: it now decides, for both.
+  const newer = {...row, observed_at: iso(Date.parse(row.observed_at) + 5000)};
+  props.offers = [newer]; h.render(); await h.settle();
+  assert.equal(h.value.lastRead, newer, "a newer search row beats an older read");
+  assert.equal(h.value.setAside, null);
+  // An older row doesn't.
+  props.offers = [row]; h.render(); await h.settle();
+  assert.equal(h.value.lastRead.availability, "unavailable");
+  // A row with no readable time never beats a read.
+  props.offers = [{...row, observed_at: "not a time"}]; h.render(); await h.settle();
+  assert.equal(h.value.lastRead.availability, "unavailable");
+});
+
+test("a listing Pot's read set aside offers Refresh this listing beside the filters note; one set aside otherwise doesn't", async t => {
+  const {choicePanelView} = require("../src/lib/pokemon/shopifyChoicePanel.cjs");
+  const {h} = await savedController(t);
+  const choice = h.value.result.choice, row = h.value.result.offer;
+  const base = {choice, cardId: card.card_id, filtered: true, offers: [row], matchingOffers: [row]};
+  assert.deepEqual(choicePanelView({...base, freshOffer: row, inFilters: () => false}), {show: true, filteredOut: "filters", refreshable: true});
+  assert.deepEqual(choicePanelView({...base, showShopify: false, freshOffer: row, inFilters: () => false}), {show: true, filteredOut: "filters", refreshable: false}, "Shopify left out");
+  assert.deepEqual(choicePanelView({...base, matchingOffers: []}), {show: true, filteredOut: "filters", refreshable: false}, "its search row is outside");
+  assert.deepEqual(choicePanelView({...base, cardId: "another", freshOffer: row, inFilters: () => false}), {show: true, filteredOut: "other_card", refreshable: false});
+  let rechecks = 0;
+  const controller = {...h.value, recheck: () => {rechecks++;}};
+  const refresh = ui => ui.find(n => n.type === "button" && [].concat(n.props.children).join("") === "Refresh this listing");
+  const shown = component("ShopifyBuyingPaths.tsx", {controller, filteredOut: "filters", refreshable: true}); t.after(() => shown.dispose());
+  assert.equal(refresh(shown).length, 1);
+  assert.equal(shown.find(n => n.type === "button" && /^(Buy from the store|Use Buy&Ship)/.test([].concat(n.props.children).join(""))).length, 0, "still no buying path");
+  refresh(shown)[0].props.onClick(); assert.equal(rechecks, 1);
+  const plain = component("ShopifyBuyingPaths.tsx", {controller, filteredOut: "filters"}); t.after(() => plain.dispose());
+  assert.equal(refresh(plain).length, 0);
+  const otherCard = component("ShopifyBuyingPaths.tsx", {controller, filteredOut: "other_card", refreshable: true}); t.after(() => otherCard.dispose());
+  assert.equal(refresh(otherCard).length, 0);
+  const expired = component("ShopifyBuyingPaths.tsx", {controller: {...controller, result: {...controller.result, status: "expired"}}, filteredOut: "filters", refreshable: true}); t.after(() => expired.dispose());
+  assert.equal(refresh(expired).length, 0, "an expired choice can't be read again");
+});
+
+test("the card label names languages, every printing part, and ignores letter case", () => {
+  const holo = {card_id: "fr:SYN1:4/9:holo", name: "Synthetic A", collector_number: "4/9", set_code: "SYN1", language: "fr"};
+  const label = (saved, open) => savedCardLabel({card_id: saved.card_id}, [open, saved], open);
+  assert.equal(label(holo, {...holo, card_id: "en:SYN1:4/9:holo", language: "en"}), "Synthetic A 4/9 · SYN1 · Holo · French");
+  for (const [code, name] of [["de", "German"], ["es", "Spanish"], ["it", "Italian"], ["pt", "Portuguese"]])
+    assert.equal(label({...holo, card_id: code + ":SYN1:4/9:holo", language: code}, holo), "Synthetic A 4/9 · SYN1 · Holo · " + name);
+  assert.equal(label({...holo, card_id: "fr:SYN1:4/9:holo:promo"}, holo), "Synthetic A 4/9 · SYN1 · Holo Promo");
+  assert.equal(label({...holo, card_id: "fr:SYN1:4/9:holo:"}, {...holo, card_id: "fr:SYN1:4/9:reverse"}), "Synthetic A 4/9 · SYN1 · Holo", "an empty part is no part");
+  assert.equal(label({...holo, card_id: "fr:SYN1:4/9:holo:x", set_code: "syn1"}, {...holo, card_id: "fr:SYN1:4/9:reverse"}), "Synthetic A 4/9 · syn1 · Holo X", "a case-only set isn't the difference");
+  assert.equal(label({...holo, card_id: "fr:SYN1:4/9:holo:y", name: "SYNTHETIC a"}, holo), "SYNTHETIC a 4/9 · SYN1 · Holo Y", "a case-only name isn't the difference");
+  assert.equal(label({...holo, card_id: "fr:SYN1:4/9:HOLO"}, holo), null, "a case-only printing code reads the same");
+  assert.equal(label({...holo, card_id: "fr:ＳＹＮ1:4/9:holo:z", set_code: "ＳＹＮ1"}, holo), "Synthetic A 4/9 · ＳＹＮ1 · Holo Z", "full-width letters read the same");
 });
