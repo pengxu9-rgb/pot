@@ -20,7 +20,9 @@ export default function ShopifyBuyingPaths({controller, disabled = false}: {
   const [country, setCountry] = useState("HK"), [state, setState] = useState("");
   const [copyStatus, setCopyStatus] = useState("");
   const choice = result.choice, offer = result.offer;
-  const busy = disabled || !!pending || result.busy || hidden || !!error;
+  // An error the hook has moved past (the read-again has the server's version, or a choose Pot declined) leaves the
+  // panel usable; any other error waits for Reopen saved listing. Hand-made controllers carry no errorSettled.
+  const busy = disabled || !!pending || result.busy || hidden || !!error && !controller.errorSettled;
   const confirmation = result.status === "needs_confirmation";
   const expired = result.status === "expired" || !!choice && Date.parse(choice.expires_at) <= Date.now();
   const needsRecheck = !offer || expired;
@@ -32,12 +34,15 @@ export default function ShopifyBuyingPaths({controller, disabled = false}: {
   // The panel sits above the listings. A choice made further down the sheet would otherwise open out of view and
   // read as the button doing nothing, so bring the panel to the top of the sheet when the shopper chooses a listing.
   const panel = useRef<HTMLElement>(null), heading = useRef<HTMLHeadingElement>(null);
+  // A choose Pot declined shows its reason here: bring the panel into view for it too, once per notice.
+  const notice = controller.notice || 0, shownNotice = useRef(notice);
   useEffect(() => {
-    if (pending !== "select") return;
+    const fresh = notice !== shownNotice.current; shownNotice.current = notice;
+    if (pending !== "select" && !fresh) return;
     const reduced = typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     panel.current?.scrollIntoView?.({block: "start", behavior: reduced ? "auto" : "smooth"});
     heading.current?.focus({preventScroll: true});
-  }, [pending]);
+  }, [pending, notice]);
   const destination = {country, ...(country === "US" ? {state} : {})};
   function follow(event: {preventDefault: () => void}, action: "review" | "direct" | "bns" = "review") {
     if (!controller.guard(result, action, destination)) event.preventDefault();

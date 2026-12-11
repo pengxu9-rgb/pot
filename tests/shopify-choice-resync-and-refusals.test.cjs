@@ -104,7 +104,10 @@ test("a failed read of the saved choice is not read again, and a failed read-aga
   assert.equal(h.value.error, COULD_NOT);
   assert.deepEqual(calls.map(c => c.action), ["current"], "no loop on a failed current read");
   await h.value.choose(offer); await h.settle();
-  assert.equal(h.value.error, COULD_NOT);
+  // The page never read the server's version, so the choice is refused as a conflict; the read-again failed too, so
+  // the text asks for Reopen and the panel stays blocked.
+  assert.equal(h.value.error, "Your choice changed in another tab or check. Reopen the saved listing, then try again.");
+  assert.equal(h.value.errorSettled, false);
   assert.deepEqual(calls.map(c => c.action), ["current", "select", "current"]);
 });
 

@@ -37,11 +37,30 @@ const EMPTY: ShopifyChoiceResponse = {schema: "pokemon.shopify-choice.v1", statu
 export const SET_ASIDE_TEXT = "This listing doesn’t fit your search now. Pot won’t choose it, check out or prepare Buy&Ship details for it.";
 // Shopify's catalog can no longer find the exact listing (live 2026-12-11: search still showed it). Say that, not "could not be checked".
 export const LISTING_GONE_TEXT = "Shopify can’t find this exact listing right now, so Pot won’t use it. Refresh offers, or pick another listing.";
+// Each refusal says what happened and what to do next; only an unknown failure is "could not be checked" (review
+// 2026-12-11: a version conflict, a sold listing and a changed listing all said "could not be checked").
+export const CHOICE_ERROR_TEXT: Record<string, string> = {
+  shopify_choice_set_aside: SET_ASIDE_TEXT,
+  shopify_listing_unavailable: LISTING_GONE_TEXT,
+  shopify_choice_version_conflict: "Your choice changed in another tab or check. Reopen the saved listing, then try again.",
+  shopify_choice_busy: "Another check of this choice is still running. Try again once it finishes.",
+  logical_turn_in_progress: "A price check is running in this chat. Try again once it finishes.",
+  shopify_choice_expired: "This choice’s check is too old. Refresh this listing, then try again.",
+  shopify_choice_evidence_expired: "This listing’s check is too old. Refresh offers, then choose it again.",
+  shopify_choice_offer_unavailable: "Shopify doesn’t confirm this listing’s stock and price right now. Refresh offers, or pick another listing.",
+  shopify_choice_identity_changed: "The store changed this listing’s product, seller or variant. Refresh offers and choose it again.",
+  shopify_listing_changed: "The store changed this listing’s product, seller or variant. Refresh offers and choose it again.",
+  shopify_product_changed: "The store changed this listing’s product, seller or variant. Refresh offers and choose it again.",
+  shopify_choice_identity_conflict: "This listing doesn’t match the card you’re shopping for. Pick another listing.",
+  shopify_buying_disabled: "Buying from Shopify isn’t turned on for this preview.",
+};
+// Once the read-again has the server's version, a version conflict needs no Reopen: say so.
+export const VERSION_RECOVERED_TEXT = "Your choice changed in another tab or check. Pot has read it again; try once more.";
+export const UNKNOWN_CHOICE_ERROR = "This choice could not be checked. Reopen the saved choice or try again explicitly.";
 export function choiceError(failure: unknown) {
   const {code, retryAfter} = (failure || {}) as {code?: unknown; retryAfter?: unknown};
-  if (code === "shopify_choice_set_aside") return SET_ASIDE_TEXT;
-  if (code === "shopify_listing_unavailable") return LISTING_GONE_TEXT;
-  if (code !== "shopify_rate_limited") return "This choice could not be checked. Reopen the saved choice or try again explicitly.";
+  if (typeof code === "string" && Object.hasOwn(CHOICE_ERROR_TEXT, code)) return CHOICE_ERROR_TEXT[code];
+  if (code !== "shopify_rate_limited") return UNKNOWN_CHOICE_ERROR;
   const wait = Number.isSafeInteger(retryAfter) && (retryAfter as number) > 0 && (retryAfter as number) <= 3600 ? retryAfter as number : 0;
   const when = !wait ? "in a minute" : wait < 90 ? `in about ${wait} seconds` : `in about ${Math.ceil(wait / 60)} minutes`;
   return `Shopify is limiting listing checks right now. Your choice is saved; reopen it and check again ${when}.`;
@@ -52,6 +71,11 @@ export function choiceError(failure: unknown) {
 // Live check (2026-12-09): the hub said "This choice could not be checked" right after Check now on the Watchlist.
 export const BUSY_RETRY_MS = 3000, BUSY_RETRIES = 15;
 export const STILL_BUSY_TEXT = "Your saved Shopify choice can be reopened once the current check finishes.";
+// The hub's store button shows for every Shopify row that fits; when Pot won't choose it, say why rather than do
+// nothing (review 2026-12-11: after a minute on the page the button silently did nothing).
+export const CHOOSE_STALE_TEXT = "This listing’s check is over a minute old. Refresh offers, then choose it again.";
+export const CHOOSE_UNAVAILABLE_TEXT = "Shopify doesn’t report this listing as available, so Pot won’t choose it. Refresh offers to check again.";
+export const CHOOSE_BUSY_TEXT = "Your saved choice is still being checked. Try again in a moment.";
 
 export default function useShopifyChoice({enabled, conversationId, cardId, offers = [], requestedGrade = "", certificateResults = {}, transport = pokemonApi}: {
   enabled: boolean;
@@ -66,6 +90,15 @@ export default function useShopifyChoice({enabled, conversationId, cardId, offer
   const [result, setResult] = useState<ShopifyChoiceResponse>(EMPTY);
   const [pending, setPending] = useState("");
   const [error, setError] = useState("");
+  // An error the panel can move past: the read-again has the server's version, or nothing changed on the server
+  // (a choose Pot declined). The message stays; the panel's buttons work (review 2026-12-11: after the read-again the
+  // buttons stayed disabled until Reopen saved listing).
+  const [settled, setSettled] = useState(false);
+  // Counts the choose notices, so the panel can bring itself into view for one.
+  const [notice, setNotice] = useState(0);
+  const lastCode = useRef<unknown>(null);
+  function showError(text: string, code: unknown = null) {lastCode.current = code; setSettled(false); setError(text);}
+  function showNotice(text: string) {setSettled(true); setError(text); setNotice(n => n + 1);}
   const [hidden, setHidden] = useState(false);
   const current = useRef(result), generation = useRef(0), flight = useRef<AbortController | null>(null);
   const running = useRef(""), selecting = useRef("");
@@ -124,16 +157,19 @@ export default function useShopifyChoice({enabled, conversationId, cardId, offer
         show(referenceOnly(value));
         setHidden(true); release(); return;
       }
-      busyTries.current = 0;
       show(value);
+      // A saved choice another tab's action still holds: read it again until it's free (or the tries run out), not
+      // once. The server lets such a hold lapse within 40 s (review 2026-12-11: the page could stay busy after that).
+      if (action === "current" && value.busy) readLater(ctx.conversationId!);
+      else busyTries.current = 0;
     } catch (failure) {
       if (mine !== generation.current || controller.signal.aborted) return;
       if (action !== "current") resyncAfter = true;
       if (action === "current" && (failure as {code?: unknown})?.code === "logical_turn_in_progress") {
-        if (!readLater(ctx.conversationId!)) setError(STILL_BUSY_TEXT);
+        if (!readLater(ctx.conversationId!)) showError(STILL_BUSY_TEXT);
         return;
       }
-      setError(choiceError(failure));
+      showError(choiceError(failure), (failure as {code?: unknown})?.code);
     } finally {
       if (mine === generation.current) {running.current = ""; selecting.current = ""; setPending("");}
     }
@@ -166,6 +202,9 @@ export default function useShopifyChoice({enabled, conversationId, cardId, offer
       if (mine !== generation.current || running.current || !now.enabled || now.conversationId !== conversation) return;
       if (value.choice && value.choice.conversation_id !== conversation) return;
       show(referenceOnly(value));
+      // The page now carries the server's version: the error stays shown, and the panel can act again.
+      if (lastCode.current === "shopify_choice_version_conflict") setError(VERSION_RECOVERED_TEXT);
+      setSettled(true);
       // Another tab's action still holds the choice: choosing waits while it's busy, so read it again once that ends
       // (review 2026-12-10: the hub's choose buttons otherwise did nothing, silently).
       if (value.busy) readLater(conversation);
@@ -198,11 +237,18 @@ export default function useShopifyChoice({enabled, conversationId, cardId, offer
   async function choose(offer: Offer) {
     const ctx = context.current, now = Date.now(), evidence = offer.shopify_catalog;
     if (document.visibilityState === "hidden") {setHidden(true); release(); return;}
-    if (!ctx.enabled || !ctx.conversationId || current.current.busy || !ctx.cardId || offer.source !== "shopify" || offer.card_id !== ctx.cardId || !evidence) return;
+    if (!ctx.enabled || !ctx.conversationId || !ctx.cardId || offer.source !== "shopify" || offer.card_id !== ctx.cardId || !evidence) return;
+    if (current.current.busy) {
+      showNotice(CHOOSE_BUSY_TEXT);
+      if (!busyRetry.current && !running.current) readLater(ctx.conversationId);
+      return;
+    }
     const live = ctx.offers.find(row => row.offer_id === offer.offer_id && row.shopify_catalog?.merchant_id === evidence.merchant_id && row.shopify_catalog?.product_id === evidence.product_id && row.shopify_catalog?.variant_id === evidence.variant_id);
-    if (!live || live !== offer || !Number.isFinite(Date.parse(offer.fresh_until || "")) || Date.parse(offer.fresh_until!) <= now) return;
+    if (!live || live !== offer) return;
+    if (!Number.isFinite(Date.parse(offer.fresh_until || "")) || Date.parse(offer.fresh_until!) <= now) {showNotice(CHOOSE_STALE_TEXT); return;}
     const section = comparisonAssessment(offer, ctx.cardId, now, ctx.certificateResults[offer.offer_id], ctx.requestedGrade).section;
-    if (section === "excluded" || section === "sold" || offer.availability !== "available") return;
+    if (section === "excluded" || section === "sold") {showNotice(SET_ASIDE_TEXT); return;}
+    if (offer.availability !== "available") {showNotice(CHOOSE_UNAVAILABLE_TEXT); return;}
     if (running.current === "select" && selecting.current === offer.offer_id) return;
     stopBusyRetry();
     const mine = ++generation.current;
@@ -215,7 +261,7 @@ export default function useShopifyChoice({enabled, conversationId, cardId, offer
       await request("select", {choice_id: previous?.choice_id || null, version: current.current.version, card_id: ctx.cardId,
         product_id: evidence.product_id, variant_id: evidence.variant_id, merchant_id: evidence.merchant_id, expected_fingerprint: expected}, true);
     } catch {
-      if (mine === generation.current) {running.current = ""; selecting.current = ""; setPending(""); setError("This offer could not be bound to a choice. Read it again before choosing.");}
+      if (mine === generation.current) {running.current = ""; selecting.current = ""; setPending(""); showError("This offer could not be bound to a choice. Read it again before choosing.");}
     }
   }
 
@@ -238,7 +284,7 @@ export default function useShopifyChoice({enabled, conversationId, cardId, offer
     return () => clearTimeout(timer);
   }, [result, release]);
 
-  return {result, pending, error, hidden, choose, release, guard, setAside: setAsideFor(result, requestedGrade, seen.current, offers, certificateResults),
+  return {result, pending, error, errorSettled: !!error && settled, notice, hidden, choose, release, guard, setAside: setAsideFor(result, requestedGrade, seen.current, offers, certificateResults),
     offerKnown: !!offerFor(result, seen.current, offers),
     restore: () => request("current"), recheck: () => bound("recheck"),
     confirm: async () => {
@@ -247,7 +293,7 @@ export default function useShopifyChoice({enabled, conversationId, cardId, offer
       try {
         const mine = generation.current, expected = await fingerprint(value.offer);
         if (mine === generation.current && current.current === value) return bound("confirm", {expected_fingerprint: expected});
-      } catch {setError("Read the selected offer again before confirming its changes.");}
+      } catch {showError("Read the selected offer again before confirming its changes.");}
     },
     // A set-aside or unread choice asks the server for no checkout link or Buy&Ship details; a recheck reads it again.
     direct: () => buyingBlocked() ? undefined : bound("direct"),
