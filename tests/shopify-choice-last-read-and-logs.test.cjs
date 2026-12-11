@@ -105,6 +105,7 @@ test("the another-card note names the card when Pot has shown it, and says only 
   assert.equal(label(holo, japanese), "Synthetic A 4/9 · SYN1 · Holo · English");
   assert.equal(label(holo, {...holo, card_id: "en:syn1:4/9:holo"}), null, "nothing tells them apart");
   assert.equal(label(unknown, reverse), null, "a printing the saved card doesn't report tells nothing apart");
+  assert.equal(label({...unknown, card_id: "en:SYN1:4/9: "}, reverse), null, "a blank printing is no printing");
   assert.equal(label({...unknown, card_id: "ja:SYN1:4/9", language: "ja"}, reverse), "Synthetic A 4/9 · SYN1 · Japanese", "a missing part is skipped, not the end");
   assert.equal(savedCardLabel({card_id: holo.card_id}, [holo], null), "Synthetic A 4/9", "no open card: name and number");
   const {h} = await savedController(t);
@@ -172,7 +173,8 @@ test("every exact or product read Pot doesn't use logs one line: listing missing
   lines.length = 0;
   server.logRefused("search_catalog", new TypeError("synthetic-cards.example.org broke"), 0, () => 5);
   await assert.rejects(server.query(search(), {card, now, fetchImpl: stopsWith("ECONNRESET")}));
-  assert.deepEqual(reads(lines).map(line => [line.outcome, line.reason]), [["failed", "internal"], ["failed", "network"]]);
+  await assert.rejects(server.query(search(), {card, now, fetchImpl: async () => {throw new TypeError("fetch failed");}}), TypeError);
+  assert.deepEqual(reads(lines).map(line => [line.outcome, line.reason]), [["failed", "internal"], ["failed", "network"], ["failed", "network"]]);
   assert.doesNotMatch(lines.join(), /example|broke/);
 });
 

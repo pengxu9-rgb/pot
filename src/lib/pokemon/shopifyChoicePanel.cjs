@@ -38,9 +38,9 @@ const word = value => typeof value === "string" ? value.trim() : "";
 function cardParts(card) {
   if (!card || !word(card.name)) return [];
   const code = typeof card.card_id === "string" ? card.card_id.split(":").slice(3).join(":") : "";
-  const printing = code ? require("./variantLabel.cjs").variantLabel(code) : "";
+  const printing = code.trim() ? require("./variantLabel.cjs").variantLabel(code) : "";
   return [[word(card.name), word(card.collector_number)].filter(Boolean).join(" "), word(card.set_code),
-    printing === "Not reported" ? "" : printing, LANGUAGES[card.language] || word(card.language)];
+    printing, LANGUAGES[card.language] || word(card.language)];
 }
 // The saved card's parts up to the first one it names that the open card doesn't share. A part the saved card lacks
 // tells the shopper nothing, so it never ends the label.
