@@ -43,6 +43,18 @@ function logRefused(tool,error,started,now){
  try{console.warn(JSON.stringify({kind:'shopify_catalog_read',tool,outcome:'refused',reason:READ_REFUSALS.includes(error.reason)?error.reason:'unknown',
   duration_ms:Math.max(0,now()-started)}));}catch{}
 }
+// A read that never got an answer: the request or its body failed, timed out, or the shopper's request was stopped.
+// Before this, a failed read left only a 503 with no reason (review 2026-12-11, panel1). Fixed words, never the error.
+function logFailure(tool,signal,c,started,now){
+ const reason=signal?.aborted?'caller_aborted':c?.aborted?'timeout':'network';
+ try{console.warn(JSON.stringify({kind:'shopify_catalog_read',tool,outcome:'failed',reason,duration_ms:Math.max(0,now()-started)}));}catch{}
+}
+// Shopify answered 200 with a JSON-RPC error or a tool error: only its numeric code, never its message or body.
+function logProviderError(tool,result,started,now){
+ const code=result?.error?.code;
+ try{console.warn(JSON.stringify({kind:'shopify_catalog_read',tool,outcome:'provider_error',rpc_code:Number.isSafeInteger(code)?code:null,
+  tool_error:result?.result?.isError===true,duration_ms:Math.max(0,now()-started)}));}catch{}
+}
 // A search that left malformed rows out: how many, by check, as fixed words. Never ids, titles or bodies.
 function logSkipped(tool,counts,started,now){
  const skipped={};
@@ -72,10 +84,14 @@ async function readCatalog(catalog,{signal,fetchImpl=fetch,clock=Date.now}={}){
  // Documented keyless mode with our registered profile, not a sample profile,
  // token fallback, saved beauty catalog or merchant-URL fetch. One read only.
  const started=clock(),tool=catalog.id?'get_product':'search_catalog';
- const response=await fetchImpl(ENDPOINT,{method:'POST',redirect:'error',cache:'no-store',credentials:'omit',signal:c,headers:{'Content-Type':'application/json',Accept:'application/json'},body:JSON.stringify({jsonrpc:'2.0',method:'tools/call',id:1,params:{name:tool,arguments:{meta:{'ucp-agent':{profile:PROFILE}},catalog}}})});
+ let response,result;
+ try{response=await fetchImpl(ENDPOINT,{method:'POST',redirect:'error',cache:'no-store',credentials:'omit',signal:c,headers:{'Content-Type':'application/json',Accept:'application/json'},body:JSON.stringify({jsonrpc:'2.0',method:'tools/call',id:1,params:{name:tool,arguments:{meta:{'ucp-agent':{profile:PROFILE}},catalog}}})});}
+ catch(error){logFailure(tool,signal,c,started,clock);throw error;}
  if(!response.ok)logRefusal(tool,response,started,clock);
- const result=await readJson(response,c);c.throwIfAborted();
- if(result.error||result.result?.isError)fail('shopify_unavailable');
+ // Our own refusals (a code string) are logged by their caller; a body that stops or a timeout is logged here.
+ try{result=await readJson(response,c);c.throwIfAborted();}
+ catch(error){if(typeof error?.code!=='string')logFailure(tool,signal,c,started,clock);throw error;}
+ if(result.error||result.result?.isError){logProviderError(tool,result,started,clock);fail('shopify_unavailable');}
  let sc=result.result?.structuredContent;
  if(!sc){try{const content=result.result?.content;if(!Array.isArray(content)||content.length!==1||content[0].type!=='text')fail('invalid_commerce_response');sc=JSON.parse(content[0].text);}catch{fail('invalid_commerce_response',{reason:'content_shape'});}}
  return sc;

@@ -1,11 +1,30 @@
 "use strict";
-// Where the Shopify buying panel shows. The filters (grade, market, a graded scope) hide it when the saved listing is
-// outside them, but a choice in progress, its message, or a saved choice always shows: otherwise the hub's store
-// button seemed to do nothing, and "Review selected Shopify offer" opened a sheet with no way to review or clear the
-// choice (review 2026-12-11). A saved listing outside the filters still doesn't continue: the panel then shows only a
-// note, the check's progress and messages, and Clear choice (ShopifyBuyingPaths, filteredOut).
-function choicePanelView({filtersShow, choice, pending, error, busy}) {
+// Where the Shopify buying panel shows, and whether its saved listing may continue here. A choice in progress, its
+// message, or a saved choice always shows: otherwise the hub's store button seemed to do nothing, and "Review selected
+// Shopify offer" opened a sheet with no way to review or clear the choice (review 2026-12-11). A saved listing that
+// doesn't fit what the shopper is looking at doesn't continue: the panel then shows only a note saying why, the
+// check's progress and messages, and Clear choice (ShopifyBuyingPaths, filteredOut).
+//
+// Why a saved listing is set aside, checked in this order (review 2026-12-11, panel1):
+// - other_card: it was saved for another card than the one open now.
+// - filters: the filters leave Shopify out; or the listing as Pot last read it (a recheck can show a new title and
+//   grade) is outside them; or the search row for it is outside them.
+// - not_listed: the filters or a graded scope are set, and the current offers don't list it at all (the search is
+//   still running, failed, or no longer finds it), so Pot can't tell whether it fits.
+const sameListing = (offer, choice) => offer?.shopify_catalog?.merchant_id === choice.merchant_id &&
+  offer.shopify_catalog?.product_id === choice.product_id && offer.shopify_catalog?.variant_id === choice.variant_id;
+
+function choicePanelView({choice = null, cardId = null, filtered = false, showShopify = true, offers = [], matchingOffers = [],
+  freshOffer = null, inFilters = () => true, pending = false, error = "", busy = false}) {
+  let reason = null;
+  if (choice) {
+    if (cardId && choice.card_id !== cardId) reason = "other_card";
+    else if (filtered && !showShopify) reason = "filters";
+    else if (freshOffer && !inFilters(freshOffer)) reason = "filters";
+    else if (filtered && !matchingOffers.some(offer => sameListing(offer, choice)))
+      reason = offers.some(offer => sameListing(offer, choice)) ? "filters" : "not_listed";
+  }
   const active = !!choice || !!pending || !!error || !!busy;
-  return {show: filtersShow || active, filteredOut: !filtersShow && !!choice};
+  return {show: (filtered ? showShopify : true) || active, filteredOut: reason};
 }
-module.exports={choicePanelView};
+module.exports = {choicePanelView};
