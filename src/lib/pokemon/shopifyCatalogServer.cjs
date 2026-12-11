@@ -43,6 +43,12 @@ function logRefused(tool,error,started,now){
  try{console.warn(JSON.stringify({kind:'shopify_catalog_read',tool,outcome:'refused',reason:READ_REFUSALS.includes(error.reason)?error.reason:'unknown',
   duration_ms:Math.max(0,now()-started)}));}catch{}
 }
+// A search that left malformed rows out: how many, by check, as fixed words. Never ids, titles or bodies.
+function logSkipped(tool,counts,started,now){
+ const skipped={};
+ for(const [reason,count]of Object.entries(counts))if(READ_REFUSALS.includes(reason)&&Number.isSafeInteger(count)&&count>0)skipped[reason]=count;
+ try{console.warn(JSON.stringify({kind:'shopify_catalog_read',tool,outcome:'rows_skipped',skipped,duration_ms:Math.max(0,now()-started)}));}catch{}
+}
 function enabled(env=process.env){
  if(env.POKEMON_SHOPIFY_CATALOG_ENABLED===undefined||env.POKEMON_SHOPIFY_CATALOG_ENABLED==="false")return false;
  if(env.POKEMON_SHOPIFY_CATALOG_ENABLED!=="true")fail('invalid_shopify_configuration');
@@ -84,9 +90,11 @@ async function query(p,{card,signal,fetchImpl=fetch,now=Date.now(),clock=Date.no
  const started=clock(),tool=catalog.id?'get_product':'search_catalog';
  try{
   const sc=await readCatalog(catalog,{signal,fetchImpl,clock});
-  const value=normalizeCatalog(sc,card,{now,detail,product,cardNames:shopifyCardNames(card.name)});
+  let skipped=null;
+  const value=normalizeCatalog(sc,card,{now,detail,product,cardNames:shopifyCardNames(card.name),onSkip:counts=>{skipped=counts;}});
   try{require('./commerceContract.cjs').validateCommerceResponse('research',value);}
   catch(error){if(error&&typeof error==='object'&&!error.reason)error.reason='response_contract';throw error;}
+  if(skipped)logSkipped(tool,skipped,started,clock);
   return value;
  }catch(error){logRefused(tool,error,started,clock);throw error;}
 }
