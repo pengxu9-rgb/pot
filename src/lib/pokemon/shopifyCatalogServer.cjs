@@ -31,6 +31,13 @@ function logRefusal(tool,response,started,now){
   rate_limit_headers:[...(response.headers?.keys?.()||[])].filter(k=>/ratelimit|rate-limit|retry/i.test(k)).sort().slice(0,8),
   duration_ms:Math.max(0,now()-started)}));}catch{}
 }
+// One line per catalog response Pot refuses: which tool and which check, as a fixed word. Never ids, titles or bodies.
+const READ_REFUSALS=[...require('./shopifyCatalog.cjs').REFUSALS,'body_over_limit','body_not_json','content_shape','response_contract'];
+function logRefused(tool,error,started,now){
+ if(error?.code!=='invalid_commerce_response')return;
+ try{console.warn(JSON.stringify({kind:'shopify_catalog_read',tool,outcome:'refused',reason:READ_REFUSALS.includes(error.reason)?error.reason:'unknown',
+  duration_ms:Math.max(0,now()-started)}));}catch{}
+}
 function enabled(env=process.env){
  if(env.POKEMON_SHOPIFY_CATALOG_ENABLED===undefined||env.POKEMON_SHOPIFY_CATALOG_ENABLED==="false")return false;
  if(env.POKEMON_SHOPIFY_CATALOG_ENABLED!=="true")fail('invalid_shopify_configuration');
@@ -43,9 +50,9 @@ async function readJson(response,signal){
  if(!response.ok)fail('shopify_unavailable');
  const reader=response.body?.getReader();if(!reader)fail('shopify_unavailable');
  let length=0;const parts=[];
- try{for(;;){signal.throwIfAborted();const r=await reader.read();signal.throwIfAborted();if(r.done)break;length+=r.value.byteLength;if(length>2097152){void reader.cancel();fail('invalid_commerce_response');}parts.push(r.value);}}
+ try{for(;;){signal.throwIfAborted();const r=await reader.read();signal.throwIfAborted();if(r.done)break;length+=r.value.byteLength;if(length>2097152){void reader.cancel();fail('invalid_commerce_response',{reason:'body_over_limit'});}parts.push(r.value);}}
  finally{reader.releaseLock();}
- try{return JSON.parse(Buffer.concat(parts).toString('utf8'));}catch{fail('invalid_commerce_response');}
+ try{return JSON.parse(Buffer.concat(parts).toString('utf8'));}catch{fail('invalid_commerce_response',{reason:'body_not_json'});}
 }
 async function readCatalog(catalog,{signal,fetchImpl=fetch,clock=Date.now}={}){
  const c=AbortSignal.any([...(signal?[signal]:[]),AbortSignal.timeout(20000)]);c.throwIfAborted();
@@ -59,7 +66,7 @@ async function readCatalog(catalog,{signal,fetchImpl=fetch,clock=Date.now}={}){
  const result=await readJson(response,c);c.throwIfAborted();
  if(result.error||result.result?.isError)fail('shopify_unavailable');
  let sc=result.result?.structuredContent;
- if(!sc){try{const content=result.result?.content;if(!Array.isArray(content)||content.length!==1||content[0].type!=='text')fail('invalid_commerce_response');sc=JSON.parse(content[0].text);}catch{fail('invalid_commerce_response');}}
+ if(!sc){try{const content=result.result?.content;if(!Array.isArray(content)||content.length!==1||content[0].type!=='text')fail('invalid_commerce_response');sc=JSON.parse(content[0].text);}catch{fail('invalid_commerce_response',{reason:'content_shape'});}}
  return sc;
 }
 async function query(p,{card,signal,fetchImpl=fetch,now=Date.now(),clock=Date.now}={}){
@@ -69,9 +76,13 @@ async function query(p,{card,signal,fetchImpl=fetch,now=Date.now(),clock=Date.no
  const english=card.language==='en'?englishMarketCoordinates(card):null;
  const query=english?[card.name,english.release,english.number,grade&&`PSA ${grade}`].filter(Boolean).join(' ').slice(0,240):cardResearchQuery(card,grade?`PSA ${grade}`:'');
  const catalog=detail?{id:detail.variant_id}:product?{id:product.product_id}:{query,pagination:{limit:20}};
- const sc=await readCatalog(catalog,{signal,fetchImpl,clock});
- const value=normalizeCatalog(sc,card,{now,detail,product,cardNames:shopifyCardNames(card.name)});
- require('./commerceContract.cjs').validateCommerceResponse('research',value);
- return value;
+ const started=clock(),tool=catalog.id?'get_product':'search_catalog';
+ try{
+  const sc=await readCatalog(catalog,{signal,fetchImpl,clock});
+  const value=normalizeCatalog(sc,card,{now,detail,product,cardNames:shopifyCardNames(card.name)});
+  try{require('./commerceContract.cjs').validateCommerceResponse('research',value);}
+  catch(error){if(error&&typeof error==='object'&&!error.reason)error.reason='response_contract';throw error;}
+  return value;
+ }catch(error){logRefused(tool,error,started,clock);throw error;}
 }
-module.exports={enabled,query,readCatalog,ENDPOINT,PROFILE};
+module.exports={enabled,query,readCatalog,ENDPOINT,PROFILE,READ_REFUSALS};

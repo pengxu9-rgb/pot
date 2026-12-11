@@ -5,7 +5,11 @@
 const SOURCE="shopify",TTL=60000,MAX_OFFERS=60,SCHEMA="pokemon.shopify-evidence.v1";
 const FIELDS=["language","set_code","collector_number","finish","edition"];
 const {readTitle,printingTarget,compareTitle,gradeClaim,titleCertificate}=require("./titleClaims.cjs");
-const fail=(code="invalid_commerce_response")=>{throw Object.assign(Error(code),{code});};
+// A refused catalog response names which check refused it, as one fixed word (REFUSALS), for the server's diagnostic
+// line; the caller still sees only invalid_commerce_response. Live check (2026-12-10): one listing's every re-read was
+// refused, and nothing said which check.
+const REFUSALS=["products_shape","product_id","variants_shape","variants_over_limit","variant_id","variant_title","seller_id","listing_url","seller_url","listing_host_mismatch","duplicate_variant","price_shape"];
+const fail=(code="invalid_commerce_response",reason)=>{throw Object.assign(Error(code),{code},REFUSALS.includes(reason)?{reason}:{});};
 const text=(v,n=2048)=>typeof v==="string"&&v.trim().length>0&&v.length<=n&&!/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(v);
 const clean=(v,n=2048)=>text(v,n)?v.trim():null;
 const variantId=v=>typeof v==="string"&&/^gid:\/\/shopify\/ProductVariant\/[0-9]{1,24}$/.test(v);
@@ -126,28 +130,34 @@ function identity(card,title,url,stamp,reference){
 }
 function normalizeCatalog(sc,card,{now=Date.now(),detail=null,product=null,cardNames=[]}={}){
  const ps=Array.isArray(sc?.products)?sc.products:sc?.product?[sc.product]:null;
- if(!ps||ps.length>50||!text(card?.card_id,240)||detail&&product)fail();
+ if(!text(card?.card_id,240)||detail&&product)fail();
+ if(!ps||ps.length>50)fail(undefined,"products_shape");
  if(product&&(ps.length!==1||ps[0].id!==product.product_id))fail("shopify_product_changed");
  const names=[...new Set([card.name,...cardNames].map(relevanceText).filter(Boolean))];
  const stamp=new Date(now).toISOString(),until=new Date(now+TTL).toISOString(),offers=[],seen=new Set();
  for(const p of ps){
-  if(!productId(p.id)||!Array.isArray(p.variants)||p.variants.length>250)fail();
+  if(!productId(p.id))fail(undefined,"product_id");
+  if(!Array.isArray(p.variants))fail(undefined,"variants_shape");
+  if(p.variants.length>250)fail(undefined,"variants_over_limit");
   for(const v of p.variants){
    if(detail&&v.id!==detail.variant_id)continue;
    const title=clean(v.title||p.title,2000);
-   if(!variantId(v.id)||!title)fail();
+   if(!variantId(v.id))fail(undefined,"variant_id");
+   if(!title)fail(undefined,"variant_title");
    if(!relevantCardVariant(p.title,title,names))continue;
-   if(!merchantId(v.seller?.id)||!publicUrl(v.url))fail();
+   if(!merchantId(v.seller?.id))fail(undefined,"seller_id");
+   if(!publicUrl(v.url))fail(undefined,"listing_url");
    const sellerUrl=publicUrl(v.seller.url,{root:true}),listing=new URL(v.url),seller=sellerUrl?new URL(sellerUrl):null;
-   if(!seller||listing.hostname.replace(/^www\./,"")!==seller.hostname.replace(/^www\./,""))fail();
+   if(!seller)fail(undefined,"seller_url");
+   if(listing.hostname.replace(/^www\./,"")!==seller.hostname.replace(/^www\./,""))fail(undefined,"listing_host_mismatch");
    if(detail&&(p.id!==detail.product_id||v.seller.id!==detail.merchant_id))fail("shopify_listing_changed");
-   if(seen.has(v.id))fail();seen.add(v.id);
+   if(seen.has(v.id))fail(undefined,"duplicate_variant");seen.add(v.id);
    const ref="shopify-catalog:"+v.id,proof=identity(card,title,v.url,stamp,ref),grade=gradeClaim(title);
    const description=typeof v.description?.plain==="string"?v.description.plain:typeof p.description?.plain==="string"?p.description.plain:"";
    const varies=/certific(?:ate|ation)\s+number.{0,120}(?:vary|differ)|(?:vary|differ).{0,80}certific(?:ate|ation)\s+number/is.test(description),stock=/stock\s+photo|representative\s+(?:photo|image)|sample\s+(?:photo|image)/i.test(description);
    const certOptions=(Array.isArray(v.options)?v.options:[]).filter(o=>/certif(?:icate|cate|ication)\s*(?:number|no\.?|#)/i.test(o.name||""));
    const nums=[...new Set(certOptions.map(o=>o.label).filter(n=>typeof n==="string"&&/^[0-9]{7,12}$/.test(n)))],cert=nums.length===1?nums[0]:nums.length?null:titleCertificate(title);
-   const price=v.price;if(price!==undefined&&(!Number.isSafeInteger(price.amount)||price.amount<0||typeof price.currency!=="string"||!/^[A-Z]{3}$/.test(price.currency)))fail();
+   const price=v.price;if(price!==undefined&&(!Number.isSafeInteger(price.amount)||price.amount<0||typeof price.currency!=="string"||!/^[A-Z]{3}$/.test(price.currency)))fail(undefined,"price_shape");
    const media=Array.isArray(v.media)?v.media:[],photos=[];
    for(const m of media){if(m?.type!=="image"||!publicUrl(m.url,{image:true})||photos.some(a=>a.url===m.url))continue;photos.push({url:m.url,role:"listing_photo",listing_url:v.url,evidence_ref:ref,observed_at:stamp});if(photos.length===8)break;}
    // Product/UPID media can be shared across merchants. It is never attached to
@@ -178,4 +188,4 @@ function mergeResearch(base,shopify,cardId,{requestedSources=[],primaryPending=f
  return result;
 }
 const currencyForView=(value,currencies)=>value==='all'||currencies.includes(value)?value:'all';
-module.exports={SOURCE,TTL,MAX_OFFERS,publicUrl,merchantCheckoutUrl,variantId,productId,merchantId,shopifyRequest,normalizeCatalog,validateShopifyEvidence,mergeResearch,claimsFromTitle,gradeClaim,currencyForView,nonCardMerchandise};
+module.exports={REFUSALS,SOURCE,TTL,MAX_OFFERS,publicUrl,merchantCheckoutUrl,variantId,productId,merchantId,shopifyRequest,normalizeCatalog,validateShopifyEvidence,mergeResearch,claimsFromTitle,gradeClaim,currencyForView,nonCardMerchandise};
