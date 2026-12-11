@@ -122,6 +122,13 @@ test("the private comparison intersects marketplace and grade choices with Shopi
   assert.equal(h.board().shopifyReturnedCount,2);
   assert.equal(h.board().requestedPsaGrade,"10");
   assert.deepEqual(h.sheet(ShopifyPaths).map(p=>p.props.filteredOut),[null]);
+  // A graded (PSA 9) search judges the listing as last read too: the row matches, a recheck that reads PSA 10 doesn't.
+  Object.assign(h.shop9,{listing_quantity:1,currency:"USD",identity_evidence:{...h.shop9.identity_evidence,claims:{...h.shop9.identity_evidence?.claims,language:"ja"}}});
+  h.state.gradedOfferSearch={cardId:h.state.card.card_id,intent:{language:"ja",grade:"9",comparison:"lte",priceMinor:Number.MAX_SAFE_INTEGER}};h.render();
+  assert.deepEqual(h.sheet(ShopifyPaths).map(p=>p.props.filteredOut),[null],"the PSA 9 row is in the graded scope");
+  h.shopChoice.result.offer={...h.shop9,grade:h.shop10.grade};h.render();
+  assert.deepEqual(h.sheet(ShopifyPaths).map(p=>p.props.filteredOut),["filters"],"its fresh read as PSA 10 is not");
+  delete h.shopChoice.result.offer;delete h.state.gradedOfferSearch;
 });
 
 test("a filtered-out Buy&Ship seller loses its quote, checkout and selected-listing link until filters are reset",t=>{
