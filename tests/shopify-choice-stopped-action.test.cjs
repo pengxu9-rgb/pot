@@ -74,6 +74,10 @@ test("an action the page stopped waiting for: the next one reads the saved choic
   await finish();
   assert.equal(h.value.error, "", "no 'changed in another tab'");
   assert.equal(h.value.result.version, 8);
+  // In step again: the next action sends no read first.
+  const before = calls.length;
+  void h.value.recheck(); await sent(before + 1);
+  assert.deepEqual(calls.slice(before), [{action: "recheck", version: 8, choice_id: choiceA}]);
 });
 
 test("a withdrawn stopped action counts too: the server moved on two versions either way", async t => {
