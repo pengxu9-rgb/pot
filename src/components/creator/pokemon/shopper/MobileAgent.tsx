@@ -86,7 +86,7 @@ export default function MobileAgent({Workspace,listingFilters,marketReadPreview=
   const shopChoice=shopifyChoice?.result?.choice;
   const inFilters=(offer:import("@/lib/pokemon/commerceTypes").Offer)=>(!listingFilters || listingFilters.matches(offer)) && (!scope || (status=>status==="matching" || showNeedsCheck && status==="needs_check")(gradedOfferScope(offer,a.card,scope)));
   const choicePanel:{show:boolean;filteredOut:"other_card"|"filters"|"not_listed"|null;refreshable:boolean}=require("@/lib/pokemon/shopifyChoicePanel.cjs").choicePanelView({choice:shopChoice,cardId:a.card?.card_id,filtered:!!scope || !!listingFilters?.customized,
-    showShopify:listingFilters?.showShopify!==false,offers:combined?.offers||[],matchingOffers,freshOffer:shopifyChoice?.lastRead||shopifyChoice?.result?.offer||null,inFilters,
+    showShopify:listingFilters?.showShopify!==false,offers:combined?.offers||[],matchingOffers,freshOffer:shopifyChoice?.lastRead||shopifyChoice?.result?.offer||null,freshIsRead:shopifyChoice?.lastReadSource==="read",inFilters,
     pending:shopifyChoice?.pending,error:shopifyChoice?.error,busy:shopifyChoice?.result?.busy});
   const savedCard:string|null=choicePanel.filteredOut==="other_card"?require("@/lib/pokemon/shopifyChoicePanel.cjs").savedCardLabel(shopChoice,[...a.cards,...a.bookmarks.map(b=>b.card)],a.card):null;
   const filteredSelection=!!a.flow.chosen && ((!!listingFilters && !listingFilters.matches(a.flow.chosen)) || (!!scope && !matchingOffers.some(o=>o.offer_id===a.flow.chosen!.offer_id)));

@@ -15,18 +15,19 @@ const sameListing = (offer, choice) => offer?.shopify_catalog?.merchant_id === c
   offer.shopify_catalog?.product_id === choice.product_id && offer.shopify_catalog?.variant_id === choice.variant_id;
 
 function choicePanelView({choice = null, cardId = null, filtered = false, showShopify = true, offers = [], matchingOffers = [],
-  freshOffer = null, inFilters = () => true, pending = false, error = "", busy = false}) {
+  freshOffer = null, freshIsRead = false, inFilters = () => true, pending = false, error = "", busy = false}) {
   let reason = null, refreshable = false;
   if (choice) {
     if (cardId && choice.card_id !== cardId) reason = "other_card";
     else if (filtered && !showShopify) reason = "filters";
-    else if (freshOffer && !inFilters(freshOffer)) {reason = "filters"; refreshable = true;}
+    else if (freshOffer && !inFilters(freshOffer)) {reason = "filters"; refreshable = !!freshIsRead;}
     else if (filtered && !matchingOffers.some(offer => sameListing(offer, choice)))
       reason = offers.some(offer => sameListing(offer, choice)) ? "filters" : "not_listed";
   }
   const active = !!choice || !!pending || !!error || !!busy;
-  // refreshable: the listing itself is outside the filters as Pot last knew it. Its price or title may have changed
-  // back since, so the panel offers to read it again, not only to change the filters (review 2026-12-11, verlog1).
+  // refreshable: Pot's remembered read of the listing (freshIsRead) is what sets it aside. Its price or title may have
+  // changed back since, so the panel offers to read it again, not only to change the filters (review 2026-12-11,
+  // verlog1). Not for a search row (Pot never read the listing) or a read the server returned just now (newest1).
   return {show: (filtered ? showShopify : true) || active, filteredOut: reason, refreshable};
 }
 // Which card a choice saved for another card belongs to, as the shopper knows it: its name and number from the cards

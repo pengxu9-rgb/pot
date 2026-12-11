@@ -77,6 +77,16 @@ test('the client keeps the server\'s wait on the error it throws',async()=>{
  await assert.rejects(unknown('shopify-choice',{action:'bns'}),error=>error.code==='shopify_rate_limited'&&!('retryAfter' in error));
 });
 
+// The beta usage limit sends its wait only in the Retry-After header (live 2026-12-11, newest1: Retry-After 43966).
+test('the client takes the wait from Retry-After when the body has none, and only a plain whole number of seconds',async()=>{
+ const reply=(header,body={error:'beta_usage_limit'})=>client(async()=>new Response(JSON.stringify(body),{status:429,headers:header===null?{}:{'Retry-After':header}}));
+ await assert.rejects(reply('43966')('shopify-choice',{action:'current'}),error=>error.code==='beta_usage_limit'&&error.retryAfter===43966);
+ await assert.rejects(reply(' 40 ')('shopify-choice',{action:'current'}),error=>error.retryAfter===40);
+ for(const header of [null,'0','-5','1.5','abc','Wed, 21 Oct 2026 07:28:00 GMT','1234567'])
+  await assert.rejects(reply(header)('shopify-choice',{action:'current'}),error=>error.code==='beta_usage_limit'&&!('retryAfter' in error),String(header));
+ await assert.rejects(reply('900',{error:'shopify_rate_limited',retry_after:30})('shopify-choice',{action:'bns'}),error=>error.retryAfter===30,'the body wins');
+});
+
 test('the choice panel says Shopify is limiting checks and how long to wait, instead of a generic failure',async t=>{
  const options=transport=>({enabled:true,conversationId:conversation,cardId:card.card_id,offers:[],requestedGrade:'10',transport});
  for(const [failure,expected] of [

@@ -194,7 +194,7 @@ test("a tool error is logged as one whatever form its flag takes; HTTP refusals 
 
 // Readiness re-check on verlog1 (2026-12-11): the filters and the buying checks judged different reads after a version
 // move, and an older read outside the filters hid buying though a newer search row fitted.
-test("the newest of Pot's last read and the hub's row decides, for the filters and the buying checks alike", async t => {
+test("Pot's read of the listing decides over any search row, for the filters and the buying checks alike", async t => {
   const rows = normalizeCatalog({products: [product()]}, card, {now: Date.now()}).offers, row = rows[0];
   const at = Date.now(), iso = ms => new Date(ms).toISOString();
   const choice = version => ({choice_id: choiceId, version, conversation_id: conversation, card_id: card.card_id,
@@ -220,28 +220,71 @@ test("the newest of Pot's last read and the hub's row decides, for the filters a
   assert.equal(h.value.lastRead.availability, "unavailable");
   assert.equal(h.value.setAside?.section, "sold", "the buying checks judge the same read as the filters");
   assert.equal(h.value.offerKnown, true);
-  // Refresh offers brings a newer search row: it now decides, for both.
-  const newer = {...row, observed_at: iso(Date.parse(row.observed_at) + 5000)};
-  props.offers = [newer]; h.render(); await h.settle();
-  assert.equal(h.value.lastRead, newer, "a newer search row beats an older read");
+  assert.equal(h.value.lastReadSource, "read");
+  // Refresh offers brings a newer search row that says available: the search index can lag the listing, so Pot's read
+  // still decides (review 2026-12-11, newest1), and the panel offers to read the listing again instead.
+  for (const newer of [{...row, observed_at: iso(Date.parse(row.observed_at) + 5000)}, {...row, observed_at: iso(Date.now() + 300000)}]) {
+    props.offers = [newer]; h.render(); await h.settle();
+    assert.equal(h.value.lastRead.availability, "unavailable", "a newer (or future-stamped) search row doesn't beat Pot's read");
+    assert.equal(h.value.setAside?.section, "sold");
+    assert.equal(h.value.lastReadSource, "read");
+  }
+  // A read the server returns now decides, and says so.
+  state.read = {...row, observed_at: iso(Date.parse(row.observed_at) + 9000)};
+  void h.value.recheck(); await settle();
+  assert.equal(h.value.lastRead, h.value.result.offer);
+  assert.equal(h.value.lastReadSource, "server");
   assert.equal(h.value.setAside, null);
-  // An older row doesn't.
-  props.offers = [row]; h.render(); await h.settle();
-  assert.equal(h.value.lastRead.availability, "unavailable");
-  // A row with no readable time never beats a read.
-  props.offers = [{...row, observed_at: "not a time"}]; h.render(); await h.settle();
-  assert.equal(h.value.lastRead.availability, "unavailable");
 });
+
+test("after a reload only the search row is known: it decides, but isn't offered as Pot's read to refresh", async t => {
+  const rows = normalizeCatalog({products: [product()]}, card, {now: Date.now()}).offers, row = rows[0];
+  const at = Date.now(), iso = ms => new Date(ms).toISOString();
+  const reference = {schema: "pokemon.shopify-choice.v1", status: "needs_recheck", version: 4, busy: false, choice: {choice_id: choiceId, version: 4,
+    conversation_id: conversation, card_id: card.card_id, product_id: row.shopify_catalog.product_id, variant_id: row.shopify_catalog.variant_id,
+    merchant_id: row.shopify_catalog.merchant_id, fingerprint: await fingerprint(row), candidate_fingerprint: null, observed_at: row.observed_at,
+    selected_at: iso(at), expires_at: iso(at + 1800000), retention_expires_at: iso(at + 86400000)}};
+  const props = {enabled: true, conversationId: conversation, cardId: card.card_id, offers: rows, requestedGrade: "9", transport: async () => reference};
+  const h = harness("shopper/useShopifyChoice.ts", {props}); t.after(() => h.dispose());
+  for (let i = 0; i < 20; i++) {await new Promise(r => setImmediate(r)); await h.settle();}
+  assert.equal(h.value.lastRead, row);
+  assert.equal(h.value.lastReadSource, "row");
+  assert.equal(h.value.setAside?.section, "excluded", "a PSA 10 row is set aside for a PSA 9 search");
+  const {choicePanelView} = require("../src/lib/pokemon/shopifyChoicePanel.cjs");
+  const view = choicePanelView({choice: h.value.result.choice, cardId: card.card_id, filtered: true, offers: rows, matchingOffers: [],
+    freshOffer: h.value.lastRead, freshIsRead: h.value.lastReadSource === "read", inFilters: () => false});
+  assert.deepEqual(view, {show: true, filteredOut: "filters", refreshable: false});
+});
+
+test("the beta usage limit says so and when to try again, not \"could not be checked\"", async t => {
+  const options = transport => ({enabled: true, conversationId: conversation, cardId: card.card_id, offers: [], requestedGrade: "10", transport});
+  const limit = "Pot’s beta usage limit for your account is reached. Try again ";
+  for (const [failure, expected] of [
+    [{code: "beta_usage_limit", retryAfter: 43966}, limit + "in about 12 hours."],
+    [{code: "beta_usage_limit", retryAfter: 40}, limit + "in about 40 seconds."],
+    [{code: "beta_usage_limit", retryAfter: 600}, limit + "in about 10 minutes."],
+    [{code: "beta_usage_limit"}, limit + "later."],
+    [{code: "beta_usage_limit", retryAfter: 90000}, limit + "later."],
+    [{code: "beta_limit_unavailable"}, "Pot couldn’t check its usage limit just now. Try again shortly."],
+    [{code: "shopify_rate_limited", retryAfter: 120}, "Shopify is limiting listing checks right now. Your choice is saved; reopen it and check again in about 2 minutes."],
+    [{code: "something_else", retryAfter: 30}, "This choice could not be checked. Reopen the saved choice or try again explicitly."]]) {
+    const h = harness("shopper/useShopifyChoice.ts", {props: options(async () => {throw Object.assign(Error("refused"), failure);})});
+    t.after(() => h.dispose()); await h.settle();
+    assert.equal(h.value.error, expected, JSON.stringify(failure));
+  }
+});
+
 
 test("a listing Pot's read set aside offers Refresh this listing beside the filters note; one set aside otherwise doesn't", async t => {
   const {choicePanelView} = require("../src/lib/pokemon/shopifyChoicePanel.cjs");
   const {h} = await savedController(t);
   const choice = h.value.result.choice, row = h.value.result.offer;
   const base = {choice, cardId: card.card_id, filtered: true, offers: [row], matchingOffers: [row]};
-  assert.deepEqual(choicePanelView({...base, freshOffer: row, inFilters: () => false}), {show: true, filteredOut: "filters", refreshable: true});
-  assert.deepEqual(choicePanelView({...base, showShopify: false, freshOffer: row, inFilters: () => false}), {show: true, filteredOut: "filters", refreshable: false}, "Shopify left out");
+  assert.deepEqual(choicePanelView({...base, freshOffer: row, freshIsRead: true, inFilters: () => false}), {show: true, filteredOut: "filters", refreshable: true});
+  assert.deepEqual(choicePanelView({...base, freshOffer: row, inFilters: () => false}), {show: true, filteredOut: "filters", refreshable: false}, "not Pot's remembered read");
+  assert.deepEqual(choicePanelView({...base, showShopify: false, freshOffer: row, freshIsRead: true, inFilters: () => false}), {show: true, filteredOut: "filters", refreshable: false}, "Shopify left out");
   assert.deepEqual(choicePanelView({...base, matchingOffers: []}), {show: true, filteredOut: "filters", refreshable: false}, "its search row is outside");
-  assert.deepEqual(choicePanelView({...base, cardId: "another", freshOffer: row, inFilters: () => false}), {show: true, filteredOut: "other_card", refreshable: false});
+  assert.deepEqual(choicePanelView({...base, cardId: "another", freshOffer: row, freshIsRead: true, inFilters: () => false}), {show: true, filteredOut: "other_card", refreshable: false});
   let rechecks = 0;
   const controller = {...h.value, recheck: () => {rechecks++;}};
   const refresh = ui => ui.find(n => n.type === "button" && [].concat(n.props.children).join("") === "Refresh this listing");
