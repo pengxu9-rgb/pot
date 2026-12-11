@@ -204,11 +204,13 @@ test("the read's own refusals and the response contract name themselves too; oth
   assert.deepEqual(lines.map(l => [JSON.parse(l).tool, JSON.parse(l).reason]),
     [["search_catalog", "body_not_json"], ["search_catalog", "content_shape"], ["search_catalog", "body_over_limit"], ["search_catalog", "response_contract"]]);
   lines.length = 0;
-  // Other codes keep their own handling: a listing that isn't there anymore, or Shopify unavailable, is no refusal line.
+  // Other codes keep their own handling: a listing that isn't there anymore is no refusal line; Shopify answering with
+  // a JSON-RPC error is its own provider_error line, by code only (review 2026-12-11, panel1).
   const other = product({id: "2"});
   await assert.rejects(server.query(detail(), {card, now, fetchImpl: reply(response([other]))}), {code: "shopify_listing_unavailable"});
-  await assert.rejects(server.query(search(), {card, now, fetchImpl: reply({error: {code: -32001}})}), {code: "shopify_unavailable"});
   assert.deepEqual(lines, []);
+  await assert.rejects(server.query(search(), {card, now, fetchImpl: reply({error: {code: -32001}})}), {code: "shopify_unavailable"});
+  assert.deepEqual(lines.map(l => [JSON.parse(l).outcome, JSON.parse(l).rpc_code]), [["provider_error", -32001]]);
 });
 
 // get_product's answer for an identifier it can't resolve (UCP catalog lookup, "Product Not Found"): no product key.

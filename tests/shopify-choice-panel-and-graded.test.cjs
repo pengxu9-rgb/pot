@@ -17,14 +17,16 @@ const conversation = "11111111-1111-4111-8111-111111111111", choiceId = "2222222
 
 // 1
 test("the panel shows a saved choice, a check in progress or its message even outside the filters", () => {
-  const choice = {choice_id: choiceId};
-  assert.deepEqual(choicePanelView({filtersShow: true, choice: null}), {show: true, filteredOut: false});
-  assert.deepEqual(choicePanelView({filtersShow: true, choice}), {show: true, filteredOut: false});
-  assert.deepEqual(choicePanelView({filtersShow: false, choice: null}), {show: false, filteredOut: false}, "nothing to show");
-  assert.deepEqual(choicePanelView({filtersShow: false, choice}), {show: true, filteredOut: true});
-  assert.deepEqual(choicePanelView({filtersShow: false, choice: null, pending: "select"}), {show: true, filteredOut: false});
-  assert.deepEqual(choicePanelView({filtersShow: false, choice: null, error: "This listing’s check is over a minute old."}), {show: true, filteredOut: false});
-  assert.deepEqual(choicePanelView({filtersShow: false, choice: null, busy: true}), {show: true, filteredOut: false});
+  const choice = {choice_id: choiceId, card_id: card.card_id, merchant_id: "m", product_id: "p", variant_id: "v"};
+  const row = {shopify_catalog: {merchant_id: "m", product_id: "p", variant_id: "v"}};
+  assert.deepEqual(choicePanelView({}), {show: true, filteredOut: null});
+  assert.deepEqual(choicePanelView({choice, cardId: card.card_id}), {show: true, filteredOut: null});
+  assert.deepEqual(choicePanelView({filtered: true, showShopify: false}), {show: false, filteredOut: null}, "nothing to show");
+  assert.deepEqual(choicePanelView({filtered: true, showShopify: false, choice, cardId: card.card_id}), {show: true, filteredOut: "filters"});
+  assert.deepEqual(choicePanelView({filtered: true, choice, cardId: card.card_id, offers: [row], matchingOffers: []}), {show: true, filteredOut: "filters"});
+  assert.deepEqual(choicePanelView({filtered: true, choice, cardId: card.card_id, offers: [row], matchingOffers: [row]}), {show: true, filteredOut: null});
+  for (const active of [{pending: "select"}, {error: "This listing’s check is over a minute old."}, {busy: true}])
+    assert.deepEqual(choicePanelView({filtered: true, showShopify: false, ...active}), {show: true, filteredOut: null});
 });
 
 async function savedController(t, {pending = false} = {}) {
@@ -54,13 +56,13 @@ test("outside the filters the panel offers no buying path: only its note, Clear 
   const inside = component("ShopifyBuyingPaths.tsx", {controller: h.value}); t.after(() => inside.dispose());
   const paths = ui => ui.find(n => n.type === "button" && n.props["aria-pressed"] !== undefined).length;
   assert.equal(paths(inside), 2, "inside the filters both buying paths show");
-  const outside = component("ShopifyBuyingPaths.tsx", {controller: h.value, filteredOut: true}); t.after(() => outside.dispose());
+  const outside = component("ShopifyBuyingPaths.tsx", {controller: h.value, filteredOut: "filters"}); t.after(() => outside.dispose());
   assert.equal(paths(outside), 0);
   assert.deepEqual(outside.find(n => n.type === "button").length, 1);
   assert.deepEqual(texts(outside, "button"), ["Clear choice"]);
   assert.ok(texts(outside, "p").some(p => p.startsWith("Your saved Shopify listing isn’t in your current filters.")));
   // A message stays visible there too.
-  const withError = component("ShopifyBuyingPaths.tsx", {controller: {...h.value, error: "This listing’s check is over a minute old. Refresh offers, then choose it again.", errorSettled: true}, filteredOut: true});
+  const withError = component("ShopifyBuyingPaths.tsx", {controller: {...h.value, error: "This listing’s check is over a minute old. Refresh offers, then choose it again.", errorSettled: true}, filteredOut: "filters"});
   t.after(() => withError.dispose());
   assert.ok(withError.find(n => n.type === "p" && n.props.role === "alert").length === 1);
   assert.equal(paths(withError), 0);
@@ -69,7 +71,7 @@ test("outside the filters the panel offers no buying path: only its note, Clear 
 test("a check in progress shows outside the filters", async t => {
   const {h, release} = await savedController(t, {pending: true});
   assert.equal(h.value.pending, "recheck");
-  const outside = component("ShopifyBuyingPaths.tsx", {controller: h.value, filteredOut: true}); t.after(() => {release(); outside.dispose();});
+  const outside = component("ShopifyBuyingPaths.tsx", {controller: h.value, filteredOut: "filters"}); t.after(() => {release(); outside.dispose();});
   assert.ok(outside.find(n => n.type === "p" && n.props.role === "status").some(n => [].concat(n.props.children).join("") === "Checking your listing…"));
 });
 
@@ -77,7 +79,7 @@ test("a check in progress shows outside the filters", async t => {
 const offTopic = id => {const p = product({id}); p.title = p.variants[0].title = "Synthetic booster box"; return p;};
 test("a malformed row beside only off-topic rows reads as no results, and is counted", () => {
   const counts = [];
-  for (const bad of [null, {...product({id: "8"}), id: "gid://shopify/Other/8"}, {...product({id: "9"}), variants: [null]}]) {
+  for (const bad of [null, {...offTopic("8"), id: "gid://shopify/Other/8"}, {...offTopic("9"), variants: [null]}]) {
     const value = normalizeCatalog({products: [offTopic("5"), bad]}, card, {now, onSkip: c => counts.push(c)});
     assert.equal(value.platforms[0].status, "no_results");
   }

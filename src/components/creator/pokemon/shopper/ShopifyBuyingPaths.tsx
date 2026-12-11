@@ -7,11 +7,18 @@ const {money} = require("@/lib/pokemon/mobileAgent.cjs");
 const {absoluteTime: time} = require("@/lib/pokemon/displayTime.cjs");
 const {rowLine} = require("@/lib/pokemon/offerRowText.cjs");
 
-export default function ShopifyBuyingPaths({controller, disabled = false, filteredOut = false}: {
+// Why a saved listing doesn't continue here (see choicePanelView), and what the shopper can do about it.
+const SET_ASIDE_TEXT = {
+  other_card: "Your saved Shopify listing is for another card. Open that card to continue with it, or clear it here.",
+  filters: "Your saved Shopify listing isn’t in your current filters. Change the filters to continue with it, or clear it here.",
+  not_listed: "Your saved Shopify listing isn’t among the offers shown now. Refresh offers to continue with it, or clear it here.",
+} as const;
+
+export default function ShopifyBuyingPaths({controller, disabled = false, filteredOut = null}: {
   controller: ShopifyChoiceController;
   disabled?: boolean;
-  // The saved listing is outside the shopper's current filters (see choicePanelView): no buying path shows.
-  filteredOut?: boolean;
+  // Why the saved listing doesn't fit what the shopper is looking at (see choicePanelView): no buying path shows.
+  filteredOut?: keyof typeof SET_ASIDE_TEXT | null;
 }) {
   const {result, pending, error, hidden} = controller;
   // Hand-made controllers in older callers carry no assessment: treat that as not set aside.
@@ -67,8 +74,8 @@ export default function ShopifyBuyingPaths({controller, disabled = false, filter
     <header className={s.header}><div><span className={s.eyebrow}>SHOPIFY</span><h3 ref={heading} tabIndex={-1}>Buying options</h3></div>
       {choice && <button type="button" className={s.textButton} disabled={busy} onClick={controller.clear}>Clear choice</button>}
     </header>
-    {/* Outside the filters the saved listing doesn't continue: only its progress, messages and Clear choice show. */}
-    {filteredOut && choice && <p role="status">Your saved Shopify listing isn’t in your current filters. Change the filters to continue with it, or clear it here.</p>}
+    {/* A set-aside listing doesn't continue: only why, its progress, messages and Clear choice show. */}
+    {filteredOut && choice && <p role="status">{SET_ASIDE_TEXT[filteredOut]}</p>}
     <p className={s.warning}>Card version, grade, certificate and authenticity still need checking.</p>
     {!!result.warnings?.length && <ul className={s.warning}>{result.warnings.map(warning => <li key={warning}>{warning}</li>)}</ul>}
     {pending && <p role="status">{pending === "current" ? "Opening your saved listing…" : pending === "select" ? "Checking the listing you chose…" : "Checking your listing…"}</p>}

@@ -10,6 +10,8 @@ const {defaultOfferFilters}=require("../src/lib/pokemon/shopperOfferFilters.cjs"
 // are replaced at their component boundaries so this test cannot place an order.
 const empty=()=>null,asModule=component=>({__esModule:true,default:component});
 const Board=()=>null,Order=()=>null,Review=()=>null,ShopifyPaths=()=>null;
+// A saved choice names the card it was saved for, as the server's reference does.
+const ref=offer=>({...offer.shopify_catalog,card_id:offer.card_id});
 function find(tree,type){
   if(Array.isArray(tree))return tree.flatMap(node=>find(node,type));
   if(!React.isValidElement(tree))return [];
@@ -78,10 +80,24 @@ test("the private comparison intersects marketplace and grade choices with Shopi
   assert.equal(h.workspace().offerCount,2);
   // A saved listing outside the filters still shows, so it can be cleared, but offers no buying path (filteredOut;
   // review 2026-12-11: hidden, its choose results and Review selected Shopify offer showed nothing).
-  h.shopChoice.result.choice=h.shop10.shopify_catalog;h.render();
-  assert.deepEqual(h.sheet(ShopifyPaths).map(p=>p.props.filteredOut),[true],"the pre-filter Shopify variant may not continue");
-  h.shopChoice.result.choice=h.shop9.shopify_catalog;h.render();
-  assert.deepEqual(h.sheet(ShopifyPaths).map(p=>p.props.filteredOut),[false],"the matching Shopify variant keeps its buying path");
+  h.shopChoice.result.choice=ref(h.shop10);h.render();
+  assert.deepEqual(h.sheet(ShopifyPaths).map(p=>p.props.filteredOut),["filters"],"the pre-filter Shopify variant may not continue");
+  h.shopChoice.result.choice=ref(h.shop9);h.render();
+  assert.deepEqual(h.sheet(ShopifyPaths).map(p=>p.props.filteredOut),[null],"the matching Shopify variant keeps its buying path");
+  // The listing as Pot last read it decides too: a recheck that shows a PSA 10 title is outside a PSA 9 filter, even if
+  // the search row said PSA 9 (review 2026-12-11, panel1).
+  h.shopChoice.result.offer=h.shop10;h.render();
+  assert.deepEqual(h.sheet(ShopifyPaths).map(p=>p.props.filteredOut),["filters"],"the fresh read is outside the filters");
+  h.shopChoice.result.offer=h.shop9;h.render();
+  assert.deepEqual(h.sheet(ShopifyPaths).map(p=>p.props.filteredOut),[null]);
+  delete h.shopChoice.result.offer;
+  // A choice saved for another card doesn't continue on this one.
+  h.shopChoice.result.choice={...ref(h.shop9),card_id:"another-card"};h.render();
+  assert.deepEqual(h.sheet(ShopifyPaths).map(p=>p.props.filteredOut),["other_card"]);
+  // Under the filters, a listing the current offers don't name at all can't be judged: it is not_listed.
+  h.shopChoice.result.choice={...ref(h.shop9),variant_id:"gid://shopify/ProductVariant/999999"};h.render();
+  assert.deepEqual(h.sheet(ShopifyPaths).map(p=>p.props.filteredOut),["not_listed"]);
+  h.shopChoice.result.choice=ref(h.shop9);h.render();
   h.filters({markets:["snkrdunk","shopify"],grades:["PSA:9","PSA:10"]});
   assert.equal(h.board().requestedPsaGrade,"","two grades search with no grade");
   assert.equal(h.choiceArgs().requestedGrade,"");
@@ -89,15 +105,15 @@ test("the private comparison intersects marketplace and grade choices with Shopi
   assert.deepEqual(h.board().offers.map(o=>o.offer_id),["53002"]);
   assert.equal(h.board().shopifyReturnedCount,0);
   assert.equal(h.board().onShopifyReveal,undefined);
-  assert.deepEqual(h.sheet(ShopifyPaths).map(p=>p.props.filteredOut),[true],"Shopify filtered out: the saved choice can only be cleared");
+  assert.deepEqual(h.sheet(ShopifyPaths).map(p=>p.props.filteredOut),["filters"],"Shopify filtered out: the saved choice can only be cleared");
   h.shopChoice.result.choice=null;h.render();
   assert.equal(h.sheet(ShopifyPaths).length,0,"and with no saved choice, no panel");
   h.shopChoice.pending="select";h.render();
-  assert.deepEqual(h.sheet(ShopifyPaths).map(p=>p.props.filteredOut),[false],"a check in progress still shows");
+  assert.deepEqual(h.sheet(ShopifyPaths).map(p=>p.props.filteredOut),[null],"a check in progress still shows");
   h.shopChoice.pending="";h.shopChoice.error="This listing’s check is over a minute old. Refresh offers, then choose it again.";h.render();
   assert.equal(h.sheet(ShopifyPaths).length,1,"and so does its message");
   h.shopChoice.error="";
-  h.shopChoice.result.choice=h.shop9.shopify_catalog;
+  h.shopChoice.result.choice=ref(h.shop9);
   h.filters({markets:[],grades:null});
   assert.equal(h.workspace().offerCount,0);
   assert.deepEqual(h.board().offers,[]);
@@ -105,7 +121,16 @@ test("the private comparison intersects marketplace and grade choices with Shopi
   assert.equal(h.workspace().offerCount,6);
   assert.equal(h.board().shopifyReturnedCount,2);
   assert.equal(h.board().requestedPsaGrade,"10");
-  assert.deepEqual(h.sheet(ShopifyPaths).map(p=>p.props.filteredOut),[false]);
+  assert.deepEqual(h.sheet(ShopifyPaths).map(p=>p.props.filteredOut),[null]);
+  // A graded (PSA 9) search judges the listing as last read too: the row matches, a recheck that reads PSA 10 doesn't.
+  Object.assign(h.shop9,{listing_quantity:1,currency:"USD",identity_evidence:{...h.shop9.identity_evidence,claims:{...h.shop9.identity_evidence?.claims,language:"ja"}}});
+  h.state.gradedOfferSearch={cardId:h.state.card.card_id,intent:{language:"ja",grade:"9",comparison:"lte",priceMinor:Number.MAX_SAFE_INTEGER}};h.render();
+  assert.deepEqual(h.sheet(ShopifyPaths).map(p=>p.props.filteredOut),[null],"the PSA 9 row is in the graded scope");
+  h.shopChoice.result.offer={...h.shop9,grade:h.shop10.grade};h.render();
+  assert.deepEqual(h.sheet(ShopifyPaths).map(p=>p.props.filteredOut),["filters"],"its fresh read as PSA 10 is not");
+  h.shopChoice.result.offer={...h.shop9,listing_quantity:null};h.render();
+  assert.deepEqual(h.sheet(ShopifyPaths).map(p=>p.props.filteredOut),["filters"],"nor one that now needs checking, while those are folded away");
+  delete h.shopChoice.result.offer;delete h.state.gradedOfferSearch;
 });
 
 test("a filtered-out Buy&Ship seller loses its quote, checkout and selected-listing link until filters are reset",t=>{

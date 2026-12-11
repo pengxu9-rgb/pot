@@ -149,15 +149,21 @@ function normalizeCatalog(sc,card,{now=Date.now(),detail=null,product=null,cardN
  const names=[...new Set([card.name,...cardNames].map(relevanceText).filter(Boolean))];
  const stamp=new Date(now).toISOString(),until=new Date(now+TTL).toISOString(),offers=[],seen=new Set();
  const lookup=!!detail,skipped={},duplicates=new Set();
- // A malformed row decides the response only when nothing else could be read, or when a row for this card was the
- // malformed one. A bad unrelated row beside off-topic rows is still "no results" (review 2026-12-11).
+ // A malformed row decides the response only when nothing else could be read, or when a row for this card (by its
+ // titles) was the malformed one. A bad unrelated row beside off-topic rows is still "no results" (review 2026-12-11).
  let readable=0,relevantBad=0,relevant=false;
+ const titleRelevant=(productTitle,variantTitle)=>{const t=clean(variantTitle,2000);return !!t&&relevantCardVariant(productTitle,t,names);};
  // In a lookup, refuse; in a search, count the row as left out. The caller then skips that row.
  const bad=reason=>{if(lookup)fail(undefined,reason);skipped[reason]=(skipped[reason]||0)+1;if(relevant)relevantBad++;};
  for(const p of ps){
   relevant=false;
   // A null or non-object row is one bad row, not a crash that refuses the whole read with no reason logged.
   if(!p||typeof p!=="object"||Array.isArray(p)){bad("product_shape");continue;}
+  // Whether a row is for this card is read from its titles before its ids and shape are checked, so a broken row for
+  // this card refuses the search rather than reading as "no results" (review 2026-12-11, panel1).
+  const productRelevant=titleRelevant(p.title,p.title)||Array.isArray(p.variants)&&p.variants.slice(0,250).some(v=>
+   v&&typeof v==="object"&&!Array.isArray(v)&&titleRelevant(p.title,v.title));
+  relevant=productRelevant;
   if(!productId(p.id)){bad("product_id");continue;}
   if(!Array.isArray(p.variants)){bad("variants_shape");continue;}
   if(p.variants.length>250){bad("variants_over_limit");continue;}
@@ -165,13 +171,13 @@ function normalizeCatalog(sc,card,{now=Date.now(),detail=null,product=null,cardN
    relevant=false;
    // The exact read checks only the chosen variant: a broken sibling of it is no reason to refuse (review 2026-12-11).
    if(detail&&(!v||typeof v!=="object"||v.id!==detail.variant_id))continue;
-   if(!v||typeof v!=="object"||Array.isArray(v)){bad("variant_shape");continue;}
-   const title=clean(v.title||p.title,2000);
+   const shaped=!!v&&typeof v==="object"&&!Array.isArray(v),title=shaped?clean(v.title||p.title,2000):null;
+   relevant=title?relevantCardVariant(p.title,title,names):productRelevant;
+   if(!shaped){bad("variant_shape");continue;}
    if(!variantId(v.id)){bad("variant_id");continue;}
    if(!title){bad("variant_title");continue;}
    readable++;
-   if(!relevantCardVariant(p.title,title,names))continue;
-   relevant=true;
+   if(!relevant)continue;
    if(!merchantId(v.seller?.id)){bad("seller_id");continue;}
    if(!publicUrl(v.url)){bad("listing_url");continue;}
    const sellerUrl=publicUrl(v.seller.url,{root:true}),listing=new URL(v.url),seller=sellerUrl?new URL(sellerUrl):null;
