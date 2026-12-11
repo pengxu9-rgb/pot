@@ -82,6 +82,7 @@ test("the private comparison intersects marketplace and grade choices with Shopi
   // review 2026-12-11: hidden, its choose results and Review selected Shopify offer showed nothing).
   h.shopChoice.result.choice=ref(h.shop10);h.render();
   assert.deepEqual(h.sheet(ShopifyPaths).map(p=>p.props.filteredOut),["filters"],"the pre-filter Shopify variant may not continue");
+  assert.deepEqual(h.sheet(ShopifyPaths).map(p=>p.props.refreshable),[false],"its search row is outside: Refresh offers, not the listing");
   h.shopChoice.result.choice=ref(h.shop9);h.render();
   assert.deepEqual(h.sheet(ShopifyPaths).map(p=>p.props.filteredOut),[null],"the matching Shopify variant keeps its buying path");
   assert.deepEqual(h.sheet(ShopifyPaths).map(p=>p.props.savedCard),[null],"only another card's choice names a card");
@@ -96,6 +97,8 @@ test("the private comparison intersects marketplace and grade choices with Shopi
   // older search row (review 2026-12-11, cardlog1).
   h.shopChoice.lastRead=h.shop10;h.render();
   assert.deepEqual(h.sheet(ShopifyPaths).map(p=>p.props.filteredOut),["filters"],"the last read is still outside the filters");
+  // Pot's read set it aside, so reading the listing again may bring it back (review 2026-12-11, verlog1).
+  assert.deepEqual(h.sheet(ShopifyPaths).map(p=>p.props.refreshable),[true]);
   h.shopChoice.lastRead=h.shop9;h.render();
   assert.deepEqual(h.sheet(ShopifyPaths).map(p=>p.props.filteredOut),[null]);
   delete h.shopChoice.lastRead;
