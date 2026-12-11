@@ -7,9 +7,17 @@ const {createService,validateStored,RECORD_RETENTION_MS}=require('../src/lib/pok
 const conversation='11111111-1111-4111-8111-111111111111',otherConversation='22222222-2222-4222-8222-222222222222';
 const user={id:'owner-a'},owner=createHash('sha256').update(user.id).digest('hex');
 const deferred=()=>{let resolve,reject;const promise=new Promise((yes,no)=>{resolve=yes;reject=no;});return {promise,resolve,reject};};
-async function waitFor(predicate){for(let n=0;n<50&&!predicate();n++)await new Promise(resolve=>setImmediate(resolve));assert.ok(predicate());}
+// Waits for the fixture's Shopify read to start. The path to it includes the choice fingerprint, a WebCrypto digest
+// that runs off the event loop, so a fixed count of event-loop turns ran out on a busy CI runner (pot#128, run
+// 48569785809: 50 setImmediate turns). The read itself resolves the wait; a time limit still fails a read that never comes.
+function readStarted(f,count,ms=10000){
+ return new Promise((resolve,reject)=>{
+  const timer=setTimeout(()=>reject(Error(`Shopify read ${count} did not start within ${ms} ms (reads: ${f.calls})`)),ms);
+  f.onRead(()=>{if(f.calls>=count){clearTimeout(timer);resolve();return true;}return false;});
+ });
+}
 function fixture({quoteBns,clockStep=0}={}){
- let now=Date.parse('2026-11-03T12:00:00Z'),amount=10000,transform=v=>v,pause=null,calls=0,leases=0;
+ let now=Date.parse('2026-11-03T12:00:00Z'),amount=10000,transform=v=>v,pause=null,calls=0,leases=0,readListeners=[];
  const rows=new Map(),key=(o,k,id)=>[o,k,id].join('/');
  const store={async get(o,k,id){return structuredClone(rows.get(key(o,k,id))||null);},async put(o,k,id,v){if(k==='shopify_choices')validateStored(v,id);rows.set(key(o,k,id),structuredClone(v));},async delete(o,k,id){rows.delete(key(o,k,id));}};
  for(const id of [conversation,otherConversation])rows.set(key(owner,'chats',id),{id,version:1,expiresAt:now+RECORD_RETENTION_MS,pending:null,commercePending:null});
@@ -17,14 +25,14 @@ function fixture({quoteBns,clockStep=0}={}){
  const service=createService({authenticate:async ctx=>ctx?.id?{id:ctx.id}:null,store,now:()=>{const stamp=now;now+=clockStep;return stamp;},isEnabled:()=>true,
   transaction:async(_o,_c,work)=>{assert.equal(leases,0);leases++;try{return await work();}finally{leases--; }},
   getCard:async id=>{assert.equal(leases,0,'catalog lookup must not hold an owner-state lease');return {card:{...card,card_id:id}};},
-  readOffer:async()=>{assert.equal(leases,0,'Shopify IO must not hold an owner-state lease');calls++;const r=research();if(pause)await pause.promise;return r;},
+  readOffer:async()=>{assert.equal(leases,0,'Shopify IO must not hold an owner-state lease');calls++;readListeners=readListeners.filter(listener=>!listener());const r=research();if(pause)await pause.promise;return r;},
   ...(quoteBns?{quoteBns:async args=>{assert.equal(leases,0,'BNS bridge must not hold owner-state lease');return quoteBns(args);}}:{}),
  });
  const request=(action,extra={})=>({action,conversation_id:conversation,...extra});
  const invoke=(action,extra={},ctx=user)=>service.invoke(ctx,request(action,extra));
  async function select(){const current=await invoke('current'),o=research().offers[0];return invoke('select',{choice_id:current.choice?.choice_id||null,version:current.version,card_id:card.card_id,...Object.fromEntries(['product_id','variant_id','merchant_id'].map(k=>[k,o.shopify_catalog[k]])),expected_fingerprint:await buying.fingerprint(o)});}
  const coordinates=result=>({choice_id:result.choice?.choice_id||null,version:result.version});
- return {invoke,service,request,store,rows,key,research,select,coordinates,get calls(){return calls;},get now(){return now;},advance:ms=>{now+=ms;},price:v=>{amount=v;},transform:fn=>{transform=fn;},pause:v=>{pause=v;},record:()=>structuredClone(rows.get(key(owner,'shopify_choices',conversation)))};
+ return {invoke,service,request,store,rows,key,research,select,coordinates,onRead:listener=>{if(!listener())readListeners.push(listener);},get calls(){return calls;},get now(){return now;},advance:ms=>{now+=ms;},price:v=>{amount=v;},transform:fn=>{transform=fn;},pause:v=>{pause=v;},record:()=>structuredClone(rows.get(key(owner,'shopify_choices',conversation)))};
 }
 
 test('choice fingerprint is stable across capture clocks, binds all buying evidence, and preserves candidate warnings',async()=>{
@@ -119,7 +127,7 @@ test('substituted IDs, conflicting identity, missing price and unavailable sourc
 });
 
 test('clear tombstone defeats an in-flight first select, and retry cannot duplicate provider IO',async()=>{
- const f=fixture(),gate=deferred();f.pause(gate);const pending=f.select();await waitFor(()=>f.calls===1);
+ const f=fixture(),gate=deferred();f.pause(gate);const pending=f.select();await readStarted(f,1);assert.equal(f.calls,1);
  const busy=await f.invoke('current');assert.equal(busy.busy,true);assert.equal(busy.choice,null);assert.equal(f.calls,1);
  const empty=await f.invoke('clear',f.coordinates(busy));assert.equal(empty.status,'empty');assert.ok(empty.version>busy.version);
  assert.equal((await f.invoke('current')).choice,null);f.pause(null);const replacement=await f.select();
@@ -165,7 +173,7 @@ test('storage contract refuses raw extra fields and fingerprint/ID corruption',a
 
 test('a source response that expires while pending cannot authorize a handoff or refresh choice authority',async()=>{
  let bridges=0;const f=fixture({quoteBns:async()=>{bridges++;return {status:'unavailable',code:'provider_unavailable',message:'Not configured'};}}),chosen=await f.select(),until=chosen.choice.expires_at,gate=deferred();
- f.pause(gate);const pending=f.invoke('bns',{...f.coordinates(chosen),destination:{country:'HK'}});await waitFor(()=>f.calls===2);
+ f.pause(gate);const pending=f.invoke('bns',{...f.coordinates(chosen),destination:{country:'HK'}});await readStarted(f,2);assert.equal(f.calls,2);
  f.advance(60001);gate.resolve();await assert.rejects(pending,{code:'shopify_choice_evidence_expired'});assert.equal(bridges,0);assert.equal(f.record().expires_at,until);
 });
 
