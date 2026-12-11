@@ -20,24 +20,30 @@ async function savedController(t) {
     card_id: card.card_id, product_id: offer.shopify_catalog.product_id, variant_id: offer.shopify_catalog.variant_id, merchant_id: offer.shopify_catalog.merchant_id,
     fingerprint: await fingerprint(offer), candidate_fingerprint: null, observed_at: offer.observed_at, selected_at: new Date(at).toISOString(),
     expires_at: new Date(at + 1800000).toISOString(), retention_expires_at: new Date(at + 86400000).toISOString()}, offer, warnings: warnings(offer)};
+  const state = {version: 4};
   const props = {enabled: true, conversationId: conversation, cardId: card.card_id, offers, requestedGrade: "10",
-    transport: async (_op, p) => p.action === "current" ? {...chosen, status: "needs_recheck", offer: undefined, warnings: undefined}
+    transport: async (_op, p) => p.action === "current" ? {...chosen, status: "needs_recheck", version: state.version, choice: {...chosen.choice, version: state.version}, offer: undefined, warnings: undefined}
       : p.action === "clear" ? {schema: chosen.schema, status: "empty", version: 6, busy: false, choice: null} : chosen};
   const h = harness("shopper/useShopifyChoice.ts", {props}); t.after(() => h.dispose());
   await h.settle();
   void h.value.recheck();
   for (let i = 0; i < 20; i++) {await new Promise(r => setImmediate(r)); await h.settle();}
-  return {h, offer};
+  return {h, offer, props: state};
 }
 
 // 1
 test("after the panel releases the offer, the listing as Pot last read it is still known; cleared, it is gone", async t => {
-  const {h, offer} = await savedController(t);
+  const {h, offer, props} = await savedController(t);
   assert.equal(h.value.result.status, "selected");
   assert.equal(h.value.lastRead, h.value.result.offer);
   h.value.release(); await h.settle();
   assert.equal(h.value.result.offer, undefined, "the panel released the offer");
   assert.equal(h.value.lastRead.offer_id, offer.offer_id, "but the last read is still the one the filters judge");
+  // The choice changed elsewhere (another tab): Pot's last read was of an older version, so it no longer decides.
+  props.version = 6; void h.value.restore();
+  for (let i = 0; i < 20; i++) {await new Promise(r => setImmediate(r)); await h.settle();}
+  assert.equal(h.value.result.choice.version, 6);
+  assert.equal(h.value.lastRead, null, "a read of another version of the choice is not this one's");
   void h.value.clear();
   for (let i = 0; i < 20; i++) {await new Promise(r => setImmediate(r)); await h.settle();}
   assert.equal(h.value.result.choice, null);

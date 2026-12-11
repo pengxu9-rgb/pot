@@ -107,6 +107,10 @@ test("the private comparison intersects marketplace and grade choices with Shopi
   assert.deepEqual(h.sheet(ShopifyPaths).map(p=>p.props.savedCard),["Synthetic Other 9/9"]);
   h.state.bookmarks=[];h.state.cards=[{card_id:"another-card",name:"Synthetic Shown",collector_number:"8/9"}];h.render();
   assert.deepEqual(h.sheet(ShopifyPaths).map(p=>p.props.savedCard),["Synthetic Shown 8/9"]);
+  // Only another card's choice names a card: this card's choice, shown among the results, doesn't.
+  h.shopChoice.result.choice=ref(h.shop9);h.state.cards=[{card_id:h.state.card.card_id,name:"Synthetic This",collector_number:"1/9"}];h.render();
+  assert.deepEqual(h.sheet(ShopifyPaths).map(p=>[p.props.filteredOut,p.props.savedCard]),[[null,null]]);
+  h.shopChoice.result.choice={...ref(h.shop9),card_id:"another-card"};
   h.state.cards=[];
   // Under the filters, a listing the current offers don't name at all can't be judged: it is not_listed.
   h.shopChoice.result.choice={...ref(h.shop9),variant_id:"gid://shopify/ProductVariant/999999"};h.render();
