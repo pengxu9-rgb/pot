@@ -4,6 +4,9 @@ const {speciesNames}=require('./shopperCatalogPrinting.cjs');
 const {cardResearchQuery,englishMarketCoordinates}=require('./commerceChat.cjs');
 const ENDPOINT="https://catalog.shopify.com/api/ucp/mcp",PROFILE="https://ucp.pivota.cc/.well-known/ucp-agent";
 const fail=(code,extra={})=>{throw Object.assign(Error(code),{code,...extra});};
+// Errors readCatalog has already logged, so the caller's logRefused doesn't log them again.
+const loggedErrors=new WeakSet();
+const logged=error=>{if(error&&(typeof error==='object'||typeof error==='function'))loggedErrors.add(error);return error;};
 // Only an entire catalog species name (with its original mechanic) may be
 // translated. A named trainer, owner or regional variant stays as printed.
 function shopifyCardNames(name){
@@ -31,17 +34,20 @@ function logRefusal(tool,response,started,now){
   rate_limit_headers:[...(response.headers?.keys?.()||[])].filter(k=>/ratelimit|rate-limit|retry/i.test(k)).sort().slice(0,8),
   duration_ms:Math.max(0,now()-started)}));}catch{}
 }
-// One line per catalog response Pot refuses (which check, as a fixed word) or that names no listing (not_found).
-// Never ids, titles or bodies.
+// One line for every read readCatalog didn't log itself: a response Pot refuses (which check, as a fixed word), one
+// that names no listing (not_found; not_in_response when Shopify returned the product without the chosen listing),
+// a listing or product that changed, too many results, or an error Pot didn't expect (failed, internal). Before,
+// only the first two were logged (review 2026-12-11, lastread1). Never ids, titles or bodies.
 const READ_REFUSALS=[...require('./shopifyCatalog.cjs').REFUSALS,'body_over_limit','body_not_json','body_shape','content_shape','response_contract'];
+const READ_OUTCOMES={shopify_listing_changed:'listing_changed',shopify_product_changed:'product_changed',shopify_result_limit:'result_limit'};
 function logRefused(tool,error,started,now){
- if(error?.code==='shopify_listing_unavailable'&&error.reason==='not_found'){
-  try{console.warn(JSON.stringify({kind:'shopify_catalog_read',tool,outcome:'not_found',duration_ms:Math.max(0,now()-started)}));}catch{}
-  return;
- }
- if(error?.code!=='invalid_commerce_response')return;
- try{console.warn(JSON.stringify({kind:'shopify_catalog_read',tool,outcome:'refused',reason:READ_REFUSALS.includes(error.reason)?error.reason:'unknown',
-  duration_ms:Math.max(0,now()-started)}));}catch{}
+ if(loggedErrors.has(error))return;
+ const code=error?.code;
+ const line=code==='shopify_listing_unavailable'?{outcome:'not_found',...(error.reason==='not_found'?{}:{reason:'not_in_response'})}:
+  Object.hasOwn(READ_OUTCOMES,code)?{outcome:READ_OUTCOMES[code]}:
+  code==='invalid_commerce_response'?{outcome:'refused',reason:READ_REFUSALS.includes(error.reason)?error.reason:'unknown'}:
+  {outcome:'failed',reason:'internal'};
+ try{console.warn(JSON.stringify({kind:'shopify_catalog_read',tool,...line,duration_ms:Math.max(0,now()-started)}));}catch{}
 }
 // A read that never got an answer: the request or its body failed, timed out, or the shopper's request was stopped.
 // Before this, a failed read left only a 503 with no reason (review 2026-12-11, panel1). Fixed words, never the error.
@@ -78,15 +84,17 @@ async function readJson(response,signal){
  try{return JSON.parse(Buffer.concat(parts).toString('utf8'));}catch{fail('invalid_commerce_response',{reason:'body_not_json'});}
 }
 async function readCatalog(catalog,{signal,fetchImpl=fetch,clock=Date.now}={}){
- const c=AbortSignal.any([...(signal?[signal]:[]),AbortSignal.timeout(20000)]);c.throwIfAborted();
+ const c=AbortSignal.any([...(signal?[signal]:[]),AbortSignal.timeout(20000)]);
+ const started=clock(),tool=catalog.id?'get_product':'search_catalog';
+ // A shopper's request stopped before the read started is a failed read too, logged as such.
+ try{c.throwIfAborted();}catch(error){logFailure(tool,signal,c,started,clock);throw logged(error);}
  catalog.context={address_country:'US',currency:'USD'};
  if(!catalog.id)catalog.filters={available:true,ships_to:{country:'US'}};
  // Documented keyless mode with our registered profile, not a sample profile,
  // token fallback, saved beauty catalog or merchant-URL fetch. One read only.
- const started=clock(),tool=catalog.id?'get_product':'search_catalog';
  let response,result;
  try{response=await fetchImpl(ENDPOINT,{method:'POST',redirect:'error',cache:'no-store',credentials:'omit',signal:c,headers:{'Content-Type':'application/json',Accept:'application/json'},body:JSON.stringify({jsonrpc:'2.0',method:'tools/call',id:1,params:{name:tool,arguments:{meta:{'ucp-agent':{profile:PROFILE}},catalog}}})});}
- catch(error){logFailure(tool,signal,c,started,clock);throw error;}
+ catch(error){logFailure(tool,signal,c,started,clock);throw logged(error);}
  if(!response.ok)logRefusal(tool,response,started,clock);
  // Pot's own refusals are logged once elsewhere: a malformed body by the caller, an HTTP refusal above. Anything else
  // here (a body that stops, whatever its error code; a 200 with no body; a timeout) is a failed read, logged here
@@ -95,11 +103,12 @@ async function readCatalog(catalog,{signal,fetchImpl=fetch,clock=Date.now}={}){
  catch(error){
   const own=error?.code==='invalid_commerce_response'||!response.ok&&(error?.code==='shopify_unavailable'||error?.code==='shopify_rate_limited');
   if(!own)logFailure(tool,signal,c,started,clock,response.ok&&!response.body?'empty_body':'network');
-  throw error;
+  // A malformed body is logged by the caller; an HTTP refusal was logged above.
+  throw error?.code==='invalid_commerce_response'?error:logged(error);
  }
  // A JSON body that isn't an object (null, a number, a list) is malformed, not a crash with no reason logged.
  if(!result||typeof result!=='object'||Array.isArray(result))fail('invalid_commerce_response',{reason:'body_shape'});
- if(result.error||result.result?.isError){logProviderError(tool,result,started,clock);fail('shopify_unavailable');}
+ if(result.error||result.result?.isError){logProviderError(tool,result,started,clock);throw logged(Object.assign(Error('shopify_unavailable'),{code:'shopify_unavailable'}));}
  let sc=result.result?.structuredContent;
  if(!sc){try{const content=result.result?.content;if(!Array.isArray(content)||content.length!==1||content[0].type!=='text')fail('invalid_commerce_response');sc=JSON.parse(content[0].text);}catch{fail('invalid_commerce_response',{reason:'content_shape'});}}
  return sc;

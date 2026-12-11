@@ -30,9 +30,26 @@ function choicePanelView({choice = null, cardId = null, filtered = false, showSh
 // Which card a choice saved for another card belongs to, as the shopper knows it: its name and number from the cards
 // Pot has shown them (current results, Watchlist). Unknown: null, and the note says only "another card"
 // (review 2026-12-11, cardlog1).
-function savedCardLabel(choice, cards = []) {
+// Name and number first; the set, printing and language follow only as far as needed to tell the saved card from the
+// open one. Two cards Pot can't tell apart get no name: the note says only "another card" (review 2026-12-11,
+// lastread1: a holo and a reverse holo of one card both read "Charizard ex 125/197").
+const LANGUAGES = {ja: "Japanese", en: "English", ko: "Korean", "zh-Hans": "Simplified Chinese", "zh-Hant": "Traditional Chinese"};
+const word = value => typeof value === "string" ? value.trim() : "";
+function cardParts(card) {
+  if (!card || !word(card.name)) return [];
+  const code = typeof card.card_id === "string" ? card.card_id.split(":").slice(3).join(":") : "";
+  const printing = code ? require("./variantLabel.cjs").variantLabel(code) : "";
+  return [[word(card.name), word(card.collector_number)].filter(Boolean).join(" "), word(card.set_code),
+    printing === "Not reported" ? "" : printing, LANGUAGES[card.language] || word(card.language)];
+}
+// The saved card's parts up to the first one it names that the open card doesn't share. A part the saved card lacks
+// tells the shopper nothing, so it never ends the label.
+function savedCardLabel(choice, cards = [], openCard = null) {
   const card = choice && cards.find(c => c && c.card_id === choice.card_id);
-  if (!card || typeof card.name !== "string" || !card.name.trim()) return null;
-  return [card.name.trim(), typeof card.collector_number === "string" ? card.collector_number.trim() : ""].filter(Boolean).join(" ").slice(0, 120);
+  const saved = cardParts(card);
+  if (!saved.length) return null;
+  const open = openCard && openCard.card_id !== card.card_id ? cardParts(openCard) : [];
+  const at = saved.findIndex((part, i) => part && part !== open[i]);
+  return at < 0 ? null : saved.slice(0, at + 1).filter(Boolean).join(" · ").slice(0, 120);
 }
 module.exports = {choicePanelView, savedCardLabel};

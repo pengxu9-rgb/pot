@@ -88,7 +88,7 @@ export default function MobileAgent({Workspace,listingFilters,marketReadPreview=
   const choicePanel:{show:boolean;filteredOut:"other_card"|"filters"|"not_listed"|null}=require("@/lib/pokemon/shopifyChoicePanel.cjs").choicePanelView({choice:shopChoice,cardId:a.card?.card_id,filtered:!!scope || !!listingFilters?.customized,
     showShopify:listingFilters?.showShopify!==false,offers:combined?.offers||[],matchingOffers,freshOffer:shopifyChoice?.lastRead||shopifyChoice?.result?.offer||null,inFilters,
     pending:shopifyChoice?.pending,error:shopifyChoice?.error,busy:shopifyChoice?.result?.busy});
-  const savedCard:string|null=choicePanel.filteredOut==="other_card"?require("@/lib/pokemon/shopifyChoicePanel.cjs").savedCardLabel(shopChoice,[...a.cards,...a.bookmarks.map(b=>b.card)]):null;
+  const savedCard:string|null=choicePanel.filteredOut==="other_card"?require("@/lib/pokemon/shopifyChoicePanel.cjs").savedCardLabel(shopChoice,[...a.cards,...a.bookmarks.map(b=>b.card)],a.card):null;
   const filteredSelection=!!a.flow.chosen && ((!!listingFilters && !listingFilters.matches(a.flow.chosen)) || (!!scope && !matchingOffers.some(o=>o.offer_id===a.flow.chosen!.offer_id)));
   const allCurrencies:string[]=[...new Set<string>(combined?.offers.map((o:import("@/lib/pokemon/commerceTypes").Offer)=>o.currency||"unreported")||[])];
   const effectiveComparisonCurrency:string=currencyForView(comparisonCurrency,allCurrencies);
