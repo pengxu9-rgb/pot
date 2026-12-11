@@ -8,7 +8,7 @@ const {readTitle,printingTarget,compareTitle,gradeClaim,titleCertificate}=requir
 // A refused catalog response names which check refused it, as one fixed word (REFUSALS), for the server's diagnostic
 // line; the caller still sees only invalid_commerce_response. Live check (2026-12-10): one listing's every re-read was
 // refused, and nothing said which check.
-const REFUSALS=["products_missing","catalog_error","products_over_limit","product_id","variants_shape","variants_over_limit","variant_id","variant_title","seller_id","listing_url","seller_url","listing_host_mismatch","duplicate_variant","price_shape"];
+const REFUSALS=["products_missing","catalog_error","products_over_limit","product_shape","product_id","variants_shape","variants_over_limit","variant_shape","variant_id","variant_title","seller_id","listing_url","seller_url","listing_host_mismatch","duplicate_variant","price_shape"];
 const fail=(code="invalid_commerce_response",reason)=>{throw Object.assign(Error(code),{code},REFUSALS.includes(reason)||reason==="not_found"?{reason}:{});};
 const text=(v,n=2048)=>typeof v==="string"&&v.trim().length>0&&v.length<=n&&!/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(v);
 const clean=(v,n=2048)=>text(v,n)?v.trim():null;
@@ -131,8 +131,9 @@ function identity(card,title,url,stamp,reference){
 // A search answers many stores at once. One store's malformed row (a seller URL with a path, a listing on another host,
 // a bad price) used to refuse the whole response, so no Shopify offer showed for the card (review 2026-12-11). In a
 // search that row is now left out and counted by reason (onSkip); a response with no usable row is still refused, so a
-// broken catalog never reads as "no results". A lookup (an exact variant or a product) stays strict: its one row is
-// what the shopper chose.
+// broken catalog never reads as "no results". The product read ("other stores for this product") lists many stores'
+// variants too, so it skips the same way. Only the exact variant re-read stays strict: its one row is what the shopper
+// chose (review 2026-12-11).
 function normalizeCatalog(sc,card,{now=Date.now(),detail=null,product=null,cardNames=[],onSkip=null}={}){
  const ps=Array.isArray(sc?.products)?sc.products:sc?.product?[sc.product]:null;
  if(!text(card?.card_id,240)||detail&&product)fail();
@@ -141,18 +142,23 @@ function normalizeCatalog(sc,card,{now=Date.now(),detail=null,product=null,cardN
  // still showed was refused this way on every re-read, and the choice said only "could not be checked".
  if(!ps&&(detail||product)&&Array.isArray(sc?.messages)&&sc.messages.some(m=>m?.code==="not_found"))fail("shopify_listing_unavailable","not_found");
  if(!ps)fail(undefined,sc?.ucp?.status==="error"?"catalog_error":"products_missing");
+ // A catalog that says it failed and lists nothing is broken, not empty (review 2026-12-11).
+ if(!ps.length&&sc?.ucp?.status==="error")fail(undefined,"catalog_error");
  if(ps.length>50)fail(undefined,"products_over_limit");
- if(product&&(ps.length!==1||ps[0].id!==product.product_id))fail("shopify_product_changed");
+ if(product&&(ps.length!==1||ps[0]?.id!==product.product_id))fail("shopify_product_changed");
  const names=[...new Set([card.name,...cardNames].map(relevanceText).filter(Boolean))];
  const stamp=new Date(now).toISOString(),until=new Date(now+TTL).toISOString(),offers=[],seen=new Set();
- const lookup=!!(detail||product),skipped={},duplicates=new Set();
+ const lookup=!!detail,skipped={},duplicates=new Set();
  // In a lookup, refuse; in a search, count the row as left out. The caller then skips that row.
  const bad=reason=>{if(lookup)fail(undefined,reason);skipped[reason]=(skipped[reason]||0)+1;};
  for(const p of ps){
+  // A null or non-object row is one bad row, not a crash that refuses the whole read with no reason logged.
+  if(!p||typeof p!=="object"||Array.isArray(p)){bad("product_shape");continue;}
   if(!productId(p.id)){bad("product_id");continue;}
   if(!Array.isArray(p.variants)){bad("variants_shape");continue;}
   if(p.variants.length>250){bad("variants_over_limit");continue;}
   for(const v of p.variants){
+   if(!v||typeof v!=="object"||Array.isArray(v)){bad("variant_shape");continue;}
    if(detail&&v.id!==detail.variant_id)continue;
    const title=clean(v.title||p.title,2000);
    if(!variantId(v.id)){bad("variant_id");continue;}
@@ -170,9 +176,9 @@ function normalizeCatalog(sc,card,{now=Date.now(),detail=null,product=null,cardN
    const ref="shopify-catalog:"+v.id,proof=identity(card,title,v.url,stamp,ref),grade=gradeClaim(title);
    const description=typeof v.description?.plain==="string"?v.description.plain:typeof p.description?.plain==="string"?p.description.plain:"";
    const varies=/certific(?:ate|ation)\s+number.{0,120}(?:vary|differ)|(?:vary|differ).{0,80}certific(?:ate|ation)\s+number/is.test(description),stock=/stock\s+photo|representative\s+(?:photo|image)|sample\s+(?:photo|image)/i.test(description);
-   const certOptions=(Array.isArray(v.options)?v.options:[]).filter(o=>/certif(?:icate|cate|ication)\s*(?:number|no\.?|#)/i.test(o.name||""));
+   const certOptions=(Array.isArray(v.options)?v.options:[]).filter(o=>o&&typeof o==="object"&&/certif(?:icate|cate|ication)\s*(?:number|no\.?|#)/i.test(o.name||""));
    const nums=[...new Set(certOptions.map(o=>o.label).filter(n=>typeof n==="string"&&/^[0-9]{7,12}$/.test(n)))],cert=nums.length===1?nums[0]:nums.length?null:titleCertificate(title);
-   const price=v.price;if(price!==undefined&&(!Number.isSafeInteger(price.amount)||price.amount<0||typeof price.currency!=="string"||!/^[A-Z]{3}$/.test(price.currency))){bad("price_shape");continue;}
+   const price=v.price;if(price!==undefined&&(!price||typeof price!=="object"||!Number.isSafeInteger(price.amount)||price.amount<0||typeof price.currency!=="string"||!/^[A-Z]{3}$/.test(price.currency))){bad("price_shape");continue;}
    const media=Array.isArray(v.media)?v.media:[],photos=[];
    for(const m of media){if(m?.type!=="image"||!publicUrl(m.url,{image:true})||photos.some(a=>a.url===m.url))continue;photos.push({url:m.url,role:"listing_photo",listing_url:v.url,evidence_ref:ref,observed_at:stamp});if(photos.length===8)break;}
    // Product/UPID media can be shared across merchants. It is never attached to

@@ -102,6 +102,17 @@ export default function useShopifyChoice({enabled, conversationId, cardId, offer
   const [hidden, setHidden] = useState(false);
   const current = useRef(result), generation = useRef(0), flight = useRef<AbortController | null>(null);
   const running = useRef(""), selecting = useRef("");
+  // A choice action the page stopped waiting for (the tab was hidden, Stop, a card change, a second choose) may still
+  // have moved the saved choice's version on: the server reserves, then finishes or withdraws, whatever the page does.
+  // The next action reads the saved choice first, so it carries the server's version (review 2026-12-11: after a
+  // stopped check the next action said "Your choice changed in another tab", and a quick second choose could save the
+  // first listing).
+  const outOfStep = useRef(false);
+  function abortFlight() {
+    // Only a request on the wire can have reached the server; choose() holds "select" while it fingerprints.
+    if (running.current && running.current !== "current" && flight.current && !flight.current.signal.aborted) outOfStep.current = true;
+    flight.current?.abort();
+  }
   const busyRetry = useRef<ReturnType<typeof setTimeout> | null>(null), busyTries = useRef(0);
   function stopBusyRetry() {if (busyRetry.current) clearTimeout(busyRetry.current); busyRetry.current = null;}
   const seenCard = useRef(cardId);
@@ -125,7 +136,7 @@ export default function useShopifyChoice({enabled, conversationId, cardId, offer
     // Let it settle when the panel starts closed, so reload can offer Resume.
     if (running.current === "current") {show(referenceOnly()); return;}
     generation.current++;
-    flight.current?.abort();
+    abortFlight();
     running.current = ""; selecting.current = ""; setPending(""); setError("");
     // Only the server reference survives. Source prices, photos and path responses do not.
     show(referenceOnly());
@@ -140,13 +151,27 @@ export default function useShopifyChoice({enabled, conversationId, cardId, offer
     if (action !== "current") stopBusyRetry();
     const mine = ++generation.current, controller = new AbortController();
     let resyncAfter = false;
-    flight.current?.abort(); flight.current = controller; running.current = action;
+    abortFlight(); flight.current = controller; running.current = action;
     setPending(action); setError("");
     // Never keep a previous checkout or quote actionable during another check.
     show(referenceOnly());
     try {
       // The grade the hub shops at goes with every buying action: the server refuses what the hub sets aside.
       const grade = ["select", "direct", "bns"].includes(action) ? {requested_grade: ctx.requestedGrade || ""} : {};
+      if (action !== "current" && outOfStep.current) {
+        const fresh = await transport<ShopifyChoiceResponse>("shopify-choice", {action: "current", conversation_id: ctx.conversationId}, controller.signal);
+        validateResponse(fresh);
+        if (fresh.offer || fresh.direct || fresh.bns) throw Error("restore must contain only a reference");
+        if (mine !== generation.current || controller.signal.aborted || !context.current.enabled || context.current.conversationId !== ctx.conversationId) return;
+        if (fresh.choice && fresh.choice.conversation_id !== ctx.conversationId) throw Error("choice context mismatch");
+        outOfStep.current = false;
+        // The stopped action still holds the choice: say so and read it again once it's free, as for another tab's.
+        if (fresh.busy && action !== "clear") {show(referenceOnly(fresh)); showNotice(CHOOSE_BUSY_TEXT); readLater(ctx.conversationId); return;}
+        // Choosing or clearing replaces whatever is saved now; an action on the shown choice keeps its choice id, so
+        // the server refuses it if the saved choice is another one.
+        payload = {...payload, version: fresh.version, ...(action === "select" || action === "clear" ? {choice_id: fresh.choice?.choice_id || null} : {})};
+        current.current = {...current.current, version: fresh.version, busy: fresh.busy};
+      }
       const value = await transport<ShopifyChoiceResponse>("shopify-choice", {action, conversation_id: ctx.conversationId, ...payload, ...grade}, controller.signal);
       validateResponse(value);
       if (action === "bns" && value.bns) validateBns(value.bns, value.offer, payload.destination);
@@ -158,6 +183,7 @@ export default function useShopifyChoice({enabled, conversationId, cardId, offer
         setHidden(true); release(); return;
       }
       show(value);
+      if (action === "current") outOfStep.current = false;
       // A saved choice another tab's action still holds: read it again until it's free (or the tries run out), not
       // once. The server lets such a hold lapse within 40 s (review 2026-12-11: the page could stay busy after that).
       if (action === "current" && value.busy) readLater(ctx.conversationId!);
@@ -171,7 +197,7 @@ export default function useShopifyChoice({enabled, conversationId, cardId, offer
       }
       showError(choiceError(failure), (failure as {code?: unknown})?.code);
     } finally {
-      if (mine === generation.current) {running.current = ""; selecting.current = ""; setPending("");}
+      if (mine === generation.current) {running.current = ""; selecting.current = ""; setPending(""); flight.current = null;}
     }
     if (resyncAfter && mine === generation.current) void resync(ctx.conversationId!, mine);
   }
@@ -201,7 +227,7 @@ export default function useShopifyChoice({enabled, conversationId, cardId, offer
       const now = context.current;
       if (mine !== generation.current || running.current || !now.enabled || now.conversationId !== conversation) return;
       if (value.choice && value.choice.conversation_id !== conversation) return;
-      show(referenceOnly(value));
+      show(referenceOnly(value)); outOfStep.current = false;
       // The page now carries the server's version: the error stays shown, and the panel can act again.
       if (lastCode.current === "shopify_choice_version_conflict") setError(VERSION_RECOVERED_TEXT);
       setSettled(true);
@@ -249,7 +275,7 @@ export default function useShopifyChoice({enabled, conversationId, cardId, offer
     if (running.current === "select" && selecting.current === offer.offer_id) return;
     stopBusyRetry();
     const mine = ++generation.current;
-    flight.current?.abort(); running.current = "select"; selecting.current = offer.offer_id; setPending("select"); show(referenceOnly());
+    abortFlight(); running.current = "select"; selecting.current = offer.offer_id; setPending("select"); show(referenceOnly());
     try {
       const expected = await fingerprint(offer);
       if (mine !== generation.current) return;
@@ -264,7 +290,7 @@ export default function useShopifyChoice({enabled, conversationId, cardId, offer
 
   useEffect(() => {
     release(); show(EMPTY); setHidden(document.visibilityState === "hidden");
-    stopBusyRetry(); busyTries.current = 0;
+    stopBusyRetry(); busyTries.current = 0; outOfStep.current = false;
     if (enabled && conversationId) void request("current");
     return () => {generation.current++; stopBusyRetry(); flight.current?.abort(); running.current = ""; current.current = EMPTY;};
   }, [enabled, conversationId]); // eslint-disable-line react-hooks/exhaustive-deps

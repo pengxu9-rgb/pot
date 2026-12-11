@@ -53,13 +53,45 @@ test("a search with no usable row and a malformed one is still refused, naming t
   assert.equal(normalizeCatalog({products: [offTopic]}, card, {now}).platforms[0].status, "no_results");
 });
 
-test("an exact variant read and a product read stay strict", () => {
+test("the exact variant read stays strict", () => {
   const detail = {product_id: "gid://shopify/p/synthetic1", variant_id: "gid://shopify/ProductVariant/1", merchant_id: "gid://shopify/Shop/1"};
   for (const reason of ["seller_url", "listing_host_mismatch", "price_shape", "seller_id"])
     assert.throws(() => normalizeCatalog({products: [broken("1", reason)]}, card, {now, detail}), {code: "invalid_commerce_response", reason}, reason);
-  const p = product({id: "1"}), other = broken("6", "seller_url");
-  p.variants.push(other.variants[0]);
-  assert.throws(() => normalizeCatalog({product: p}, card, {now, product: {product_id: p.id}}), {code: "invalid_commerce_response", reason: "seller_url"});
+  const nullPrice = product({id: "1"}); variant(nullPrice).price = null;
+  assert.throws(() => normalizeCatalog({products: [nullPrice]}, card, {now, detail}), {code: "invalid_commerce_response", reason: "price_shape"});
+});
+
+// Review 2026-12-11: the product read ("other stores for this product") lists many stores' variants; one store's bad
+// row blanked it.
+test("the product read leaves one store's bad variant out and keeps the others", () => {
+  const p = product({id: "1"}), counts = [];
+  for (const [i, reason] of ["seller_url", "listing_host_mismatch", "price_shape"].entries()) p.variants.push(broken(String(20 + i), reason).variants[0]);
+  p.variants.push(null, product({id: "2"}).variants[0]);
+  const value = normalizeCatalog({product: p}, card, {now, product: {product_id: p.id}, onSkip: c => counts.push(c)});
+  assert.deepEqual(ids(value), ["1", "2"]);
+  assert.deepEqual(counts, [{seller_url: 1, listing_host_mismatch: 1, price_shape: 1, variant_shape: 1}]);
+  // Every variant bad: still refused, naming the first check.
+  const bad = broken("7", "seller_url");
+  assert.throws(() => normalizeCatalog({product: bad}, card, {now, product: {product_id: bad.id}}), {code: "invalid_commerce_response", reason: "seller_url"});
+});
+
+// Review 2026-12-11: a null inside one row threw a TypeError: the whole read failed as "could not reach its source" and
+// no line said why.
+test("a null product, variant, price or option is one bad row in a search, not a crash", () => {
+  const nullPrice = product({id: "3"}); variant(nullPrice).price = null;
+  const nullOption = product({id: "4"}); variant(nullOption).options = [null, {name: "Certificate number", label: "12345678"}];
+  const counts = [];
+  const value = normalizeCatalog({products: [product({id: "1"}), null, nullPrice, nullOption, {...product({id: "5"}), variants: [null]}]}, card, {now, onSkip: c => counts.push(c)});
+  assert.deepEqual(ids(value), ["1", "4"]);
+  assert.equal(value.offers.find(o => o.native_id === "4").certificate_number_claim, "12345678", "a null option is ignored, the others still read");
+  assert.deepEqual(counts, [{product_shape: 1, price_shape: 1, variant_shape: 1}]);
+});
+
+test("a catalog that reports an error with an empty product list is refused, not read as no results", () => {
+  assert.throws(() => normalizeCatalog({ucp: {status: "error"}, products: [], messages: [{type: "error", code: "internal"}]}, card, {now}),
+    {code: "invalid_commerce_response", reason: "catalog_error"});
+  assert.equal(normalizeCatalog({ucp: {status: "success"}, products: []}, card, {now}).platforms[0].status, "no_results");
+  assert.equal(normalizeCatalog({products: []}, card, {now}).platforms[0].status, "no_results");
 });
 
 function captureWarnings(t) {
