@@ -128,6 +128,8 @@ test("the private comparison intersects marketplace and grade choices with Shopi
   assert.deepEqual(h.sheet(ShopifyPaths).map(p=>p.props.filteredOut),[null],"the PSA 9 row is in the graded scope");
   h.shopChoice.result.offer={...h.shop9,grade:h.shop10.grade};h.render();
   assert.deepEqual(h.sheet(ShopifyPaths).map(p=>p.props.filteredOut),["filters"],"its fresh read as PSA 10 is not");
+  h.shopChoice.result.offer={...h.shop9,listing_quantity:null};h.render();
+  assert.deepEqual(h.sheet(ShopifyPaths).map(p=>p.props.filteredOut),["filters"],"nor one that now needs checking, while those are folded away");
   delete h.shopChoice.result.offer;delete h.state.gradedOfferSearch;
 });
 
