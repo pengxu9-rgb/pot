@@ -121,13 +121,17 @@ export async function pokemonApi<T>(
       );
       const value = await response.json();
       if (!response.ok) {
+        const header = response.headers?.get?.("retry-after")?.trim() || "";
         const error = new Error(
           ERRORS[value.error] ||
             "This request could not finish. Please try again.",
         );
         Object.assign(error, {
           code: value.code || value.error,
-          ...(Number.isSafeInteger(value.retry_after) && value.retry_after > 0 ? { retryAfter: value.retry_after } : {}),
+          // The server's wait in seconds: in the body, or else its Retry-After header (the beta usage limit sends only
+          // the header; review 2026-12-11, newest1).
+          ...(Number.isSafeInteger(value.retry_after) && value.retry_after > 0 ? { retryAfter: value.retry_after }
+            : /^[0-9]{1,6}$/.test(header) && Number(header) > 0 ? { retryAfter: Number(header) } : {}),
         });
         throw error;
       }

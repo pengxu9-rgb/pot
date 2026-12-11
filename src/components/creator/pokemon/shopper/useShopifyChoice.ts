@@ -8,11 +8,15 @@ const {fingerprint, validateResponse, validateBns} = require("@/lib/pokemon/shop
 const {comparisonAssessment} = require("@/lib/pokemon/comparisonQuality.cjs");
 // A saved choice the hub now sets aside (the shopper changed the grade, say, or the listing sold): its assessment,
 // or null. The server can't tell, since it doesn't know the grade asked for, so the panel offers no buying for it.
-// The listing as Pot knows it now: the offer the server just returned; else whichever is newer (by observed_at) of
-// Pot's last read for this choice and the hub's own row for the listing. One rule for the filters (lastRead) and for
-// the buying checks (setAside, offerKnown), so they never judge different reads (review 2026-12-11, verlog1: after
-// another tab moved the version on, the filters judged an "unavailable" read while the buying checks fell back to an
-// older "available" row; and an old read outside the filters hid buying though a newer search row fitted).
+// The listing as Pot knows it now: the offer the server just returned; else Pot's last read for this choice; else the
+// hub's own row for the listing. One rule for the filters (lastRead) and for the buying checks (setAside, offerKnown),
+// so they never judge different reads (review 2026-12-11, verlog1: after another tab moved the version on, the
+// filters judged an "unavailable" read while the buying checks fell back to an older "available" row).
+// - Pot's read of the exact listing beats a search row, however new: the search index can lag the listing (a store
+//   retitles PSA 10 to PSA 9; get_product says 9, search still 10), and observed_at is when Pot asked, not how fresh
+//   Shopify's answer is. Where the read sets the listing aside, the panel offers Refresh this listing instead, which
+//   reads it again (review 2026-12-11, newest1: a newer search row brought the buying buttons back for a listing the
+//   read set aside, and the server refused them each time; a row stamped in the future beat every later read).
 // - The last read outlives the panel releasing the offer (60 s, a hidden tab) and version moves (a tab hidden while a
 //   read came back, a failed action's resync, another tab): otherwise the older search row would decide again
 //   (reviews 2026-12-10, 2026-12-11).
@@ -31,13 +35,16 @@ function remember(seen: {current: Seen}, value: ShopifyChoiceResponse) {
 const hubRow = (choice: Choice, offers: Offer[]) => offers.find(row => row.source === "shopify" && row.card_id === choice.card_id &&
   row.shopify_catalog?.merchant_id === choice.merchant_id && row.shopify_catalog?.product_id === choice.product_id &&
   row.shopify_catalog?.variant_id === choice.variant_id) || null;
-const observed = (offer: Offer) => {const at = Date.parse(offer.observed_at || ""); return Number.isFinite(at) ? at : -Infinity;};
-function offerFor(value: ShopifyChoiceResponse, seen: Seen, offers: Offer[] = []) {
+// Where the listing as Pot knows it comes from: the server just now, Pot's remembered read, or the hub's search row.
+type ReadSource = "server" | "read" | "row";
+function knownOffer(value: ShopifyChoiceResponse, seen: Seen, offers: Offer[] = []): {offer: Offer; source: ReadSource} | null {
   if (!value.choice) return null;
-  if (value.offer) return value.offer;
-  const read = seen?.listing === listingKey(value.choice) ? seen.offer : null, row = hubRow(value.choice, offers);
-  return read && row ? (observed(row) > observed(read) ? row : read) : read || row;
+  if (value.offer) return {offer: value.offer, source: "server"};
+  if (seen?.listing === listingKey(value.choice)) return {offer: seen.offer, source: "read"};
+  const row = hubRow(value.choice, offers);
+  return row ? {offer: row, source: "row"} : null;
 }
+const offerFor = (value: ShopifyChoiceResponse, seen: Seen, offers: Offer[] = []) => knownOffer(value, seen, offers)?.offer || null;
 function setAsideFor(value: ShopifyChoiceResponse, requestedGrade: string, seen: Seen, offers: Offer[] = [], certificateResults: Record<string, unknown> = {}) {
   const offer = offerFor(value, seen, offers);
   if (!value.choice || !offer) return null;
@@ -71,12 +78,23 @@ export const CHOICE_ERROR_TEXT: Record<string, string> = {
 // Once the read-again has the server's version, a version conflict needs no Reopen: say so.
 export const VERSION_RECOVERED_TEXT = "Your choice changed in another tab or check. Pot has read it again; try once more.";
 export const UNKNOWN_CHOICE_ERROR = "This choice could not be checked. Reopen the saved choice or try again explicitly.";
+// Pot's own beta allowance for this account is used up (per minute or per day): say so, and when it resets, not
+// "could not be checked" (live 2026-12-11, newest1: the daily allowance ran out and the panel said only that).
+export const BETA_LIMIT_UNAVAILABLE_TEXT = "Pot couldn’t check its usage limit just now. Try again shortly.";
+function waitText(seconds: number) {
+  return seconds < 90 ? `in about ${seconds} seconds` : seconds < 5400 ? `in about ${Math.ceil(seconds / 60)} minutes` : `in about ${Math.round(seconds / 3600)} hours`;
+}
 export function choiceError(failure: unknown) {
   const {code, retryAfter} = (failure || {}) as {code?: unknown; retryAfter?: unknown};
   if (typeof code === "string" && Object.hasOwn(CHOICE_ERROR_TEXT, code)) return CHOICE_ERROR_TEXT[code];
+  if (code === "beta_limit_unavailable") return BETA_LIMIT_UNAVAILABLE_TEXT;
+  if (code === "beta_usage_limit") {
+    const wait = Number.isSafeInteger(retryAfter) && (retryAfter as number) > 0 && (retryAfter as number) <= 86400 ? retryAfter as number : 0;
+    return `Pot’s beta usage limit for your account is reached. Try again ${wait ? waitText(wait) : "later"}.`;
+  }
   if (code !== "shopify_rate_limited") return UNKNOWN_CHOICE_ERROR;
   const wait = Number.isSafeInteger(retryAfter) && (retryAfter as number) > 0 && (retryAfter as number) <= 3600 ? retryAfter as number : 0;
-  const when = !wait ? "in a minute" : wait < 90 ? `in about ${wait} seconds` : `in about ${Math.ceil(wait / 60)} minutes`;
+  const when = !wait ? "in a minute" : waitText(wait);
   return `Shopify is limiting listing checks right now. Your choice is saved; reopen it and check again ${when}.`;
 }
 
@@ -323,8 +341,11 @@ export default function useShopifyChoice({enabled, conversationId, cardId, offer
 
   return {result, pending, error, errorSettled: !!error && settled, notice, hidden, choose, release, guard, setAside: setAsideFor(result, requestedGrade, seen.current, offers, certificateResults),
     offerKnown: !!offerFor(result, seen.current, offers),
-    // The listing as Pot knows it now (offerFor): what the filters judge, by the same rule as the buying checks.
+    // The listing as Pot knows it now (offerFor): what the filters judge, by the same rule as the buying checks; and
+    // where it comes from. Only a remembered read is worth reading again from the panel: a search row isn't Pot's
+    // read, and the server's offer was read just now (review 2026-12-11, newest1).
     lastRead: offerFor(result, seen.current, offers),
+    lastReadSource: knownOffer(result, seen.current, offers)?.source || null,
     restore: () => request("current"), recheck: () => bound("recheck"),
     confirm: async () => {
       const value = current.current;
