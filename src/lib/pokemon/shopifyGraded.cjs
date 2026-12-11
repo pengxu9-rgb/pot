@@ -2,15 +2,15 @@
 const {languageNames, validInventoryFilters, conflictingTitle} = require('./ebayInventoryFilters.cjs');
 const {TTL, publicUrl, variantId, productId, merchantId, gradeClaim, claimsFromTitle, nonCardMerchandise} = require('./shopifyCatalog.cjs');
 const {singleTitleSpecies}=require('./shopperCatalogPrinting.cjs');
-const {readCatalog} = require('./shopifyCatalogServer.cjs');
+const {readCatalog, logRefused, logSkipped} = require('./shopifyCatalogServer.cjs');
 const {wordingCautions} = require('./likelyMatch.cjs');
 const limit = 20;
 const disqualifyingCautions = new Set(['more than one card or a choice of cards','not the card itself','not an original card']);
 const merchandise = /\b(?:pair|duo|trio|accessor(?:y|ies)|case|holder|display stand|sleeves?|packs?|collection box|plush|repacks?|booster|video\s?game|cartridge|pre[- ]?order|(?:replacement|replica|reproduction|custom) (?:slab )?label|grading service|set of \d+)\b|セット|オリパ|スリーブ|ケース/iu;
 const multipleUnits = /\b(?:two|three|four|five|six|seven|eight|nine|ten|multiple|several|[2-9]|[1-9]\d+)[ -]+(?:cards?|copies|slabs?)\b|[×✕]\s*(?:[2-9]|[1-9]\d+)|(?:[2-9]|[1-9]\d+)\s*[×✕]|(?:[2-9]|[1-9]\d+|[两兩二三四五六七八九十])\s*[枚张張]/iu;
 
-function invalid(code) {
-  throw Object.assign(new Error(code), {code});
+function invalid(code, reason) {
+  throw Object.assign(new Error(code), {code}, reason ? {reason} : {});
 }
 
 function text(value, max) {
@@ -19,14 +19,21 @@ function text(value, max) {
 
 // A broad result has no catalog anchor. Keep merchant claims and unit price in
 // this open view only. Buying always starts with a separately confirmed printing.
-function gradedOffers(catalog, filters, now) {
+// As in a card search (shopifyCatalog.cjs): one malformed product is left out and counted, not a refusal of every
+// store's rows; a catalog that reports an error, or whose every product is malformed, is refused, never "no results"
+// (review 2026-12-11).
+function gradedOffers(catalog, filters, now, onSkip) {
   const products = catalog?.products;
-  if (!Array.isArray(products) || products.length > limit) invalid('invalid_commerce_response');
-  const offers = [], seen = new Set();
-  let checkedVariants = 0;
+  if (!Array.isArray(products)) invalid('invalid_commerce_response', catalog?.ucp?.status === 'error' ? 'catalog_error' : 'products_missing');
+  if (!products.length && catalog?.ucp?.status === 'error') invalid('invalid_commerce_response', 'catalog_error');
+  if (products.length > limit) invalid('invalid_commerce_response', 'products_over_limit');
+  const offers = [], seen = new Set(), skipped = {};
+  let checkedVariants = 0, readable = 0;
   for (const product of products) {
-    if (!productId(product?.id) || !Array.isArray(product.variants) || product.variants.length > 250)
-      invalid('invalid_commerce_response');
+    const reason = !product || typeof product !== 'object' || Array.isArray(product) ? 'product_shape' : !productId(product.id) ? 'product_id' :
+      !Array.isArray(product.variants) ? 'variants_shape' : product.variants.length > 250 ? 'variants_over_limit' : null;
+    if (reason) {skipped[reason] = (skipped[reason] || 0) + 1; continue;}
+    readable++;
     for (const variant of product.variants) {
       checkedVariants++;
       const {title, price, seller} = variant || {};
@@ -59,6 +66,9 @@ function gradedOffers(catalog, filters, now) {
       offers.push({variantId:variant.id, title, seller:seller.name, url:variant.url, priceMinor:price.amount, printingHint:lookup});
     }
   }
+  const reasons = Object.keys(skipped);
+  if (reasons.length && !readable) invalid('invalid_commerce_response', reasons[0]);
+  if (reasons.length && typeof onSkip === 'function') onSkip({...skipped});
   return {source:'shopify', filters, checkedProducts:products.length, checkedVariants,
     observedAt:new Date(now).toISOString(), expiresAt:new Date(now + TTL).toISOString(), offers:offers.slice(0, 30)};
 }
@@ -69,8 +79,15 @@ async function queryGraded(payload, {signal, fetchImpl, clock=Date.now} = {}) {
       !validInventoryFilters(payload.shopify_graded_search)) invalid('invalid_commerce_request');
   const filters = payload.shopify_graded_search;
   const query = ['Pokémon', languageNames[filters.language], 'PSA', filters.grade, 'graded single card'].join(' ');
-  const catalog = await readCatalog({query, pagination:{limit}}, {signal, fetchImpl, clock});
-  return gradedOffers(catalog, filters, clock());
+  // Logged as the card search's reads are: the check that refused, or how many products were left out, as fixed words.
+  const started = clock(), tool = 'search_catalog_graded';
+  try {
+    const catalog = await readCatalog({query, pagination:{limit}}, {signal, fetchImpl, clock});
+    let skipped = null;
+    const value = gradedOffers(catalog, filters, clock(), counts => {skipped = counts;});
+    if (skipped) logSkipped(tool, skipped, started, clock);
+    return value;
+  } catch (error) {logRefused(tool, error, started, clock); throw error;}
 }
 
 module.exports = {queryGraded};

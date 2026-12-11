@@ -7,9 +7,11 @@ const {money} = require("@/lib/pokemon/mobileAgent.cjs");
 const {absoluteTime: time} = require("@/lib/pokemon/displayTime.cjs");
 const {rowLine} = require("@/lib/pokemon/offerRowText.cjs");
 
-export default function ShopifyBuyingPaths({controller, disabled = false}: {
+export default function ShopifyBuyingPaths({controller, disabled = false, filteredOut = false}: {
   controller: ShopifyChoiceController;
   disabled?: boolean;
+  // The saved listing is outside the shopper's current filters (see choicePanelView): no buying path shows.
+  filteredOut?: boolean;
 }) {
   const {result, pending, error, hidden} = controller;
   // Hand-made controllers in older callers carry no assessment: treat that as not set aside.
@@ -65,11 +67,13 @@ export default function ShopifyBuyingPaths({controller, disabled = false}: {
     <header className={s.header}><div><span className={s.eyebrow}>SHOPIFY</span><h3 ref={heading} tabIndex={-1}>Buying options</h3></div>
       {choice && <button type="button" className={s.textButton} disabled={busy} onClick={controller.clear}>Clear choice</button>}
     </header>
+    {/* Outside the filters the saved listing doesn't continue: only its progress, messages and Clear choice show. */}
+    {filteredOut && choice && <p role="status">Your saved Shopify listing isn’t in your current filters. Change the filters to continue with it, or clear it here.</p>}
     <p className={s.warning}>Card version, grade, certificate and authenticity still need checking.</p>
     {!!result.warnings?.length && <ul className={s.warning}>{result.warnings.map(warning => <li key={warning}>{warning}</li>)}</ul>}
     {pending && <p role="status">{pending === "current" ? "Opening your saved listing…" : pending === "select" ? "Checking the listing you chose…" : "Checking your listing…"}</p>}
     {result.busy && !pending && <p role="status">Your last check is still finishing. <button type="button" className={s.textButton} disabled={disabled} onClick={() => void controller.restore()}>Reopen saved listing</button></p>}
-    {choice && <>
+    {choice && !filteredOut && <>
       <div className={s.identity}>
         <strong>{offer?.title || "Saved Shopify listing"}</strong>
         {offer?.seller?.display_name && <p>{offer.seller.display_name}</p>}

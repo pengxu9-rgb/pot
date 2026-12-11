@@ -149,21 +149,29 @@ function normalizeCatalog(sc,card,{now=Date.now(),detail=null,product=null,cardN
  const names=[...new Set([card.name,...cardNames].map(relevanceText).filter(Boolean))];
  const stamp=new Date(now).toISOString(),until=new Date(now+TTL).toISOString(),offers=[],seen=new Set();
  const lookup=!!detail,skipped={},duplicates=new Set();
+ // A malformed row decides the response only when nothing else could be read, or when a row for this card was the
+ // malformed one. A bad unrelated row beside off-topic rows is still "no results" (review 2026-12-11).
+ let readable=0,relevantBad=0,relevant=false;
  // In a lookup, refuse; in a search, count the row as left out. The caller then skips that row.
- const bad=reason=>{if(lookup)fail(undefined,reason);skipped[reason]=(skipped[reason]||0)+1;};
+ const bad=reason=>{if(lookup)fail(undefined,reason);skipped[reason]=(skipped[reason]||0)+1;if(relevant)relevantBad++;};
  for(const p of ps){
+  relevant=false;
   // A null or non-object row is one bad row, not a crash that refuses the whole read with no reason logged.
   if(!p||typeof p!=="object"||Array.isArray(p)){bad("product_shape");continue;}
   if(!productId(p.id)){bad("product_id");continue;}
   if(!Array.isArray(p.variants)){bad("variants_shape");continue;}
   if(p.variants.length>250){bad("variants_over_limit");continue;}
   for(const v of p.variants){
+   relevant=false;
+   // The exact read checks only the chosen variant: a broken sibling of it is no reason to refuse (review 2026-12-11).
+   if(detail&&(!v||typeof v!=="object"||v.id!==detail.variant_id))continue;
    if(!v||typeof v!=="object"||Array.isArray(v)){bad("variant_shape");continue;}
-   if(detail&&v.id!==detail.variant_id)continue;
    const title=clean(v.title||p.title,2000);
    if(!variantId(v.id)){bad("variant_id");continue;}
    if(!title){bad("variant_title");continue;}
+   readable++;
    if(!relevantCardVariant(p.title,title,names))continue;
+   relevant=true;
    if(!merchantId(v.seller?.id)){bad("seller_id");continue;}
    if(!publicUrl(v.url)){bad("listing_url");continue;}
    const sellerUrl=publicUrl(v.seller.url,{root:true}),listing=new URL(v.url),seller=sellerUrl?new URL(sellerUrl):null;
@@ -192,7 +200,7 @@ function normalizeCatalog(sc,card,{now=Date.now(),detail=null,product=null,cardN
  if(duplicates.size)for(let i=offers.length-1;i>=0;i--)if(duplicates.has(offers[i].shopify_catalog.variant_id)){offers.splice(i,1);skipped.duplicate_variant++;}
  const reasons=Object.keys(skipped);
  // Nothing usable and something malformed: the response is broken, not empty.
- if(reasons.length&&!offers.length)fail(undefined,reasons[0]);
+ if(reasons.length&&!offers.length&&(relevantBad||!readable))fail(undefined,reasons[0]);
  if(reasons.length&&typeof onSkip==="function")onSkip({...skipped});
  if(detail&&offers.length!==1)fail("shopify_listing_unavailable");
  if(offers.length>MAX_OFFERS)fail("shopify_result_limit");
