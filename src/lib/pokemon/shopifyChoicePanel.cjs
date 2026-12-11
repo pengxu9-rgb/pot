@@ -27,4 +27,12 @@ function choicePanelView({choice = null, cardId = null, filtered = false, showSh
   const active = !!choice || !!pending || !!error || !!busy;
   return {show: (filtered ? showShopify : true) || active, filteredOut: reason};
 }
-module.exports = {choicePanelView};
+// Which card a choice saved for another card belongs to, as the shopper knows it: its name and number from the cards
+// Pot has shown them (current results, Watchlist). Unknown: null, and the note says only "another card"
+// (review 2026-12-11, cardlog1).
+function savedCardLabel(choice, cards = []) {
+  const card = choice && cards.find(c => c && c.card_id === choice.card_id);
+  if (!card || typeof card.name !== "string" || !card.name.trim()) return null;
+  return [card.name.trim(), typeof card.collector_number === "string" ? card.collector_number.trim() : ""].filter(Boolean).join(" ").slice(0, 120);
+}
+module.exports = {choicePanelView, savedCardLabel};
