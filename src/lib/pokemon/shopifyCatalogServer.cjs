@@ -98,4 +98,4 @@ async function query(p,{card,signal,fetchImpl=fetch,now=Date.now(),clock=Date.no
   return value;
  }catch(error){logRefused(tool,error,started,clock);throw error;}
 }
-module.exports={enabled,query,readCatalog,ENDPOINT,PROFILE,READ_REFUSALS};
+module.exports={enabled,query,readCatalog,logRefused,logSkipped,ENDPOINT,PROFILE,READ_REFUSALS};

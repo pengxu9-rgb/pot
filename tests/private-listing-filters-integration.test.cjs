@@ -76,10 +76,12 @@ test("the private comparison intersects marketplace and grade choices with Shopi
   assert.equal(h.activeGradeFilter().researchGrade,"9");
   assert.equal(h.board().showSnkrdunkFeeEstimate,true);
   assert.equal(h.workspace().offerCount,2);
+  // A saved listing outside the filters still shows, so it can be cleared, but offers no buying path (filteredOut;
+  // review 2026-12-11: hidden, its choose results and Review selected Shopify offer showed nothing).
   h.shopChoice.result.choice=h.shop10.shopify_catalog;h.render();
-  assert.equal(h.sheet(ShopifyPaths).length,0,"the pre-filter Shopify variant may not continue");
+  assert.deepEqual(h.sheet(ShopifyPaths).map(p=>p.props.filteredOut),[true],"the pre-filter Shopify variant may not continue");
   h.shopChoice.result.choice=h.shop9.shopify_catalog;h.render();
-  assert.equal(h.sheet(ShopifyPaths).length,1,"the matching Shopify variant keeps its buying path");
+  assert.deepEqual(h.sheet(ShopifyPaths).map(p=>p.props.filteredOut),[false],"the matching Shopify variant keeps its buying path");
   h.filters({markets:["snkrdunk","shopify"],grades:["PSA:9","PSA:10"]});
   assert.equal(h.board().requestedPsaGrade,"","two grades search with no grade");
   assert.equal(h.choiceArgs().requestedGrade,"");
@@ -87,7 +89,15 @@ test("the private comparison intersects marketplace and grade choices with Shopi
   assert.deepEqual(h.board().offers.map(o=>o.offer_id),["53002"]);
   assert.equal(h.board().shopifyReturnedCount,0);
   assert.equal(h.board().onShopifyReveal,undefined);
-  assert.equal(h.sheet(ShopifyPaths).length,0);
+  assert.deepEqual(h.sheet(ShopifyPaths).map(p=>p.props.filteredOut),[true],"Shopify filtered out: the saved choice can only be cleared");
+  h.shopChoice.result.choice=null;h.render();
+  assert.equal(h.sheet(ShopifyPaths).length,0,"and with no saved choice, no panel");
+  h.shopChoice.pending="select";h.render();
+  assert.deepEqual(h.sheet(ShopifyPaths).map(p=>p.props.filteredOut),[false],"a check in progress still shows");
+  h.shopChoice.pending="";h.shopChoice.error="This listing’s check is over a minute old. Refresh offers, then choose it again.";h.render();
+  assert.equal(h.sheet(ShopifyPaths).length,1,"and so does its message");
+  h.shopChoice.error="";
+  h.shopChoice.result.choice=h.shop9.shopify_catalog;
   h.filters({markets:[],grades:null});
   assert.equal(h.workspace().offerCount,0);
   assert.deepEqual(h.board().offers,[]);
@@ -95,7 +105,7 @@ test("the private comparison intersects marketplace and grade choices with Shopi
   assert.equal(h.workspace().offerCount,6);
   assert.equal(h.board().shopifyReturnedCount,2);
   assert.equal(h.board().requestedPsaGrade,"10");
-  assert.equal(h.sheet(ShopifyPaths).length,1);
+  assert.deepEqual(h.sheet(ShopifyPaths).map(p=>p.props.filteredOut),[false]);
 });
 
 test("a filtered-out Buy&Ship seller loses its quote, checkout and selected-listing link until filters are reset",t=>{
