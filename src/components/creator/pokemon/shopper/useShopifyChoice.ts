@@ -11,12 +11,20 @@ const {comparisonAssessment} = require("@/lib/pokemon/comparisonQuality.cjs");
 // After the panel releases the offer (60 s, a hidden tab), the last offer seen for this choice still decides: the
 // panel would otherwise offer buying again, and its buttons would ask the server for a link (review, 2026-12-10).
 // Keyed by the choice's id, version and variant: the server can keep a choice id when another listing is chosen.
+// What the filters judge (lastRead) is the last read of the same listing, whatever version the choice has moved to
+// since: a tab hidden while a read came back, a failed action and its resync, or another tab all move the version on
+// without a read this page keeps, and the search row would then decide again (review 2026-12-11, lastread1).
 // After a page reload the server returns only the saved reference. The hub's own row for that listing then decides,
 // as the hub shows it; with no row and no read, Pot doesn't know yet whether the listing fits, and the panel offers
 // only a refresh (2026-12-10: after a reload the panel offered buying for a listing the search sets aside).
-type Seen = {key: string; offer: Offer} | null;
+type Seen = {key: string; listing: string; offer: Offer} | null;
 type Choice = NonNullable<ShopifyChoiceResponse["choice"]>;
 const seenKey = (choice: Choice) => `${choice.choice_id}:${choice.version}:${choice.variant_id}`;
+const listingKey = (choice: Choice) => `${choice.choice_id}:${choice.merchant_id}:${choice.product_id}:${choice.variant_id}`;
+function remember(seen: {current: Seen}, value: ShopifyChoiceResponse) {
+  if (!value.choice) seen.current = null;
+  else if (value.offer) seen.current = {key: seenKey(value.choice), listing: listingKey(value.choice), offer: value.offer};
+}
 const hubRow = (choice: Choice, offers: Offer[]) => offers.find(row => row.source === "shopify" && row.card_id === choice.card_id &&
   row.shopify_catalog?.merchant_id === choice.merchant_id && row.shopify_catalog?.product_id === choice.product_id &&
   row.shopify_catalog?.variant_id === choice.variant_id) || null;
@@ -124,8 +132,7 @@ export default function useShopifyChoice({enabled, conversationId, cardId, offer
   const buyingBlocked = () => !offerFor(current.current, seen.current, context.current.offers) || !!setAsideNow();
 
   function show(value: ShopifyChoiceResponse) {
-    if (!value.choice) seen.current = null;
-    else if (value.offer) seen.current = {key: seenKey(value.choice), offer: value.offer};
+    remember(seen, value);
     current.current = value; setResult(value);
   }
   function referenceOnly(value = current.current): ShopifyChoiceResponse {
@@ -179,7 +186,8 @@ export default function useShopifyChoice({enabled, conversationId, cardId, offer
       if (mine !== generation.current || controller.signal.aborted || !context.current.enabled || context.current.conversationId !== ctx.conversationId) return;
       if (value.choice && value.choice.conversation_id !== ctx.conversationId) throw Error("choice context mismatch");
       if (document.visibilityState === "hidden" && (value.offer || value.direct || value.bns)) {
-        show(referenceOnly(value));
+        // The read itself is kept for this choice version: Pot knows the listing, only the page doesn't show it.
+        remember(seen, value); show(referenceOnly(value));
         setHidden(true); release(); return;
       }
       show(value);
@@ -311,7 +319,7 @@ export default function useShopifyChoice({enabled, conversationId, cardId, offer
     offerKnown: !!offerFor(result, seen.current, offers),
     // The listing as Pot last read it for this choice: still known after the panel releases the offer (60 s, a hidden
     // tab), so the filters keep judging it rather than the older search row (review 2026-12-11, cardlog1).
-    lastRead: result.choice ? result.offer || (seen.current?.key === seenKey(result.choice) ? seen.current.offer : null) : null,
+    lastRead: result.choice ? result.offer || (seen.current?.listing === listingKey(result.choice) ? seen.current.offer : null) : null,
     restore: () => request("current"), recheck: () => bound("recheck"),
     confirm: async () => {
       const value = current.current;

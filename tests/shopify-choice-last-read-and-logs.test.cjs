@@ -5,6 +5,9 @@
 // 2. Any error with a string code counted as Pot's own refusal, so a body that stopped with a code (a reset socket), a
 //    200 with no body, or a 200 whose JSON is null logged nothing.
 // 3. The "another card" note didn't say which card.
+// Readiness re-check on lastread1 (2026-12-11): the last read was lost when the choice's version moved on without a read
+// the page keeps (a tab hidden while the read came back, a resync, another tab); some read outcomes still logged
+// nothing; and the card's name and number alone could be the open card's own.
 const test = require("node:test"), assert = require("node:assert/strict");
 const harness = require("./helpers/shopifyHookHarness.cjs"), component = require("./helpers/shopifyBuyingUiHarness.cjs");
 const {savedCardLabel} = require("../src/lib/pokemon/shopifyChoicePanel.cjs");
@@ -20,9 +23,9 @@ async function savedController(t) {
     card_id: card.card_id, product_id: offer.shopify_catalog.product_id, variant_id: offer.shopify_catalog.variant_id, merchant_id: offer.shopify_catalog.merchant_id,
     fingerprint: await fingerprint(offer), candidate_fingerprint: null, observed_at: offer.observed_at, selected_at: new Date(at).toISOString(),
     expires_at: new Date(at + 1800000).toISOString(), retention_expires_at: new Date(at + 86400000).toISOString()}, offer, warnings: warnings(offer)};
-  const state = {version: 4};
+  const state = {version: 4, choiceId};
   const props = {enabled: true, conversationId: conversation, cardId: card.card_id, offers, requestedGrade: "10",
-    transport: async (_op, p) => p.action === "current" ? {...chosen, status: "needs_recheck", version: state.version, choice: {...chosen.choice, version: state.version}, offer: undefined, warnings: undefined}
+    transport: async (_op, p) => p.action === "current" ? {...chosen, status: "needs_recheck", version: state.version, choice: {...chosen.choice, choice_id: state.choiceId, version: state.version}, offer: undefined, warnings: undefined}
       : p.action === "clear" ? {schema: chosen.schema, status: "empty", version: 6, busy: false, choice: null} : chosen};
   const h = harness("shopper/useShopifyChoice.ts", {props}); t.after(() => h.dispose());
   await h.settle();
@@ -39,15 +42,47 @@ test("after the panel releases the offer, the listing as Pot last read it is sti
   h.value.release(); await h.settle();
   assert.equal(h.value.result.offer, undefined, "the panel released the offer");
   assert.equal(h.value.lastRead.offer_id, offer.offer_id, "but the last read is still the one the filters judge");
-  // The choice changed elsewhere (another tab): Pot's last read was of an older version, so it no longer decides.
+  // The choice's version moved on elsewhere (another tab) with no read here: the last read of this listing still decides,
+  // not the search row.
   props.version = 6; void h.value.restore();
   for (let i = 0; i < 20; i++) {await new Promise(r => setImmediate(r)); await h.settle();}
   assert.equal(h.value.result.choice.version, 6);
-  assert.equal(h.value.lastRead, null, "a read of another version of the choice is not this one's");
+  assert.equal(h.value.lastRead?.offer_id, offer.offer_id, "the same listing's last read, at whatever version");
+  // Another choice (another tab chose again): Pot hasn't read it, so nothing it read before decides.
+  props.choiceId = "33333333-3333-4333-8333-333333333333"; props.version = 7; void h.value.restore();
+  for (let i = 0; i < 20; i++) {await new Promise(r => setImmediate(r)); await h.settle();}
+  assert.equal(h.value.result.choice.choice_id, props.choiceId);
+  assert.equal(h.value.lastRead, null, "a read of another choice is not this one's");
   void h.value.clear();
   for (let i = 0; i < 20; i++) {await new Promise(r => setImmediate(r)); await h.settle();}
   assert.equal(h.value.result.choice, null);
   assert.equal(h.value.lastRead, null);
+});
+
+test("a read that came back while the tab was hidden is still the one the filters judge, at its new version", async t => {
+  const offers = normalizeCatalog({products: [product()]}, card, {now: Date.now()}).offers, offer = offers[0];
+  const at = Date.now(), choice = version => ({choice_id: choiceId, version, conversation_id: conversation, card_id: card.card_id,
+    product_id: offer.shopify_catalog.product_id, variant_id: offer.shopify_catalog.variant_id, merchant_id: offer.shopify_catalog.merchant_id,
+    fingerprint: null, candidate_fingerprint: null, observed_at: offer.observed_at, selected_at: new Date(at).toISOString(),
+    expires_at: new Date(at + 1800000).toISOString(), retention_expires_at: new Date(at + 86400000).toISOString()});
+  choice.fp = await fingerprint(offer);
+  const reply = (version, read) => ({schema: "pokemon.shopify-choice.v1", status: read ? "selected" : "needs_recheck", version, busy: false,
+    choice: {...choice(version), fingerprint: choice.fp}, ...(read ? {offer: read, warnings: warnings(read)} : {})});
+  const first = {...offer}, fresh = {...offer};
+  let version = 4;
+  const props = {enabled: true, conversationId: conversation, cardId: card.card_id, offers, requestedGrade: "10",
+    transport: async (_op, p) => p.action === "current" ? reply(version) : (version += 3, reply(version, version === 7 ? first : fresh))};
+  const h = harness("shopper/useShopifyChoice.ts", {props}); t.after(() => h.dispose());
+  await h.settle();
+  void h.value.recheck();
+  for (let i = 0; i < 20; i++) {await new Promise(r => setImmediate(r)); await h.settle();}
+  assert.equal(h.value.lastRead, first);
+  // Refresh, and the shopper switches away before the answer arrives: the page keeps only the reference.
+  void h.value.recheck(); h.hide({dispatch: false});
+  for (let i = 0; i < 20; i++) {await new Promise(r => setImmediate(r)); await h.settle();}
+  assert.equal(h.value.result.version, 10);
+  assert.equal(h.value.result.offer, undefined, "hidden: only the reference is shown");
+  assert.equal(h.value.lastRead, fresh, "the read that came back, not the one before it");
 });
 
 // 3
@@ -59,6 +94,20 @@ test("the another-card note names the card when Pot has shown it, and says only 
   assert.equal(savedCardLabel(choice, [null, {card_id: "card-b", name: "Synthetic B"}]), null);
   assert.equal(savedCardLabel(null, [{card_id: "card-a", name: "Synthetic A"}]), null);
   assert.equal(savedCardLabel(choice, [{card_id: "card-a", name: "x".repeat(300)}]).length, 120);
+  // Only as much as tells it from the open card: set, then printing, then language; none of that, no name at all.
+  const holo = {card_id: "en:SYN1:4/9:holo", name: "Synthetic A", collector_number: "4/9", set_code: "SYN1", language: "en"};
+  const reverse = {...holo, card_id: "en:SYN1:4/9:reverse"}, otherSet = {...holo, card_id: "en:SYN2:4/9:holo", set_code: "SYN2"};
+  const japanese = {...holo, card_id: "ja:SYN1:4/9:holo", language: "ja"}, unknown = {...holo, card_id: "en:SYN1:4/9"};
+  const label = (saved, open) => savedCardLabel({card_id: saved.card_id}, [open, saved], open);
+  assert.equal(label(holo, {card_id: "card-b", name: "Synthetic B", collector_number: "1/9"}), "Synthetic A 4/9");
+  assert.equal(label(holo, otherSet), "Synthetic A 4/9 · SYN1");
+  assert.equal(label(holo, reverse), "Synthetic A 4/9 · SYN1 · Holo");
+  assert.equal(label(holo, japanese), "Synthetic A 4/9 · SYN1 · Holo · English");
+  assert.equal(label(holo, {...holo, card_id: "en:syn1:4/9:holo"}), null, "nothing tells them apart");
+  assert.equal(label(unknown, reverse), null, "a printing the saved card doesn't report tells nothing apart");
+  assert.equal(label({...unknown, card_id: "en:SYN1:4/9: "}, reverse), null, "a blank printing is no printing");
+  assert.equal(label({...unknown, card_id: "ja:SYN1:4/9", language: "ja"}, reverse), "Synthetic A 4/9 · SYN1 · Japanese", "a missing part is skipped, not the end");
+  assert.equal(savedCardLabel({card_id: holo.card_id}, [holo], null), "Synthetic A 4/9", "no open card: name and number");
   const {h} = await savedController(t);
   const texts = ui => ui.find(n => n.type === "p").map(n => [].concat(n.props.children).filter(c => typeof c === "string").join(""));
   const named = component("ShopifyBuyingPaths.tsx", {controller: h.value, filteredOut: "other_card", savedCard: "Synthetic A 1/9"}); t.after(() => named.dispose());
@@ -98,6 +147,35 @@ test("a JSON body that isn't an object is refused and logged by name, never a cr
   for (const body of ["null", "3", "[]", "\"x\""])
     await assert.rejects(server.query(search(), {card, now, fetchImpl: async () => new Response(body)}), {code: "invalid_commerce_response", reason: "body_shape"}, body);
   assert.deepEqual(reads(lines).map(line => [line.outcome, line.reason]), Array(4).fill(["refused", "body_shape"]));
+});
+
+test("every exact or product read Pot doesn't use logs one line: listing missing or changed, product changed, too many, stopped early", async t => {
+  const lines = captureWarnings(t);
+  const reply = body => async () => new Response(JSON.stringify(body));
+  const detail = () => ({...search(), shopify_request: {product_id: "gid://shopify/p/synthetic1", variant_id: "gid://shopify/ProductVariant/1", merchant_id: "gid://shopify/Shop/1"}});
+  const productRead = () => ({...search(), shopify_product_request: {product_id: "gid://shopify/p/synthetic1"}});
+  await assert.rejects(server.query(detail(), {card, now, fetchImpl: reply(response([product({id: "2"})]))}), {code: "shopify_listing_unavailable"});
+  await assert.rejects(server.query(detail(), {card, now, fetchImpl: reply(response([product({id: "1", shop: "2"})]))}), {code: "shopify_listing_changed"});
+  await assert.rejects(server.query(productRead(), {card, now, fetchImpl: reply(response([product({id: "2"})]))}), {code: "shopify_product_changed"});
+  const many = Array.from({length: 31}, (_, i) => {const p = product({id: String(i + 1)}); p.variants.push(product({id: String(i + 101)}).variants[0]); return p;});
+  await assert.rejects(server.query(search(), {card, now, fetchImpl: reply(response(many))}), {code: "shopify_result_limit"});
+  let fetched = 0;
+  await assert.rejects(server.query(search(), {card, now, signal: AbortSignal.abort(), fetchImpl: async () => {fetched++; return new Response("{}");}}));
+  assert.equal(fetched, 0);
+  assert.deepEqual(reads(lines), [
+    {kind: "shopify_catalog_read", tool: "get_product", outcome: "not_found", reason: "not_in_response"},
+    {kind: "shopify_catalog_read", tool: "get_product", outcome: "listing_changed"},
+    {kind: "shopify_catalog_read", tool: "get_product", outcome: "product_changed"},
+    {kind: "shopify_catalog_read", tool: "search_catalog", outcome: "result_limit"},
+    {kind: "shopify_catalog_read", tool: "search_catalog", outcome: "failed", reason: "caller_aborted"},
+  ]);
+  // An error Pot didn't expect is logged by kind only, never its text; one readCatalog logged isn't logged again.
+  lines.length = 0;
+  server.logRefused("search_catalog", new TypeError("synthetic-cards.example.org broke"), 0, () => 5);
+  await assert.rejects(server.query(search(), {card, now, fetchImpl: stopsWith("ECONNRESET")}));
+  await assert.rejects(server.query(search(), {card, now, fetchImpl: async () => {throw new TypeError("fetch failed");}}), TypeError);
+  assert.deepEqual(reads(lines).map(line => [line.outcome, line.reason]), [["failed", "internal"], ["failed", "network"], ["failed", "network"]]);
+  assert.doesNotMatch(lines.join(), /example|broke/);
 });
 
 test("a tool error is logged as one whatever form its flag takes; HTTP refusals and Pot's own still log once", async t => {
