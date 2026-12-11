@@ -238,11 +238,8 @@ export default function useShopifyChoice({enabled, conversationId, cardId, offer
     const ctx = context.current, now = Date.now(), evidence = offer.shopify_catalog;
     if (document.visibilityState === "hidden") {setHidden(true); release(); return;}
     if (!ctx.enabled || !ctx.conversationId || !ctx.cardId || offer.source !== "shopify" || offer.card_id !== ctx.cardId || !evidence) return;
-    if (current.current.busy) {
-      showNotice(CHOOSE_BUSY_TEXT);
-      if (!busyRetry.current && !running.current) readLater(ctx.conversationId);
-      return;
-    }
+    // A busy choice is already being read again until it's free (see request): say so.
+    if (current.current.busy) {showNotice(CHOOSE_BUSY_TEXT); return;}
     const live = ctx.offers.find(row => row.offer_id === offer.offer_id && row.shopify_catalog?.merchant_id === evidence.merchant_id && row.shopify_catalog?.product_id === evidence.product_id && row.shopify_catalog?.variant_id === evidence.variant_id);
     if (!live || live !== offer) return;
     if (!Number.isFinite(Date.parse(offer.fresh_until || "")) || Date.parse(offer.fresh_until!) <= now) {showNotice(CHOOSE_STALE_TEXT); return;}
