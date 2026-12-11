@@ -63,6 +63,10 @@ function fingerprintListingUrl(value){
 }
 async function fingerprint(offer){
  const value=semanticOffer(offer);
+ // Shopify's shared catalog images aren't the listing's own evidence (its photos are, and stay bound), and the
+ // search and the exact read disagree on them: search_catalog often returns none where get_product returns the
+ // product's media. Bound, every choice of such a listing reported "The offer changed" (live 2026-12-11).
+ if(value.shopify_catalog)delete value.shopify_catalog.product_images;
  value.url=fingerprintListingUrl(value.url);
  if(value.identity_evidence)value.identity_evidence.listing_url=fingerprintListingUrl(value.identity_evidence.listing_url);
  if(value.listing_photos)for(const photo of value.listing_photos)photo.listing_url=fingerprintListingUrl(photo.listing_url);
