@@ -8,8 +8,8 @@ const {readTitle,printingTarget,compareTitle,gradeClaim,titleCertificate}=requir
 // A refused catalog response names which check refused it, as one fixed word (REFUSALS), for the server's diagnostic
 // line; the caller still sees only invalid_commerce_response. Live check (2026-12-10): one listing's every re-read was
 // refused, and nothing said which check.
-const REFUSALS=["products_shape","product_id","variants_shape","variants_over_limit","variant_id","variant_title","seller_id","listing_url","seller_url","listing_host_mismatch","duplicate_variant","price_shape"];
-const fail=(code="invalid_commerce_response",reason)=>{throw Object.assign(Error(code),{code},REFUSALS.includes(reason)?{reason}:{});};
+const REFUSALS=["products_missing","catalog_error","products_over_limit","product_id","variants_shape","variants_over_limit","variant_id","variant_title","seller_id","listing_url","seller_url","listing_host_mismatch","duplicate_variant","price_shape"];
+const fail=(code="invalid_commerce_response",reason)=>{throw Object.assign(Error(code),{code},REFUSALS.includes(reason)||reason==="not_found"?{reason}:{});};
 const text=(v,n=2048)=>typeof v==="string"&&v.trim().length>0&&v.length<=n&&!/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(v);
 const clean=(v,n=2048)=>text(v,n)?v.trim():null;
 const variantId=v=>typeof v==="string"&&/^gid:\/\/shopify\/ProductVariant\/[0-9]{1,24}$/.test(v);
@@ -131,7 +131,12 @@ function identity(card,title,url,stamp,reference){
 function normalizeCatalog(sc,card,{now=Date.now(),detail=null,product=null,cardNames=[]}={}){
  const ps=Array.isArray(sc?.products)?sc.products:sc?.product?[sc.product]:null;
  if(!text(card?.card_id,240)||detail&&product)fail();
- if(!ps||ps.length>50)fail(undefined,"products_shape");
+ // get_product answers an identifier it can't resolve with ucp.status "error", a not_found message and no product
+ // (UCP catalog lookup). That listing isn't offered now: it is no broken response. Live (2026-12-11): a listing search
+ // still showed was refused this way on every re-read, and the choice said only "could not be checked".
+ if(!ps&&(detail||product)&&Array.isArray(sc?.messages)&&sc.messages.some(m=>m?.code==="not_found"))fail("shopify_listing_unavailable","not_found");
+ if(!ps)fail(undefined,sc?.ucp?.status==="error"?"catalog_error":"products_missing");
+ if(ps.length>50)fail(undefined,"products_over_limit");
  if(product&&(ps.length!==1||ps[0].id!==product.product_id))fail("shopify_product_changed");
  const names=[...new Set([card.name,...cardNames].map(relevanceText).filter(Boolean))];
  const stamp=new Date(now).toISOString(),until=new Date(now+TTL).toISOString(),offers=[],seen=new Set();
