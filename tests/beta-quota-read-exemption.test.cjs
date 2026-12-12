@@ -85,14 +85,14 @@ async function gateway() {
     env, execPath: process.execPath, on() {}, stdout: { write() {} }, exit() { assert.fail("runtime exited"); },
   });
   const accept = await ready;
-  const send = async (url, { method = "POST", signed = true, body = "{}" } = {}) => {
+  const send = async (url, { method = "POST", signed = true, body = "{}", extra = {} } = {}) => {
     seen.current = url;
     const req = Readable.from(method === "POST" ? [Buffer.from(body)] : []);
     Object.assign(req, { method, url, headers: {
       host: scope.APP_HOST, origin, "content-type": "application/json", "x-collector-intent": "decision",
       ...(signed ? { "x-pot-beta-iap": "synthetic-edge-assertion" } : {}),
       // A spoofed principal is replaced by the verified one before any quota decision.
-      "x-pot-beta-principal": "c".repeat(64), cookie: scope.COOKIE + "=spoofed",
+      "x-pot-beta-principal": "c".repeat(64), cookie: scope.COOKIE + "=spoofed", ...extra,
     } });
     const res = Object.assign(new Writable({ write(chunk, _encoding, done) { this.body = (this.body || "") + chunk; done(); } }),
       { writeHead(status, headers) { this.status = status; this.headers = headers; } });
@@ -161,7 +161,8 @@ test("a saved-choice read is not counted; every other shopify-choice action is, 
 test("the gateway forwards a shopify-choice body as it read it, counting only actions that read Shopify", async () => {
   const { send, seen } = await gateway();
   const read = JSON.stringify({ action: "current", conversation_id: "00000000-0000-4000-8000-000000000001" });
-  const res = await send(SHOPIFY_CHOICE, { body: read });
+  // Sent chunked: the gateway has the whole body, so it goes on with its length, not as chunks.
+  const res = await send(SHOPIFY_CHOICE, { body: read, extra: { "transfer-encoding": "chunked" } });
   assert.equal(res.status, 200);
   assert.deepEqual(seen.quota, [], "a saved-choice read reserves nothing");
   assert.equal(seen.forwarded.at(-1).body, read, "the app receives the bytes the gateway judged");

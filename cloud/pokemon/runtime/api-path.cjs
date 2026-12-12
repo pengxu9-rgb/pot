@@ -24,7 +24,7 @@ function readsSavedChoice(body) {
   if (!Buffer.isBuffer(body) || body.length > SHOPIFY_CHOICE_BODY_LIMIT) return false;
   try {
     const value = JSON.parse(body.toString("utf8"));
-    return !!value && typeof value === "object" && !Array.isArray(value) && value.action === "current";
+    return !!value && typeof value === "object" && value.action === "current";
   } catch { return false; }
 }
 const quotaExempt = (method, url, body) => method === "POST" &&
