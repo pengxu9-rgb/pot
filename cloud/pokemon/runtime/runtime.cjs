@@ -8,7 +8,7 @@ const {
 } = require("../creator/src/lib/pokemon/googleState.cjs");
 const { staticAssetAllowed } = require("./asset-path.cjs");
 const { failProxyResponse } = require("./proxy-response.cjs");
-const { apiPattern, quotaExempt } = require("./api-path.cjs");
+const { apiPattern, quotaExempt, SHOPIFY_CHOICE, SHOPIFY_CHOICE_BODY_LIMIT } = require("./api-path.cjs");
 const { pagePathAllowed } = require("./page-path.cjs");
 const {
   APP_HOST: startupCandidateHost, UAT_APP_HOST, candidateBodyLimit, marketCandidateEnabled, gradedCandidateEnabled, candidateWindow, candidateRequest, candidateBody, candidatePrincipal,
@@ -235,8 +235,14 @@ function route(req) {
       /^\/pivota-brand\/[a-zA-Z0-9/_.-]+$/.test(pathname))
   );
 }
-function proxy(req, res, searchSurface, candidate) {
+// body: the request's bytes, already read by the gateway (a shopify-choice call, to tell a saved-choice read apart);
+// they go upstream as they are.
+function proxy(req, res, searchSurface, candidate, body) {
   const headers = candidate?.headers ?? { ...req.headers, host: origin.host };
+  if (!candidate && body) {
+    delete headers["transfer-encoding"];
+    headers["content-length"] = String(body.length);
+  }
   for (const key of Object.keys(headers))
     if (
       key === "authorization" ||
@@ -269,7 +275,7 @@ function proxy(req, res, searchSurface, candidate) {
   const maxTimeout = research ? 55000 : 42000;
   const timeout = candidate ? Math.max(1, Math.min(maxTimeout, candidateUntil - Date.now())) : maxTimeout;
   const timer = setTimeout(abort, timeout);
-  if (!candidate) req.on("data", (part) => {
+  if (!candidate && !body) req.on("data", (part) => {
     bytes += part.length;
     if (bytes > 262144) {
       upstream.destroy();
@@ -304,7 +310,30 @@ function proxy(req, res, searchSurface, candidate) {
     response.on("error", abort);
   });
   if (candidate) upstream.end(candidate.body);
+  else if (body) upstream.end(body);
   else req.pipe(upstream);
+}
+// A shopify-choice body, read whole so the gateway can tell a saved-choice read apart (api-path.cjs). Over the app
+// route's own limit: 413, as the route would answer. null: the gateway has answered, or the caller has gone.
+async function readChoiceBody(req, res) {
+  const chunks = [];
+  let bytes = 0;
+  const answer = (status, error) => {
+    if (!req.complete) req.resume();
+    if (res.headersSent || res.destroyed) return null;
+    res.writeHead(status, { "Content-Type": "application/json", "Cache-Control": "no-store" });
+    res.end(JSON.stringify({ error }));
+    return null;
+  };
+  try {
+    for await (const chunk of req.iterator({ destroyOnReturn: false })) {
+      bytes += chunk.length;
+      if (bytes > SHOPIFY_CHOICE_BODY_LIMIT) return answer(413, "request_too_large");
+      chunks.push(chunk);
+    }
+  } catch { return answer(400, "invalid_shopify_choice_request"); }
+  if (req.aborted || res.destroyed) return null;
+  return Buffer.concat(chunks);
 }
 async function admitBetaQuota(req, res, principal) {
   const quotaStop = new AbortController();
@@ -360,7 +389,7 @@ async function serveCandidate(req, res) {
     const received = Buffer.concat(chunks);
     if (!candidateBody(received, req.url, orderUat, gradedCandidate, marketCandidate)) return deny(400);
     body = (orderUat || gradedCandidate) ? received : Buffer.from("{}");
-    if ((orderUat || gradedCandidate && !search) && !quotaExempt(req.method, req.url) &&
+    if ((orderUat || gradedCandidate && !search) && !quotaExempt(req.method, req.url, body) &&
         !await admitBetaQuota(req, res, gradedCandidate ? verified : headers["x-pot-beta-principal"])) return;
     Object.assign(headers, {
       origin: origin.origin, "x-collector-intent": "decision",
@@ -469,6 +498,7 @@ async function sendInviteOffers(req, res, searchSurface, candidate) {
             return;
           }
         }
+        let choiceBody;
         if(beta&&req.method==="POST"&&!(req.url===INVITE_OFFERS_API&&searchSurface==="regular")){
           if(req.url==="/api/creator-agent/pokemon-collector/shopify-choice"&&!beta.shopifyBuying){
             res.writeHead(403,{"Content-Type":"application/json","Cache-Control":"no-store"});
@@ -483,7 +513,11 @@ async function sendInviteOffers(req, res, searchSurface, candidate) {
             res.writeHead(503,{"Content-Type":"application/json","Cache-Control":"no-store"});
             res.end(JSON.stringify({error:"browsing_beta_only"}));return;
           }
-          if(!quotaExempt(req.method,req.url)){
+          if(req.url===SHOPIFY_CHOICE){
+            choiceBody=await readChoiceBody(req,res);
+            if(!choiceBody)return;
+          }
+          if(!quotaExempt(req.method,req.url,choiceBody)){
           if(!await admitBetaQuota(req,res,req.headers["x-pot-beta-principal"]))return;
           }
         }
@@ -491,7 +525,7 @@ async function sendInviteOffers(req, res, searchSurface, candidate) {
           await sendInviteOffers(req, res, searchSurface);
           return;
         }
-        proxy(req, res, searchSurface);
+        proxy(req, res, searchSurface, undefined, choiceBody);
       });
       server.headersTimeout = 10000;
       server.requestTimeout = 57000;

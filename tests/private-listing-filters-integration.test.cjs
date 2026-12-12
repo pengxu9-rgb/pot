@@ -101,11 +101,13 @@ test("the private comparison intersects marketplace and grade choices with Shopi
   // a search row isn't Pot's read, so it isn't offered then (newest1).
   assert.deepEqual(h.sheet(ShopifyPaths).map(p=>p.props.refreshable),[false],"no source given: not Pot's read");
   h.shopChoice.lastReadSource="read";h.render();
-  assert.deepEqual(h.sheet(ShopifyPaths).map(p=>p.props.refreshable),[true]);
+  assert.deepEqual(h.sheet(ShopifyPaths).map(p=>[p.props.refreshable,p.props.justRead]),[[true,false]]);
   h.shopChoice.lastReadSource="row";h.render();
-  assert.deepEqual(h.sheet(ShopifyPaths).map(p=>p.props.refreshable),[false],"a search row isn't Pot's read");
+  assert.deepEqual(h.sheet(ShopifyPaths).map(p=>[p.props.refreshable,p.props.justRead]),[[false,false]],"a search row isn't Pot's read");
+  // Read just now and still outside: Refresh stays, held until the read is released, instead of vanishing for a
+  // minute (review 2026-12-11, readsrc1).
   h.shopChoice.lastReadSource="server";h.render();
-  assert.deepEqual(h.sheet(ShopifyPaths).map(p=>p.props.refreshable),[false],"read just now");
+  assert.deepEqual(h.sheet(ShopifyPaths).map(p=>[p.props.refreshable,p.props.justRead]),[[true,true]],"read just now");
   delete h.shopChoice.lastReadSource;
   h.shopChoice.lastRead=h.shop9;h.render();
   assert.deepEqual(h.sheet(ShopifyPaths).map(p=>p.props.filteredOut),[null]);

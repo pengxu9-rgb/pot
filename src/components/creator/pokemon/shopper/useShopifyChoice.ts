@@ -102,6 +102,12 @@ export function choiceError(failure: unknown) {
     const wait = Number.isSafeInteger(retryAfter) && (retryAfter as number) > 0 && (retryAfter as number) <= 86400 ? retryAfter as number : 0;
     return `Pot’s beta usage limit is reached. Try again ${wait ? waitText(wait) : "later"}.`;
   }
+  // The sign-in entry limits how many requests one connection sends (429 rate_limited, with Retry-After): say that, not
+  // "could not be checked" (review 2026-12-11, readsrc1).
+  if (code === "rate_limited") {
+    const wait = Number.isSafeInteger(retryAfter) && (retryAfter as number) > 0 && (retryAfter as number) <= 86400 ? retryAfter as number : 0;
+    return `Pot is getting too many requests from this connection. Try again ${wait ? waitText(wait) : "in a minute"}.`;
+  }
   if (code !== "shopify_rate_limited") return UNKNOWN_CHOICE_ERROR;
   const wait = Number.isSafeInteger(retryAfter) && (retryAfter as number) > 0 && (retryAfter as number) <= 3600 ? retryAfter as number : 0;
   const when = !wait ? "in a minute" : waitText(wait);

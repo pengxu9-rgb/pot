@@ -11,7 +11,7 @@ const path = require("node:path");
 const { Readable, Writable } = require("node:stream");
 const { compileFunction } = require("node:vm");
 const scope = require("../src/lib/pokemon/betaScope.cjs");
-const { apiPattern, quotaExempt, QUOTA_EXEMPT } = require("../cloud/pokemon/runtime/api-path.cjs");
+const { apiPattern, quotaExempt, QUOTA_EXEMPT, SHOPIFY_CHOICE } = require("../cloud/pokemon/runtime/api-path.cjs");
 
 const origin = "http://127.0.0.1:8737";
 const principal = "b".repeat(64);
@@ -40,7 +40,7 @@ async function gateway() {
   const file = path.join(root, "cloud/pokemon/runtime/runtime.cjs");
   const load = createRequire(file);
   const runtime = compileFunction(readFileSync(file, "utf8"), ["require", "__dirname", "process"], { filename: file });
-  const seen = { quota: [], proxied: [], verified: 0 };
+  const seen = { quota: [], proxied: [], forwarded: [], verified: 0 };
   let capture;
   const lookup = name => {
     if (name === "node:http") return {
@@ -50,8 +50,10 @@ async function gateway() {
       },
       request(options) {
         seen.proxied.push(options.method + " " + options.path);
-        const upstream = new Writable({ write(_chunk, _encoding, done) { done(); } });
+        const chunks = [];
+        const upstream = new Writable({ write(chunk, _encoding, done) { chunks.push(Buffer.from(chunk)); done(); } });
         upstream.once("finish", () => {
+          seen.forwarded.push({ headers: options.headers, body: Buffer.concat(chunks).toString("utf8") });
           const reply = Readable.from([Buffer.from("{}")]);
           reply.statusCode = 200; reply.headers = { "content-type": "application/json" };
           upstream.emit("response", reply);
@@ -83,9 +85,9 @@ async function gateway() {
     env, execPath: process.execPath, on() {}, stdout: { write() {} }, exit() { assert.fail("runtime exited"); },
   });
   const accept = await ready;
-  const send = async (url, { method = "POST", signed = true } = {}) => {
+  const send = async (url, { method = "POST", signed = true, body = "{}" } = {}) => {
     seen.current = url;
-    const req = Readable.from(method === "POST" ? [Buffer.from("{}")] : []);
+    const req = Readable.from(method === "POST" ? [Buffer.from(body)] : []);
     Object.assign(req, { method, url, headers: {
       host: scope.APP_HOST, origin, "content-type": "application/json", "x-collector-intent": "decision",
       ...(signed ? { "x-pot-beta-iap": "synthetic-edge-assertion" } : {}),
@@ -133,4 +135,52 @@ test("an exempt path still needs a verified IAP assertion and an exact route", a
   assert.equal(JSON.parse(unsigned.body).error, "beta_sign_in_required");
   assert.equal((await send(API + "chat-list?x=1")).status, 404);
   assert.deepEqual([seen.quota, seen.proxied, seen.verified], [[], [], 1]);
+});
+
+// Review 2026-12-11, readsrc1: Pot reads the saved Shopify choice itself (opening the panel, after a failed action, every
+// 3 s while a price check holds the chat), and each read spent the shopper's 30-a-minute allowance. A read of the saved
+// choice only reads the owner's saved reference, so it isn't counted; every action that reads Shopify still is.
+test("a saved-choice read is not counted; every other shopify-choice action is, by the body the app receives", () => {
+  const body = value => Buffer.from(typeof value === "string" ? value : JSON.stringify(value));
+  const read = { action: "current", conversation_id: "00000000-0000-4000-8000-000000000001" };
+  assert.equal(quotaExempt("POST", SHOPIFY_CHOICE, body(read)), true);
+  for (const action of ["select", "recheck", "confirm", "direct", "bns", "clear", "CURRENT", " current", ""])
+    assert.equal(quotaExempt("POST", SHOPIFY_CHOICE, body({ ...read, action })), false, action);
+  for (const odd of ["", "{", "null", "[]", '["current"]', '"current"', '{"action":["current"]}', '{"action":{"current":1}}'])
+    assert.equal(quotaExempt("POST", SHOPIFY_CHOICE, body(odd)), false, odd);
+  assert.equal(quotaExempt("POST", SHOPIFY_CHOICE, body('{"action":"select","action":"current"}')), true, "JSON.parse keeps the last key, as the app does");
+  assert.equal(quotaExempt("POST", SHOPIFY_CHOICE, body('{"action":"current","action":"select"}')), false);
+  assert.equal(quotaExempt("POST", SHOPIFY_CHOICE), false, "no body read: counted");
+  assert.equal(quotaExempt("POST", SHOPIFY_CHOICE, JSON.stringify(read)), false, "only bytes the gateway read");
+  assert.equal(quotaExempt("POST", SHOPIFY_CHOICE, body({ ...read, pad: "x".repeat(16384) })), false, "over the route's limit");
+  assert.equal(quotaExempt("GET", SHOPIFY_CHOICE, body(read)), false);
+  for (const url of [SHOPIFY_CHOICE + "?x=1", SHOPIFY_CHOICE + "/", API + "chat-send", API + "commerce/research"])
+    assert.equal(quotaExempt("POST", url, body(read)), false, url);
+});
+
+test("the gateway forwards a shopify-choice body as it read it, counting only actions that read Shopify", async () => {
+  const { send, seen } = await gateway();
+  const read = JSON.stringify({ action: "current", conversation_id: "00000000-0000-4000-8000-000000000001" });
+  const res = await send(SHOPIFY_CHOICE, { body: read });
+  assert.equal(res.status, 200);
+  assert.deepEqual(seen.quota, [], "a saved-choice read reserves nothing");
+  assert.equal(seen.forwarded.at(-1).body, read, "the app receives the bytes the gateway judged");
+  assert.equal(seen.forwarded.at(-1).headers["content-length"], String(Buffer.byteLength(read)));
+  assert.equal(seen.forwarded.at(-1).headers["transfer-encoding"], undefined);
+  const direct = JSON.stringify({ action: "direct", conversation_id: "00000000-0000-4000-8000-000000000001", choice_id: "c", version: 3 });
+  assert.equal((await send(SHOPIFY_CHOICE, { body: direct })).status, 200);
+  assert.deepEqual(seen.quota, [SHOPIFY_CHOICE], "an action is counted");
+  assert.equal(seen.forwarded.at(-1).body, direct);
+  assert.equal((await send(SHOPIFY_CHOICE, { body: "{not json" })).status, 200, "the app refuses a bad body, as before");
+  assert.deepEqual(seen.quota, [SHOPIFY_CHOICE, SHOPIFY_CHOICE], "and it is counted");
+  const proxied = seen.proxied.length;
+  const big = await send(SHOPIFY_CHOICE, { body: JSON.stringify({ action: "current", pad: "x".repeat(16384) }) });
+  assert.equal(big.status, 413);
+  assert.equal(JSON.parse(big.body).error, "request_too_large");
+  assert.equal(seen.proxied.length, proxied, "too large: never reaches the app");
+  assert.deepEqual(seen.quota, [SHOPIFY_CHOICE, SHOPIFY_CHOICE], "and reserves nothing");
+  // Other routes still stream through untouched, counted as before.
+  assert.equal((await send(API + "chat-send", { body: read })).status, 200);
+  assert.deepEqual(seen.quota, [SHOPIFY_CHOICE, SHOPIFY_CHOICE, API + "chat-send"]);
+  assert.equal(seen.forwarded.at(-1).body, read);
 });
