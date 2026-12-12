@@ -13,8 +13,21 @@ const SET_ASIDE_TEXT = {
   filters: "Your saved Shopify listing isn’t in your current filters. Change the filters to continue with it, or clear it here.",
   not_listed: "Your saved Shopify listing isn’t among the offers shown now. Refresh offers to continue with it, or clear it here.",
 } as const;
+// An expired choice can't continue whatever the filters or offers show: changing them doesn't bring it back, so the
+// note says to clear it and choose again (review 2026-12-11, readsrc1).
+const EXPIRED_SET_ASIDE_TEXT = {
+  other_card: "Your saved Shopify listing for another card has expired. Clear it here, or open that card and choose a listing again.",
+  filters: "Your saved Shopify listing has expired, and it isn’t in your current filters. Clear it here, then choose a listing again.",
+  not_listed: "Your saved Shopify listing has expired, and it isn’t among the offers shown now. Clear it here, then choose a listing again.",
+} as const;
+function setAsideText(reason: keyof typeof SET_ASIDE_TEXT, expired: boolean, savedCard: string | null) {
+  if (reason === "other_card" && savedCard) return expired
+    ? `Your saved Shopify listing for another card, ${savedCard}, has expired. Clear it here, or open that card and choose a listing again.`
+    : `Your saved Shopify listing is for another card, ${savedCard}. Open that card to continue with it, or clear it here.`;
+  return (expired ? EXPIRED_SET_ASIDE_TEXT : SET_ASIDE_TEXT)[reason];
+}
 
-export default function ShopifyBuyingPaths({controller, disabled = false, filteredOut = null, savedCard = null, refreshable = false}: {
+export default function ShopifyBuyingPaths({controller, disabled = false, filteredOut = null, savedCard = null, refreshable = false, justRead = false}: {
   controller: ShopifyChoiceController;
   disabled?: boolean;
   // Why the saved listing doesn't fit what the shopper is looking at (see choicePanelView): no buying path shows.
@@ -23,6 +36,8 @@ export default function ShopifyBuyingPaths({controller, disabled = false, filter
   savedCard?: string | null;
   // For filters: the listing itself is outside them as Pot last knew it, so reading it again may bring it back.
   refreshable?: boolean;
+  // With refreshable: Pot read it just now and it is still outside them, so Refresh waits until that read is released.
+  justRead?: boolean;
 }) {
   const {result, pending, error, hidden} = controller;
   // Hand-made controllers in older callers carry no assessment: treat that as not set aside.
@@ -79,10 +94,10 @@ export default function ShopifyBuyingPaths({controller, disabled = false, filter
       {choice && <button type="button" className={s.textButton} disabled={busy} onClick={controller.clear}>Clear choice</button>}
     </header>
     {/* A set-aside listing doesn't continue: only why, its progress, messages and Clear choice show. */}
-    {filteredOut && choice && <p role="status">{filteredOut === "other_card" && savedCard ? `Your saved Shopify listing is for another card, ${savedCard}. Open that card to continue with it, or clear it here.` : SET_ASIDE_TEXT[filteredOut]}</p>}
+    {filteredOut && choice && <p role="status">{setAsideText(filteredOut, expired, savedCard)}</p>}
     {/* Its price or title may have changed back since Pot read it: offer to read it again (review 2026-12-11, verlog1). */}
-    {filteredOut === "filters" && refreshable && choice && !expired && <div className={s.recheck}><p>The listing may have changed since Pot last read it.</p>
-      <button type="button" disabled={busy} onClick={controller.recheck}>Refresh this listing</button></div>}
+    {filteredOut === "filters" && refreshable && choice && !expired && <div className={s.recheck}><p>{justRead ? "Pot read this listing just now, and it’s still outside your filters. You can read it again in a minute." : "The listing may have changed since Pot last read it."}</p>
+      <button type="button" disabled={busy || justRead} onClick={controller.recheck}>Refresh this listing</button></div>}
     <p className={s.warning}>Card version, grade, certificate and authenticity still need checking.</p>
     {!!result.warnings?.length && <ul className={s.warning}>{result.warnings.map(warning => <li key={warning}>{warning}</li>)}</ul>}
     {pending && <p role="status">{pending === "current" ? "Opening your saved listing…" : pending === "select" ? "Checking the listing you chose…" : "Checking your listing…"}</p>}

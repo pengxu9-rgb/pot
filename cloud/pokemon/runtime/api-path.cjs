@@ -14,5 +14,19 @@ const QUOTA_EXEMPT = new Set(
     (operation) => "/api/creator-agent/pokemon-collector/" + operation,
   ),
 );
-const quotaExempt = (method, url) => method === "POST" && QUOTA_EXEMPT.has(url);
-module.exports = { apiPattern, quotaExempt, QUOTA_EXEMPT };
+// A saved-choice read (shopify-choice, action "current") only reads the owner's saved reference: no Shopify call. Pot
+// itself sends it to open the panel, after a failed action, and every 3 s while a price check holds the chat, so
+// counting it spent the shopper's 30-a-minute allowance on Pot's own reads (review 2026-12-11, readsrc1). The gateway
+// reads the body to decide and forwards those same bytes, so the app runs the action the gateway saw.
+const SHOPIFY_CHOICE = "/api/creator-agent/pokemon-collector/shopify-choice";
+const SHOPIFY_CHOICE_BODY_LIMIT = 16384;
+function readsSavedChoice(body) {
+  if (!Buffer.isBuffer(body) || body.length > SHOPIFY_CHOICE_BODY_LIMIT) return false;
+  try {
+    const value = JSON.parse(body.toString("utf8"));
+    return !!value && typeof value === "object" && value.action === "current";
+  } catch { return false; }
+}
+const quotaExempt = (method, url, body) => method === "POST" &&
+  (QUOTA_EXEMPT.has(url) || url === SHOPIFY_CHOICE && readsSavedChoice(body));
+module.exports = { apiPattern, quotaExempt, QUOTA_EXEMPT, SHOPIFY_CHOICE, SHOPIFY_CHOICE_BODY_LIMIT };

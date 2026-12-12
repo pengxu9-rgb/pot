@@ -279,7 +279,7 @@ test("after a reload only the search row is known: it decides, but isn't offered
   const {choicePanelView} = require("../src/lib/pokemon/shopifyChoicePanel.cjs");
   const view = choicePanelView({choice: h.value.result.choice, cardId: card.card_id, filtered: true, offers: rows, matchingOffers: [],
     freshOffer: h.value.lastRead, freshIsRead: h.value.lastReadSource === "read", inFilters: () => false});
-  assert.deepEqual(view, {show: true, filteredOut: "filters", refreshable: false});
+  assert.deepEqual(view, {show: true, filteredOut: "filters", refreshable: false, justRead: false});
 });
 
 test("the beta usage limit says so and when to try again, not \"could not be checked\"", async t => {
@@ -293,6 +293,10 @@ test("the beta usage limit says so and when to try again, not \"could not be che
     [{code: "beta_usage_limit", retryAfter: 90000}, limit + "later."],
     [{code: "beta_limit_unavailable"}, "Pot couldn’t check its usage limit just now. Try again shortly."],
     [{code: "shopify_rate_limited", retryAfter: 120}, "Shopify is limiting listing checks right now. Your choice is saved; reopen it and check again in about 2 minutes."],
+    // The sign-in entry's own limit on one connection (review 2026-12-11, readsrc1).
+    [{code: "rate_limited", retryAfter: 45}, "Pot is getting too many requests from this connection. Try again in about 45 seconds."],
+    [{code: "rate_limited"}, "Pot is getting too many requests from this connection. Try again in a minute."],
+    [{code: "rate_limited", retryAfter: 90000}, "Pot is getting too many requests from this connection. Try again in a minute."],
     [{code: "something_else", retryAfter: 30}, "This choice could not be checked. Reopen the saved choice or try again explicitly."]]) {
     const h = harness("shopper/useShopifyChoice.ts", {props: options(async () => {throw Object.assign(Error("refused"), failure);})});
     t.after(() => h.dispose()); await h.settle();
@@ -306,24 +310,70 @@ test("a listing Pot's read set aside offers Refresh this listing beside the filt
   const {h} = await savedController(t);
   const choice = h.value.result.choice, row = h.value.result.offer;
   const base = {choice, cardId: card.card_id, filtered: true, offers: [row], matchingOffers: [row]};
-  assert.deepEqual(choicePanelView({...base, freshOffer: row, freshIsRead: true, inFilters: () => false}), {show: true, filteredOut: "filters", refreshable: true});
-  assert.deepEqual(choicePanelView({...base, freshOffer: row, inFilters: () => false}), {show: true, filteredOut: "filters", refreshable: false}, "not Pot's remembered read");
-  assert.deepEqual(choicePanelView({...base, showShopify: false, freshOffer: row, freshIsRead: true, inFilters: () => false}), {show: true, filteredOut: "filters", refreshable: false}, "Shopify left out");
-  assert.deepEqual(choicePanelView({...base, matchingOffers: []}), {show: true, filteredOut: "filters", refreshable: false}, "its search row is outside");
-  assert.deepEqual(choicePanelView({...base, cardId: "another", freshOffer: row, freshIsRead: true, inFilters: () => false}), {show: true, filteredOut: "other_card", refreshable: false});
+  assert.deepEqual(choicePanelView({...base, freshOffer: row, freshIsRead: true, inFilters: () => false}), {show: true, filteredOut: "filters", refreshable: true, justRead: false});
+  assert.deepEqual(choicePanelView({...base, freshOffer: row, inFilters: () => false}), {show: true, filteredOut: "filters", refreshable: false, justRead: false}, "not Pot's remembered read");
+  assert.deepEqual(choicePanelView({...base, showShopify: false, freshOffer: row, freshIsRead: true, inFilters: () => false}), {show: true, filteredOut: "filters", refreshable: false, justRead: false}, "Shopify left out");
+  assert.deepEqual(choicePanelView({...base, matchingOffers: []}), {show: true, filteredOut: "filters", refreshable: false, justRead: false}, "its search row is outside");
+  assert.deepEqual(choicePanelView({...base, cardId: "another", freshOffer: row, freshIsRead: true, inFilters: () => false}), {show: true, filteredOut: "other_card", refreshable: false, justRead: false});
   let rechecks = 0;
   const controller = {...h.value, recheck: () => {rechecks++;}};
   const refresh = ui => ui.find(n => n.type === "button" && [].concat(n.props.children).join("") === "Refresh this listing");
-  const shown = component("ShopifyBuyingPaths.tsx", {controller, filteredOut: "filters", refreshable: true}); t.after(() => shown.dispose());
+  const shown = component("ShopifyBuyingPaths.tsx", {controller, filteredOut: "filters", refreshable: true, justRead: false}); t.after(() => shown.dispose());
   assert.equal(refresh(shown).length, 1);
   assert.equal(shown.find(n => n.type === "button" && /^(Buy from the store|Use Buy&Ship)/.test([].concat(n.props.children).join(""))).length, 0, "still no buying path");
   refresh(shown)[0].props.onClick(); assert.equal(rechecks, 1);
   const plain = component("ShopifyBuyingPaths.tsx", {controller, filteredOut: "filters"}); t.after(() => plain.dispose());
   assert.equal(refresh(plain).length, 0);
-  const otherCard = component("ShopifyBuyingPaths.tsx", {controller, filteredOut: "other_card", refreshable: true}); t.after(() => otherCard.dispose());
+  const otherCard = component("ShopifyBuyingPaths.tsx", {controller, filteredOut: "other_card", refreshable: true, justRead: false}); t.after(() => otherCard.dispose());
   assert.equal(refresh(otherCard).length, 0);
-  const expired = component("ShopifyBuyingPaths.tsx", {controller: {...controller, result: {...controller.result, status: "expired"}}, filteredOut: "filters", refreshable: true}); t.after(() => expired.dispose());
+  const expired = component("ShopifyBuyingPaths.tsx", {controller: {...controller, result: {...controller.result, status: "expired"}}, filteredOut: "filters", refreshable: true, justRead: false}); t.after(() => expired.dispose());
   assert.equal(refresh(expired).length, 0, "an expired choice can't be read again");
+});
+
+// Review 2026-12-11, readsrc1: an expired choice outside the filters said "Change the filters to continue with it" (it
+// can't continue: it has to be chosen again); and after a recheck that was still outside, Refresh vanished for a minute.
+test("an expired set-aside choice says to clear it and choose again; a listing read just now holds Refresh and says why", async t => {
+  const {h} = await savedController(t);
+  let rechecks = 0;
+  const controller = {...h.value, recheck: () => {rechecks++;}};
+  const notes = ui => ui.find(n => n.type === "p").map(n => [].concat(n.props.children).join(""));
+  const expiredController = {...controller, result: {...controller.result, status: "expired"}};
+  for (const [reason, savedCard, live, expired] of [
+    ["filters", null, "Your saved Shopify listing isn’t in your current filters. Change the filters to continue with it, or clear it here.",
+      "Your saved Shopify listing has expired, and it isn’t in your current filters. Clear it here, then choose a listing again."],
+    ["not_listed", null, "Your saved Shopify listing isn’t among the offers shown now. Refresh offers to continue with it, or clear it here.",
+      "Your saved Shopify listing has expired, and it isn’t among the offers shown now. Clear it here, then choose a listing again."],
+    ["other_card", null, "Your saved Shopify listing is for another card. Open that card to continue with it, or clear it here.",
+      "Your saved Shopify listing for another card has expired. Clear it here, or open that card and choose a listing again."],
+    ["other_card", "Synthetic A 4/9", "Your saved Shopify listing is for another card, Synthetic A 4/9. Open that card to continue with it, or clear it here.",
+      "Your saved Shopify listing for another card, Synthetic A 4/9, has expired. Clear it here, or open that card and choose a listing again."]]) {
+    const now = component("ShopifyBuyingPaths.tsx", {controller, filteredOut: reason, savedCard}); t.after(() => now.dispose());
+    assert.ok(notes(now).includes(live), reason + " live: " + JSON.stringify(notes(now)));
+    const old = component("ShopifyBuyingPaths.tsx", {controller: expiredController, filteredOut: reason, savedCard}); t.after(() => old.dispose());
+    assert.ok(notes(old).includes(expired), reason + " expired: " + JSON.stringify(notes(old)));
+    assert.ok(!notes(old).includes(live), reason);
+  }
+  // An expiry the server hasn't reported yet (expires_at passed) reads the same.
+  const lapsed = {...controller, result: {...controller.result, choice: {...controller.result.choice, expires_at: new Date(Date.now() - 1000).toISOString()}}};
+  const late = component("ShopifyBuyingPaths.tsx", {controller: lapsed, filteredOut: "filters"}); t.after(() => late.dispose());
+  assert.ok(notes(late).some(note => note.startsWith("Your saved Shopify listing has expired")));
+  const refresh = ui => ui.find(n => n.type === "button" && [].concat(n.props.children).join("") === "Refresh this listing");
+  const held = component("ShopifyBuyingPaths.tsx", {controller, filteredOut: "filters", refreshable: true, justRead: true}); t.after(() => held.dispose());
+  assert.equal(refresh(held).length, 1, "Refresh stays in place");
+  assert.equal(refresh(held)[0].props.disabled, true, "but waits: Pot read it just now");
+  assert.ok(notes(held).includes("Pot read this listing just now, and it’s still outside your filters. You can read it again in a minute."));
+  const ready = component("ShopifyBuyingPaths.tsx", {controller, filteredOut: "filters", refreshable: true, justRead: false}); t.after(() => ready.dispose());
+  assert.equal(refresh(ready)[0].props.disabled, false);
+  assert.ok(notes(ready).includes("The listing may have changed since Pot last read it."));
+  refresh(ready)[0].props.onClick(); assert.equal(rechecks, 1);
+  // The panel rule: Refresh held only for the server's read just now; Pot's remembered read wins if both are said.
+  const {choicePanelView} = require("../src/lib/pokemon/shopifyChoicePanel.cjs");
+  const base = {choice: controller.result.choice, cardId: card.card_id, filtered: true, offers: [controller.result.offer], matchingOffers: [controller.result.offer],
+    freshOffer: controller.result.offer, inFilters: () => false};
+  assert.deepEqual(choicePanelView({...base, freshJustRead: true}), {show: true, filteredOut: "filters", refreshable: true, justRead: true});
+  assert.deepEqual(choicePanelView({...base, freshIsRead: true, freshJustRead: true}), {show: true, filteredOut: "filters", refreshable: true, justRead: false});
+  assert.deepEqual(choicePanelView({...base, freshJustRead: true, inFilters: () => true}), {show: true, filteredOut: null, refreshable: false, justRead: false}, "fits: nothing to refresh");
+  assert.deepEqual(choicePanelView({...base, cardId: "another", freshJustRead: true}), {show: true, filteredOut: "other_card", refreshable: false, justRead: false});
 });
 
 test("the card label names languages, every printing part, and ignores letter case", () => {

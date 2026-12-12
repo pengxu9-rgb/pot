@@ -20,6 +20,7 @@ const ERRORS: Record<string, string> = {
   shopify_result_limit:"This product returned too many variants for one safe comparison. Refine the card and grade, then search again.",
   shopify_listing_unavailable:"This exact Shopify variant did not resolve. Its availability is unconfirmed; search again.",
   beta_usage_limit: "This beta has reached its usage limit. Please try again later.",
+  rate_limited: "Pot is getting too many requests from this connection. Wait a minute and try again.",
   beta_limit_unavailable: "The beta could not check its usage limit. Please try again shortly.",
   beta_sign_in_required: "You're signed out. Reload the page to sign in again.",
   browsing_beta_only: "This browsing beta supports catalog cards and saved preferences. Live listings, certificates and quotes are not enabled.",
