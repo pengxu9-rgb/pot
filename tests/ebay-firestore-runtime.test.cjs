@@ -5,7 +5,7 @@ const {brandedMemory}=require('./helpers/ebay-branded-memory.cjs');
 const {KEY,gate,stateKey}=require('./helpers/ebay-memory.cjs');
 const {notification}=require('../src/lib/pokemon/ebayDeletion.cjs');
 const {withDeletionGuard}=require('../src/lib/pokemon/ebayDeletionStore.cjs');
-const {createController,MAX_OBJECTS_PER_PASS}=require('../cloud/ebay-deletion/firestore-service.cjs');
+const {createController,MAX_OBJECTS_PER_PASS,MAX_PASSES_PER_CLAIM}=require('../cloud/ebay-deletion/firestore-service.cjs');
 const {JOBS,CONTROL}=require('../src/lib/pokemon/ebayFirestoreDeletion.cjs');
 const {sealNonEbayState}=require('../src/lib/pokemon/ebayStateProvenance.cjs');
 const NOW=1900000000000;
@@ -60,6 +60,26 @@ test('missing authority leaves proven non-eBay access available but unknown/lega
 
 const ownerKeys=count=>Array.from({length:count},(_,i)=>stateKey('chats','a'.repeat(64),'00000000-0000-4000-8000-'+String(i).padStart(12,'0')));
 test('a pass covers up to 200 owner objects, the most the eraser allows',()=>assert.equal(MAX_OBJECTS_PER_PASS,200));
+test('one claim makes at most ten passes, even with time left, so a listing that never ends cannot hold the run',async()=>{
+ const h=await harness({},{maxObjectsPerRun:1}),n=normalized(),keys=ownerKeys(12);await h.ledger.accept(n);
+ for(const key of keys)await h.s.write(key,mixed(),'0');
+ const read=h.s.read;let reads=0;h.s.read=async key=>{if(key.startsWith('beta-v1/owners/'))reads++;return read(key);};
+ await h.c.worker();
+ assert.equal(MAX_PASSES_PER_CLAIM,10);assert.equal(reads,10,'ten passes of one object');
+ assert.equal(h.map.get(JOBS+n.id).value.status,'pending');
+ h.tick(1001);await h.c.worker();assert.equal(reads,12);assert.equal(h.map.get(JOBS+n.id).value.status,'awaiting_review');
+});
+test('one backlog error per run, judged over every pending notice and not only those the run reaches',async()=>{
+ const h=await harness();await h.ledger.accept(normalized('synthetic-old-one'));await h.ledger.accept(normalized('synthetic-old-two'));
+ h.tick(3600001);
+ // The run's clock is spent before any claim, so it reaches no notice.
+ const ledger=new Proxy({},{get(_,key){const value=h.ledger[key];
+  if(key==='pending')return async(...args)=>{const page=await value.apply(h.ledger,args);h.tick(170000);return page;};
+  return typeof value==='function'?value.bind(h.ledger):value;}});
+ const events=[];const r=await createController({ledger,queue:h.q.backend,state:h.s.backend,hashKey:KEY,now:()=>h.clock(),emit:e=>events.push(e)}).worker();
+ assert.equal(r.processed,0);
+ assert.deepEqual(events.filter(e=>e.event==='ebay_deletion_backlog'&&e.severity==='ERROR'),[{event:'ebay_deletion_backlog',severity:'ERROR'}]);
+});
 test('one notice is erased across many owner objects in a single run while the run has time',async()=>{
  // Every pass starts with a restore-control check (as does every state write): count them through the ledger.
  const run=async options=>{

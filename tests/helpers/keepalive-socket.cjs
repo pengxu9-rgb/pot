@@ -51,4 +51,33 @@ async function keepAliveExchange(handler, { headers, first, second, count = 2, t
   }
 }
 
-module.exports = { keepAliveExchange };
+// A client that keeps sending a chunked body after it is refused. Resolves with the status read, whether the server
+// closed the connection, and how many body bytes were written before that (or before `limit`).
+async function floodAfterRefusal(handler, { headers, url, limit = 8 * 1048576, timeoutMs = 10000 }) {
+  const server = http.createServer((req, res) => { Promise.resolve(handler(req, res)).catch(() => res.destroy()); });
+  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+  const socket = net.connect(server.address().port, "127.0.0.1");
+  let received = "", closed = false, sent = 0;
+  socket.on("data", chunk => { received += chunk; });
+  socket.on("error", () => {});
+  const ended = new Promise(resolve => socket.once("close", () => { closed = true; resolve(); }));
+  try {
+    await new Promise((resolve, reject) => { socket.once("connect", resolve); socket.once("error", reject); });
+    socket.write(head("POST", url, { ...headers, "transfer-encoding": "chunked" }));
+    const chunk = Buffer.alloc(65536, 0x20), frame = Buffer.concat([Buffer.from("10000\r\n"), chunk, Buffer.from("\r\n")]);
+    const stop = Date.now() + timeoutMs;
+    while (!closed && sent < limit && Date.now() < stop) {
+      sent += chunk.length;
+      if (!socket.write(frame)) await Promise.race([new Promise(resolve => socket.once("drain", resolve)), ended]);
+    }
+    await Promise.race([ended, new Promise(resolve => setTimeout(resolve, 1000))]);
+    const status = /HTTP\/1\.1 (\d{3})/.exec(received);
+    return { status: status && Number(status[1]), closed, sent };
+  } finally {
+    socket.destroy();
+    server.closeAllConnections?.();
+    await new Promise(resolve => server.close(resolve));
+  }
+}
+
+module.exports = { keepAliveExchange, floodAfterRefusal };

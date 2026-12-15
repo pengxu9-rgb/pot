@@ -315,11 +315,20 @@ function proxy(req, res, searchSurface, candidate, body) {
 }
 // A shopify-choice body, read whole so the gateway can tell a saved-choice read apart (api-path.cjs). Over the app
 // route's own limit: 413, as the route would answer. null: the gateway has answered, or the caller has gone.
+// A refused body is read and dropped so its keep-alive connection can serve the next request; past 1 MiB the
+// connection is closed instead (the entry service forwards at most 256 KB).
+const REFUSED_BODY_DRAIN_LIMIT = 1048576;
+function drainRefused(req) {
+  if (req.complete) return;
+  let dropped = 0;
+  req.on("data", chunk => { if ((dropped += chunk.length) > REFUSED_BODY_DRAIN_LIMIT) req.socket?.destroy(); });
+  req.resume();
+}
 async function readChoiceBody(req, res) {
   const chunks = [];
   let bytes = 0;
   const answer = (status, error) => {
-    if (!req.complete) req.resume();
+    drainRefused(req);
     if (res.headersSent || res.destroyed) return null;
     res.writeHead(status, { "Content-Type": "application/json", "Cache-Control": "no-store" });
     res.end(JSON.stringify({ error }));
@@ -361,7 +370,7 @@ async function admitBetaQuota(req, res, principal) {
 }
 async function serveCandidate(req, res) {
   const deny = (status) => {
-    if (!req.complete) req.resume();
+    drainRefused(req);
     if (!res.destroyed) { res.writeHead(status, { "Cache-Control": "private, no-store" }); res.end(); }
   };
   if (!candidateRequest(req, candidateHost, candidateUntil, Date.now(), gradedCandidate, marketCandidate)) return deny(404);

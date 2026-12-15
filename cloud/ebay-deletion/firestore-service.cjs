@@ -16,7 +16,7 @@ const metrics=r=>Object.fromEntries(['scanned','changed','removed','unresolved']
 }));
 // A notice's erase walks every managed owner object. At 50 objects a pass and one pass per claim, 190 objects took four
 // runs per notice and capped the worker near 100 notices an hour, below eBay's busiest inflow (12-14: 118/h for hours).
-const MAX_OBJECTS_PER_PASS=200;
+const MAX_OBJECTS_PER_PASS=200,MAX_PASSES_PER_CLAIM=10;
 function createController({ledger,queue,state,hashKey,now=Date.now,emit=alert,maxObjectsPerRun=MAX_OBJECTS_PER_PASS}){
  const validateControl=async({deadline,replay})=>{
   const p=await ledger.healthProof({deadline});
@@ -39,8 +39,9 @@ function createController({ledger,queue,state,hashKey,now=Date.now,emit=alert,ma
    const reviewQueue=await ledger.reviewBacklog({limit:1,deadline});
    if(reviewQueue.jobs.length)emit({event:'ebay_deletion_backlog',severity:'WARNING',status:'awaiting_review'});
    const page=await ledger.pending({limit:20,deadline});
+   // Judge the whole page: a run now reaches fewer notices, so an old one further down must not wait a run to alert.
+   if(page.jobs.some(candidate=>now()-candidate.receivedAt>3600000))emit({event:'ebay_deletion_backlog',severity:'ERROR'});
    for(const candidate of page.jobs){
-    if(now()-candidate.receivedAt>3600000)emit({event:'ebay_deletion_backlog',severity:'ERROR'});
     if(now()+45000>=deadline)break;
     let claimed;
     try{
@@ -48,8 +49,9 @@ function createController({ledger,queue,state,hashKey,now=Date.now,emit=alert,ma
      let result=await erase(claimed.job,{deadline:deadline-20000});
      // Keep going on this claim while the run has room for a pass; the rest stays a 'continue' for the next run, as before.
      // The eraser stops 40 s before its deadline (deadline-20000), the same point as this guard, so a pass started here
-     // reads at least one object or page before it returns, and the loop ends.
-     while(result.continueRequired&&now()+60000<deadline)result=await erase(claimed.job,{deadline:deadline-20000});
+     // reads at least one object or page before it returns. The pass cap bounds a listing whose cursor never ends.
+     for(let passes=1;result.continueRequired&&passes<MAX_PASSES_PER_CLAIM&&now()+60000<deadline;passes++)
+      result=await erase(claimed.job,{deadline:deadline-20000});
      const outcome=result.continueRequired?'continue':result.reviewRequired?'awaiting_review':'processed_current_scope';
      await ledger.finish(claimed,{outcome,result:metrics(result),deadline});processed++;
      if(outcome==='awaiting_review'){review++;emit({event:'ebay_deletion_review_required',severity:'WARNING',status:'awaiting_review'});}
@@ -126,4 +128,4 @@ async function main(env=process.env){
  });
  server.headersTimeout=5000;server.requestTimeout=15000;server.listen(Number(env.PORT||8080),'0.0.0.0');process.on('SIGTERM',()=>server.close());
 }
-module.exports={main,createController,REPLAY,MAX_OBJECTS_PER_PASS};
+module.exports={main,createController,REPLAY,MAX_OBJECTS_PER_PASS,MAX_PASSES_PER_CLAIM};
