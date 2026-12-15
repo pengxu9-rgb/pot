@@ -61,11 +61,19 @@ test('missing authority leaves proven non-eBay access available but unknown/lega
 const ownerKeys=count=>Array.from({length:count},(_,i)=>stateKey('chats','a'.repeat(64),'00000000-0000-4000-8000-'+String(i).padStart(12,'0')));
 test('a pass covers up to 200 owner objects, the most the eraser allows',()=>assert.equal(MAX_OBJECTS_PER_PASS,200));
 test('one notice is erased across many owner objects in a single run while the run has time',async()=>{
- const h=await harness({},{maxObjectsPerRun:2}),n=normalized(),keys=ownerKeys(5);await h.ledger.accept(n);
- for(const key of keys)await h.s.write(key,mixed(),'0');
- const r=await h.c.worker();assert.equal(r.processed,1);
- assert.equal(h.map.get(JOBS+n.id).value.status,'awaiting_review','five objects at two a pass: one run, not three');
- for(const key of keys)assert.deepEqual((await h.s.read(key)).value.offers,mixed().offers.slice(1));
+ // Every pass starts with a restore-control check (as does every state write): count them through the ledger.
+ const run=async options=>{
+  const h=await harness(),n=normalized(),keys=ownerKeys(5);await h.ledger.accept(n);
+  for(const key of keys)await h.s.write(key,mixed(),'0');
+  // The ledger is frozen, so the counting view delegates to it rather than wrapping it.
+  let checks=0;const ledger=new Proxy({},{get(_,key){const value=h.ledger[key];
+   if(key==='healthProof')return (...args)=>{checks++;return value.apply(h.ledger,args);};return typeof value==='function'?value.bind(h.ledger):value;}});
+  const r=await createController({ledger,queue:h.q.backend,state:h.s.backend,hashKey:KEY,now:()=>NOW,emit:()=>{},...options}).worker();
+  assert.equal(r.processed,1);assert.equal(h.map.get(JOBS+n.id).value.status,'awaiting_review','done in this one run');
+  for(const key of keys)assert.deepEqual((await h.s.read(key)).value.offers,mixed().offers.slice(1));
+  return checks;
+ };
+ assert.equal(await run({maxObjectsPerRun:2})-await run({}),2,'five objects at two a pass: three passes, where 200 a pass takes one');
 });
 test('a run short of time leaves the rest of a notice to the next run instead of starting a pass it cannot finish',async()=>{
  const h=await harness({},{maxObjectsPerRun:2}),n=normalized(),keys=ownerKeys(5);await h.ledger.accept(n);
