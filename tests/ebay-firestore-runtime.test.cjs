@@ -70,14 +70,16 @@ test('one claim makes at most ten passes, even with time left, so a listing that
  h.tick(1001);await h.c.worker();assert.equal(reads,12);assert.equal(h.map.get(JOBS+n.id).value.status,'awaiting_review');
 });
 test('one backlog error per run, judged over every pending notice and not only those the run reaches',async()=>{
- const h=await harness(),old=normalized('synthetic-old'),fresh=normalized('synthetic-new');
- await h.ledger.accept(old);h.tick(3600001);await h.ledger.accept(fresh);h.tick(1);
- // The old notice was continued just now, so it waits behind the new one (as a 'continue' re-queues).
+ const h=await harness(),old=normalized('synthetic-old'),fresh=normalized('synthetic-new'),next=normalized('synthetic-next');
+ await h.ledger.accept(old);h.tick(3600001);await h.ledger.accept(fresh);h.tick(1);await h.ledger.accept(next);h.tick(1);
+ // The old notice was continued just now, so it waits behind both new ones (as a 'continue' re-queues). The run spends
+ // its time on the first and stops at the second, so it never reaches the old one.
  h.map.get(JOBS+old.id).value.runnableAt=h.clock();
  await h.s.write(stateKey(),mixed(),'0');
  const read=h.s.read;h.s.read=async key=>{if(key.startsWith('beta-v1/owners/'))h.tick(170000);return read(key);};
  await h.c.worker();h.s.read=read;
  assert.equal(h.map.get(JOBS+fresh.id).value.status,'awaiting_review');
+ assert.equal(h.map.get(JOBS+next.id).value.status,'pending');
  assert.equal(h.map.get(JOBS+old.id).value.status,'pending','the run ran out of time before the old notice');
  assert.deepEqual(h.events.filter(e=>e.event==='ebay_deletion_backlog'&&e.severity==='ERROR'),[{event:'ebay_deletion_backlog',severity:'ERROR'}]);
 });
