@@ -76,20 +76,21 @@ test('one notice is erased across many owner objects in a single run while the r
  assert.equal(await run({maxObjectsPerRun:2})-await run({}),2,'five objects at two a pass: three passes, where 200 a pass takes one');
 });
 test('a run short of time leaves the rest of a notice to the next run instead of starting a pass it cannot finish',async()=>{
- const h=await harness(),n=normalized(),keys=ownerKeys(5);await h.ledger.accept(n);
+ const h=await harness(),n=normalized(),keys=ownerKeys(7);await h.ledger.accept(n);
  for(const key of keys)await h.s.write(key,mixed(),'0');
- // Each owner read takes 40 s: two passes of two end at 160 s, inside the run's last minute (it has 210 s). A third pass
- // would read nothing (the eraser keeps the same minute) and, with the clock still, never end: stop a runaway here.
+ // The run has 210 s and each owner read takes 32 s. Pass one reads three (96 s). Pass two, held to the run's deadline,
+ // stops before a read would reach its last minute: two more (160 s). A third pass would read nothing (the eraser keeps
+ // the same minute) and, with the clock still, never end: stop a runaway here.
  let checks=0;const ledger=new Proxy({},{get(_,key){const value=h.ledger[key];
   if(key==='healthProof')return (...args)=>{if(++checks>200)throw Error('runaway passes');return value.apply(h.ledger,args);};
   return typeof value==='function'?value.bind(h.ledger):value;}});
  const read=h.s.read;let reads=0;
- h.s.read=async key=>{if(key.startsWith('beta-v1/owners/')){reads++;h.tick(40000);}return read(key);};
- await createController({ledger,queue:h.q.backend,state:h.s.backend,hashKey:KEY,now:()=>h.clock(),emit:()=>{},maxObjectsPerRun:2}).worker();
- assert.equal(reads,4,'two passes of two objects');
+ h.s.read=async key=>{if(key.startsWith('beta-v1/owners/')){reads++;h.tick(32000);}return read(key);};
+ await createController({ledger,queue:h.q.backend,state:h.s.backend,hashKey:KEY,now:()=>h.clock(),emit:()=>{},maxObjectsPerRun:3}).worker();
+ assert.equal(reads,5,'three, then two before the last minute');
  assert.equal(h.map.get(JOBS+n.id).value.status,'pending');
  h.s.read=read;h.tick(1001);await h.c.worker();
- assert.equal(h.map.get(JOBS+n.id).value.status,'awaiting_review','the next run resumes at the fifth object');
+ assert.equal(h.map.get(JOBS+n.id).value.status,'awaiting_review','the next run resumes at the sixth object');
  for(const key of keys)assert.deepEqual((await h.s.read(key)).value.offers,mixed().offers.slice(1));
 });
 test('old pending work alerts as an error and unresolved review remains a warning',async()=>{
