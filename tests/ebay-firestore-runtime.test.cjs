@@ -5,16 +5,16 @@ const {brandedMemory}=require('./helpers/ebay-branded-memory.cjs');
 const {KEY,gate,stateKey}=require('./helpers/ebay-memory.cjs');
 const {notification}=require('../src/lib/pokemon/ebayDeletion.cjs');
 const {withDeletionGuard}=require('../src/lib/pokemon/ebayDeletionStore.cjs');
-const {createController}=require('../cloud/ebay-deletion/firestore-service.cjs');
+const {createController,MAX_OBJECTS_PER_PASS}=require('../cloud/ebay-deletion/firestore-service.cjs');
 const {JOBS,CONTROL}=require('../src/lib/pokemon/ebayFirestoreDeletion.cjs');
 const {sealNonEbayState}=require('../src/lib/pokemon/ebayStateProvenance.cjs');
 const NOW=1900000000000;
 const normalized=(id='synthetic-runtime',userId='synthetic-target')=>notification(Buffer.from(JSON.stringify({metadata:{topic:'MARKETPLACE_ACCOUNT_DELETION',schemaVersion:'1.0'},notification:{notificationId:id,eventDate:'2026-11-04T00:00:00Z',publishDate:'2026-11-04T00:00:01Z',publishAttemptCount:1,data:{userId,username:'old-name'}}})),KEY,{includeIdentityHashes:true});
 const offer=(source,userId,id)=>({source,seller:{userId,id},title:'Synthetic listing'});
 const mixed=()=>({version:1,offers:[offer('ebay_us','synthetic-target','renamed'),offer('ebay_us','different-user','old-name'),offer('mercari','synthetic-target','old-name')]});
-async function harness(firestoreOptions={}){
+async function harness(firestoreOptions={},controllerOptions={}){
  let clock=NOW;const h=firestoreMemory({now:()=>clock,...firestoreOptions}),q=brandedMemory('synthetic-aux-queue'),s=brandedMemory('synthetic-state');await gate(q,'open');const events=[];
- const c=createController({ledger:h.ledger,queue:q.backend,state:s.backend,hashKey:KEY,now:()=>clock,emit:e=>events.push(e)});
+ const c=createController({ledger:h.ledger,queue:q.backend,state:s.backend,hashKey:KEY,now:()=>clock,emit:e=>events.push(e),...controllerOptions});
  const guarded=withDeletionGuard(s.backend,{queue:q.backend,indexed:h.ledger,hashKey:KEY,now:()=>clock});
  return {...h,q,s,c,guarded,events,tick:n=>clock+=n};
 }
@@ -35,8 +35,11 @@ test('indexed guard uses candidate lookups without GCS history lists and fences 
 test('restored shared GCS state-progress cannot skip the protected resumable deletion scan',async()=>{
  const h=await harness(),n=normalized();await h.ledger.accept(n);
  for(let i=1;i<=51;i++)await h.s.write(stateKey('chats','a'.repeat(64),'00000000-0000-4000-8000-'+String(i).padStart(12,'0')),mixed(),'0');
- await h.c.worker();assert.equal(h.map.get(JOBS+n.id).value.status,'pending');
+ // The first run must stop partway: each owner read takes 4 s, so the run runs out of time before the 51st.
+ const read=h.s.read;h.s.read=async key=>{if(key.startsWith('beta-v1/owners/'))h.tick(4000);return read(key);};
+ await h.c.worker();h.s.read=read;assert.equal(h.map.get(JOBS+n.id).value.status,'pending');
  const progress=[...h.map.values()].find(r=>r.value.logicalName?.includes('/scoped/'));assert.ok(progress);
+ assert.ok(progress.value.value.scanned>0&&progress.value.value.scanned<51,'a partial scan was saved');
  await h.q.write(progress.value.logicalName,{...progress.value.value,completed:true,index:0,loaded:false,cursor:null,names:[],nextCursor:null},'0');
  h.tick(10000);await h.c.worker();assert.equal(h.map.get(JOBS+n.id).value.status,'awaiting_review');
  for(const [key,row] of h.s.map)if(key.includes('/chats/'))assert.equal(row.value.offers.some(o=>o.source==='ebay_us'&&o.seller.userId==='synthetic-target'),false);
@@ -55,6 +58,27 @@ test('missing authority leaves proven non-eBay access available but unknown/lega
  assert.deepEqual((await h.guarded.read(name)).value,value);await assert.rejects(h.guarded.read(stateKey()),{code:'state_unavailable'});
 });
 
+const ownerKeys=count=>Array.from({length:count},(_,i)=>stateKey('chats','a'.repeat(64),'00000000-0000-4000-8000-'+String(i).padStart(12,'0')));
+test('a pass covers up to 200 owner objects, the most the eraser allows',()=>assert.equal(MAX_OBJECTS_PER_PASS,200));
+test('one notice is erased across many owner objects in a single run while the run has time',async()=>{
+ const h=await harness({},{maxObjectsPerRun:2}),n=normalized(),keys=ownerKeys(5);await h.ledger.accept(n);
+ for(const key of keys)await h.s.write(key,mixed(),'0');
+ const r=await h.c.worker();assert.equal(r.processed,1);
+ assert.equal(h.map.get(JOBS+n.id).value.status,'awaiting_review','five objects at two a pass: one run, not three');
+ for(const key of keys)assert.deepEqual((await h.s.read(key)).value.offers,mixed().offers.slice(1));
+});
+test('a run short of time leaves the rest of a notice to the next run instead of starting a pass it cannot finish',async()=>{
+ const h=await harness({},{maxObjectsPerRun:2}),n=normalized(),keys=ownerKeys(5);await h.ledger.accept(n);
+ for(const key of keys)await h.s.write(key,mixed(),'0');
+ const read=h.s.read;let reads=0;
+ h.s.read=async key=>{if(key.startsWith('beta-v1/owners/')){reads++;h.tick(45000);}return read(key);};
+ await h.c.worker();
+ assert.equal(reads,4,'two passes of two objects; a third would start inside the last minute of the run');
+ assert.equal(h.map.get(JOBS+n.id).value.status,'pending');
+ h.s.read=read;h.tick(1001);await h.c.worker();
+ assert.equal(h.map.get(JOBS+n.id).value.status,'awaiting_review','the next run resumes at the fifth object');
+ for(const key of keys)assert.deepEqual((await h.s.read(key)).value.offers,mixed().offers.slice(1));
+});
 test('old pending work alerts as an error and unresolved review remains a warning',async()=>{
  const h=await harness();await h.ledger.accept(normalized());h.tick(3600001);await h.c.worker();
  assert.ok(h.events.some(e=>e.event==='ebay_deletion_backlog'&&e.severity==='ERROR'));

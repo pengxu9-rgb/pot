@@ -155,8 +155,10 @@ test('actual controller resumes50-object progress after canonical ProtoJSON omit
  let clock=NOW;const h=firestoreMemory({now:()=>clock,hook:async({phase,result})=>phase==='afterBatch'?canonical(result):undefined}),q=brandedMemory('synthetic-canonical-progress'),state=brandedMemory('pivota-prod-pot-beta-state-388293626878');await gate(q,'open');
  for(let n=0;n<55;n++)await state.write(stateKey('chats','a'.repeat(64),'00000000-0000-4000-8000-'+n.toString(16).padStart(12,'0')),{offers:[offer('ebay_us','synthetic-one'),offer('mercari','synthetic-one')]},'0');
  await h.ledger.accept(event());const {createController}=require('../cloud/ebay-deletion/firestore-service.cjs');
- const make=()=>createController({ledger:h.ledger,queue:q.backend,state:state.backend,hashKey:KEY,now:()=>clock,emit:()=>{}});
- await make().worker();assert.equal((await h.ledger.pending()).jobs.length,0);clock+=10000;assert.equal((await h.ledger.pending()).jobs.length,1);await make().worker();
+ const make=()=>createController({ledger:h.ledger,queue:q.backend,state:state.backend,hashKey:KEY,now:()=>clock,emit:()=>{},maxObjectsPerRun:50});
+ // A run keeps passing over one notice while it has time; spend the first run's time on the 50th object so it stops after one pass.
+ const read=state.read;let reads=0;state.read=async key=>{if(key.startsWith('beta-v1/owners/')&&++reads===50)clock+=160000;return read(key);};
+ await make().worker();state.read=read;assert.equal(reads,50);assert.equal((await h.ledger.pending()).jobs.length,0);clock+=10000;assert.equal((await h.ledger.pending()).jobs.length,1);await make().worker();
  assert.equal(h.map.get(JOBS+event().id).value.status,'awaiting_review');for(const row of state.map.values())assert.deepEqual(row.value.offers,[offer('mercari','synthetic-one')]);
  assert.equal(h.transactions.size,0);
 });

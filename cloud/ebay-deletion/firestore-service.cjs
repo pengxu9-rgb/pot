@@ -14,13 +14,16 @@ const sameRestore=(a,b)=>a&&b&&['identityKeyId','storeBinding','restoreEpoch','m
 const metrics=r=>Object.fromEntries(['scanned','changed','removed','unresolved'].map(k=>{
  if(!Number.isSafeInteger(r?.[k])||r[k]<0)fail('firestore_erase_result_invalid');return [k,r[k]];
 }));
-function createController({ledger,queue,state,hashKey,now=Date.now,emit=alert}){
+// A notice's erase walks every managed owner object. At 50 objects a pass and one pass per claim, 190 objects took four
+// runs per notice and capped the worker near 100 notices an hour, below eBay's busiest inflow (12-14: 118/h for hours).
+const MAX_OBJECTS_PER_PASS=200;
+function createController({ledger,queue,state,hashKey,now=Date.now,emit=alert,maxObjectsPerRun=MAX_OBJECTS_PER_PASS}){
  const validateControl=async({deadline,replay})=>{
   const p=await ledger.healthProof({deadline});
   if(p.identityKeyId!==identityKeyId(hashKey)||!(replay?['closed','replay']:['open']).includes(p.mode))fail('firestore_restore_blocked');
  };
  const progress=ledger.progressBackend(queue);
- const erase=state?createStateEraser({queue:progress,state,hashKey,trustImmutableUserId:true,validateControl,now}):null;
+ const erase=state?createStateEraser({queue:progress,state,hashKey,trustImmutableUserId:true,validateControl,now,maxObjectsPerRun}):null;
  async function health(){
   try{const deadline=now()+5000,gate=await requireGate(queue,['open'],deadline,hashKey),view=await ledger.health({deadline});
    if(view.proof.mode!=='open'||(await requireGate(queue,['open'],deadline,hashKey)).generation!==gate.generation)return false;
@@ -42,7 +45,12 @@ function createController({ledger,queue,state,hashKey,now=Date.now,emit=alert}){
     let claimed;
     try{
      claimed=await ledger.claim(candidate.id,{owner:randomUUID(),leaseMs:300000,deadline});if(!claimed)continue;
-     const result=await erase(claimed.job,{deadline:deadline-20000});
+     let result=await erase(claimed.job,{deadline:deadline-20000});
+     // Keep going on this claim while the run has room for a pass (the eraser stops 40 s before deadline-20000) and
+     // each pass still advances; the rest stays a 'continue' for the next run, as before.
+     for(let scanned=-1;result.continueRequired&&result.scanned>scanned&&now()+60000<deadline;){
+      scanned=result.scanned;result=await erase(claimed.job,{deadline:deadline-20000});
+     }
      const outcome=result.continueRequired?'continue':result.reviewRequired?'awaiting_review':'processed_current_scope';
      await ledger.finish(claimed,{outcome,result:metrics(result),deadline});processed++;
      if(outcome==='awaiting_review'){review++;emit({event:'ebay_deletion_review_required',severity:'WARNING',status:'awaiting_review'});}
@@ -119,4 +127,4 @@ async function main(env=process.env){
  });
  server.headersTimeout=5000;server.requestTimeout=15000;server.listen(Number(env.PORT||8080),'0.0.0.0');process.on('SIGTERM',()=>server.close());
 }
-module.exports={main,createController,REPLAY};
+module.exports={main,createController,REPLAY,MAX_OBJECTS_PER_PASS};
