@@ -46,11 +46,10 @@ function createController({ledger,queue,state,hashKey,now=Date.now,emit=alert,ma
     try{
      claimed=await ledger.claim(candidate.id,{owner:randomUUID(),leaseMs:300000,deadline});if(!claimed)continue;
      let result=await erase(claimed.job,{deadline:deadline-20000});
-     // Keep going on this claim while the run has room for a pass (the eraser stops 40 s before deadline-20000) and
-     // each pass still advances; the rest stays a 'continue' for the next run, as before.
-     for(let scanned=-1;result.continueRequired&&result.scanned>scanned&&now()+60000<deadline;){
-      scanned=result.scanned;result=await erase(claimed.job,{deadline:deadline-20000});
-     }
+     // Keep going on this claim while the run has room for a pass; the rest stays a 'continue' for the next run, as before.
+     // The eraser stops 40 s before its deadline (deadline-20000), the same point as this guard, so a pass started here
+     // reads at least one object or page before it returns, and the loop ends.
+     while(result.continueRequired&&now()+60000<deadline)result=await erase(claimed.job,{deadline:deadline-20000});
      const outcome=result.continueRequired?'continue':result.reviewRequired?'awaiting_review':'processed_current_scope';
      await ledger.finish(claimed,{outcome,result:metrics(result),deadline});processed++;
      if(outcome==='awaiting_review'){review++;emit({event:'ebay_deletion_review_required',severity:'WARNING',status:'awaiting_review'});}
