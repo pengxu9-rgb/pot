@@ -10,6 +10,7 @@ const { Readable, Writable } = require("node:stream");
 const policy = require("../cloud/pokemon/runtime/shopper-candidate.cjs");
 const beta = require("../src/lib/pokemon/betaScope.cjs");
 const { stateConfiguration } = require("../src/lib/pokemon/googleState.cjs");
+const { keepAliveExchange } = require("./helpers/keepalive-socket.cjs");
 
 const origin = "http://127.0.0.1:8737";
 const revision = "pot-beta-app-shopprev-0123456789ab";
@@ -113,7 +114,7 @@ async function start(orderUat = false, invited = false) {
   }
   runtime(lookup, path.dirname(filename), { env, execPath: process.execPath, on() {} });
   const handle = await ready;
-  return { sent, async call(method, url, { chunks = [], headers = {} } = {}) {
+  return { sent, handle, async call(method, url, { chunks = [], headers = {} } = {}) {
     const req = Object.assign(Readable.from(chunks.map(chunk => Buffer.from(chunk))), { method, url, headers: {
       host: invited ? beta.APP_HOST : orderUat ? policy.UAT_APP_HOST : policy.APP_HOST, origin, "content-type": "application/json", "x-collector-intent": "decision",
       "x-pot-beta-iap": verifiedInput, ...headers,
@@ -160,6 +161,27 @@ test("candidate gateway refuses invalid requests before any loopback operation",
   assert.equal((await call("POST", namespace + "chat-list", { chunks: ["{", " ".repeat(31), "}"] })).status, 413);
   assert.equal((await call("POST", namespace + "chat-list", { chunks: ["{}"], headers: { origin: "https://example.invalid" } })).status, 403);
   assert.deepEqual(sent, []);
+});
+
+test("candidate gateway drains a refused oversized body, so the next request on that connection is answered", async () => {
+  const { sent, handle } = await start();
+  // The fixture verifier takes only a Symbol, which cannot travel on a socket: map this header to it here.
+  const signed = (req, res) => {
+    if (req.headers["x-pot-beta-iap"] === "socket-fixture") req.headers["x-pot-beta-iap"] = verifiedInput;
+    return handle(req, res);
+  };
+  const headers = {
+    host: policy.APP_HOST, origin, "content-type": "application/json", "x-collector-intent": "decision",
+    "x-pot-beta-iap": "socket-fixture",
+  };
+  for (const size of [20000, 262144]) {
+    const statuses = await keepAliveExchange(signed, {
+      // Chunked: a declared length over the limit is refused (404) before any body is read.
+      headers, first: { url: namespace + "chat-list", size, chunked: true }, second: { method: "GET", url: "/" },
+    });
+    assert.deepEqual(statuses, [413, 200], `${size} bytes: refused, then the same connection serves the next request`);
+  }
+  assert.deepEqual(sent.map(request => request.path), ["/creator/pokemon-collector/shopper", "/creator/pokemon-collector/shopper"]);
 });
 
 test("signed-in order UAT isolates the sandbox shopper and forwards its reviewed payload", async () => {
