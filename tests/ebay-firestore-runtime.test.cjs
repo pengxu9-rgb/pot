@@ -70,15 +70,16 @@ test('one claim makes at most ten passes, even with time left, so a listing that
  h.tick(1001);await h.c.worker();assert.equal(reads,12);assert.equal(h.map.get(JOBS+n.id).value.status,'awaiting_review');
 });
 test('one backlog error per run, judged over every pending notice and not only those the run reaches',async()=>{
- const h=await harness();await h.ledger.accept(normalized('synthetic-old-one'));await h.ledger.accept(normalized('synthetic-old-two'));
- h.tick(3600001);
- // The run's clock is spent before any claim, so it reaches no notice.
- const ledger=new Proxy({},{get(_,key){const value=h.ledger[key];
-  if(key==='pending')return async(...args)=>{const page=await value.apply(h.ledger,args);h.tick(170000);return page;};
-  return typeof value==='function'?value.bind(h.ledger):value;}});
- const events=[];const r=await createController({ledger,queue:h.q.backend,state:h.s.backend,hashKey:KEY,now:()=>h.clock(),emit:e=>events.push(e)}).worker();
- assert.equal(r.processed,0);
- assert.deepEqual(events.filter(e=>e.event==='ebay_deletion_backlog'&&e.severity==='ERROR'),[{event:'ebay_deletion_backlog',severity:'ERROR'}]);
+ const h=await harness(),old=normalized('synthetic-old'),fresh=normalized('synthetic-new');
+ await h.ledger.accept(old);h.tick(3600001);await h.ledger.accept(fresh);h.tick(1);
+ // The old notice was continued just now, so it waits behind the new one (as a 'continue' re-queues).
+ h.map.get(JOBS+old.id).value.runnableAt=h.clock();
+ await h.s.write(stateKey(),mixed(),'0');
+ const read=h.s.read;h.s.read=async key=>{if(key.startsWith('beta-v1/owners/'))h.tick(170000);return read(key);};
+ await h.c.worker();h.s.read=read;
+ assert.equal(h.map.get(JOBS+fresh.id).value.status,'awaiting_review');
+ assert.equal(h.map.get(JOBS+old.id).value.status,'pending','the run ran out of time before the old notice');
+ assert.deepEqual(h.events.filter(e=>e.event==='ebay_deletion_backlog'&&e.severity==='ERROR'),[{event:'ebay_deletion_backlog',severity:'ERROR'}]);
 });
 test('one notice is erased across many owner objects in a single run while the run has time',async()=>{
  // Every pass starts with a restore-control check (as does every state write): count them through the ledger.
@@ -95,8 +96,11 @@ test('one notice is erased across many owner objects in a single run while the r
  };
  assert.equal(await run({maxObjectsPerRun:2})-await run({}),2,'five objects at two a pass: three passes, where 200 a pass takes one');
 });
+// Each pass takes the progress lease under a new owner id: distinct owners are passes.
+const passCounter=()=>{const owners=new Set();return {owners,hook:async({phase,map})=>{if(phase!=='afterCommit')return;
+ for(const row of map.values()){const owner=row.value?.logicalName?.includes('/scoped/')&&row.value.value?.owner;if(typeof owner==='string')owners.add(owner);}}};};
 test('a run short of time leaves the rest of a notice to the next run instead of starting a pass it cannot finish',async()=>{
- const h=await harness(),n=normalized(),keys=ownerKeys(7);await h.ledger.accept(n);
+ const passes=passCounter(),h=await harness({hook:passes.hook}),n=normalized(),keys=ownerKeys(7);await h.ledger.accept(n);
  for(const key of keys)await h.s.write(key,mixed(),'0');
  // The run has 210 s and each owner read takes 32 s. Pass one reads three (96 s). Pass two, held to the run's deadline,
  // stops before a read would reach its last minute: two more (160 s). A third pass would read nothing (the eraser keeps
@@ -108,6 +112,7 @@ test('a run short of time leaves the rest of a notice to the next run instead of
  h.s.read=async key=>{if(key.startsWith('beta-v1/owners/')){reads++;h.tick(32000);}return read(key);};
  await createController({ledger,queue:h.q.backend,state:h.s.backend,hashKey:KEY,now:()=>h.clock(),emit:()=>{},maxObjectsPerRun:3}).worker();
  assert.equal(reads,5,'three, then two before the last minute');
+ assert.equal(passes.owners.size,2,'no pass starts inside the last minute');
  assert.equal(h.map.get(JOBS+n.id).value.status,'pending');
  h.s.read=read;h.tick(1001);await h.c.worker();
  assert.equal(h.map.get(JOBS+n.id).value.status,'awaiting_review','the next run resumes at the sixth object');
