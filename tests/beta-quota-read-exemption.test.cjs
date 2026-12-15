@@ -11,6 +11,7 @@ const path = require("node:path");
 const { Readable, Writable } = require("node:stream");
 const { compileFunction } = require("node:vm");
 const scope = require("../src/lib/pokemon/betaScope.cjs");
+const { keepAliveExchange, floodAfterRefusal } = require("./helpers/keepalive-socket.cjs");
 const { apiPattern, quotaExempt, QUOTA_EXEMPT, SHOPIFY_CHOICE } = require("../cloud/pokemon/runtime/api-path.cjs");
 
 const origin = "http://127.0.0.1:8737";
@@ -101,7 +102,7 @@ async function gateway() {
     await finished;
     return res;
   };
-  return { send, seen };
+  return { send, seen, accept };
 }
 
 test("the exempt list names only read-only operations the gateway routes, by exact path", () => {
@@ -184,4 +185,32 @@ test("the gateway forwards a shopify-choice body as it read it, counting only ac
   assert.equal((await send(API + "chat-send", { body: read })).status, 200);
   assert.deepEqual(seen.quota, [SHOPIFY_CHOICE, SHOPIFY_CHOICE, API + "chat-send"]);
   assert.equal(seen.forwarded.at(-1).body, read);
+});
+
+test("a refused oversized shopify-choice body is drained, so the next request on that connection is answered", async () => {
+  const { accept, seen } = await gateway();
+  const headers = {
+    host: scope.APP_HOST, origin, "content-type": "application/json", "x-collector-intent": "decision",
+    "x-pot-beta-iap": "synthetic-edge-assertion",
+  };
+  const read = JSON.stringify({ action: "current", conversation_id: "00000000-0000-4000-8000-000000000001" });
+  // 256 KB is what the entry service lets through; the stall only showed above ~100 KB, past the socket buffers.
+  for (const size of [20000, 262144]) {
+    const statuses = await keepAliveExchange(accept, {
+      headers, first: { url: SHOPIFY_CHOICE, size }, second: { method: "POST", url: SHOPIFY_CHOICE, body: read },
+    });
+    assert.deepEqual(statuses, [413, 200], `${size} bytes: refused, then the same connection serves the next request`);
+  }
+  assert.deepEqual(seen.quota, [], "neither the refused body nor the read reserves quota");
+});
+
+test("a client that keeps sending after its body is refused is cut off past 1 MiB, not read without end", async () => {
+  const { accept } = await gateway();
+  const flood = await floodAfterRefusal(accept, { url: SHOPIFY_CHOICE, headers: {
+    host: scope.APP_HOST, origin, "content-type": "application/json", "x-collector-intent": "decision",
+    "x-pot-beta-iap": "synthetic-edge-assertion",
+  } });
+  assert.equal(flood.status, 413);
+  assert.equal(flood.closed, true, "the server closed the connection");
+  assert.ok(flood.sent < 8 * 1048576, `closed after ${flood.sent} bytes`);
 });

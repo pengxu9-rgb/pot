@@ -315,23 +315,36 @@ function proxy(req, res, searchSurface, candidate, body) {
 }
 // A shopify-choice body, read whole so the gateway can tell a saved-choice read apart (api-path.cjs). Over the app
 // route's own limit: 413, as the route would answer. null: the gateway has answered, or the caller has gone.
+// A refused body is read and dropped so its keep-alive connection can serve the next request; past 1 MiB the
+// connection is closed instead (the entry service forwards at most 256 KB).
+const REFUSED_BODY_DRAIN_LIMIT = 1048576;
+function drainRefused(req) {
+  if (req.complete) return;
+  let dropped = 0;
+  req.on("data", chunk => { if ((dropped += chunk.length) > REFUSED_BODY_DRAIN_LIMIT) req.socket?.destroy(); });
+  req.resume();
+}
 async function readChoiceBody(req, res) {
   const chunks = [];
   let bytes = 0;
   const answer = (status, error) => {
-    if (!req.complete) req.resume();
+    drainRefused(req);
     if (res.headersSent || res.destroyed) return null;
     res.writeHead(status, { "Content-Type": "application/json", "Cache-Control": "no-store" });
     res.end(JSON.stringify({ error }));
     return null;
   };
+  let tooLarge = false;
   try {
+    // Leave the loop before answering: resume() inside it is a no-op while the iterator holds the stream, and the
+    // unread rest of a large body would then stall this keep-alive connection.
     for await (const chunk of req.iterator({ destroyOnReturn: false })) {
       bytes += chunk.length;
-      if (bytes > SHOPIFY_CHOICE_BODY_LIMIT) return answer(413, "request_too_large");
+      if (bytes > SHOPIFY_CHOICE_BODY_LIMIT) { tooLarge = true; break; }
       chunks.push(chunk);
     }
   } catch { return answer(400, "invalid_shopify_choice_request"); }
+  if (tooLarge) return answer(413, "request_too_large");
   if (req.aborted || res.destroyed) return null;
   return Buffer.concat(chunks);
 }
@@ -357,7 +370,7 @@ async function admitBetaQuota(req, res, principal) {
 }
 async function serveCandidate(req, res) {
   const deny = (status) => {
-    if (!req.complete) req.resume();
+    drainRefused(req);
     if (!res.destroyed) { res.writeHead(status, { "Cache-Control": "private, no-store" }); res.end(); }
   };
   if (!candidateRequest(req, candidateHost, candidateUntil, Date.now(), gradedCandidate, marketCandidate)) return deny(404);
@@ -379,13 +392,16 @@ async function serveCandidate(req, res) {
     const chunks = [];
     const limit = candidateBodyLimit(req.method, req.url, orderUat, gradedCandidate, marketCandidate);
     let bytes = 0;
+    let tooLarge = false;
     try {
+      // As in readChoiceBody: deny only after the iterator lets go, so resume() drains the rest of the body.
       for await (const chunk of req.iterator({ destroyOnReturn: false })) {
         bytes += chunk.length;
-        if (bytes > limit) return deny(413);
+        if (bytes > limit) { tooLarge = true; break; }
         chunks.push(chunk);
       }
     } catch { return deny(400); }
+    if (tooLarge) return deny(413);
     const received = Buffer.concat(chunks);
     if (!candidateBody(received, req.url, orderUat, gradedCandidate, marketCandidate)) return deny(400);
     body = (orderUat || gradedCandidate) ? received : Buffer.from("{}");
