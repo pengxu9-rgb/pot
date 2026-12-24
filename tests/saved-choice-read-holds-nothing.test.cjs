@@ -85,3 +85,7 @@ test("leaving a choice in a chat whose saved listing is known, or that has none,
   const never = new Promise(() => {}), {h, offer, actions} = hook(t, {madeHere: chat}, () => never);
   await h.settle(); h.value.choose(offer); await pause(20); await h.settle(); h.value.release(); await pause(5); await h.settle(); assert.deepEqual(actions(), ["select"]);
 });
+test("closing the sheet or hiding the tab after a read that failed, with no choice under way, asks nothing more", async t => {
+  const {h, actions} = hook(t, {}, async () => { throw Object.assign(Error("The connection dropped"), {name: "TypeError"}); });
+  await h.settle(); h.value.release(); await pause(5); await h.settle(); h.hide(); await h.settle(); h.show(); await pause(5); await h.settle(); assert.deepEqual(actions(), ["current"]);
+});

@@ -189,6 +189,7 @@ export default function useShopifyChoice({enabled, conversationId, madeHere, car
     // Restoring an owner reference contains no source view or provider action.
     // Let it settle when the panel starts closed, so reload can offer Resume.
     if (running.current === "current") {show(referenceOnly()); return;}
+    const left = !!running.current;
     generation.current++;
     abortFlight();
     running.current = ""; selecting.current = ""; setPending(""); setError("");
@@ -196,7 +197,7 @@ export default function useShopifyChoice({enabled, conversationId, madeHere, car
     show(referenceOnly());
     // A choice that was left before the saved one was known ended that read too: ask again, or a saved listing would
     // stay off the page (review of pot#149).
-    if (outOfStep.current === "unread") void request("current");
+    if (left && outOfStep.current === "unread") void request("current");
   }, []);
 
   async function request(action: string, payload: Record<string, unknown> = {}, replace = false) {
