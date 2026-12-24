@@ -18,10 +18,10 @@ test('requests sent together share one counted block, so none waits for another 
 test('a day block is counted before it is used: restarts and a second instance never pass the day limit',async()=>{
  const s=store();let made=0,minute=0;
  // A new instance after every third call, each with its own memory, one call a minute.
- for(let q,i=0;;i++){if(i%3===0)q=createBetaQuota({config,backend:s.backend,now:()=>600000+minute*60000});minute++;try{await q.admit(principal);made++;}catch(e){assert.equal(e.code,'beta_usage_limit');assert.ok(e.retryAfter>60);break;}}
+ for(let q,i=0;i<1000;i++){if(i%3===0)q=createBetaQuota({config,backend:s.backend,now:()=>600000+minute*60000});minute++;try{await q.admit(principal);made++;}catch(e){assert.equal(e.code,'beta_usage_limit');assert.ok(e.retryAfter>60);break;}}
  assert.ok(made<=300&&made>=100,String(made));assert.equal(mine(s).dayCount,300);
  const one=store();let at=600000,used=0;const q=createBetaQuota({config,backend:one.backend,now:()=>at});
- try{for(;;){await q.admit(principal);used++;at+=60000;}}catch(e){assert.equal(e.code,'beta_usage_limit');}
+ try{while(used<1000){await q.admit(principal);used++;at+=60000;}}catch(e){assert.equal(e.code,'beta_usage_limit');}
  assert.equal(used,300,'one instance loses none, also when the limit is no whole number of blocks');
 });
 test('what is left of a block is good for the same day only, and a new minute starts its own count',async()=>{
@@ -34,7 +34,7 @@ test('a full minute is refused from memory and from storage alike, and nothing o
  const s=store();let time=600000;const q=createBetaQuota({config,backend:s.backend,now:()=>time});
  for(let i=0;i<30;i++)await q.admit(principal);const day=mine(s).dayCount;
  for(let i=0;i<3;i++)await assert.rejects(q.admit(principal),e=>e.code==='beta_usage_limit'&&e.retryAfter===60);assert.equal(mine(s).dayCount,day);
- const other=createBetaQuota({config,backend:s.backend,now:()=>time});let more=0;try{for(;;){await other.admit(principal);more++;}}catch{}
+ const other=createBetaQuota({config,backend:s.backend,now:()=>time});let more=0;try{while(more<100){await other.admit(principal);more++;}}catch{}
  assert.ok(more<8,'a second instance may miss less than one block: '+more);
  time+=60000;await q.admit(principal);
 });

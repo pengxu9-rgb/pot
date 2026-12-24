@@ -2,7 +2,7 @@
 // Live 2026-12-24: a price check took 15 s and a card question 14 s, 5 to 6 of them before any work began: an empty chat was
 // made first, then a note, then the search. What the shopper sees now, and that nothing is lost by it.
 const test = require("node:test"), assert = require("node:assert/strict");
-const {createBackend} = require("./helpers/journey/backend.cjs"), {openShopper} = require("./helpers/journey/shopper.cjs"), scenes = require("./helpers/journey/scenes.cjs");
+const {createBackend} = require("./helpers/journey/backend.cjs"), {openShopper} = require("./helpers/journey/shopper.cjs"), scenes = require("./helpers/journey/scenes.cjs"), {text: words} = require("./helpers/journey/render.cjs");
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 const QUESTION = "Umbreon VMAX 215/203 PSA 9 under $1500", CARD = "215/203 Secret Rare · Alternate art";
 // hold(route, payload): a promise to wait for before the server answers that request, or nothing.
@@ -93,12 +93,15 @@ test("Stop on a first check ends it in the chat it was making, and the page is r
 });
 
 test("the message box is ready after sign-in, before the saved cards and the chat list arrive", async () => {
-  const lists = gate(), at = shop(route => /^(bookmark|chat)-list$/.test(route) ? lists.wait : null), {page} = at;
+  // The lists are read at once, and only their answers are slow: they don't know the chat made meanwhile.
+  const lists = gate(), backend = createBackend({catalog: scenes.catalog(), offers: scenes.offers()}), answer = backend.fetch;
+  backend.fetch = async (url, init) => { const reply = await answer(url, init); if (/(bookmark|chat)-list$/.test(url)) await lists.wait; return reply; };
+  const page = openShopper(backend);
   const box = () => page.find(n => n.type === "textarea")[0].props;
   try {
     await turns(page); assert.equal(!!box().disabled, false); page.say("Which Umbreon cards are popular?").catch(() => {}); await turns(page);
     assert.match(page.browser.url, /conversation=/); assert.match(page.text, /Umbreon/); lists.open(); await page.settle(40);
-    await page.tap("Conversation history", {index: 0}); await page.settle(20); assert.match(page.text, /Which Umbreon cards are popular\?/, "the list that arrived late doesn't drop the new chat");
+    await page.tap("Conversation history", {index: 0}); await page.settle(20); assert.match(page.find(n => n.type === "dialog" && n.dom?.open).map(words).join(" "), /Which Umbreon cards are popular\?/, "the list that arrived late doesn't drop the new chat");
   } finally { lists.open(); page.close(); }
 });
 
