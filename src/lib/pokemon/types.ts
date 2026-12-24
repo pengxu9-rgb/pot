@@ -105,6 +105,8 @@ export type Conversation = {
   target:Workspace["saved_decision"];
   research_resume?:{event_id:string;card_id:string;grade_filter:string};
   // What the shopper asked for in this chat, read by the server from their own words (shopperRequest.cjs).
+  // Which of the questions carried along (lookups) this chat has read.
+  lookups_read?:string[];
   shopper_request?:{schema:"pot.shopper_request.v2";grade:string|null;budget:{minor:number;currency:string}|null;
     language:"ja"|"en"|null;qualifiers:{alt_art:boolean;rarity_mark:string|null};from_message:string|null};
 };

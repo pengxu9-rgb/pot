@@ -151,19 +151,19 @@ test('actual signed Next route reaches transient eBay research with prior deleti
 });
 test('actual mobile, commerce and conversation hooks explicitly submit the two server-declared primary sources',async t=>{
  const props=await pageProps(env()),calls=[];let version=0;
- const doc=()=>({id:ID,version,title:'Synthetic current conversation',createdAt:1,updatedAt:2,expiresAt:Date.now()+86400000,
+ let id=ID;const doc=()=>({id,version,title:'Synthetic current conversation',createdAt:1,updatedAt:2,expiresAt:Date.now()+86400000,
   busy:false,messages:[],workspace:null,target:null,requiresRestart:false});
  const h=harness('shopper/useMobileAgent.ts',{props,dependencies:{'./useShopifyCatalog':require('./helpers/disabledShopifyHook.cjs')},
   api:async(operation,payload)=>{calls.push({operation,payload});if(operation==='bootstrap')return {synthetic_demo:false};
    if(['bookmark-list','chat-list'].includes(operation))return [];
-   if(operation==='chat-create'||operation==='chat-get')return doc();
-   if(operation==='commerce/research'){version++;return samples.research();}
+   if(operation==='chat-get')return doc();
+   if(operation==='commerce/research'){id=payload.conversation.id;version++;return samples.research();}
    throw Error('unexpected API request '+operation);
   }});
  t.after(()=>h.dispose());await h.settle();assert.equal(h.value.ready,true);
  await h.value.researchCard({card_id:CARD,name:'Synthetic Pikachu',language:'ja',set_code:'SV2A',collector_number:'173/165'});await h.settle();
  const primary=calls.filter(c=>c.operation==='commerce/research');assert.equal(primary.length,1,'one existing primary request, no additional admission');
- assert.deepEqual(Array.from(primary[0].payload.platforms),['snkrdunk','mercari']);assert.equal(primary[0].payload.conversation.id,ID);
+ assert.deepEqual(Array.from(primary[0].payload.platforms),['snkrdunk','mercari']);assert.equal(primary[0].payload.conversation.create,true);assert.equal(h.value.thread.id,primary[0].payload.conversation.id);
  assert.deepEqual(history.requestOriginSources('research',primary[0].payload),['mercari','snkrdunk']);
  assert.equal(primary[0].payload.platforms.includes('ebay'),false);assert.equal(calls.some(c=>c.operation.includes('ebay')),false);
  assert.equal(h.value.flow.research?.card_id,CARD);

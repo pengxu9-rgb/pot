@@ -16,14 +16,17 @@ function harness({getDelays=[],researchDelay=30,busyAfter=false,researchError=nu
     useEffect(fn,deps){const i=cursor++,old=cells[i];if(!old||deps.some((v,j)=>!Object.is(v,old.deps[j]))){cells[i]={deps,cleanup:old?.cleanup};effects.push(()=>{cells[i].cleanup?.();cells[i].cleanup=fn();});}},
     useCallback(fn,deps){const i=cursor++,old=cells[i];if(!old||deps.some((v,j)=>!Object.is(v,old.deps[j])))cells[i]={deps,value:fn};return cells[i].value;}
   };
-  const conv=()=>({id:'new-chat',version,title:'PSA 10',createdAt:1,updatedAt:2,expiresAt:Date.now()+60000,busy:false,messages:[],workspace:null});
+  let id='new-chat';
+  const conv=()=>({id,version,title:'PSA 10',createdAt:1,updatedAt:2,expiresAt:Date.now()+60000,busy:false,messages:[],workspace:null});
   const wait=(ms,signal)=>new Promise((resolve,reject)=>{const t=setTimeout(resolve,ms);signal?.addEventListener('abort',()=>{clearTimeout(t);reject(signal.reason||Error('aborted'));},{once:true});});
   async function api(operation,payload,signal){
     requests.push({operation,at:Date.now(),version:payload?.conversation?.version});
     if(signal?.aborted)throw signal.reason||Error('Request aborted');
     if(operation==='bootstrap')return{synthetic_demo:false};
     if(['bookmark-list','chat-list'].includes(operation))return[];
-    if(operation==='chat-create')return conv();
+    // The first question or seller check makes the chat, under the id the page chose.
+    const made=payload?.create?payload:payload?.conversation?.create?payload.conversation:null;
+    if(made){id=made.id;version=made.version;}
     if(operation==='chat-cancel')return{cancellation_requested:true};
     if(operation==='chat-send'){if(payload.version!==version)throw Object.assign(Error('This chat changed. Resume it before continuing.'),{code:'chat_version_conflict'});version++;return {...conv(),messages:[{id:'answer',role:'assistant',status:'accepted',text:'Catalog answer',createdAt:3}]};}
     if(operation==='chat-get'){await wait(getDelays.length?getDelays.shift():0,signal);return {...conv(),busy:busyAfter};}
@@ -60,7 +63,7 @@ const ops=h=>h.requests.map(r=>r.operation).filter(o=>!['bootstrap','bookmark-li
 test('a first seller check on a new chat keeps its result when the read-back is quick',async()=>{
   const h=harness();await h.settle();
   const p=h.value.researchCard(CARD,undefined,'10');await h.settle(300);await p;await h.settle();
-  assert.deepEqual(ops(h),['chat-create','commerce/research','chat-get']);
+  assert.deepEqual(ops(h),['commerce/research','chat-get']);
   assert.ok(h.value.flow.research);assert.equal(h.value.flow.error,'');assert.equal(h.value.error,'');assert.equal(h.value.ready,true);
 });
 
@@ -69,18 +72,18 @@ test('a recorded check keeps its result when the read-back is slower than 8 s an
   const p=h.value.researchCard(CARD,undefined,'10');await h.settle(8800);await p;await h.settle(200);
   assert.ok(h.value.flow.research,'the saved listings stay on screen');assert.equal(h.value.flow.research.offers.length,1);
   assert.equal(h.value.flow.error,'');assert.equal(h.value.error,'','no raw abort text');assert.equal(h.value.ready,true,'the chat stays usable');
-  assert.deepEqual(ops(h),['chat-create','commerce/research','chat-get','chat-get']);
-  assert.equal(h.value.thread.version,3,'the chat is current when the result is shown');
+  assert.deepEqual(ops(h),['commerce/research','chat-get','chat-get']);
+  assert.equal(h.value.thread.version,2,'the chat is current when the result is shown');
   const again=h.value.researchCard(CARD,undefined,'10');await h.settle(300);await again;await h.settle();
-  assert.deepEqual(ops(h).slice(4),['commerce/research','chat-get'],'no extra read before the next check');
-  assert.equal(h.requests.filter(r=>r.operation==='commerce/research').pop().version,3);
+  assert.deepEqual(ops(h).slice(3),['commerce/research','chat-get'],'no extra read before the next check');
+  assert.equal(h.requests.filter(r=>r.operation==='commerce/research').pop().version,2);
 });
 
 test('during the retried read-back nothing else is sent; afterwards a chat turn uses the current version',async()=>{
   const h=harness({getDelays:[8300,700]});await h.settle();
   const p=h.value.researchCard(CARD,undefined,'10');await h.settle(8450);
   await h.value.send('What makes this card rare?');await h.settle();
-  assert.deepEqual(ops(h),['chat-create','commerce/research','chat-get','chat-get'],'nothing sent while the chat is read');
+  assert.deepEqual(ops(h),['commerce/research','chat-get','chat-get'],'nothing sent while the chat is read');
   await h.settle(900);await p;await h.settle();
   assert.ok(h.value.flow.research);
   await h.value.send('What makes this card rare?');await h.settle(300);
@@ -97,7 +100,7 @@ test('when the retry fails too, nothing continues from the result: the page need
   await h.value.send('What makes this card rare?');await h.settle();
   assert.equal(h.requests.filter(r=>r.operation==='chat-send').length,0,'no stale-version turn');
   await h.value.refreshConversation();await h.settle(200);
-  assert.equal(h.value.ready,true);assert.equal(h.value.thread.version,3);
+  assert.equal(h.value.ready,true);assert.equal(h.value.thread.version,2,'Refresh opens the chat the check made');
   assert.equal(h.value.flow.error,'','Refresh clears its own instruction');assert.equal(h.value.error,'');
 });
 
@@ -115,7 +118,7 @@ test('a check that itself fails still reports it, and an abort never shows its r
 test('after Stop during a slow read-back, the old check is not read again',async()=>{
   const h=harness({getDelays:[8300]});await h.settle();
   const p=h.value.researchCard(CARD,undefined,'10');await h.settle(150);
-  assert.deepEqual(ops(h),['chat-create','commerce/research','chat-get']);
+  assert.deepEqual(ops(h),['commerce/research','chat-get']);
   await h.value.stop();await h.settle(8500);await p;await h.settle(300);
   assert.equal(ops(h).filter(o=>o==='chat-get').length,2,"the slow read and Stop's own read only");
   assert.ok(ops(h).includes('chat-cancel'));
@@ -133,7 +136,7 @@ function transportHook(gets){
   }
   const file=path.resolve(ROOT,'src/components/creator/pokemon/live/useConversationCommerce.ts'),m={exports:{}};
   vm.runInNewContext(ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020}}).outputText,{exports:m.exports,module:m,require(id){
-    if(id==='react')return React;if(id==='../../pokemonClient')return{pokemonApi:api};throw Error(id);},AbortController,Promise,Error,Date,crypto:require('node:crypto').webcrypto,setTimeout:(fn,ms)=>{const t=setTimeout(fn,ms);t.unref?.();return t;},clearTimeout});
+    if(id==='react')return React;if(id==='../../pokemonClient')return{pokemonApi:api};if(id.startsWith('@/lib/'))return localRequire(path.resolve(ROOT,'src/lib',id.slice('@/lib/'.length)));throw Error(id);},AbortController,Promise,Error,Date,crypto:require('node:crypto').webcrypto,setTimeout:(fn,ms)=>{const t=setTimeout(fn,ms);t.unref?.();return t;},clearTimeout});
   const render=thread=>{cursor=0;return m.exports.default(thread,v=>adopted.push(v),()=>unavailable++);};
   return {render,calls,adopted,get unavailable(){return unavailable;}};
 }

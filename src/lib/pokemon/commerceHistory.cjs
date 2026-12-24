@@ -34,8 +34,11 @@ const labels={research:'Seller listing research',select:'Seller listing choice',
 const psaMessages={found:'PSA record found. Open the current check to see which fields, if any, were compared. Physical authenticity remains unverified.',not_found:'No PSA record found for this certificate number. Physical authenticity remains unverified.',invalid:'PSA did not accept this certificate number. No certificate record was verified.',unavailable:'PSA lookup unavailable. No certificate record was verified. Review the current access status before another lookup.',mismatch:'PSA record differs from the compared seller claim. Review the conflicting fields before continuing.'};
 const budgetErrors={source_shared_allowance_exhausted:'The shared listing-read allowance is used up. Restarting or retrying cannot reset it.',source_shared_budget_unavailable:'The shared listing-read allowance could not be safely checked. No new check was admitted.',source_window_closed:'This research action expired or was already admitted. Retrying cannot renew its allowance.'};
 const errors=new Set([...Object.keys(budgetErrors),'read_only_scope','offer_changed','offer_unavailable','grade_review_required','selection_expired','selection_not_found','invalid_request','unsupported_url','unsupported_forwarder','quote_unavailable','commerce_unavailable','commerce_not_configured','invalid_commerce_response','cancelled']);
+// create: the check makes the chat it belongs to. lookups: what earlier questions asked for (both: conversations.cjs).
 function context(value){
-  if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).sort().join(',')!=='id,request_id,version'||!uuid(value.id)||!uuid(value.request_id)||!Number.isInteger(value.version)||value.version<0)fail('invalid_commerce_request');
+  const extra=value&&typeof value==='object'?['create','lookups'].filter(key=>Object.hasOwn(value,key)):[];
+  if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).sort().join(',')!==['id','request_id','version',...extra].sort().join(',')||
+    extra.includes('create')&&(value.create!==true||value.version!==0)||!uuid(value.id)||!uuid(value.request_id)||!Number.isInteger(value.version)||value.version<0)fail('invalid_commerce_request');
   return value;
 }
 // Internal persistence hints only. These are never public commerce-summary

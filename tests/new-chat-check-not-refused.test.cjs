@@ -9,6 +9,13 @@ const fs = require("node:fs"), path = require("node:path"), vm = require("node:v
 const ROOT = path.resolve(__dirname, "..");
 const {createDurableState} = require("../src/lib/pokemon/googleState.cjs");
 const {withOwnerTurn, withStateRequestAdmission} = require("../src/lib/pokemon/stateRequestAdmission.cjs");
+// As live: the eBay deletion guard stands before the bucket, with a deletion on record. Without one it refuses nothing, and
+// a chat it would refuse passed every test here (review of pot#147).
+const {withDeletionGuard, tombstone} = require("../src/lib/pokemon/ebayDeletionStore.cjs"), {identityHash} = require("../src/lib/pokemon/ebayDeletion.cjs"), {memory, gate, KEY, identityRecord} = require("./helpers/ebay-memory.cjs");
+async function guarded(rows) {
+  const queue = memory(); await gate(queue, "open"); await tombstone(queue, identityRecord([identityHash("unrelated-user", KEY)], "unrelated-user-deletion"));
+  return withDeletionGuard(rows, {queue, hashKey: KEY, now: Date.now});
+}
 const contract = require("../src/lib/pokemon/commerceContract.cjs"), samples = require("./commerceSamples.cjs");
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -34,24 +41,24 @@ function load(file, stubs, globals = {}) {
     }});
   return mod.exports;
 }
-async function app({sidecar = async () => {}} = {}) {
-  const rows = bucket();
+async function app({sidecar = async () => {}, slow = 3} = {}) {
+  const rows = bucket(slow), store = await guarded(rows);
   const runtime = load("src/lib/pokemon/demoRuntime.ts", {
-    "./googleState.cjs": {stateConfiguration: () => ({namespace: "collision-tests", expiresAt: Infinity}), createDurableState: options => createDurableState({...options, backend: rows})},
+    "./googleState.cjs": {stateConfiguration: () => ({namespace: "beta-v1", expiresAt: Infinity}), createDurableState: options => createDurableState({...options, backend: store})},
     "./liveCatalog.cjs": {configuration: () => ({baseUrl: "http://127.0.0.1:1", audience: "synthetic"}), identityToken: () => async () => "synthetic", liveCatalog: () => ({validateFamilyPresentation: async v => v})},
     "./syntheticDemo.cjs": {syntheticEnabled: () => false, manualResearchEnabled: () => false},
     "./vendor/collectorClient.cjs": {createCollectorClient: () => new Proxy({}, {get: () => async () => { throw Error("no catalog call here"); }})},
     "./shopifyBuyingServer.cjs": {...require("../src/lib/pokemon/shopifyBuyingServer.cjs"), createService: options => require("../src/lib/pokemon/shopifyBuyingServer.cjs").createService({...options, isEnabled: () => true})},
     "./demoGuard.cjs": {previewOrigin: () => "http://127.0.0.1:3000", requestAllowed: () => true},
   });
-  const real = {...runtime, requestAllowed: () => true, demoCookieName: () => "session"};
+  const events = [], real = {...runtime, requestAllowed: () => true, demoCookieName: () => "session", recordDemoEvent: async event => { events.push(event); }};
   const service = real.demoRuntime(), session = await real.createDemoSession(service.directory);
   const next = {NextResponse: {json: (value, options) => new Response(JSON.stringify(value), options)}};
   const commerce = load("src/app/api/creator-agent/pokemon-collector/commerce/[operation]/route.ts", {"next/server": next, "@/lib/pokemon/demoRuntime": real,
     "@/lib/pokemon/betaScope.cjs": {betaScope: () => null, principalSession: () => ""},
     "@/lib/pokemon/syntheticDemo.cjs": {syntheticEnabled: () => false, manualResearchEnabled: () => false},
     "@/lib/pokemon/commerceContract.cjs": {...contract, publicReadOperationAllowed: () => true, validateCommerceMode: () => {}, commerceConfiguration: () => ({url: "http://synthetic-backend.invalid", token: "synthetic"})},
-  }, {fetch: async () => { calls.sidecar++; await sidecar(); return new Response(JSON.stringify(samples.research()), {status: 200, headers: {"Content-Type": "application/json"}}); }});
+  }, {fetch: async (url, init) => { calls.sidecar++; await sidecar(init.signal, String(url)); return new Response(JSON.stringify(samples.research()), {status: 200, headers: {"Content-Type": "application/json"}}); }});
   const choice = load("src/app/api/creator-agent/pokemon-collector/shopify-choice/route.ts", {"next/server": next, "@/lib/pokemon/demoRuntime": real, "@/lib/pokemon/shopifyBuyingServer.cjs": {enabled: () => true}});
   const calls = {sidecar: 0};
   const post = async (route, payload, params) => {
@@ -60,9 +67,9 @@ async function app({sidecar = async () => {}} = {}) {
     return {status: response.status, body: await response.json()};
   };
   const ctx = {demoSession: session};
-  return {calls, service, rows, ctx,
+  return {calls, events, service, rows, ctx, post: (operation, payload) => post(commerce, payload, {operation}),
     chat: () => service.chats.create(ctx, {}), read: id => service.chats.get(ctx, {id}),
-    research: (chat, request_id = randomUUID()) => post(commerce, {card_id: samples.research().card_id, query: "Pikachu SV2A 173/165", platforms: ["mercari"], conversation: {id: chat.id, version: chat.version, request_id}}, {operation: "research"}),
+    research: (chat, request_id = randomUUID()) => post(commerce, {card_id: samples.research().card_id, query: "Pikachu SV2A 173/165", platforms: ["mercari"], conversation: {id: chat.id, version: chat.version, request_id, ...(chat.create ? {create: true} : {}), ...(chat.lookups ? {lookups: chat.lookups} : {})}}, {operation: "research"}),
     savedChoice: chat => post(choice, {action: "current", conversation_id: chat.id})};
 }
 
@@ -82,12 +89,55 @@ test("a new chat's first check is answered although its saved-choice read arrive
   }
 });
 
+const saves = a => [...a.rows.rows.keys()].filter(k => /\/chats\//.test(k)).length;
+test("a first check makes its chat in the same save, and the marketplaces are asked while it is saved", async () => {
+  let asked; const a = await app({slow: 15, sidecar: async () => { asked = saves(a); }}), chat = {id: randomUUID(), version: 0, create: true};
+  const answer = await a.research(chat); assert.equal(answer.status, 200, JSON.stringify(answer.body).slice(0, 120));
+  assert.equal(asked, 0, "asked before the chat was saved"); assert.equal(a.calls.sidecar, 1);
+  const saved = await a.read(chat.id); assert.equal(saved.busy, false); assert.equal(saved.messages.length, 1); assert.equal(saved.messages[0].status, "accepted"); assert.notEqual(saved.title, "New chat");
+  const [line] = a.events.filter(e => e.kind === "seller_check"); assert.deepEqual(Object.keys(line).sort(), ["begin_ms", "duration_ms", "finish_ms", "kind", "markets_ms", "operation"]); assert.ok(line.duration_ms >= line.finish_ms);
+  // The same request again, or another check under that id: the chat stays as it is and nothing more is asked.
+  const twice = await a.research(chat); assert.equal(twice.status, 409); assert.equal(twice.body.error, "chat_version_conflict"); assert.equal(a.calls.sidecar, 1);
+  assert.equal((await a.read(chat.id)).version, saved.version);
+});
+test("a check that can't be saved stops the marketplaces it had already asked", async () => {
+  let stopped = false;
+  const a = await app({sidecar: signal => new Promise((_, reject) => signal.addEventListener("abort", () => { stopped = true; reject(signal.reason); }))});
+  const write = a.rows.write; a.rows.write = (key, ...rest) => /\/chats\//.test(key) ? Promise.reject(Object.assign(Error("state_unavailable"), {code: "state_unavailable"})) : write(key, ...rest);
+  const chat = {id: randomUUID(), version: 0, create: true}, answer = await a.research(chat);
+  assert.equal(answer.status, 503); assert.equal(stopped, true); await assert.rejects(a.read(chat.id), {code: "chat_not_found"});
+});
+const stored = a => [...a.rows.rows].filter(([k]) => /\/chats\//.test(k)).map(([, row]) => row.value);
+test("only reading listings starts before its save: a choice is saved first", async () => {
+  const seen = []; let a; a = await app({slow: 15, sidecar: async (_signal, url) => { seen.push([url.split("/").pop(), stored(a).some(chat => chat.commercePending)]); }});
+  const chat = await a.chat(), offer = samples.research().offers[0]; assert.equal((await a.research(chat)).status, 200);
+  const now = await a.read(chat.id);
+  await a.post("select", {card_id: samples.research().card_id, offer_id: offer.offer_id, expected_observed_at: offer.observed_at, expected_price_minor: offer.price_minor, currency: offer.currency, conversation: {id: chat.id, version: now.version, request_id: randomUUID()}});
+  assert.deepEqual(seen, [["research", false], ["select", true]]);
+});
+test("a first check with no room for its chat says so, so the page can compare without one", async () => {
+  const a = await app(); let make = 50; while (make--) { const chat = await a.chat(); await a.service.chats.beginCommerce(a.ctx, {id: chat.id, version: 0, request_id: randomUUID(), operation: "research", request: {card_id: samples.research().card_id, query: "Pikachu SV2A 173/165", platforms: ["mercari"]}}); }
+  const answer = await a.research({id: randomUUID(), version: 0, create: true}); assert.equal(answer.status, 409); assert.equal(answer.body.error, "workspace_retention_limit"); assert.equal(a.calls.sidecar, 0);
+});
+test("an earlier question's words reach the chat through the check that carries them", async () => {
+  const a = await app(), chat = {id: randomUUID(), version: 0, create: true, lookups: [{id: randomUUID(), text: "Pikachu 173/165 PSA 9 under $50"}]};
+  assert.equal((await a.research(chat)).status, 200); const {shopper_request: request} = await a.read(chat.id); assert.equal(request.grade, "9"); assert.equal(request.budget.minor, 5000);
+  const now = await a.read(chat.id); assert.equal((await a.research({id: chat.id, version: now.version, lookups: [{id: randomUUID(), text: "Pikachu 173/165 PSA 10"}]})).status, 200); assert.equal((await a.read(chat.id)).shopper_request.grade, "10");
+  assert.equal((await a.research({id: chat.id, version: now.version + 2, lookups: [7]})).status, 400);
+});
+test("only a new chat's first check may name a chat that doesn't exist", async () => {
+  const a = await app();
+  for (const bad of [{id: randomUUID(), version: 1, create: true}, {id: "x", version: 0, create: true}]) assert.equal((await a.research(bad)).status, 400);
+  assert.notEqual((await a.research({id: randomUUID(), version: 0})).status, 200, "without create it is still an unknown chat");
+  assert.equal(a.calls.sidecar, 0);
+});
+
 test("a slow listing read holds no turn: the saved choice is answered while it runs", async () => {
   let open; const held = new Promise(resolve => { open = resolve; });
-  const a = await app({sidecar: () => held}), chat = await a.chat();
+  const a = await app({sidecar: () => held}), chat = await a.chat(), other = await a.chat();
   const research = a.research(chat);
   while (!a.calls.sidecar) await wait(2);
-  const began = Date.now(), other = await a.chat(), choice = await a.savedChoice(other);
+  const began = Date.now(), choice = await a.savedChoice(other);
   assert.equal(choice.status, 200); assert.ok(Date.now() - began < 2000);
   open(); assert.equal((await research).status, 200);
 });
@@ -146,7 +196,7 @@ test("waiting takes nothing from the work's own time, and work with too little l
 test("a check that waited five seconds still runs, and the listing saved in another chat stays saved", async () => {
   const a = await app(), other = await a.chat(), chat = await a.chat(), owner = createHash("sha256").update("owner-local-demo:" + a.ctx.demoSession).digest("hex");
   const at = Date.now(), iso = ms => new Date(ms).toISOString(), keep = at + 86400000;
-  a.rows.rows.set(`collision-tests/owners/${owner}/shopify_choices/${other.id}.json`, {generation: "1", value: {schema: "pokemon.shopify-choice-reference.v1", id: other.id, conversation_id: other.id, version: 1,
+  a.rows.rows.set(`beta-v1/owners/${owner}/shopify_choices/${other.id}.json`, {generation: "1", value: {schema: "pokemon.shopify-choice-reference.v1", id: other.id, conversation_id: other.id, version: 1,
     retention_expires_at: iso(keep), expiresAt: keep, operation_id: null, operation_expires_at: null, choice_id: randomUUID(), card_id: "ja:SV4A:349/190:holo", product_id: "gid://shopify/p/synthetic1",
     variant_id: "gid://shopify/ProductVariant/1", merchant_id: "gid://shopify/Shop/1", fingerprint: "a".repeat(64), candidate_fingerprint: null, observed_at: iso(at), selected_at: iso(at), expires_at: iso(at + 1800000)}});
   assert.equal((await a.savedChoice(other)).body.status, "needs_recheck");

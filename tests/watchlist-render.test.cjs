@@ -130,7 +130,7 @@ test("the shopper passes whether the saved cards have arrived, set only when a b
   const page = fs.readFileSync(path.join(dir, "MobileAgent.tsx"), "utf8"), hook = fs.readFileSync(path.join(dir, "useMobileAgent.ts"), "utf8");
   assert.match(page, /<Watchlist [^>]*loading=\{!a\.bookmarksLoaded&&!a\.error\} unread=\{!a\.bookmarksLoaded&&!!a\.error\}/);
   assert.equal((hook.match(/setBookmarksLoaded\(true\)/g) || []).length, 2);
-  assert.match(hook, /setBookmarks\(saved\);setBookmarksLoaded\(true\);/);
+  // What each state shows on the page is in first-round-speed.test.cjs.
 });
 
 // Walkthrough 3 (2026-12-09): every row said "Set a target" for a moment before the alert list arrived.

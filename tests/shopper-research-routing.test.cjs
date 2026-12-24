@@ -38,7 +38,9 @@ function harness(catalog,extra={},savedThread=null,onChatAction=null,firstWorksp
     if(signal?.aborted)throw Error('Request aborted');
     if(operation==='bootstrap')return{synthetic_demo:false};
     if(['bookmark-list','chat-list'].includes(operation))return[];
-    if(operation==='chat-create'||operation==='chat-get')return thread??conversation();
+    if(operation==='chat-get')return thread??conversation();
+    // The first question or note makes the chat, under the id the page chose.
+    if(payload?.create){assert.equal(thread,null);thread={...conversation(),id:payload.id,version:0};}
     // The catalog agent answers every message it is sent; the harness records the text it received.
     // As the server does: the shopper's words are read into the chat's request, and a turn the page answered is kept
     // with its answer (localTurn.cjs).
@@ -57,6 +59,7 @@ function harness(catalog,extra={},savedThread=null,onChatAction=null,firstWorksp
       if(payload.action?.type==='preferences')thread={...thread,shopper_request:requestRecord.afterPreferences(requestRecord.currentShopperRequest(thread.shopper_request))};return thread;}
     if(operation==='catalog/search')return{cards:structuredClone(catalog[payload.q]||[]),total:(catalog[payload.q]||[]).length};
     // A seller check is recorded and then fails, so the next question can be asked.
+    if(operation==='commerce/research'&&payload.conversation?.create)thread={...conversation(),id:payload.conversation.id};
     if(operation==='commerce/research')throw Object.assign(Error('synthetic seller check failure'),{code:'commerce_unavailable'});
     throw Error('Unexpected request: '+operation);
   }
@@ -748,7 +751,7 @@ test('applying a delivered budget from new or explorer-only chat starts its actu
     await h.settle();
     assert.equal(h.value.budget,15000);assert.equal(h.value.budgetCurrency,'USD');
     const writes=h.requests.filter(r=>['chat-create','chat-send','chat-action'].includes(r.operation));
-    assert.deepEqual(writes.map(r=>r.operation),existing?['chat-send','chat-action']:['chat-create','chat-send','chat-action']);
+    assert.deepEqual(writes.map(r=>r.operation),['chat-send','chat-action']);
     assert.equal(writes.at(-2).payload.id,writes.at(-1).payload.id);
     assert.equal(writes.at(-1).payload.action.preferences.budget_minor,15000);
   }

@@ -77,7 +77,7 @@ function createBackend({catalog, offers = {}, now = Date.now}) {
       payload = {...payload, query: cardResearchQuery(record.card, grade ? `PSA ${grade}` : "")};
     }
     const invoke = async () => {
-      const value = offers.sidecar?.(card(payload.card_id)?.card, payload);
+      const value = await offers.sidecar?.(card(payload.card_id)?.card, payload);
       if (!value) { unscripted.push("sidecar " + payload.card_id + " " + payload.platforms); throw Error("commerce_unavailable"); }
       validateCommerceResponse(operation, value);
       if (comparison && (value.mode !== "on_demand_research" || value.offers.some(o => !payload.platforms.includes(o.source)))) throw Error("invalid_commerce_response");
@@ -85,8 +85,8 @@ function createBackend({catalog, offers = {}, now = Date.now}) {
       validateCommerceMode(value.mode);
       return value;
     };
-    const value = comparison ? await invoke() : await runCommerce({
-      begin: () => chats.beginCommerce(owner, {id: conversation.id, version: conversation.version, request_id: conversation.request_id, operation, request: payload}),
+    const value = comparison ? await invoke() : await runCommerce({early: operation === "research",
+      begin: onAccepted => chats.beginCommerce(owner, {id: conversation.id, version: conversation.version, request_id: conversation.request_id, operation, request: payload, ...(conversation.create ? {create: true} : {}), ...(conversation.lookups ? {lookups: conversation.lookups} : {})}, {onAccepted}),
       finish: (reservation, result) => chats.finishCommerce(owner, {id: conversation.id, event_id: reservation.event_id, operation, request: payload, ...result}),
       invoke});
     return {status: 200, body: value};

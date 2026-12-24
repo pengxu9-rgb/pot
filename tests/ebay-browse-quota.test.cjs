@@ -54,7 +54,7 @@ test('regular eBay admits exactly one search of calls against its own account an
   assert.deepEqual(s.rows.get(ebayKey).value, expected);
   assert.deepEqual(s.rows.get(ebayAccountKey).value, expected);
   assert.equal(s.rows.get('beta-v1/rate/global.json').value.minuteCount, 1);
-  assert.equal(s.rows.get('beta-v1/rate/account-' + principal + '.json').value.dayCount, 1);
+  assert.equal(s.rows.get('beta-v1/rate/account-' + principal + '.json').value.dayCount, 8, 'one counted block, apart from eBay');
 });
 
 test('regular eBay requires explicit valid limits and absent policy consumes no storage', async () => {
