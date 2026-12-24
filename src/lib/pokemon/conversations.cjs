@@ -236,7 +236,9 @@ function createConversationService({workspace,authenticate,store,now=Date.now,re
   async function storedChat(user,id){try{const doc=await store.get(user,'chats',id);return doc&&doc.id===id?doc:null;}catch{return null;}}
   function retirable(doc){
     if(!doc||doc.pending||doc.commercePending)return false;
-    return !doc.commerceAnchor||doc.commerceAnchor.expiresAt<=now();
+    // Only a chosen offer has an end. A finished price check has none, and was taken for a choice still open: a list full
+    // of them made no room, ever (review of pot#147).
+    const until=doc.commerceAnchor?.expiresAt;return !(Number.isFinite(until)&&until>now());
   }
   // Removes a chat and its workspace, as delete does, so neither list fills with records nobody can open. An expired
   // workspace is left to the next one started (privateCollector start): refusing here kept every new chat from being made.
@@ -265,7 +267,21 @@ function createConversationService({workspace,authenticate,store,now=Date.now,re
   // The first question, note or seller check of a chat makes the chat itself, under the id the page chose and in the
   // same save. An empty chat made first cost the shopper 2.6 to 5 seconds before any work began (live 2026-12-24).
   const newChat=payload=>Object.hasOwn(payload||{},'create');
-  const validNewChat=payload=>!newChat(payload)||payload.create===true&&payload.version===0&&uuid(payload.id);
+  // lookups: earlier questions the page answered itself from the catalog search. What they asked for (grade, price limit,
+  // language, printing) is read into the chat's request by whatever save comes next, in the order asked. The same words
+  // read again change nothing. Sent on their own, they kept the next step waiting (reviews of pot#147).
+  const saidBefore=payload=>Object.hasOwn(payload||{},'lookups');
+  const extras=payload=>[...(newChat(payload)?['create']:[]),...(saidBefore(payload)?['lookups']:[])];
+  const validExtras=payload=>(!newChat(payload)||payload.create===true&&payload.version===0&&uuid(payload.id))&&
+    (!saidBefore(payload)||Array.isArray(payload.lookups)&&payload.lookups.length>0&&payload.lookups.length<=10&&
+      payload.lookups.every(text=>typeof text==='string'&&!!text.trim()&&text.length<=2000));
+  function hearLookups(doc,payload,prefs){
+    if(!saidBefore(payload))return doc;
+    let request=chatShopperRequest(doc);
+    for(const text of payload.lookups)request=localTurn.record('lookup',text.trim(),undefined,{request,savedGrade:savedPsaGrade(prefs)}).request;
+    if(!validShopperRequest(request))fail('invalid_chat_request');
+    return {...doc,shopperRequest:request};
+  }
   async function openChat(context,user,payload,admit=true){
     if(!newChat(payload))return read(user,payload.id,admit);
     // Sent twice, or an id already in use: the chat there stays as it is.
@@ -276,7 +292,7 @@ function createConversationService({workspace,authenticate,store,now=Date.now,re
   // catalog search, whose choices are not kept) is read in and adds no message.
   async function note(context,payload){
     const a=payload?.action,kind=a?.kind,answered=kind!=='lookup';
-    if(!exact(payload,['id','version','action',...(newChat(payload)?['create']:[])])||!validNewChat(payload)||!Number.isInteger(payload.version)||!localTurn.KINDS.includes(kind)||
+    if(!exact(payload,['id','version','action',...extras(payload)])||!validExtras(payload)||!Number.isInteger(payload.version)||!localTurn.KINDS.includes(kind)||
       !exact(a,['type','kind','text',...(answered?['answer']:[])]))fail('invalid_chat_request');
     if(typeof a.text!=='string'||!a.text.trim()||a.text.length>2000)fail('invalid_chat_request');
     if(answered&&(typeof a.answer!=='string'||!a.answer||a.answer.length>4000))fail('invalid_chat_request');
@@ -285,7 +301,7 @@ function createConversationService({workspace,authenticate,store,now=Date.now,re
       let doc=await openChat(context,user,payload);if(doc.pending||doc.commercePending)fail('logical_turn_in_progress');if(doc.version!==payload.version)fail('chat_version_conflict');
       const current=doc.workspaceId?await workspace.get(context,doc.workspaceId):null,prefs=current?.result?.preferences;
       const text=a.text.trim(),time=now(),messageId=answered?randomUUID():null;
-      const savedGrade=savedPsaGrade(prefs);
+      const savedGrade=savedPsaGrade(prefs);doc=hearLookups(doc,payload,prefs);
       const recorded=localTurn.record(kind,text,a.answer,{messages:doc.messages,request:chatShopperRequest(doc),savedGrade,messageId});
       if(!recorded||!validShopperRequest(recorded.request))fail('invalid_chat_request');
       const added=localTurn.turnMessages(kind,text,a.answer,{messages:doc.messages,ids:[messageId,randomUUID()],time});
@@ -296,7 +312,7 @@ function createConversationService({workspace,authenticate,store,now=Date.now,re
   async function operate(context,payload,{signal}={},textMode=false){
     const user=await owner(context);
     const gradeKept=textMode&&Object.hasOwn(payload||{},'grade_kept');
-    if(!exact(payload,textMode?['id','version','text',...(gradeKept?['grade_kept']:[]),...(newChat(payload)?['create']:[])]:['id','version','action'])||!validNewChat(payload)||!Number.isInteger(payload.version))fail('invalid_chat_request');
+    if(!exact(payload,textMode?['id','version','text',...(gradeKept?['grade_kept']:[]),...extras(payload)]:['id','version','action',...(saidBefore(payload)?['lookups']:[])])||!validExtras(payload)||!Number.isInteger(payload.version))fail('invalid_chat_request');
     if(textMode&&(typeof payload.text!=='string'||!payload.text.trim()||payload.text.length>2000))fail('invalid_chat_request');
     // The phone chat keeps a typed PSA grade for its seller-listing check and asks the catalog without it (the catalog
     // stops at a grade it cannot verify). The chat records the shopper's own words; only the catalog request drops the
@@ -323,7 +339,7 @@ function createConversationService({workspace,authenticate,store,now=Date.now,re
         const species=titleSpecies(card?.name);
         if(!species||excluded.includes(species))fail('catalog_rejected_action');
       }
-      const time=now(),messageId=randomUUID(),prefs=current?.result?.preferences;
+      const time=now(),messageId=randomUUID(),prefs=current?.result?.preferences;doc=hearLookups(doc,payload,prefs);
       // The shopper's grade and price limit, read once from their own words and kept with the chat (shopperRequest.cjs).
       const typedWords=textMode||action.type==='ask'||action.type==='reply';
       const shopperRequest=typedWords?foldShopperRequest(chatShopperRequest(doc),text,{messageId,savedGrade:savedPsaGrade(prefs),fresh:action.type==='ask'}):
@@ -395,10 +411,16 @@ function createConversationService({workspace,authenticate,store,now=Date.now,re
   return {
     // onAccepted: called once the chat has accepted the check, before it is saved, so the provider work can start then.
     async beginCommerce(context,payload,{onAccepted}={}){
-      if(!exact(payload,['id','version','request_id','operation','request',...(newChat(payload)?['create']:[])])||!validNewChat(payload)||newChat(payload)&&payload.operation!=='research')fail('invalid_commerce_request');
+      if(!exact(payload,['id','version','request_id','operation','request',...extras(payload)])||!validExtras(payload)||extras(payload).length&&payload.operation!=='research')fail('invalid_commerce_request');
       const user=await owner(context),held=lock(user,payload.id);
       try{
-        const doc=await openChat(context,user,payload,false),next=commerceHistory.begin(doc,payload,now());
+        let doc=await openChat(context,user,payload,false);
+        if(saidBefore(payload)){
+          // Saved preferences only matter to words that withdraw a saved grade; a workspace that can't be read has none.
+          const current=doc.workspaceId?await workspace.get(context,doc.workspaceId).catch(()=>null):null;
+          doc=hearLookups(doc,payload,current?.result?.preferences);
+        }
+        const next=commerceHistory.begin(doc,payload,now());
         const reservation={event_id:next.commercePending.id,version:next.version,started_at:next.messages.find(m=>m.id===next.commercePending.id).createdAt};
         onAccepted?.(reservation);
         await putCommerceChat(user,next,commerceHistory.requestOriginSources(payload.operation,payload.request));return reservation;

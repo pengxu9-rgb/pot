@@ -86,7 +86,7 @@ function createBackend({catalog, offers = {}, now = Date.now}) {
       return value;
     };
     const value = comparison ? await invoke() : await runCommerce({early: operation === "research",
-      begin: onAccepted => chats.beginCommerce(owner, {id: conversation.id, version: conversation.version, request_id: conversation.request_id, operation, request: payload, ...(conversation.create ? {create: true} : {})}, {onAccepted}),
+      begin: onAccepted => chats.beginCommerce(owner, {id: conversation.id, version: conversation.version, request_id: conversation.request_id, operation, request: payload, ...(conversation.create ? {create: true} : {}), ...(conversation.lookups ? {lookups: conversation.lookups} : {})}, {onAccepted}),
       finish: (reservation, result) => chats.finishCommerce(owner, {id: conversation.id, event_id: reservation.event_id, operation, request: payload, ...result}),
       invoke});
     return {status: 200, body: value};

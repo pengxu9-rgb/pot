@@ -106,3 +106,13 @@ test('an expired chat with an expired workspace does not keep new chats from bei
   const h=harness({expired:true});await seed(h,[chat(1,{expiresAt:NOW-1000})]);
   const made=await h.chats.create(h.ctx,{});assert.deepEqual(h.ids(),[made.id]);
 });
+test('a list full of finished price checks still makes room',async()=>{
+  const h=harness();await seed(h,Array.from({length:50},(_,i)=>chat(i,{commerceAnchor:{card_id:'c',offer_hashes:[]}})));
+  await h.chats.create(h.ctx,{});assert.deepEqual(h.deletedWorkspaces,['ws-0']);
+});
+test('earlier questions are read into the chat by the save that carries them, in order, and only as words',async()=>{
+  const h=harness(),note={type:'note',kind:'lookup',text:'Umbreon V 189/203'},make=(n,lookups)=>h.chats.action(h.ctx,{id:id(n),version:0,create:true,action:note,lookups});
+  const kept=await make(910,['Umbreon VMAX 215/203 PSA 9 under $1500','Umbreon V 189/203 under $900']);assert.equal(kept.shopper_request.grade,'9');assert.equal(kept.shopper_request.budget.minor,90000);
+  for(const bad of [[],'PSA 9',[1],[''],['x'.repeat(2001)],Array(11).fill('PSA 9'),null])await assert.rejects(make(911,bad),{code:'invalid_chat_request'},JSON.stringify(bad)?.slice(0,40));
+  assert.equal(h.records.size,1);
+});

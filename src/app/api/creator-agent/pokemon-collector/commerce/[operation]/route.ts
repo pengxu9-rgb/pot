@@ -246,7 +246,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ ope
       // Reading listings changes nothing, so it need not wait for the save. A choice or a handoff does.
       early:operation==="research",
       onTiming:(times:object)=>{void recordDemoEvent({kind:"seller_check",operation,...times});},
-      begin:(onAccepted?:(reservation:{event_id:string;started_at?:number})=>void)=>ownerTurn(deadline=>service.chats.beginCommerce({demoSession:session},{id:conversation.id,version:conversation.version,request_id:conversation.request_id,operation,request:payload,...(conversation.create?{create:true}:{})},{signal:req.signal,deadline,...(onAccepted?{onAccepted}:{})}),req.signal),
+      begin:(onAccepted?:(reservation:{event_id:string;started_at?:number})=>void)=>ownerTurn(deadline=>service.chats.beginCommerce({demoSession:session},{id:conversation.id,version:conversation.version,request_id:conversation.request_id,operation,request:payload,...(conversation.create?{create:true}:{}),...(conversation.lookups?{lookups:conversation.lookups}:{})},{signal:req.signal,deadline,...(onAccepted?{onAccepted}:{})}),req.signal),
       finish:(reservation:{event_id:string},result:{response?:Record<string,unknown>;error?:string})=>{
         let budgetBinding:unknown;
         if (result.response && Object.hasOwn(result.response,"sandbox_order_review")) {

@@ -19,41 +19,90 @@ const gate = () => { let open; const wait = new Promise(resolve => { open = reso
 const chats = at => at.sent.filter(r => /^chat-(create|send|action)$/.test(r.route) || r.payload.conversation).map(r => r.route);
 // A held request keeps the page from ever settling: give it turns of the event loop instead.
 const turns = async (page, n = 40) => { for (let i = 0; i < n; i++) { await pause(1); page.renderer.flush(); } };
+const chatOf = page => new URL(page.browser.url).searchParams.get("conversation");
+const chatNow = at => at.backend.chats.get(at.backend.owner, {id: chatOf(at.page)});
+const lost = () => Promise.reject(Object.assign(Error("The connection dropped"), {name: "TypeError"}));
 const checkOf = at => at.sent.find(r => r.route === "commerce/research" && r.payload.conversation);
 
-test("cards show as soon as the search answers; what the question said is kept behind them", async () => {
-  const note = gate(), at = shop(route => route === "chat-action" ? note.wait : null), {page} = at;
+test("cards show as soon as the search answers, with nothing saved for them; the check that follows takes the question along", async () => {
+  const at = shop(), {page} = at;
   try {
-    await page.settle(); page.say(QUESTION).catch(() => {}); await turns(page);
-    assert.match(page.text, /215\/203/, "the cards are there while the note is still being saved"); assert.equal(page.buttons("Compare buying options").some(b => !b.props.disabled), true);
-    assert.doesNotMatch(page.browser.url, /conversation=/); note.open(); await page.settle(30);
-    assert.match(page.browser.url, /conversation=/); assert.deepEqual(chats(at), ["chat-action"], "one save, no empty chat first");
-    const chat = (await at.backend.chats.get(at.backend.owner, {id: new URL(page.browser.url).searchParams.get("conversation")}));
-    assert.equal(chat.shopper_request.grade, "9"); assert.equal(chat.shopper_request.budget.minor, 150000);
-    await page.tap("New chat", {index: 0}); await page.settle(20); await page.tap("Conversation history", {index: 0}); await page.settle(20);
-    assert.doesNotMatch(page.find(n => n.type === "dialog" && n.dom?.open).map(words).join(" "), /New chat/, "a chat with nothing said in it is not in the history");
-  } finally { note.open(); page.close(); }
+    await page.settle(); await page.say(QUESTION); await page.settle(20);
+    assert.match(page.text, /215\/203/); assert.deepEqual(chats(at), [], "no chat, and no counted call, for a question the page answers itself"); assert.doesNotMatch(page.browser.url, /conversation=/);
+    await page.tapIn(CARD, "Compare buying options"); assert.match(page.hub, /\$1,500\.00/, "its price limit counts at once"); await page.settle(40);
+    const {conversation} = checkOf(at).payload; assert.equal(conversation.create, true); assert.deepEqual(conversation.lookups, [QUESTION]); assert.match(checkOf(at).payload.query, /PSA 9$/);
+    assert.deepEqual(chats(at), ["commerce/research"]); assert.equal(chatOf(page), conversation.id);
+    const chat = await chatNow(at); assert.equal(chat.shopper_request.grade, "9"); assert.equal(chat.shopper_request.budget.minor, 150000); assert.match(page.hub, /\$1,500\.00/);
+    // Said once: the next check of this chat has nothing left to take along.
+    await page.tap("Refresh offers"); await page.settle(40); const again = at.sent.filter(r => r.route === "commerce/research" && r.payload.conversation).at(-1).payload.conversation;
+    assert.equal(again.lookups, undefined); assert.equal(again.create, undefined);
+  } finally { page.close(); }
 });
 
-test("a check asked for while the note is still being saved goes into that chat, and its price limit already counts", async () => {
-  const note = gate(), at = shop(route => route === "chat-action" ? note.wait : null), {page} = at;
+test("Stop, then the same check again: the question's grade and price limit are still there", async () => {
+  const slow = gate(); let held = true; const base = scenes.offers(), backend = createBackend({catalog: scenes.catalog(), offers: {...base, sidecar: (...a) => held ? slow.wait.then(() => base.sidecar(...a)) : base.sidecar(...a)}});
+  const answer = backend.fetch, at = {backend, sent: []};
+  // Stopped before the server had the check: the request never arrives.
+  backend.fetch = (url, init) => { const route = String(url).split("/pokemon-collector/")[1], payload = init?.body ? JSON.parse(init.body) : {}; at.sent.push({route, payload});
+    const cut = new Promise((_, reject) => init?.signal?.addEventListener("abort", () => reject(init.signal.reason), {once: true}));
+    return Promise.race([held && payload.conversation ? new Promise(() => {}) : answer(url, init), cut]); };
+  const page = openShopper(backend);
   try {
-    await page.settle(); page.say(QUESTION).catch(() => {}); await turns(page);
-    page.tapIn(CARD, "Compare buying options").catch(() => {}); await turns(page);
-    assert.match(page.hub, /\$1,500\.00/, "the limit from the question"); assert.equal(checkOf(at), undefined, "the marketplaces wait for the chat"); assert.match(page.hub, /Shopify/, "Shopify doesn't");
-    note.open(); await page.settle(40);
-    const check = checkOf(at).payload.conversation; assert.equal(check.create, undefined); assert.equal(check.version, 1);
-    assert.equal(new URL(page.browser.url).searchParams.get("conversation"), check.id); assert.equal(at.sent.filter(r => r.payload.create || r.payload.conversation?.create).length, 1, "one chat");
-  } finally { note.open(); page.close(); }
+    await page.settle(); await page.say(QUESTION); await page.settle(20); page.tapIn(CARD, "Compare buying options").catch(() => {}); await turns(page);
+    page.tap(/^Stop/, {index: 0}).catch(() => {}); await turns(page); held = false; at.sent.length = 0;
+    page.tap(/Refresh offers|Check offers/, {index: 0}).catch(() => {}); await turns(page, 80); await page.settle(40);
+    assert.deepEqual(checkOf(at).payload.conversation.lookups, [QUESTION]); assert.match(checkOf(at).payload.query, /PSA 9$/); assert.match(page.hub, /\$1,500\.00/);
+    const chat = await chatNow({backend, page}); assert.equal(chat.shopper_request.grade, "9"); assert.equal(chat.shopper_request.budget.minor, 150000);
+  } finally { slow.open(); page.close(); }
 });
 
-test("a new chat started while the note is being saved stays empty", async () => {
-  const note = gate(), at = shop(route => route === "chat-action" ? note.wait : null), {page} = at;
+test("New chat forgets a question that was never saved", async () => {
+  const at = shop(), {page} = at;
   try {
-    await page.settle(); page.say(QUESTION).catch(() => {}); await turns(page);
-    page.tap("New chat", {index: 0}).catch(() => {}); await turns(page); note.open(); await page.settle(40);
-    assert.doesNotMatch(page.browser.url, /conversation=/); assert.doesNotMatch(page.text, /215\/203/);
-  } finally { note.open(); page.close(); }
+    await page.settle(); await page.say(QUESTION); await page.settle(20); await page.tap("New chat", {index: 0}); await page.settle(20);
+    assert.doesNotMatch(page.text, /215\/203/); await page.say("Which Umbreon cards are popular?"); await page.settle(40);
+    assert.equal(at.sent.find(r => r.route === "chat-send").payload.lookups, undefined); assert.equal((await chatNow(at)).shopper_request.budget, null);
+  } finally { page.close(); }
+});
+
+test("in a chat the agent has answered before, it is told that a question is a new one, in the same request", async () => {
+  const at = shop(), {page} = at, next = "Giratina alt art PSA 10 under $900";
+  try {
+    await page.settle(); await page.say("Japanese Umbreon alt art cards, PSA 9 under $1500"); await page.settle(40); at.sent.length = 0;
+    await page.say(next); await page.settle(40);
+    assert.deepEqual(chats(at), ["chat-send"]); assert.deepEqual(at.sent.find(r => r.route === "chat-send").payload.lookups, [next]); assert.equal(at.sent.some(r => r.payload.create), false);
+    const chat = await chatNow(at); assert.equal(chat.shopper_request.language, null, "the first question's language is not carried into the new one"); assert.equal(chat.shopper_request.grade, "10"); assert.equal(chat.shopper_request.budget.minor, 90000);
+  } finally { page.close(); }
+});
+
+test("two questions before anything is saved: the check takes both along, in the order asked, and the second one's limit counts", async () => {
+  const at = shop(), {page} = at, second = "Umbreon V 189/203 PSA 10 under $900";
+  try {
+    await page.settle(); await page.say(QUESTION); await page.settle(20); await page.say(second); await page.settle(20); assert.deepEqual(chats(at), []);
+    await page.tap("Compare buying options", {index: 0}); await page.settle(40); const {payload} = checkOf(at);
+    assert.deepEqual(payload.conversation.lookups, [QUESTION, second]); assert.match(payload.query, /189\/203 PSA 10$/); assert.match(page.hub, /\$900\.00/);
+    const chat = await chatNow(at); assert.equal(chat.shopper_request.grade, "10"); assert.equal(chat.shopper_request.budget.minor, 90000);
+  } finally { page.close(); }
+});
+
+test("a question for the agent, a grade change and a Watch each take earlier questions along", async () => {
+  for (const [act, route] of [[page => page.say("Which Umbreon cards are popular?"), "chat-send"], [page => page.say("actually PSA 10 instead"), "chat-action"], [page => page.tap(/^Watch /, {index: 0}), "chat-send"]]) {
+    const at = shop(), {page} = at;
+    try {
+      await page.settle(); await page.say(QUESTION); await page.settle(20); await act(page); await page.settle(40);
+      const sent = at.sent.filter(r => /^chat-(send|action)$/.test(r.route)); assert.equal(sent[0].route, route); assert.deepEqual(sent[0].payload.lookups, [QUESTION]); assert.equal(sent[0].payload.create, true);
+      assert.equal(sent.slice(1).some(r => r.payload.lookups), false, "once"); const chat = await at.backend.chats.get(at.backend.owner, {id: sent[0].payload.id}); assert.equal(chat.shopper_request.budget.minor, 150000); assert.equal(chat.shopper_request.grade, act.toString().includes("instead") ? "10" : "9");
+    } finally { page.close(); }
+  }
+});
+
+test("words that could not be saved stay for the next try", async () => {
+  let fail = true; const at = shop(route => route === "chat-send" && fail ? lost() : null), {page} = at;
+  try {
+    await page.settle(); await page.say(QUESTION); await page.settle(20); await page.say("Which Umbreon cards are popular?"); await page.settle(40); fail = false;
+    await page.say("Which Umbreon cards are popular?"); await page.settle(40); assert.deepEqual(at.sent.filter(r => r.route === "chat-send").map(r => r.payload.lookups), [[QUESTION], [QUESTION]]);
+    assert.equal((await chatNow(at)).shopper_request.budget.minor, 150000);
+  } finally { page.close(); }
 });
 
 test("a question for the agent goes out once, making its chat itself", async () => {
@@ -142,17 +191,6 @@ test("a chat opened from the Watchlist shows in the chat, and New chat is there 
   } finally { page.close(); }
 });
 
-test("in a chat the agent has answered before, a new question is noted as one before it goes to the agent", async () => {
-  const at = shop(), {page} = at;
-  try {
-    await page.settle(); await page.say("Japanese Umbreon alt art cards, PSA 9 under $1500"); await page.settle(40); at.sent.length = 0;
-    await page.say("Giratina alt art PSA 10 under $900"); await page.settle(40);
-    assert.deepEqual(chats(at), ["chat-action", "chat-send"]); assert.equal(at.sent.some(r => r.payload.create), false);
-    const chat = await at.backend.chats.get(at.backend.owner, {id: new URL(page.browser.url).searchParams.get("conversation")});
-    assert.equal(chat.shopper_request.language, null, "the first question's language is not carried into the new one"); assert.equal(chat.shopper_request.grade, "10"); assert.equal(chat.shopper_request.budget.minor, 90000);
-  } finally { page.close(); }
-});
-
 test("saved cards that failed to load are read again with the shopper's next action", async () => {
   let fail = true; const at = shop(route => route === "bookmark-list" && fail ? Promise.reject(Object.assign(Error("lost"), {name: "TypeError"})) : null), {page} = at;
   try {
@@ -163,49 +201,7 @@ test("saved cards that failed to load are read again with the shopper's next act
 });
 
 // Independent review of pot#147.
-const SECOND = "Umbreon V 189/203 PSA 10 under $900";
-const chatOf = page => new URL(page.browser.url).searchParams.get("conversation");
 const box = page => page.find(n => n.type === "textarea")[0].props;
-const lost = () => Promise.reject(Object.assign(Error("The connection dropped"), {name: "TypeError"}));
-
-test("two quick questions share one chat, and the second one's limit is the one that counts", async () => {
-  let first = true; const note = gate(), at = shop(route => { if (route !== "chat-action" || !first) return null; first = false; return note.wait; }), {page} = at;
-  try {
-    await page.settle(); page.say(QUESTION).catch(() => {}); await turns(page); page.say(SECOND).catch(() => {}); await turns(page);
-    note.open(); await page.settle(40); const notes = at.sent.filter(r => r.route === "chat-action").map(r => r.payload);
-    assert.equal(notes.length, 2); assert.equal(notes[0].create, true); assert.equal(notes[1].create, undefined); assert.equal(notes[1].id, notes[0].id); assert.equal(chatOf(page), notes[0].id);
-    const chat = await at.backend.chats.get(at.backend.owner, {id: chatOf(page)}); assert.equal(chat.shopper_request.grade, "10"); assert.equal(chat.shopper_request.budget.minor, 90000);
-    await page.tap("Compare buying options", {index: 0}); await page.settle(20); assert.match(page.hub, /\$900\.00/);
-  } finally { note.open(); page.close(); }
-});
-
-test("a question for the agent waits for the note before it, and goes into the chat that note makes", async () => {
-  const note = gate(), at = shop(route => route === "chat-action" ? note.wait : null), {page} = at;
-  try {
-    await page.settle(); page.say(QUESTION).catch(() => {}); await turns(page); page.say("Which Umbreon cards are popular?").catch(() => {}); await turns(page);
-    assert.equal(at.sent.some(r => r.route === "chat-send"), false); note.open(); await page.settle(40);
-    const [send] = at.sent.filter(r => r.route === "chat-send").map(r => r.payload); assert.equal(send.create, undefined); assert.equal(send.version, 1); assert.equal(send.id, at.sent.find(r => r.route === "chat-action").payload.id);
-  } finally { note.open(); page.close(); }
-});
-
-test("Stop lets go of a stuck note: the next question is sent at once, and the note isn't cut off", async () => {
-  let cut = false; const note = gate(), at = shop(route => route === "chat-action" ? note.wait : null), {page} = at, answer = at.backend.fetch;
-  at.backend.fetch = (url, init) => { if (/chat-action$/.test(url)) init.signal?.addEventListener("abort", () => { cut = true; }); return answer(url, init); };
-  try {
-    await page.settle(); page.say(QUESTION).catch(() => {}); await turns(page); page.say("Which Umbreon cards are popular?").catch(() => {}); await turns(page);
-    page.tap(/^Stop/, {index: 0}).catch(() => {}); await turns(page); assert.equal(!!box(page).disabled, false);
-    page.say("Which Umbreon cards are popular?").catch(() => {}); await turns(page); const sends = at.sent.filter(r => r.route === "chat-send"); assert.equal(sends.length, 1); assert.equal(sends[0].payload.create, true);
-    const chat = chatOf(page); assert.equal(chat, sends[0].payload.id); note.open(); await page.settle(40); assert.equal(chatOf(page), chat, "the note that ends late doesn't change the chat"); assert.equal(cut, false);
-  } finally { note.open(); page.close(); }
-});
-
-test("a note that takes longer than ten seconds holds nothing up", async () => {
-  const note = gate(), at = shop(route => route === "chat-action" ? note.wait : null), {page} = at;
-  try {
-    await page.settle(); page.say(QUESTION).catch(() => {}); await turns(page); page.say("Which Umbreon cards are popular?").catch(() => {}); await turns(page, 100);
-    assert.equal(at.sent.some(r => r.route === "chat-send"), false); await pause(10200); await turns(page); assert.equal(at.sent.filter(r => r.route === "chat-send").length, 1);
-  } finally { note.open(); page.close(); }
-});
 
 test("New chat mends a page whose last save was never read back", async () => {
   let fail = false; const at = shop(route => fail && /^bookmark-/.test(route) ? lost() : null), {page} = at;
