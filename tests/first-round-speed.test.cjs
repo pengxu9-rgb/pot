@@ -30,6 +30,8 @@ test("cards show as soon as the search answers; what the question said is kept b
     assert.match(page.browser.url, /conversation=/); assert.deepEqual(chats(at), ["chat-action"], "one save, no empty chat first");
     const chat = (await at.backend.chats.get(at.backend.owner, {id: new URL(page.browser.url).searchParams.get("conversation")}));
     assert.equal(chat.shopper_request.grade, "9"); assert.equal(chat.shopper_request.budget.minor, 150000);
+    await page.tap("New chat", {index: 0}); await page.settle(20); await page.tap("Conversation history", {index: 0}); await page.settle(20);
+    assert.doesNotMatch(page.find(n => n.type === "dialog" && n.dom?.open).map(words).join(" "), /New chat/, "a chat with nothing said in it is not in the history");
   } finally { note.open(); page.close(); }
 });
 
@@ -134,5 +136,16 @@ test("a chat opened from the Watchlist shows in the chat, and New chat is there 
     await page.tap(/Which Umbreon cards are popular/, {index: 0}); await page.settle(40);
     assert.equal(page.browser.url.replace(/#.*/, ""), chat); assert.ok(page.find(n => n.type === "textarea").length, "the chat's own view"); assert.match(page.text, /Which Umbreon cards are popular\?/);
     assert.equal(boots(), 1); assert.equal(page.browser.reloads, 0);
+  } finally { page.close(); }
+});
+
+test("in a chat the agent has answered before, a new question is noted as one before it goes to the agent", async () => {
+  const at = shop(), {page} = at;
+  try {
+    await page.settle(); await page.say("Japanese Umbreon alt art cards, PSA 9 under $1500"); await page.settle(40); at.sent.length = 0;
+    await page.say("Giratina alt art PSA 10 under $900"); await page.settle(40);
+    assert.deepEqual(chats(at), ["chat-action", "chat-send"]); assert.equal(at.sent.some(r => r.payload.create), false);
+    const chat = await at.backend.chats.get(at.backend.owner, {id: new URL(page.browser.url).searchParams.get("conversation")});
+    assert.equal(chat.shopper_request.language, null, "the first question's language is not carried into the new one"); assert.equal(chat.shopper_request.grade, "10"); assert.equal(chat.shopper_request.budget.minor, 90000);
   } finally { page.close(); }
 });

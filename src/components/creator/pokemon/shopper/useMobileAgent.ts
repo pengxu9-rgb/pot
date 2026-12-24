@@ -79,7 +79,8 @@ export default function useMobileAgent({selectedMarketSources,customGradeFilter,
     // The chat's own price limit is the one the server read from the shopper's words and keeps with the chat
     // (shopperRequest.cjs): after every turn, on another chat and after a reload alike.
     setTypedBudget(value.shopper_request?.budget??null);
-    setHistory(prev=>[{id:value.id,title:value.title,updatedAt:value.updatedAt,expiresAt:value.expiresAt},...prev.filter(h=>h.id!==value.id)].sort((a,b)=>b.updatedAt-a.updatedAt));
+    // A chat with nothing said in it yet is not in the history, as in the server's own list.
+    setHistory(prev=>[...(value.messages.length?[{id:value.id,title:value.title,updatedAt:value.updatedAt,expiresAt:value.expiresAt}]:[]),...prev.filter(h=>h.id!==value.id)].sort((a,b)=>b.updatedAt-a.updatedAt));
     // The reply is already loaded. Updating its address must not request a new
     // server-rendered page (private proxies do not relay Next's Flight headers).
     // Next's native-history wrapper keeps useSearchParams in sync without a fetch.

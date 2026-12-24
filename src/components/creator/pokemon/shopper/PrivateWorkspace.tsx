@@ -71,8 +71,6 @@ export default function PrivateWorkspace({ownBack,onMarketResearch,listingFilter
     window.addEventListener("popstate",sync);
     return ()=>{window.removeEventListener("hashchange",sync);window.removeEventListener("popstate",sync);};
   },[cardHub,ownBack]);
-  // Another chat opened from any section shows in the chat, as its address says; no page load does that any more.
-  useEffect(()=>{if(a.restoringConversation)setView(viewFromHash(window.location.hash,cardHub));},[a.restoringConversation,cardHub]);
   useEffect(()=>{
     const field=textarea.current;
     if(field){field.style.height="auto";field.style.height=Math.min(140,field.scrollHeight)+"px";}
