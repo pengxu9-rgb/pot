@@ -242,10 +242,8 @@ export function demoRuntime(): Runtime {
     store:choiceStore,
     // Each step waits its turn behind the owner's other state requests (stateRequestAdmission), never the whole choice:
     // the store read between the steps holds nothing up.
-    ...(durable?{transaction:(owner:string,conversation:string,work:()=>Promise<unknown>,options:{signal?:AbortSignal;deadline?:number}={})=>{
-      const deadline=Math.min(Date.now()+8000,options.deadline||Infinity);
-      return require("./stateRequestAdmission.cjs").withOwnerTurn(owner,()=>durable.run(owner,conversation,work,options.signal,deadline,false),options.signal,deadline);
-    }}:{}),
+    ...(durable?{transaction:(owner:string,conversation:string,work:()=>Promise<unknown>,options:{signal?:AbortSignal;deadline?:number}={})=>
+      require("./stateRequestAdmission.cjs").withOwnerTurn(owner,(deadline:number)=>durable.run(owner,conversation,work,options.signal,deadline,false),{signal:options.signal,until:options.deadline})}:{}),
     getCard:(id:string,signal:AbortSignal)=>liveCatalog().card(id,signal),
     readOffer:require("./shopifyCatalogServer.cjs").query,
     quoteBns:(args:unknown)=>require("./shopifyBnsBridge.cjs").prepareBnsHandoff(args),

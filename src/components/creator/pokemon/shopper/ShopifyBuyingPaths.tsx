@@ -91,7 +91,7 @@ export default function ShopifyBuyingPaths({controller, disabled = false, filter
       "One merchant checkout unit does not establish one card. Printing, grade, certificate and physical copy are unverified.",
       "No BNS quote, delivery eligibility, order or payment is established."].join("\n");
     try {await navigator.clipboard.writeText(packet); setCopyStatus("Details copied");}
-    catch {setCopyStatus("Couldn’t copy. You can find the listing references above.");}
+    catch {setCopyStatus(listing ? "Couldn’t copy. Open the listing and copy its link instead." : "Couldn’t copy. You can find the listing references above.");}
   }
 
   // The store's checkout is offered only where Shopify gave a link for this listing, as Pot last knew it.

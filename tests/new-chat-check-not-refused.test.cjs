@@ -4,7 +4,7 @@
 // for the chat's saved Shopify choice at the same moment, and each takes the shopper's one state lease.
 // Here the real runtime wiring, commerce and Shopify-choice routes, conversation service and storage lease run together;
 // only the storage bucket, the session cookie and the listing sidecar are substituted.
-const test = require("node:test"), assert = require("node:assert/strict"), {randomUUID} = require("node:crypto");
+const test = require("node:test"), assert = require("node:assert/strict"), {randomUUID, createHash} = require("node:crypto");
 const fs = require("node:fs"), path = require("node:path"), vm = require("node:vm"), ts = require("typescript");
 const ROOT = path.resolve(__dirname, "..");
 const {createDurableState} = require("../src/lib/pokemon/googleState.cjs");
@@ -66,7 +66,7 @@ async function app({sidecar = async () => {}} = {}) {
     savedChoice: chat => post(choice, {action: "current", conversation_id: chat.id})};
 }
 
-test("a new chat's first check and its saved-choice read arrive together, and both are answered", async () => {
+test("a new chat's first check is answered although its saved-choice read arrives with it", async () => {
   for (const order of ["choice first", "check first"]) {
     const a = await app(), chat = await a.chat();
     const both = order === "choice first" ? [a.savedChoice(chat), a.research(chat)] : [a.research(chat), a.savedChoice(chat)];
@@ -107,11 +107,37 @@ const OWNER = "c".repeat(64);
 test("a write that never got its turn says a turn is running, and never runs", async () => {
   let release, ran = 0; const held = new Promise(resolve => { release = resolve; });
   const ahead = withStateRequestAdmission(OWNER, () => held, null, Date.now() + 5000);
-  await assert.rejects(withOwnerTurn(OWNER, async () => { ran++; }, undefined, Date.now() + 30), {code: "logical_turn_in_progress"});
+  await assert.rejects(withOwnerTurn(OWNER, async () => { ran++; }, {until: Date.now() + 30}), {code: "logical_turn_in_progress"});
   release(); await ahead; await wait(5);
   assert.equal(ran, 0);
 });
 test("a write that had its turn keeps its own error, and the next one still runs", async () => {
-  await assert.rejects(withOwnerTurn(OWNER, async () => { throw Object.assign(Error("state_timeout"), {code: "state_timeout"}); }, undefined, Date.now() + 1000), {code: "state_timeout"});
-  assert.equal(await withOwnerTurn(OWNER, async () => "next", undefined, Date.now() + 1000), "next");
+  await assert.rejects(withOwnerTurn(OWNER, async () => { throw Object.assign(Error("state_timeout"), {code: "state_timeout"}); }), {code: "state_timeout"});
+  assert.equal(await withOwnerTurn(OWNER, async () => "next"), "next");
+});
+test("waiting takes nothing from the work's own time, and work with too little left doesn't start", async () => {
+  let release; const held = new Promise(resolve => { release = resolve; });
+  const ahead = withStateRequestAdmission(OWNER, () => held, null, Date.now() + 5000);
+  const waited = withOwnerTurn(OWNER, async deadline => deadline - Date.now());
+  await wait(400); release(); await ahead;
+  assert.ok(await waited > 7900, "8 s from its turn, not from when it joined the line");
+  assert.ok(await withOwnerTurn(OWNER, async deadline => deadline - Date.now(), {until: Date.now() + 6000}) <= 6000, "never past the request's own end");
+  let ran = 0;
+  await assert.rejects(withOwnerTurn(OWNER, async () => { ran++; }, {until: Date.now() + 4500}), {code: "logical_turn_in_progress"}); assert.equal(ran, 0);
+});
+
+// Review 2026-12-24: the work used what was left of the wait's 8 s, so a check that had waited 4.5 s was cut off part
+// way. It failed, and the clean-up withdrew the shopper's saved listings in every chat.
+test("a check that waited five seconds still runs, and the listing saved in another chat stays saved", async () => {
+  const a = await app(), other = await a.chat(), chat = await a.chat(), owner = createHash("sha256").update("owner-local-demo:" + a.ctx.demoSession).digest("hex");
+  const at = Date.now(), iso = ms => new Date(ms).toISOString(), keep = at + 86400000;
+  a.rows.rows.set(`collision-tests/owners/${owner}/shopify_choices/${other.id}.json`, {generation: "1", value: {schema: "pokemon.shopify-choice-reference.v1", id: other.id, conversation_id: other.id, version: 1,
+    retention_expires_at: iso(keep), expiresAt: keep, operation_id: null, operation_expires_at: null, choice_id: randomUUID(), card_id: "ja:SV4A:349/190:holo", product_id: "gid://shopify/p/synthetic1",
+    variant_id: "gid://shopify/ProductVariant/1", merchant_id: "gid://shopify/Shop/1", fingerprint: "a".repeat(64), candidate_fingerprint: null, observed_at: iso(at), selected_at: iso(at), expires_at: iso(at + 1800000)}});
+  assert.equal((await a.savedChoice(other)).body.status, "needs_recheck");
+  const ahead = withStateRequestAdmission(owner, () => wait(5000), null, Date.now() + 20000);
+  const research = await a.research(chat); await ahead;
+  assert.equal(research.status, 200, JSON.stringify(research.body).slice(0, 120));
+  assert.equal((await a.read(chat.id)).messages[0].status, "accepted");
+  assert.equal((await a.savedChoice(other)).body.status, "needs_recheck", "the other chat's saved listing is untouched");
 });

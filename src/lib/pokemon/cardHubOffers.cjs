@@ -176,15 +176,19 @@ function hubHeadline(result, budget) {
 }
 
 // What the shopper can buy from here, in one line under the headline, so nobody opens every row to find out. It counts
-// the listings that may be bought (exact or to check), by how each row says it is bought.
+// every offer in the heading, by how its row says it is bought; a set-aside one opens on its seller's site. A forwarder
+// listing checked too long ago can't say yet: refreshing decides, so the line asks for that and claims nothing.
 function hubBuyLine(result) {
-  const rows = [...(result?.exact || []), ...(result?.check || [])];
+  const rows = [...(result?.exact || []), ...(result?.check || [])], total = rows.length + (result?.other || []).length;
   if (!rows.length) return null;
-  const count = kind => rows.filter(r => r.route.kind === kind).length;
-  const store = count("store"), forwarder = count("forwarder"), rest = rows.length - store - forwarder;
-  const some = n => n === rows.length ? (n === 1 ? "this one" : "all of these") : `${n} of these`;
-  if (!store && !forwarder) return "Pot can’t check out for any of these. Each opens on the seller’s own site, where you buy it yourself.";
+  const count = is => rows.filter(is).length;
+  const store = count(r => r.route.kind === "store"), forwarder = count(r => r.route.kind === "forwarder");
+  const old = count(r => r.route.kind === "link" && FORWARDED.includes(r.offer?.source) && !!r.fresh?.stale);
+  const rest = total - store - forwarder - old;
+  const some = n => n === total ? (n === 1 ? "this one" : "all of these") : `${n} of these`;
+  if (rest === total) return "Pot can’t check out for any of these. Each opens on the seller’s own site, where you buy it yourself.";
   return [store && `You can go straight to the store’s checkout for ${some(store)}.`, forwarder && `Buy&Ship can buy ${some(forwarder)} for you.`,
+    old && `Refresh offers to see how you can buy ${some(old)}: ${old === 1 ? "it was" : "they were"} checked too long ago.`,
     rest && `${rest === 1 ? "The other one opens" : `The other ${rest} open`} on the seller’s own site.`].filter(Boolean).join(" ");
 }
 

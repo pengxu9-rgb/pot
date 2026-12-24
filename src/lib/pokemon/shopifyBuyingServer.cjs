@@ -177,11 +177,13 @@ function createService({authenticate,store,transaction,getCard,readOffer,quoteBn
     await store.put(user,'shopify_choices',conversation,next);return value;
    },options);
   }catch(error){
-   // A failed request cannot extend authority or restore a superseded choice.
+   // A failed request cannot extend authority or restore a superseded choice. Up to 12 s where the request has the time
+   // left: this step waits its turn too, and skipping it leaves the choice busy until the reservation runs out.
+   const time=Math.max(6000,Math.min(12000,(options.deadline||0)+6000-now()));
    try{await state(user,conversation,async(_doc,record)=>{
     if(record?.operation_id!==reservation.operation)return;
     const next={...record,version:record.version+1,operation_id:null,operation_expires_at:null};await store.put(user,'shopify_choices',conversation,next);
-   },{signal:AbortSignal.timeout(6000),deadline:now()+6000});}catch{/* The finite reservation expires; no replay or provider retry. */}
+   },{signal:AbortSignal.timeout(time),deadline:now()+time});}catch{/* The finite reservation expires; no replay or provider retry. */}
    throw error;
   }
  }

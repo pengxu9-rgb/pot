@@ -35,7 +35,8 @@ export type CardHubProps={
   quotable:(offer:Offer)=>boolean;storeCheckout:boolean;
   onQuote?:(offerId:string)=>void;
   // For a Shopify listing the store may not ship to the shopper: asks Pot to prepare a Buy&Ship request for it. The
-  // panel is that request, shown in the open offer and nowhere else; null while nothing was asked for this listing.
+  // panel is that request, shown in the open offer and nowhere else; null while there is nothing to show for this
+  // listing, so the button to ask is there again (after Cancel, or a read the page let go).
   onAskForwarder?:(offer:Offer)=>void;forwarderPanel?:(offer:Offer,asked:boolean)=>ReactNode;
   // The saved Shopify listing, folded above the list. An open offer never shows it.
   savedChoice?:ReactNode;
@@ -154,7 +155,7 @@ function OfferDetail({row,research,clock,quotable,storeCheckout,onBack,onQuote,o
       <legend>How you buy</legend>
       {routes.length?routes.map(kind=><label key={kind} className={s.routeOption} data-on={kind===route}>
         <input type="radio" name={`route-${row.id}`} checked={kind===route} onChange={()=>setPicked(kind)}/>
-        <span><strong>{kind==="link"&&setAside(row)?"See the listing ↗":kind==="link"&&row.offer.source.startsWith("ebay")?"Buy on eBay ↗":kind==="link"&&isShopify(row)?"View on the store ↗":ROUTE_TEXT[kind].title}</strong><small>{kind==="link"&&setAside(row)?asideNote(row):kind==="link"&&isShopify(row)?"Opens the listing’s own page. Pot has no checkout link for this one.":ROUTE_TEXT[kind].note(row)}</small></span>
+        <span><strong>{kind==="link"&&setAside(row)?"See the listing ↗":kind==="link"&&row.offer.source.startsWith("ebay")?"Buy on eBay ↗":kind==="link"&&isShopify(row)?"View on the store ↗":ROUTE_TEXT[kind].title}</strong><small>{kind==="link"&&setAside(row)?asideNote(row):kind==="link"&&isShopify(row)?(checkout?"Opens the listing’s own page.":"Opens the listing’s own page. Pot has no checkout link for this one."):ROUTE_TEXT[kind].note(row)}</small></span>
       </label>):<p className={s.fine}>This offer can’t be bought through Pot right now.</p>}
       {unquoted&&<p className={s.fine} role="note">{unquoted}</p>}
     </fieldset>

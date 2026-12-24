@@ -26,8 +26,13 @@ test("the links Shopify sends are kept exactly as sent", () => {
 test("a link for another item, more than one, another site, or one that changes the order is refused", () => {
   for (const link of [`${SELLER}/cart/1:1`, `${SELLER}/buy/${N}:2`, `${SELLER}/cart/${N}:1,1:1`, `${SELLER}/buy/${N}:1/extra`,
     `https://elsewhere.example.org/cart/${N}:1`, `https://myshopify.com/cart/${N}:1`, `https://a.b.myshopify.com/cart/${N}:1`, `https://synthetic-store.myshopify.com.example.org/cart/${N}:1`, `http://synthetic-store.myshopify.com/cart/${N}:1`,
-    ...["discount=X", "return_to=https://elsewhere.example.org", "checkout[email]=a", "attributes[x]=1", "note=x", "selling_plan=1", "_gsid=a&_gsid=b", "_GSID=a", "attribution/=x", "utm_=x", "quantity=2"].map(q => `${SELLER}/cart/${N}:1?${q}`),
+    ...["discount=X", "return_to=https://elsewhere.example.org", "checkout[email]=a", "attributes[x]=1", "note=x", "selling_plan=1", "_gsid=a&_gsid=b", "_GSID=a", "attribution/=x", "utm_=x", "quantity=2", "utm_source=a;discount=X"].map(q => `${SELLER}/cart/${N}:1?${q}`),
   ]) assert.equal(catalog.merchantCheckoutUrl(link, SELLER, ID), null, link);
+});
+
+test("a link to another store's Shopify host is refused where Shopify names the seller's own", () => {
+  assert.match(offerWith("https://synthetic.myshopify.com/buy/1:1?_gsid=x").shopify_catalog.checkout_url, /synthetic\.myshopify/);
+  assert.equal(offerWith("https://another-store.myshopify.com/buy/1:1?_gsid=x").shopify_catalog.checkout_url, null);
 });
 
 test("a refused link is counted in the log by reason, never shown there, and its listing still shows", async t => {
@@ -44,18 +49,25 @@ test("a refused link is counted in the log by reason, never shown there, and its
 
 test("a new tracking value, another link form or no link is no change to confirm; choices saved before still match", async () => {
   const link = q => `${SELLER}/cart/1:1?_gsid=${q}`, first = await fingerprint(offerWith(link("a")));
-  for (const other of [link("b"), "https://synthetic-store.myshopify.com/buy/1:1?_gsid=c", undefined]) assert.equal(await fingerprint(offerWith(other)), first, String(other));
+  for (const other of [link("b"), "https://synthetic.myshopify.com/buy/1:1?_gsid=c", undefined]) assert.equal(await fingerprint(offerWith(other)), first, String(other));
   const changed = offerWith(link("a")); changed.price_minor++; assert.notEqual(await fingerprint(changed), first);
   // What a choice saved before 2026-12-24 was bound with: the same listing, its link always null.
   const old = offerWith(undefined); assert.equal(old.shopify_catalog.checkout_url, null); assert.equal(await fingerprint(old), first);
 });
 
 test("one line says what can be bought here", () => {
-  const rows = (...kinds) => ({exact: kinds.slice(0, 1).map(kind => ({route: {kind}})), check: kinds.slice(1).map(kind => ({route: {kind}})), other: [{route: {kind: "store"}}]});
+  const rows = (...kinds) => ({exact: kinds.slice(0, 1).map(kind => ({route: {kind}})), check: kinds.slice(1).map(kind => ({route: {kind}})), other: []});
   assert.equal(hubBuyLine(rows("link", "link")), "Pot can’t check out for any of these. Each opens on the seller’s own site, where you buy it yourself.");
   assert.equal(hubBuyLine(rows("store", "store")), "You can go straight to the store’s checkout for all of these.");
   assert.equal(hubBuyLine(rows("store", "link", "link")), "You can go straight to the store’s checkout for 1 of these. The other 2 open on the seller’s own site.");
   assert.equal(hubBuyLine(rows("store", "forwarder", "forwarder", "link")), "You can go straight to the store’s checkout for 1 of these. Buy&Ship can buy 2 of these for you. The other one opens on the seller’s own site.");
+  // It counts what the heading counts: live-like, 3 to buy among "5 offers", 2 of them set aside.
+  assert.equal(hubBuyLine({...rows("store", "store", "store"), other: [{route: {kind: "link"}}, {route: {kind: "link"}}]}), "You can go straight to the store’s checkout for 3 of these. The other 2 open on the seller’s own site.");
+  // A forwarder listing read too long ago may be buyable again once refreshed.
+  const old = {route: {kind: "link"}, offer: {source: "mercari"}, fresh: {stale: true}};
+  assert.equal(hubBuyLine({exact: [old], check: [], other: []}), "Refresh offers to see how you can buy this one: it was checked too long ago.");
+  assert.equal(hubBuyLine({exact: [old, old], check: [{route: {kind: "store"}}, {route: {kind: "link"}, offer: {source: "ebay"}, fresh: {stale: true}}], other: []}),
+    "You can go straight to the store’s checkout for 1 of these. Refresh offers to see how you can buy 2 of these: they were checked too long ago. The other one opens on the seller’s own site.");
   assert.equal(hubBuyLine({exact: [], check: [], other: [{route: {kind: "store"}}]}), null, "set-aside rows are not for buying");
 });
 
@@ -71,20 +83,45 @@ test("a shopper opens the store's checkout from the offer in one tap, and nothin
     await page.settle();
     await page.say("Umbreon VMAX alt art Evolving Skies PSA 9 under $1500");
     await page.tapIn("215/203 Secret Rare · Alternate art", "Compare buying options");
-    assert.match(page.hub, /You can go straight to the store’s checkout for all of these\./);
+    assert.match(page.hub, /5 offers .*You can go straight to the store’s checkout for 3 of these\. The other 2 open on the seller’s own site\./);
     assert.doesNotMatch(page.hub, /Buying options|Your saved Shopify listing/);
     await page.tap(/^Shopify offer, \$1,329\.99/);
     const links = page.find(n => n.type === "a" && /Check out on the store/.test(n.children?.join?.("") || ""));
     assert.equal(links.length, 1);
     assert.match(links[0].props.href, /^https:\/\/journey-cards-1\.example\.org\/cart\/\d+:1\?_gsid=journey&utm_source=shopify&utm_medium=catalog$/);
     assert.equal(links[0].props.target, "_blank");
-    // Buy&Ship stays one tap away, and its request opens in the offer, not on top of it. This journey's server has no
-    // answer for a choice, so the request says it could not be checked and offers another try.
+    // Buy&Ship stays one tap away, and its request opens in the offer, not on top of it.
     await page.tap("Ask Buy&Ship to buy it"); await page.settle(50);
-    assert.equal((page.hub.match(/Ask Buy&Ship to buy it/g) || []).length, 1); assert.match(page.hub, /Try again/);
-    assert.doesNotMatch(page.text, /Buying options/);
-    await page.tap("All offers");
-    assert.match(page.hub, /5 offers/);
+    assert.equal((page.hub.match(/Ask Buy&Ship to buy it/g) || []).length, 1);
+    await page.tap("Prepare Buy&Ship details"); await page.settle(50);
+    assert.match(page.hub, /Copy details for Buy&Ship/); assert.doesNotMatch(page.text, /Buying options/);
+    // Cancel brings the button back, to ask again.
+    await page.tap("Cancel"); await page.settle(50);
+    assert.doesNotMatch(page.hub, /Prepare Buy&Ship details|Cancel/); await page.tap("Ask Buy&Ship to buy it"); await page.settle(50);
+    assert.match(page.hub, /Prepare Buy&Ship details/);
+    // Kept as this chat's saved listing: folded above the list, and nowhere in another open offer.
+    await page.tap("All offers"); assert.match(page.hub, /Your saved Shopify listing/);
+    await page.tap(/^Shopify offer, \$1,495\.00/);
+    assert.doesNotMatch(page.hub, /Prepare Buy&Ship details|Your saved Shopify listing/);
+    // The tab hidden while Pot reads this listing: the read is let go, and the button is there to ask again.
+    const asking = page.tap("Ask Buy&Ship to buy it"); page.browser.hide(); await asking; await page.settle(50); page.browser.show(); await page.settle(50);
+    assert.equal(page.buttons("Ask Buy&Ship to buy it").length, 1); assert.doesNotMatch(page.hub, /Prepare Buy&Ship details/);
+  } finally { page.close(); }
+});
+
+test("a declined request says why in its offer, and is no saved listing in the list", async () => {
+  const backend = createBackend({catalog: scenes.catalog(), offers: scenes.offers()}), answer = backend.fetch;
+  // The store sells out between the search and the request.
+  backend.fetch = async (url, init) => /shopify-choice$/.test(url) && JSON.parse(init.body).action === "select" ?
+    new Response(JSON.stringify({error: "shopify_choice_offer_unavailable"}), {status: 409}) : answer(url, init);
+  const page = openShopper(backend);
+  try {
+    await page.settle(); await page.say("Umbreon VMAX alt art Evolving Skies PSA 9 under $1500");
+    await page.tapIn("215/203 Secret Rare · Alternate art", "Compare buying options"); await page.tap(/^Shopify offer, \$1,329\.99/);
+    await page.tap("Ask Buy&Ship to buy it"); await page.settle(50);
+    assert.match(page.hub, /Shopify doesn’t confirm this listing’s stock and price right now\..*Try again/);
+    await page.tap("All offers"); assert.match(page.hub, /5 offers/);
+    assert.doesNotMatch(page.hub, /Your saved Shopify listing|doesn’t confirm this listing/);
   } finally { page.close(); }
 });
 
@@ -116,7 +153,8 @@ test("an offer with a link opens the checkout itself; Orders keeps the listing's
 test("an offer without a link, or with buying off, only offers the listing", () => {
   const list = component("CardHub.tsx", {...HUB, offers: [offerWith(undefined)]});
   assert.match(text(list.html), /View on store ↗/); assert.doesNotMatch(text(list.html), /Store checkout/); assert.match(text(list.html), /Pot can’t check out for any of these/);
-  for (const h of [opened(offerWith(undefined)), opened(offerWith(`${SELLER}/cart/1:1`), {storeCheckout: false})]) {
+  for (const [h, none] of [[opened(offerWith(undefined)), true], [opened(offerWith(`${SELLER}/cart/1:1`), {storeCheckout: false}), false]]) {
+    assert.equal(/Pot has no checkout link for this one/.test(text(h.html)), none, "said only when it is so");
     assert.match(text(h.html), /View on the store ↗/); assert.doesNotMatch(text(h.html), /Check out on the store|Store checkout/); assert.doesNotMatch(h.html, /\/cart\//);
   }
 });
@@ -142,6 +180,10 @@ test("the Buy&Ship request inside an offer acts only on that offer's own choice"
   const mine = offerWith(undefined), other = catalog.normalizeCatalog({products: [product({id: "2", shop: "2"})]}, card).offers[0];
   const panel = (result, extra) => { const ui = component("ShopifyBuyingPaths.tsx", {controller: controls(result, extra), listing: mine.shopify_catalog.variant_id, onAskAgain() {}}); t.after(() => ui.dispose()); return ui; };
   const own = panel(await choiceOf(mine)); assert.match(own.html, /Prepare Buy&amp;Ship details/); assert.doesNotMatch(own.html, /Buying options|Item price|Listing references|Pot hasn’t verified/);
+  // A copy the browser refuses points at what is there: this view has no listing references.
+  const copy = panel({...await choiceOf(mine, "bns_manual"), bns: {status: "manual", code: "manual_handoff", message: "Manual.", entry_url: "https://www.buyandship.today/account/v2020/buyforyou/new/", handoff: {mode: "on_demand_research"}}});
+  copy.click("Copy buying details"); await new Promise(resolve => setImmediate(resolve)); copy.update({});
+  assert.match(copy.html, /Couldn’t copy\. Open the listing and copy its link instead\./);
   // Declined: the choice still saved is another listing's.
   const declined = panel(await choiceOf(other), {error: "Shopify doesn’t report this listing as available.", errorSettled: true});
   assert.match(declined.html, /doesn’t report this listing/); assert.match(declined.html, /Try again/); assert.doesNotMatch(declined.html, /Prepare Buy&amp;Ship details|>Cancel</);

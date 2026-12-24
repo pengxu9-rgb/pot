@@ -339,9 +339,9 @@ export default function MobileAgent({Workspace,listingFilters,marketReadPreview=
             filters={listingFilters?.controls} marketChecks={channelStrip||undefined} summarySlot={manualEbay?setEbayComparisonSlot:undefined}
             notices={<>{busy&&<p role="status">Checking seller listings…</p>}{hasSandboxOffer&&!quoteReady&&<div><p role="status">Choose where to ship before getting an exact price.</p>{quoteDestination}</div>}</>}
             quotable={hubQuotable} storeCheckout={shopifyBuyingEnabled}
-            savedChoice={shopChoice||shopifyChoice?.error?choiceView():undefined}
+            savedChoice={shopChoice||shopifyChoice?.error&&!shopifyChoice.errorSettled?choiceView():undefined}
             onAskForwarder={shopifyBuyingEnabled&&canMutate&&a.thread?.id&&!a.shopify.hidden?offer=>void shopifyChoice.choose(offer):undefined}
-            forwarderPanel={(offer,asked)=>asked||shopChoice?.variant_id===offer.shopify_catalog?.variant_id?choiceView(offer):null}
+            forwarderPanel={(offer,asked)=>shopChoice&&shopChoice.variant_id===offer.shopify_catalog?.variant_id||asked&&(shopifyChoice?.pending==="select"||shopifyChoice?.error||shopifyChoice?.result?.busy)?choiceView(offer):null}
             onQuote={id=>{if(quoteReady)void a.prepareHandoff(id,true);}}
             deliveryPreview={invitedCheckout && checkoutEnabled && previewDestination && (a.thread?.id || a.temporaryComparison) ?
               offer=><DeliveredPricePreview readPreview={a.readQuotePreview} offer={offer} cardId={a.card!.card_id} destination={previewDestination} conversationId={a.temporaryComparison?null:a.thread!.id}/> : undefined}

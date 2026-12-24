@@ -239,10 +239,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ ope
     // offer/selection. No conversation, reusable order authorization or new chat slot is needed.
     // Begin and finish wait their turn behind this owner's other state requests; the provider work between them holds
     // nothing up.
-    const ownerTurn=(work:(deadline:number)=>Promise<unknown>,signal?:AbortSignal)=>{
-      const deadline=Date.now()+8000;
-      return withOwnerTurn(createHash("sha256").update("owner-local-demo:"+session).digest("hex"),()=>work(deadline),signal,deadline);
-    };
+    const ownerTurn=(work:(deadline:number)=>Promise<unknown>,signal?:AbortSignal)=>
+      withOwnerTurn(createHash("sha256").update("owner-local-demo:"+session).digest("hex"),work,{signal});
     const value=displayPreview?await invoke():comparison?await invoke({event_id:comparisonAction,started_at:Date.now()}):
       isOrder||localReadOnly||transientEbay?await invoke():await runCommerce({signal:req.signal,
       begin:()=>ownerTurn(deadline=>service.chats.beginCommerce({demoSession:session},{id:conversation.id,version:conversation.version,request_id:conversation.request_id,operation,request:payload},{signal:req.signal,deadline}),req.signal),

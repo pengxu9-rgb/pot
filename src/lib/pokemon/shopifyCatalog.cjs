@@ -39,6 +39,8 @@ function checkoutLinkRefusal(value,sellerUrl,id){
  const checkout=new URL(value),seller=new URL(sellerUrl),numeric=id.split('/').at(-1);
  if(checkout.hostname.replace(/^www\./,'')!==seller.hostname.replace(/^www\./,'')&&!/^[a-z0-9][a-z0-9-]*\.myshopify\.com$/.test(checkout.hostname))return 'link_host';
  if(![`/cart/${numeric}:1`,`/buy/${numeric}:1`].includes(checkout.pathname))return 'link_item';
+ // Some servers read ";" as "&": a second parameter could ride in on a tracking value.
+ if(checkout.search.includes(';'))return 'link_parameter';
  const seen=new Set();
  for(const [key,value]of checkout.searchParams){
   if(seen.has(key)||!(LINK_TRACKING.test(key)||key==='checkout'&&['','true'].includes(value)||key==='payment'&&value==='shop_pay'))return 'link_parameter';
@@ -50,7 +52,9 @@ function merchantCheckoutUrl(value,sellerUrl,id){return checkoutLinkRefusal(valu
 // A listing sold only as a subscription or inside a bundle can't be bought through a one-item link.
 function variantCheckout(v,sellerUrl){
  if(v.checkout_url===undefined||v.checkout_url===null)return {url:null,refused:null};
- const refused=v.requires?.selling_plan===true?'subscription_only':v.requires?.components===true?'bundle_only':checkoutLinkRefusal(v.checkout_url,sellerUrl,v.id);
+ // Where Shopify names the store's own myshopify.com host, a link to another store's is not this seller's.
+ const store=typeof v.seller?.domain==='string'&&v.seller.domain.toLowerCase(),host=publicUrl(v.checkout_url)&&new URL(v.checkout_url).hostname,elsewhere=!!store&&/\.myshopify\.com$/.test(store)&&/\.myshopify\.com$/.test(host||'')&&host!==store;
+ const refused=elsewhere?'link_host':v.requires?.selling_plan===true?'subscription_only':v.requires?.components===true?'bundle_only':checkoutLinkRefusal(v.checkout_url,sellerUrl,v.id);
  return {url:refused?null:v.checkout_url,refused};
 }
 function shopifyRequest(p){
