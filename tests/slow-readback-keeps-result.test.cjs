@@ -136,7 +136,7 @@ function transportHook(gets){
   }
   const file=path.resolve(ROOT,'src/components/creator/pokemon/live/useConversationCommerce.ts'),m={exports:{}};
   vm.runInNewContext(ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020}}).outputText,{exports:m.exports,module:m,require(id){
-    if(id==='react')return React;if(id==='../../pokemonClient')return{pokemonApi:api};throw Error(id);},AbortController,Promise,Error,Date,crypto:require('node:crypto').webcrypto,setTimeout:(fn,ms)=>{const t=setTimeout(fn,ms);t.unref?.();return t;},clearTimeout});
+    if(id==='react')return React;if(id==='../../pokemonClient')return{pokemonApi:api};if(id.startsWith('@/lib/'))return localRequire(path.resolve(ROOT,'src/lib',id.slice('@/lib/'.length)));throw Error(id);},AbortController,Promise,Error,Date,crypto:require('node:crypto').webcrypto,setTimeout:(fn,ms)=>{const t=setTimeout(fn,ms);t.unref?.();return t;},clearTimeout});
   const render=thread=>{cursor=0;return m.exports.default(thread,v=>adopted.push(v),()=>unavailable++);};
   return {render,calls,adopted,get unavailable(){return unavailable;}};
 }
