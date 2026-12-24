@@ -19,7 +19,8 @@ type RouteKind=Row["route"]["kind"];
 
 export type CardHubProps={
   identity:ReactNode;
-  offers:Offer[];research?:Research|null;cardId:string;clock:number;
+  // known: every offer Pot has for the card, also those outside the filters, so an open one stays open.
+  offers:Offer[];known?:Offer[];research?:Research|null;cardId:string;clock:number;
   certificateResults?:Record<string,PsaVerification>;requestedPsaGrade:string;
   gradeLabel:string;shipToLabel:string;budget:Budget;budgetLabel:string;
   watching:boolean;onWatch?:()=>void;onEditTerms?:()=>void;
@@ -215,10 +216,14 @@ export default function CardHub(p:CardHubProps){
   const [savedShown,setSavedShown]=useState(!!p.savedOpen);
   const adding=p.watchIntent?p.watchIntent==="add":!p.watching;
   const settling=!!p.watchPending&&(p.watchIntent?(adding?!p.watching:p.watching):true);
-  const list=cardHubOffers(p.offers,{cardId:p.cardId,clock:p.clock,certificateResults:p.certificateResults||{},
-    requestedPsaGrade:p.requestedPsaGrade,budget:p.budget,quotable:p.quotable,storeCheckout:p.storeCheckout});
+  const terms={cardId:p.cardId,clock:p.clock,certificateResults:p.certificateResults||{},
+    requestedPsaGrade:p.requestedPsaGrade,budget:p.budget,quotable:p.quotable,storeCheckout:p.storeCheckout};
+  const list=cardHubOffers(p.offers,terms);
   const all:Row[]=[...list.exact,...list.check,...list.other];
-  const open=openId?all.find(r=>r.id===openId):undefined;
+  // An open offer stays open when Pot's newer read of it no longer fits the search: a price that rose past the budget
+  // closed it under the shopper, without a word (review 2026-12-24).
+  const rowOf=(id:string):Row|undefined=>{const one=cardHubOffers((p.known||[]).filter(o=>o.offer_id===id),terms);return [...one.exact,...one.check,...one.other][0];};
+  const open=openId?all.find(r=>r.id===openId)||rowOf(openId):undefined;
   const cheapestId=list.cheapest?.id;
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(()=>{p.onOpenOffer?.(open?()=>setOpenId(null):null);return ()=>p.onOpenOffer?.(null);},[open?.id]);

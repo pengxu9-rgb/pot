@@ -56,12 +56,16 @@ export default function ShopifyBuyingPaths({controller, disabled = false, filter
   const [path, setPath] = useState<"direct" | "bns" | null>(null);
   // Buy&Ship takes requests for these two only. Anywhere else, the shopper chooses, or doesn't: Pot doesn't pick for them.
   const covered = !shipTo || BNS_COUNTRIES.some(([value]) => value === shipTo.country);
-  const [country, setCountry] = useState(shipTo ? covered ? shipTo.country : "" : "HK"), [state, setState] = useState(shipTo?.country === "US" ? shipTo.state || "" : "");
+  // Details already prepared keep the place they were prepared for: the offer closed and opened again showed them beside
+  // another place, and copying them then did nothing (review 2026-12-24).
+  const from = controller.result.bns?.handoff?.destination || (shipTo ? covered ? shipTo : {country: ""} : {country: "HK"});
+  const [country, setCountry] = useState<string>(from.country), [state, setState] = useState<string>(from.country === "US" ? from.state || "" : "");
   const [copyStatus, setCopyStatus] = useState("");
   const choice = result.choice, offer = result.offer;
-  // A message shows with the listing it is about. One about another listing (a request Pot declined) says nothing about
-  // this one; where it still blocks the panel, the panel says what it needs instead (review 2026-12-24).
-  const elsewhere = !!controller.errorListing && !!(listing || choice) && controller.errorListing !== (listing || choice?.variant_id);
+  // A request for another listing that Pot declined says nothing about this one; where it still blocks the panel, the
+  // panel says what it needs instead (review 2026-12-24). Every other message is about the saved listing, also when
+  // another tab has just changed which one that is.
+  const elsewhere = controller.errorAction === "select" && !!controller.errorListing && !!(listing || choice) && controller.errorListing !== (listing || choice?.variant_id);
   const error = !controller.error ? "" : !elsewhere ? controller.error : controller.errorSettled ? "" : "Pot needs to read your saved listing again.";
   // An error the hook has moved past (the read-again has the server's version, or a choose Pot declined) leaves the
   // panel usable; any other error waits for Reopen saved listing. Hand-made controllers carry no errorSettled.

@@ -148,6 +148,8 @@ test('manual BNS copy and entry clicks reject expired authority and a different 
   const manual={...value,status:'bns_manual',bns:await require('../src/lib/pokemon/shopifyBnsBridge.cjs').prepareBnsHandoff({offer:offers[0],card_id:card.card_id,destination,now})};
   const h=harness('shopper/useShopifyChoice.ts',{props:options(offers,async(_op,p)=>p.action==='current'?empty():p.action==='bns'?manual:value)});t.after(()=>h.dispose());await h.settle();await h.value.choose(offers[0]);await h.settle();await h.value.bns(destination);await h.settle();assert.deepEqual(h.timerDelays(),[1000]);
   const copied=[],ui=component('ShopifyBuyingPaths.tsx',{controller:h.value},{},{navigator:{clipboard:{async writeText(text){copied.push(text);}}}});t.after(()=>ui.dispose());ui.click('Use Buy&Ship');const entry=ui.find(n=>n.type==='a'&&n.props.href===manual.bns.entry_url)[0],copy=ui.find(n=>n.type==='button'&&n.props.children==='Copy buying details')[0];assert.ok(entry);assert.ok(copy);
+  // The panel opens at the place the details were prepared for (review 2026-12-24), so only the rule itself can meet another.
+  if(reason==='destination'){assert.equal(ui.find(n=>n.type==='select')[0].props.value,'US');assert.equal(h.value.guard(h.value.result,'copy',{country:'HK'}),false);assert.equal(h.value.guard(h.value.result,'bns',{country:'HK'}),false);await h.settle();}
   if(reason==='expired')now+=1500;
   copy.props.onClick();let prevented=false;entry.props.onClick({preventDefault(){prevented=true;}});await h.settle();assert.equal(prevented,true);assert.equal(copied.length,0);assert.equal(h.value.result.bns,undefined);
  }

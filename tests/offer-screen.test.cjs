@@ -4,7 +4,7 @@
 // suspiciously cheap ones lost their warning and came first.
 const test = require("node:test"), assert = require("node:assert/strict");
 const {createBackend} = require("./helpers/journey/backend.cjs"), {openShopper} = require("./helpers/journey/shopper.cjs"), scenes = require("./helpers/journey/scenes.cjs");
-const {shopifyProduct} = require("./helpers/journey/offers.cjs");
+const {shopifyProduct} = require("./helpers/journey/offers.cjs"), {text: words} = require("./helpers/journey/render.cjs");
 const component = require("./helpers/shopifyBuyingUiHarness.cjs"), hook = require("./helpers/shopifyHookHarness.cjs");
 const {normalizeCatalog} = require("../src/lib/pokemon/shopifyCatalog.cjs"), {disclosures, cautions, fingerprint} = require("../src/lib/pokemon/shopifyBuying.cjs");
 const {card, now, product} = require("./shopifyCatalogSamples.cjs");
@@ -64,7 +64,7 @@ test("a Shopify check that fails says so where the offers are, is not repeated b
     // A refresh that fails keeps the prices on screen, and says they are the earlier ones.
     at.refuse = route => route === "commerce/research" ? "shopify_unavailable" : null;
     await page.tap("Refresh offers"); await page.settle(30);
-    assert.equal(shopify(page).length, 2); assert.match(page.hub, /Refresh failed\. The previous prices are still shown\./);
+    assert.equal(shopify(page).length, 2); assert.match(page.hub, /Shopify’s refresh failed\. Its previous prices are still shown\./);
   } finally { page.close(); }
 });
 
@@ -120,9 +120,14 @@ test("the Buy&Ship request starts from the place the shopper ships to", async ()
     await page.tap(FIRST); await page.tap("Ask Buy&Ship to buy it"); await page.settle(40);
     const select = page.find(n => n.type === "select" && n.props["aria-label"] === "Shopify BNS destination")[0];
     assert.match(page.hub, /Ship to ?Hong Kong/); assert.equal(select.props.value, "HK");
-    // Only saved preferences change the place, which no journey here answers: that the page hands its own over is read from it.
-    const agent = require("node:fs").readFileSync(require("node:path").resolve(__dirname, "../src/components/creator/pokemon/shopper/MobileAgent.tsx"), "utf8");
-    assert.ok(agent.includes("shipTo={{country:a.flow.country,state:a.flow.region}}"));
+    // Another place, saved in the shopper's own words for this chat: the request opened after it starts there.
+    await page.tap("Change"); const field = label => page.find(n => (n.type === "select" || n.type === "input") && n.props["aria-label"] === label)[0].props;
+    field("Budget including delivery").onChange({target: {value: "1500"}}); field("Budget currency").onChange({target: {value: "USD"}});
+    field("Destination country").onChange({target: {value: "SG"}}); await page.settle(); await page.tap("Apply collecting brief"); await page.settle(40);
+    await page.tapIn("215/203 Secret Rare · Alternate art", "Compare buying options"); await page.settle(40); await page.tap(FIRST);
+    assert.match(page.hub, /Ship to ?Singapore/); if (page.buttons("Ask Buy&Ship to buy it").length) await page.tap("Ask Buy&Ship to buy it"); await page.settle(40);
+    assert.equal(page.find(n => n.type === "select" && n.props["aria-label"] === "Shopify BNS destination")[0].props.value, "");
+    assert.match(page.hub, /Buy&Ship takes requests for Hong Kong and the United States only/);
   } finally { page.close(); }
 });
 
@@ -180,9 +185,11 @@ test("a message about another listing doesn't stand under this one, but what it 
   const mine = offer.shopify_catalog.variant_id, other = "gid://shopify/ProductVariant/999";
   const html = (controller, listing) => { const ui = component("ShopifyBuyingPaths.tsx", {controller: {...base, ...controller}, listing}); t.after(() => ui.dispose()); return text(ui.html); };
   for (const listing of [mine, undefined]) {
-    assert.doesNotMatch(html({error: "DECLINED", errorSettled: true, errorListing: other}, listing), /DECLINED|read your saved listing again/);
-    assert.match(html({error: "DECLINED", errorSettled: false, errorListing: other}, listing), /Pot needs to read your saved listing again\. Reopen saved listing/);
-    assert.match(html({error: "DECLINED", errorSettled: true, errorListing: mine}, listing), /DECLINED/); assert.match(html({error: "DECLINED"}, listing), /DECLINED/);
+    assert.doesNotMatch(html({error: "DECLINED", errorSettled: true, errorAction: "select", errorListing: other}, listing), /DECLINED|read your saved listing again/);
+    assert.match(html({error: "DECLINED", errorSettled: false, errorAction: "select", errorListing: other}, listing), /Pot needs to read your saved listing again\. Reopen saved listing/);
+    assert.match(html({error: "DECLINED", errorSettled: true, errorAction: "select", errorListing: mine}, listing), /DECLINED/); assert.match(html({error: "DECLINED"}, listing), /DECLINED/);
+    // Not a request for a listing: about the saved one, also when another tab has just saved another.
+    assert.match(html({error: "CHANGED", errorSettled: true, errorAction: "bns", errorListing: other}, listing), /CHANGED/);
   }
 });
 
@@ -192,4 +199,65 @@ test("a first request Shopify holds back is not called saved", async t => {
     transport: async (_op, p) => { if (p.action === "current") return {schema: "pokemon.shopify-choice.v1", status: "empty", version: 0, busy: false, choice: null}; throw Object.assign(Error("x"), {code: "shopify_rate_limited", retryAfter: 30}); }}});
   t.after(() => h.dispose()); await h.settle(); await h.value.choose(offer); await h.settle();
   assert.match(h.value.error, /^Shopify is limiting listing checks right now\. Ask for this listing again in about 30 seconds\.$/);
+});
+
+// Unticks (or ticks) one choice in the list's own filters.
+async function toggle(page, kind, label) {
+  const labels = () => page.find(n => n.type === "label" && words(n).trim().startsWith(label));
+  if (!labels().length) await page.tap(new RegExp("^" + kind));
+  labels()[0].children.find(x => x?.type === "input").props.onChange({target: {}}); await page.settle(20);
+}
+test("an offer whose newer price is over the search's own limit stays open, and says what changed", async () => {
+  const at = shop(), {page, backend} = at, answer = backend.fetch;
+  // The journey's catalog doesn't read a language in front of the name, as the real one does.
+  backend.fetch = (url, init) => answer(url, /catalog\/search$/.test(String(url)) ? {...init, body: init.body.replace('"en ', '"')} : init);
+  try {
+    // A search for a grade and a price first, the printing after it: such a search lists only what fits it.
+    await page.settle(); await page.say("English PSA 9 under $1400"); await page.settle(40);
+    const name = () => page.find(n => n.type === "input" && /Card name or set/.test(n.props["aria-label"] || "")).at(-1);
+    if (!name()) await page.tap(/Find a printing|Find printing/, {index: 0});
+    name().props.onChange({target: {value: "Umbreon VMAX"}}); await page.settle(20); await page.tap("Find printings", {index: 0}); await page.settle(40);
+    const picks = page.buttons(/Compare buying options →/).filter(b => !b.props.disabled);
+    (picks.find(b => /215\/203/.test(words(b))) || picks.at(-1)).props.onClick({preventDefault() {}, stopPropagation() {}}); await page.settle(60);
+    if (page.buttons(/additional/).length) await page.tap(/additional/);
+    await page.tap(FIRST); at.products[0].variants[0].price.amount = 145000;
+    await page.tap("Ask Buy&Ship to buy it"); await page.settle(60);
+    assert.match(page.hub, /How you buy/); assert.match(page.hub, /\$1,450\.00/); assert.doesNotMatch(page.hub, /\$1,329\.99/);
+    assert.match(page.hub, /isn’t in your current filters/);
+    await page.tap("All offers"); assert.equal(rows(page).filter(label => /1,450|1,329/.test(label)).length, 0, "the list still holds only what fits");
+  } finally { page.close(); }
+});
+test("an offer outside the filters stays open; its row does not come back to the list", t => {
+  const offer = offerOf(), ui = opened(offer, {known: [offer]}); t.after(() => ui.dispose());
+  ui.update({offers: []}); assert.match(text(ui.html), /All offers/); assert.match(text(ui.html), /Check out on the store/);
+  ui.find(n => typeof n.props?.onBack === "function")[0].props.onBack(); ui.update({}); assert.match(text(ui.html), /0 offers/);
+  const gone = opened(offer, {known: [offer]}); t.after(() => gone.dispose()); gone.update({offers: [], known: []}); assert.doesNotMatch(text(gone.html), /All offers/, "Pot no longer has it");
+});
+
+test("a platform the shopper left out is not called unchecked, and has no button to check it", async () => {
+  const at = shop(), {page} = at; at.refuse = route => route === "commerce/research" ? "shopify_unavailable" : null;
+  try {
+    await page.settle(); await page.say("Umbreon VMAX alt art Evolving Skies PSA 9 under $1500");
+    await page.tapIn("215/203 Secret Rare · Alternate art", "Compare buying options"); await page.settle(60);
+    assert.match(page.hub, /aren’t in this list/); await toggle(page, "Marketplaces", "Shopify");
+    assert.doesNotMatch(page.hub, /aren’t in this list|couldn’t check[^.]*Shopify/); assert.equal(page.buttons("Check Shopify again").length, 0);
+  } finally { page.close(); }
+});
+
+test("a price Pot has just read outlives a search that still has the old one, but not a newer sold row", async t => {
+  const old = normalizeCatalog({products: [product()]}, card), offer = old.offers[0], later = {...offer, price_minor: 169999};
+  let answer = old; const h = hook("shopper/useShopifyCatalog.ts", {props: {enabled: true, transport: async () => structuredClone(answer)}}); t.after(() => h.dispose());
+  const price = () => h.value.research.offers.find(o => o.offer_id === offer.offer_id).price_minor;
+  await h.settle(); await h.value.check(card.card_id, "q"); await h.settle(); h.value.adopt(later); await h.settle(); assert.equal(price(), 169999);
+  const newer = extra => ({...old, offers: old.offers.map(o => o.offer_id === offer.offer_id ? {...o, observed_at: new Date(Date.parse(o.observed_at) + 1000).toISOString(), ...extra} : o)});
+  answer = newer({}); await h.value.check(card.card_id, "q"); await h.settle(); assert.equal(price(), offer.price_minor); h.value.adopt(later); await h.settle(); assert.equal(price(), 169999);
+  answer = newer({availability: "sold_out"}); await h.value.check(card.card_id, "q"); await h.settle(); h.value.adopt(later); await h.settle(); assert.equal(price(), offer.price_minor);
+  answer = newer({}); await h.value.check(card.card_id, "q"); await h.settle(); h.value.adopt({...later, fresh_until: new Date(Date.now() - 1).toISOString()}); await h.settle(); assert.equal(price(), offer.price_minor, "an old read");
+});
+
+test("prepared Buy&Ship details keep the place they were prepared for", async t => {
+  const offer = offerOf(), result = {...await chosen(offer), status: "bns_manual", bns: {status: "manual", message: "Ready.", entry_url: "https://www.buyandship.com.hk/", handoff: {destination: {country: "HK"}}}};
+  const controller = {result, pending: "", error: "", hidden: false, offerKnown: true, setAside: null, clear() {}, release() {}, restore() {}, recheck() {}, confirm() {}, direct() {}, bns() {}, guard: () => true};
+  const ui = component("ShopifyBuyingPaths.tsx", {controller, listing: offer.shopify_catalog.variant_id, shipTo: {country: "SG", state: ""}}); t.after(() => ui.dispose());
+  assert.equal(ui.find(n => n.type === "select")[0].props.value, "HK"); assert.match(text(ui.html), /Copy buying details/);
 });

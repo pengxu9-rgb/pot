@@ -12,7 +12,7 @@ export default function useShopifyCatalog({enabled,transport=pokemonApi}:{enable
  const [readState,setReadState]=useState<ReadState>("never"),[hidden,setHidden]=useState(isHidden);
  const displayed=useRef<Research|null>(null),flight=useRef<AbortController|null>(null),generation=useRef(0),running=useRef(false),anchor=useRef<{card_id:string;query:string}|null>(null);
  const active=useRef(enabled);active.current=enabled;
- const checks=useRef(0);
+ const checks=useRef(0),exact=useRef(new WeakSet<Offer>());
  // Only scalar feedback, a row count and measured height survive a release.
  const blockHeight=useRef(0);
  const shown=useRef(0),inflight=useRef(0),releasedRef=useRef<ShopifyRelease|null>(null);
@@ -61,7 +61,7 @@ export default function useShopifyCatalog({enabled,transport=pokemonApi}:{enable
    if(selected&&!productRead&&(result.offers.length!==1||['product_id','variant_id','merchant_id'].some(k=>(result.offers[0].shopify_catalog as any)?.[k]!==selected[k as keyof typeof selected])))throw Error("The response did not match the selected merchant and variant. Search again.");
    // The list a re-read belongs to may have been released while the request was out. Never bring it back.
    if(merge&&displayed.current!==prior){setReadState("interrupted");return;}
-   if(mine===generation.current&&!c.signal.aborted&&active.current){inflight.current=0;show(merge?{...prior!,offers:prior!.offers.map(o=>o.offer_id===oldOfferId?result.offers[0]:o)}:result);setReadState("complete");if(!offer||productRead)markReleased(null);if(productRead){const stores=new Set(result.offers.map(o=>o.shopify_catalog!.merchant_id)),other=[...stores].filter(id=>id!==selected?.merchant_id).length;setNotice(`${stores.size} reported ${stores.size===1?"store":"stores"} returned; ${other} other ${other===1?"store":"stores"} in this response. Review each printing, grade, quantity and image source separately.`);}if(offer&&!productRead){const next=result.offers[0],changed=next.price_minor!==offer.price_minor||next.currency!==offer.currency||next.availability!==offer.availability||JSON.stringify(next.grade)!==JSON.stringify(offer.grade)||next.certificate_number_claim!==offer.certificate_number_claim||JSON.stringify(next.identity_evidence?.claims)!==JSON.stringify(offer.identity_evidence?.claims)||JSON.stringify(next.listing_photos?.map(p=>p.url))!==JSON.stringify(offer.listing_photos?.map(p=>p.url))||JSON.stringify(next.shopify_catalog)!==JSON.stringify(offer.shopify_catalog);setNotice(changed?"This variant’s price, availability or evidence changed. Review the fresh evidence.":"Exact merchant and variant rechecked. This is not a stock reservation or certificate verification.");}}
+   if(mine===generation.current&&!c.signal.aborted&&active.current){inflight.current=0;if(merge)exact.current.add(result.offers[0]);show(merge?{...prior!,offers:prior!.offers.map(o=>o.offer_id===oldOfferId?result.offers[0]:o)}:result);setReadState("complete");if(!offer||productRead)markReleased(null);if(productRead){const stores=new Set(result.offers.map(o=>o.shopify_catalog!.merchant_id)),other=[...stores].filter(id=>id!==selected?.merchant_id).length;setNotice(`${stores.size} reported ${stores.size===1?"store":"stores"} returned; ${other} other ${other===1?"store":"stores"} in this response. Review each printing, grade, quantity and image source separately.`);}if(offer&&!productRead){const next=result.offers[0],changed=next.price_minor!==offer.price_minor||next.currency!==offer.currency||next.availability!==offer.availability||JSON.stringify(next.grade)!==JSON.stringify(offer.grade)||next.certificate_number_claim!==offer.certificate_number_claim||JSON.stringify(next.identity_evidence?.claims)!==JSON.stringify(offer.identity_evidence?.claims)||JSON.stringify(next.listing_photos?.map(p=>p.url))!==JSON.stringify(offer.listing_photos?.map(p=>p.url))||JSON.stringify(next.shopify_catalog)!==JSON.stringify(offer.shopify_catalog);setNotice(changed?"This variant’s price, availability or evidence changed. Review the fresh evidence.":"Exact merchant and variant rechecked. This is not a stock reservation or certificate verification.");}}
   }catch(e){
    if(mine===generation.current&&!c.signal.aborted){
     if(isHidden()){setHidden(true);if(displayed.current)setReadState("interrupted");else reset("hidden");return;}
@@ -71,7 +71,7 @@ export default function useShopifyCatalog({enabled,transport=pokemonApi}:{enable
      else{setReadState("complete");if(displayed.current===prior)setNotice("That listing could not be rechecked. Its earlier price is still shown; try again, or use Refresh all for a new list.");}
      return;
     }
-    if(sameList&&displayed.current){setNotice("Refresh failed. The previous prices are still shown.");}
+    if(sameList&&displayed.current){setNotice("Shopify’s refresh failed. Its previous prices are still shown.");}
     if(inflight.current){const n=rowsOnScreen();inflight.current=0;markReleased({count:n,reason:"recheck"});}
     if((e as {name?:string})?.name==="AbortError")setReadState("interrupted");
     else{setReadState("failed");setError(e instanceof Error?e.message:"Shopify did not complete this check.");}
@@ -80,11 +80,15 @@ export default function useShopifyCatalog({enabled,transport=pokemonApi}:{enable
  }
  // Pot's exact read of a listing on screen (a choice, a recheck, a confirmed change) is the newest it knows: the row
  // shows it. Before, a confirmed new price sat beside a price box and a checkout button with the old one
- // (review 2026-12-24).
+ // (review 2026-12-24). While that read is still current it also beats a newer search row, since the search index can lag
+ // the listing (see useShopifyChoice): Refresh brought the old price back. Not a newer exact read, nor a row that says
+ // the listing isn't available.
  const adopt=useCallback((offer:Offer)=>{
   const list=displayed.current,e=offer.shopify_catalog,at=Date.parse(offer.observed_at);if(!list||!e||list.card_id!==offer.card_id)return;
   const same=(o:Offer)=>o.offer_id===offer.offer_id&&o.shopify_catalog?.product_id===e.product_id&&o.shopify_catalog?.merchant_id===e.merchant_id&&o.shopify_catalog?.variant_id===e.variant_id;
-  if(list.offers.some(o=>o!==offer&&same(o)&&!(Date.parse(o.observed_at)>at)))show({...list,offers:list.offers.map(o=>same(o)?offer:o)});
+  const current=Date.parse(offer.fresh_until||"")>Date.now();
+  const beaten=(o:Offer)=>o!==offer&&same(o)&&(!(Date.parse(o.observed_at)>at)||current&&o.availability==="available"&&!exact.current.has(o));
+  if(list.offers.some(beaten))show({...list,offers:list.offers.map(o=>beaten(o)?offer:o)});
  },[]); // eslint-disable-line react-hooks/exhaustive-deps
  function product(offer:Offer){const a=anchor.current;if(a&&!running.current&&offer.card_id===a.card_id)void check(a.card_id,a.query,offer,true);}
  function detail(offer:Offer){const a=anchor.current;if(a&&!running.current&&offer.card_id===a.card_id)void check(a.card_id,a.query,offer);}

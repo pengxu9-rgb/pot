@@ -137,7 +137,8 @@ export default function MobileAgent({Workspace,listingFilters,marketReadPreview=
   const arrival=useRef<{card:string;first:"shopify"|"primary"}|null>(null),primaryHere=!!a.card&&a.flow.research?.card_id===a.card.card_id,shopifyHere=!!a.card&&liveShopify?.card_id===a.card.card_id;
   if(!primaryHere&&!shopifyHere){if(!shopifyReleased)arrival.current=null;}else if(arrival.current?.card!==a.card!.card_id)arrival.current={card:a.card!.card_id,first:shopifyHere&&!primaryHere?"shopify":"primary"};
   const channelRows:any[]=comparisonChannels(f.research)?.rows||[];
-  // Closing the sheet clears the Shopify rows by design. Whatever opens the card hub again, they are read again, so the
+  // Closing the sheet clears the Shopify rows by design. Whatever opens the card hub again, they are read again (for the
+  // card Pot last read them for; a page left and restored, or a refresh without Shopify, starts over), so the
   // hub is whole (live 2026-12-08: 21 offers became 4; live 2026-12-24: 15 became 7 from "View listings", as only the
   // card's own button read them again, and two suspiciously cheap offers lost their warning and came first). At most once
   // per opening, and never after a check in it: a check that failed is for the shopper to try again.
@@ -148,9 +149,9 @@ export default function MobileAgent({Workspace,listingFilters,marketReadPreview=
     if(!hubOpen){checksBefore.current=checksNow();return;}
     if(checksNow()===checksBefore.current&&!a.shopify.research&&a.shopify.readFor?.()===a.card?.card_id&&canMutate&&canReadShopify&&!a.shopify.hidden)readShopifyAgain();
   });
-  // Pot's exact read of the chosen listing replaces its search row.
+  // Pot's exact read of the chosen listing replaces its search row, also in a list read again after it.
   const readOffer=shopifyChoice?.result?.offer;
-  useEffect(()=>{if(readOffer)a.shopify?.adopt?.(readOffer);},[readOffer,a.shopify?.adopt]);
+  useEffect(()=>{if(readOffer)a.shopify?.adopt?.(readOffer);},[readOffer,a.shopify?.research,a.shopify?.adopt]);
   function readShopifyAgain(){if(a.card&&canMutate&&canReadShopify&&!a.shopify.hidden)void a.shopify.check(a.card.card_id,require("@/lib/pokemon/commerceChat.cjs").cardResearchQuery(a.card,(()=>{const g=requestedGrade(listingFilters,f.grade);return g?`PSA ${g}`:"";})()));}
   function channelState(source:string):{text:string;detail?:string;note?:string;tone?:"ok"|"warn"}{
     const row=channelRows.find(r=>r.source===source),seconds=row?.duration_ms!=null?` · ${(row.duration_ms/1000).toFixed(1)}s`:"",count=(n:number)=>`${n} ${n===1?"listing":"listings"}`;
@@ -284,7 +285,8 @@ export default function MobileAgent({Workspace,listingFilters,marketReadPreview=
     }
     void a.prepareHandoff(id);
   }
-  const sourcesNeedingReview=requestedChannels.filter(source=>channelState(source).tone==="warn");
+  // Of the platforms the last check asked: only those the shopper still wants (review 2026-12-24).
+  const sourcesNeedingReview=requestedChannels.filter(source=>selectedSources.includes(source)&&channelState(source).tone==="warn");
   // The stores a shopper can check out at are missing from the list: it says so where the offers are, not only in the
   // folded list of platforms (review 2026-12-24: a failed Shopify check read as "no offers").
   const shopifyGap=shopifyEnabled&&!busy&&!liveShopify&&checksNow()!==checksBefore.current&&sourcesNeedingReview.includes("shopify");
@@ -357,14 +359,14 @@ export default function MobileAgent({Workspace,listingFilters,marketReadPreview=
               {showNeedsCheck?"Hide":"Show"} {needsCheck.length} additional listings needing a language, quantity or currency check</button>}
             {showNeedsCheck && <p>Additional listings keep their seller currency. Their language, single-card quantity or USD price still needs checking.</p>}
           </section>}
-          {hub&&<CardHub onOpenOffer={close=>{closeOffer.current=close;setOfferOpen(!!close);}} identity={null} offers={matchingOffers} filterHidden={filterHidden} onShowAll={listingFilters?.showAll} research={f.research} cardId={a.card.card_id} clock={listingClock} certificateResults={f.certificateResults}
+          {hub&&<CardHub onOpenOffer={close=>{closeOffer.current=close;setOfferOpen(!!close);}} identity={null} offers={matchingOffers} known={combined?.offers} filterHidden={filterHidden} onShowAll={listingFilters?.showAll} research={f.research} cardId={a.card.card_id} clock={listingClock} certificateResults={f.certificateResults}
             requestedPsaGrade={requestedGrade(listingFilters,f.grade)} gradeLabel={listingFilters?.customGrade?listingFilters.researchGrade?`PSA ${listingFilters.researchGrade}`:"Your filter":f.grade?`PSA ${f.grade}`:"Any grade"}
             shipToLabel={shipToLabel+(f.country==="US"&&f.region?" · "+f.region:"")} budget={hubBudget} budgetLabel={hubBudget?money(hubBudget.minor,hubBudget.currency)+(chatLimitShown?" · this chat"+(savedLimit&&savedLimit.currency!==a.typedBudget!.currency?" · saved "+money(savedLimit.minor,savedLimit.currency)+" also applies":""):a.typedBudget?" · saved, lower than this chat’s":""):"Not set"}
             watching={a.bookmarks.some(b=>b.card.card_id===a.card!.card_id)} watchPending={a.pending==="save"} watchIntent={a.watchIntent?.cardId===a.card!.card_id?(a.watchIntent.add?"add":"remove"):undefined} onWatch={canMutate?()=>void a.saveCard(a.card!):undefined} onEditTerms={()=>a.setSheet("preferences")}
             history={saleRead?(saleRead.reference||saleRead.pending||saleRead.error?saleHistory:<button type="button" className={s.secondary} onClick={()=>saleRead.onRead?.({history_grade:"Ungraded"})}>Check sold prices</button>):undefined}
             filters={listingFilters?.controls} marketChecks={channelStrip||undefined} summarySlot={manualEbay?setEbayComparisonSlot:undefined}
             savedOpen={reviewSaved} unchecked={sourcesNeedingReview.map(sourceName)}
-            notices={<>{busy&&<p role="status">Checking seller listings…</p>}{shopifyGap&&<div role="status"><p>Shopify’s offers aren’t in this list. {a.shopify.error||"The check didn’t finish."}</p><button type="button" className={s.secondary} disabled={!canMutate} onClick={readShopifyAgain}>Check Shopify again</button></div>}{shopifyEnabled&&a.shopify.notice&&<p role="status">{a.shopify.notice}</p>}{hasSandboxOffer&&!quoteReady&&<div><p role="status">Choose where to ship before getting an exact price.</p>{quoteDestination}</div>}</>}
+            notices={<>{busy&&<p role="status">Checking seller listings…</p>}{shopifyGap&&<div role="status" className={s.hubNotice}><p>Shopify’s offers aren’t in this list. {a.shopify.error||"The check didn’t finish."}</p><button type="button" className={s.secondary} disabled={!canMutate} onClick={readShopifyAgain}>Check Shopify again</button></div>}{shopifyEnabled&&canReadShopify&&!!liveShopify&&a.shopify.notice&&<p role="status">{a.shopify.notice}</p>}{hasSandboxOffer&&!quoteReady&&<div><p role="status">Choose where to ship before getting an exact price.</p>{quoteDestination}</div>}</>}
             quotable={hubQuotable} storeCheckout={shopifyBuyingEnabled}
             savedChoice={shopChoice||shopifyChoice?.error&&shopifyChoice.errorAction!=="select"?choiceView():undefined}
             onAskForwarder={shopifyBuyingEnabled&&canMutate&&a.thread?.id&&!a.shopify.hidden?offer=>void shopifyChoice.choose(offer):undefined}
