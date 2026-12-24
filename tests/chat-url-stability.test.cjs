@@ -123,13 +123,13 @@ test('opening a saved conversation reports restore state until its read settles'
   h.dispose();
 });
 
-test('explicit new chat keeps navigation readiness/cancellation and creates no business turn until asked',async()=>{
-  const h=harness('A');await h.settle();h.value.newChat();await h.settle();
-  assert.deepEqual(h.routerNavigations,['/creator/pokemon-collector/shopper']);assert.equal(h.value.ready,false);assert.equal(h.value.thread,null);
-  const before=h.requests.length;await h.value.send('blocked during real navigation');assert.equal(h.requests.length,before);
-  h.navigate(null);await h.settle();assert.equal(h.value.ready,true);assert.equal(h.value.restoringConversation,false);assert.equal(h.requests.filter(r=>r.operation==='chat-create').length,0);
+// Live 2026-12-24: asking the router for the empty page's address reloaded the whole page, 2 seconds before a word could be typed.
+test('explicit new chat is ready at once, loads nothing and creates no business turn until asked',async()=>{
+  const h=harness('A');await h.settle();const before=h.requests.length;h.value.newChat();await h.settle();
+  assert.deepEqual(h.routerNavigations,[]);assert.deepEqual(h.historyWrites,['/creator/pokemon-collector/shopper']);assert.equal(h.value.ready,true);assert.equal(h.value.thread,null);
+  h.echoHistory();await h.settle();assert.equal(h.requests.length,before);assert.equal(h.value.ready,true);assert.equal(h.value.restoringConversation,false);assert.equal(h.requests.filter(r=>r.operation==='chat-create').length,0);
   await h.value.send('pikacu card');await h.settle();assert.equal(h.value.thread.id,'new-1');assert.equal(h.requests.filter(r=>r.operation==='chat-send').length,1);
-  assert.equal(h.routerNavigations.length,1,'the later self-authored URL must not be another server navigation');
+  assert.deepEqual(h.routerNavigations,[],'the later self-authored URL must not be a server navigation');
   h.dispose();
 });
 
@@ -199,15 +199,16 @@ test('New Chat clears the visible composer immediately and keeps the next draft 
   assert.deepEqual(h.routerNavigations,[]);assert.deepEqual(h.historyWrites,[]);
   h.navigate('A');await h.settle();ui.update({});
   fill('A draft in the saved chat');byLabel('Start a new chat').onClick();await h.settle();ui.update({});
-  assert.equal(byLabel('Message Pot').value,'');assert.equal(byLabel('Message Pot').disabled,true);
-  assert.deepEqual(h.routerNavigations,['/creator/pokemon-collector/shopper']);
-  h.navigate(null);await h.settle();ui.update({});fill('New draft after opening the empty chat');
+  assert.equal(byLabel('Message Pot').value,'');assert.equal(!!byLabel('Message Pot').disabled,false,'ready at once');
+  assert.deepEqual(h.routerNavigations,[]);assert.deepEqual(h.historyWrites,['/creator/pokemon-collector/shopper']);
+  h.echoHistory();await h.settle();ui.update({});fill('New draft after opening the empty chat');
   assert.equal(!!byLabel('Message Pot').disabled,false);assert.equal(byLabel('Message Pot').value,'New draft after opening the empty chat');
 });
 
-test('explicit history resume still uses true navigation and loads only the requested thread',async()=>{
-  const h=harness('A');await h.settle();h.value.resume('B');assert.deepEqual(h.routerNavigations,['/creator/pokemon-collector/shopper?conversation=B']);
-  h.navigate('B');await h.settle();assert.equal(h.value.thread.id,'B');assert.equal(h.value.messages[0].text,'Conversation B');assert.deepEqual(h.historyWrites,[]);
+test('explicit history resume changes the address alone, signs in no second time and loads only the requested thread',async()=>{
+  const h=harness('A');await h.settle();h.value.resume('B');assert.deepEqual(h.routerNavigations,[]);assert.deepEqual(h.historyWrites,['/creator/pokemon-collector/shopper?conversation=B']);
+  const hold=h.holdNextRead();h.echoHistory();await h.settle();assert.equal(h.value.restoringConversation,true);assert.equal(h.value.thread,null,'the other chat is not shown under the new address');
+  hold.resolve();await h.settle();assert.equal(h.value.thread.id,'B');assert.equal(h.value.messages[0].text,'Conversation B');assert.equal(h.requests.filter(r=>r.operation==='bootstrap').length,1);
   h.dispose();
 });
 

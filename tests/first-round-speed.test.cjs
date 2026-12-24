@@ -91,3 +91,45 @@ test("Stop on a first check ends it in the chat it was making, and the page is r
     await page.say("Which Umbreon cards are popular?"); await page.settle(40); assert.equal(sent.filter(r => r.route === "chat-send").length, 1, "the next question goes out"); assert.doesNotMatch(page.text, /still settling/);
   } finally { slow.open(); page.close(); }
 });
+
+test("the message box is ready after sign-in, before the saved cards and the chat list arrive", async () => {
+  const lists = gate(), at = shop(route => /^(bookmark|chat)-list$/.test(route) ? lists.wait : null), {page} = at;
+  const box = () => page.find(n => n.type === "textarea")[0].props;
+  try {
+    await turns(page); assert.equal(!!box().disabled, false); page.say("Which Umbreon cards are popular?").catch(() => {}); await turns(page);
+    assert.match(page.browser.url, /conversation=/); assert.match(page.text, /Umbreon/); lists.open(); await page.settle(40);
+    await page.tap("Conversation history", {index: 0}); await page.settle(20); assert.match(page.text, /Which Umbreon cards are popular\?/, "the list that arrived late doesn't drop the new chat");
+  } finally { lists.open(); page.close(); }
+});
+
+test("an old chat shows when it arrives, not after the lists", async () => {
+  const first = shop(); await first.page.settle(); await first.page.say("Which Umbreon cards are popular?"); await first.page.settle(40);
+  const lists = gate(), kept = first.page.browser.keep(); first.page.close();
+  const answer = first.backend.fetch; first.backend.fetch = async (url, init) => { if (/(bookmark|chat)-list$/.test(url)) await lists.wait; return answer(url, init); };
+  const page = openShopper(first.backend, {persisted: kept});
+  try { await turns(page); assert.match(page.text, /Which Umbreon cards are popular\?/); assert.equal(!!page.find(n => n.type === "textarea")[0].props.disabled, false); }
+  finally { lists.open(); page.close(); }
+});
+
+test("saved cards that fail to load leave the page usable, say so, and Refresh reads them again", async () => {
+  let fail = true; const at = shop(route => route === "bookmark-list" && fail ? Promise.reject(Object.assign(Error("lost"), {name: "TypeError"})) : null), {page} = at;
+  try {
+    await page.settle(40); assert.equal(!!page.find(n => n.type === "textarea")[0].props.disabled, false);
+    const asked = () => at.sent.filter(r => r.route === "bookmark-list").length, before = asked(); fail = false;
+    const again = page.buttons(/Refresh conversation|Try again|Refresh$/).filter(b => !b.props.disabled); assert.ok(again.length, page.text.slice(-300));
+    await page.tap(/Refresh conversation|Try again|Refresh$/, {index: 0}); await page.settle(40); assert.ok(asked() > before);
+  } finally { page.close(); }
+});
+
+test("a chat opened from the Watchlist shows in the chat, and New chat is there at once: neither reloads the page", async () => {
+  const at = shop(), {page} = at;
+  try {
+    await page.settle(); await page.say("Which Umbreon cards are popular?"); await page.settle(40); const chat = page.browser.url;
+    const boots = () => at.sent.filter(r => r.route === "bootstrap").length;
+    page.tap("New chat", {index: 0}).catch(() => {}); page.renderer.flush(); await turns(page, 3); assert.equal(!!page.find(n => n.type === "textarea")[0].props.disabled, false); assert.doesNotMatch(page.browser.url, /conversation=/);
+    await page.settle(20); await page.tap("Watchlist", {index: 0}); await page.settle(20); await page.tap("Conversation history", {index: 0}); await page.settle(20);
+    await page.tap(/Which Umbreon cards are popular/, {index: 0}); await page.settle(40);
+    assert.equal(page.browser.url.replace(/#.*/, ""), chat); assert.ok(page.find(n => n.type === "textarea").length, "the chat's own view"); assert.match(page.text, /Which Umbreon cards are popular\?/);
+    assert.equal(boots(), 1); assert.equal(page.browser.reloads, 0);
+  } finally { page.close(); }
+});

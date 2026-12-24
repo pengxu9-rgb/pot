@@ -161,5 +161,5 @@ test('Watch on a card from an answer in this chat saves it from that answer, wit
   const after=h.requests.slice(before).map(r=>r.operation);
   assert.ok(!after.includes('chat-send'),'no second catalog turn: '+after.join(','));
   const add=h.requests.slice(before).find(r=>r.operation==='bookmark-add');
-  assert.deepEqual(JSON.parse(JSON.stringify(add.payload)),{conversation_id:'new-chat',message_id:'answer',card_id:CARD.card_id});
+  assert.deepEqual(JSON.parse(JSON.stringify(add.payload)),{conversation_id:h.value.thread.id,message_id:'answer',card_id:CARD.card_id});
 });

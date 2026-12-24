@@ -14,7 +14,7 @@ const pause=(signal?:AbortSignal)=>new Promise<void>(resolve=>{
   const timer=setTimeout(done,TURN_BUSY_PAUSE_MS);
   if(signal?.aborted)done();else signal?.addEventListener("abort",done,{once:true});
 });
-export default function useConversationCommerce(thread:Conversation|null,onConversation:(value:Conversation)=>void,onUnavailable:()=>void,onBusyChange?:(busy:boolean)=>void,allowTemporaryComparison=false, marketReadPreview=false) {
+export default function useConversationCommerce(thread:Conversation|null,onConversation:(value:Conversation)=>void,onUnavailable:(made?:string)=>void,onBusyChange?:(busy:boolean)=>void,allowTemporaryComparison=false, marketReadPreview=false) {
   const latest=useRef(thread),renderedId=useRef(thread?.id),generation=useRef(0);
   const queue=useRef<Promise<void>>(Promise.resolve()),needsSync=useRef<string|null>(null);
   const busyCount=useRef(0),temporaryComparison=useRef(false);
@@ -109,7 +109,8 @@ export default function useConversationCommerce(thread:Conversation|null,onConve
       if(dispatched&&!reconciled&&current()){
         try{await reconcile();}catch(unread){
           if(neverMade(unread)){needsSync.current=null;if(error&&typeof error==="object")Object.assign(error,{sellerResearchNotStarted:true});}
-          else if(current())callbacks.current.onUnavailable();
+          // A chat this check made may be there: the page gets its id, so Refresh opens it.
+          else if(current())callbacks.current.onUnavailable(latest.current?undefined:fresh||undefined);
         }
         // The server recorded this check and only its first read-back failed. When the retry above read the chat,
         // the page is in sync: keep the result instead of discarding a recorded check. If the retry failed too, the

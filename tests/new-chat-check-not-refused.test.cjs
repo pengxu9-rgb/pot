@@ -44,7 +44,7 @@ async function app({sidecar = async () => {}, slow = 3} = {}) {
     "./shopifyBuyingServer.cjs": {...require("../src/lib/pokemon/shopifyBuyingServer.cjs"), createService: options => require("../src/lib/pokemon/shopifyBuyingServer.cjs").createService({...options, isEnabled: () => true})},
     "./demoGuard.cjs": {previewOrigin: () => "http://127.0.0.1:3000", requestAllowed: () => true},
   });
-  const real = {...runtime, requestAllowed: () => true, demoCookieName: () => "session"};
+  const events = [], real = {...runtime, requestAllowed: () => true, demoCookieName: () => "session", recordDemoEvent: async event => { events.push(event); }};
   const service = real.demoRuntime(), session = await real.createDemoSession(service.directory);
   const next = {NextResponse: {json: (value, options) => new Response(JSON.stringify(value), options)}};
   const commerce = load("src/app/api/creator-agent/pokemon-collector/commerce/[operation]/route.ts", {"next/server": next, "@/lib/pokemon/demoRuntime": real,
@@ -60,7 +60,7 @@ async function app({sidecar = async () => {}, slow = 3} = {}) {
     return {status: response.status, body: await response.json()};
   };
   const ctx = {demoSession: session};
-  return {calls, service, rows, ctx,
+  return {calls, events, service, rows, ctx,
     chat: () => service.chats.create(ctx, {}), read: id => service.chats.get(ctx, {id}),
     research: (chat, request_id = randomUUID()) => post(commerce, {card_id: samples.research().card_id, query: "Pikachu SV2A 173/165", platforms: ["mercari"], conversation: {id: chat.id, version: chat.version, request_id, ...(chat.create ? {create: true} : {})}}, {operation: "research"}),
     savedChoice: chat => post(choice, {action: "current", conversation_id: chat.id})};
@@ -88,6 +88,7 @@ test("a first check makes its chat in the same save, and the marketplaces are as
   const answer = await a.research(chat); assert.equal(answer.status, 200, JSON.stringify(answer.body).slice(0, 120));
   assert.equal(asked, 0, "asked before the chat was saved"); assert.equal(a.calls.sidecar, 1);
   const saved = await a.read(chat.id); assert.equal(saved.busy, false); assert.equal(saved.messages.length, 1); assert.equal(saved.messages[0].status, "accepted"); assert.notEqual(saved.title, "New chat");
+  const [line] = a.events.filter(e => e.kind === "seller_check"); assert.deepEqual(Object.keys(line).sort(), ["begin_ms", "duration_ms", "finish_ms", "kind", "markets_ms", "operation"]); assert.ok(line.duration_ms >= line.finish_ms);
   // The same request again, or another check under that id: the chat stays as it is and nothing more is asked.
   const twice = await a.research(chat); assert.equal(twice.status, 409); assert.equal(twice.body.error, "chat_version_conflict"); assert.equal(a.calls.sidecar, 1);
   assert.equal((await a.read(chat.id)).version, saved.version);

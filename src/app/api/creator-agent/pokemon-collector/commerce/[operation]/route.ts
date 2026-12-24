@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
-import { demoRuntime, demoCookieName, validDemoSession, requestAllowed } from "@/lib/pokemon/demoRuntime";
+import { demoRuntime, demoCookieName, validDemoSession, requestAllowed, recordDemoEvent } from "@/lib/pokemon/demoRuntime";
 const { commerceConfiguration, validateCommerceRequest, validateCommerceResponse, validateCommerceMode,publicReadOperationAllowed } = require("@/lib/pokemon/commerceContract.cjs");
 const history=require("@/lib/pokemon/commerceHistory.cjs");
 const {runCommerce}=require("@/lib/pokemon/commerceRun.cjs");
@@ -245,6 +245,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ ope
       isOrder||localReadOnly||transientEbay?await invoke():await runCommerce({signal:req.signal,
       // Reading listings changes nothing, so it need not wait for the save. A choice or a handoff does.
       early:operation==="research",
+      onTiming:(times:object)=>{void recordDemoEvent({kind:"seller_check",operation,...times});},
       begin:(onAccepted?:(reservation:{event_id:string;started_at?:number})=>void)=>ownerTurn(deadline=>service.chats.beginCommerce({demoSession:session},{id:conversation.id,version:conversation.version,request_id:conversation.request_id,operation,request:payload,...(conversation.create?{create:true}:{})},{signal:req.signal,deadline,...(onAccepted?{onAccepted}:{})}),req.signal),
       finish:(reservation:{event_id:string},result:{response?:Record<string,unknown>;error?:string})=>{
         let budgetBinding:unknown;

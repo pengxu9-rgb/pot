@@ -100,7 +100,7 @@ test('when the retry fails too, nothing continues from the result: the page need
   await h.value.send('What makes this card rare?');await h.settle();
   assert.equal(h.requests.filter(r=>r.operation==='chat-send').length,0,'no stale-version turn');
   await h.value.refreshConversation();await h.settle(200);
-  assert.equal(h.value.ready,true);assert.equal(h.value.thread.version,3);
+  assert.equal(h.value.ready,true);assert.equal(h.value.thread.version,2,'Refresh opens the chat the check made');
   assert.equal(h.value.flow.error,'','Refresh clears its own instruction');assert.equal(h.value.error,'');
 });
 

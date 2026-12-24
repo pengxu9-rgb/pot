@@ -1,6 +1,6 @@
 "use client";
 import {useEffect,useRef,useState} from "react";
-import {useRouter,useSearchParams} from "next/navigation";
+import {useSearchParams} from "next/navigation";
 import {pokemonApi as api} from "../../pokemonClient";
 import useCommerceFlow from "../live/useCommerceFlow";
 import useShopifyCatalog from "./useShopifyCatalog";
@@ -27,7 +27,7 @@ type Sheet="offers"|"compare"|"preferences"|"saved"|"history"|"handoff"|"psa"|"c
 export type CatalogDraft={text:string;cards:Card[];product_urls:string[];grade:string;catalogOnly?:boolean;total?:number;relaxed?:string};
 const readQuotePreview=(payload:unknown,signal:AbortSignal)=>api<import("./DeliveredPricePreview").DeliveredPreview>("commerce/quote-preview",payload,signal);
 export default function useMobileAgent({selectedMarketSources,customGradeFilter,marketReadPreview=false,browsingBeta=false,readOnlyOffers=false,readOnlySources=["snkrdunk"],shopifyEnabled=false,shopifyBuyingEnabled=false,soldReferenceEnabled=false,manualMercariHandoff=false,bnsSandboxPreview=false}:{selectedMarketSources?:string[];customGradeFilter?:{selectPsaGrade:(grade:string)=>boolean;researchGrade?:string};marketReadPreview?:boolean;browsingBeta?:boolean;readOnlyOffers?:boolean;readOnlySources?:string[];shopifyEnabled?:boolean;shopifyBuyingEnabled?:boolean;soldReferenceEnabled?:boolean;manualMercariHandoff?:boolean;bnsSandboxPreview?:boolean}={}){
-  const router=useRouter(),params=useSearchParams(),desired=params.get("conversation");
+  const params=useSearchParams(),desired=params.get("conversation");
   const [transportPending,setTransportPending]=useState(false),[psaPending,setPsaPending]=useState(false),[ready,setReady]=useState(false),[error,setError]=useState(""),[pending,setPending]=useState(""),[thread,setThread]=useState<Conversation|null>(null),
     [history,setHistory]=useState<ConversationSummary[]>([]),[bookmarks,setBookmarks]=useState<Bookmark[]>([]),[bookmarksLoaded,setBookmarksLoaded]=useState(false),[bookmarkUnverified,setBookmarkUnverified]=useState(false),
     [draft,setDraft]=useState<CatalogDraft|null>(null),[card,setCard]=useState<Card|null>(null),[sheet,setSheet]=useState<Sheet>(null),[restoredResearchAnchor,setRestoredResearchAnchor]=useState(false),[certificate,setCertificate]=useState(""),[certificateOfferId,setCertificateOfferId]=useState(""),
@@ -39,7 +39,7 @@ export default function useMobileAgent({selectedMarketSources,customGradeFilter,
     [watchIntent,setWatchIntent]=useState<{cardId:string;add:boolean}|null>(null);
   const generation=useRef(0),refreshRead=useRef(0),flight=useRef<AbortController|null>(null),running=useRef(false),savedGradeSeen=useRef(""),lastLanguage=useRef("unknown"),researchUrlContext=useRef<{cardId:string;urls:string[]}|null>(null),threadRef=useRef(thread);threadRef.current=thread;
   const transportRunning=useRef(false);
-  const transport=useConversationCommerce(thread,adopt,()=>setReady(false),busy=>{transportRunning.current=busy;setTransportPending(busy);},readOnlyOffers&&bnsSandboxPreview,marketReadPreview);
+  const transport=useConversationCommerce(thread,adopt,(made?:string)=>{if(made&&!threadRef.current)adopt({...emptyThread(),id:made});setReady(false);},busy=>{transportRunning.current=busy;setTransportPending(busy);},readOnlyOffers&&bnsSandboxPreview,marketReadPreview);
   const [gradedOfferSearch,setGradedOfferSearch]=useState<{cardId:string;intent:GradedIntent}|null>(null);
   const [requestedMarkets,setRequestedMarkets]=useState<{cardId:string;sources:string[]}|null>(null);
   const enabledPrimary=readOnlyOffers?readOnlySources:["mercari","snkrdunk","ebay"];
@@ -162,15 +162,20 @@ export default function useMobileAgent({selectedMarketSources,customGradeFilter,
     if(desired?threadRef.current?.id===desired:ready&&!threadRef.current)return;
     const c=new AbortController(),mine=++generation.current;flight.current?.abort();flight.current=c;running.current=true;chatEpoch.current++;noting.current=null;
     setReady(false);setPending("");setError("");setThread(null);threadRef.current=null;clearCurrent();savedGradeSeen.current="";lastLanguage.current="unknown";setTypedBudget(null);flow.setGrade("");
+    let listed=false;
     void(async()=>{
       try{for(let attempt=0;;attempt++){
         // A failed attempt aborts its sibling reads so they stop contending for quota.
         const step=new AbortController(),stop=()=>step.abort();c.signal.addEventListener("abort",stop,{once:true});
         try{
-          const session=await api<{synthetic_demo?:boolean}>("bootstrap",{},step.signal);if(session.synthetic_demo)throw Error("This route requires a connected catalog session.");
-          const [saved,chats,current]=await Promise.all([api<Bookmark[]>("bookmark-list",{},step.signal),api<ConversationSummary[]>("chat-list",{},step.signal),desired?api<Conversation>("chat-get",{id:desired},step.signal):Promise.resolve(null)]);
+          if(!signedIn.current){const session=await api<{synthetic_demo?:boolean}>("bootstrap",{},step.signal);if(session.synthetic_demo)throw Error("This route requires a connected catalog session.");signedIn.current=true;}
           if(mine!==generation.current||c.signal.aborted)return;
-          setBookmarks(saved);setBookmarksLoaded(true);setBookmarkUnverified(false);setHistory(chats);setThread(current);threadRef.current=current;if(current){hydrate(current,true);setTypedBudget(current.shopper_request?.budget??null);}else{setBudget(null);setBudgetCurrency(null);setGradePreference("");flow.setCountry("HK");flow.setRegion("");}if(current&&(!browsingBeta||readOnlyOffers)){
+          // The saved cards and the chat list load beside the page, never in front of it: the message box waited a second
+          // for them, and a chat that had arrived stayed hidden (live 2026-12-24).
+          if(!listed){listed=true;void loadLists();}
+          const current=desired?await api<Conversation>("chat-get",{id:desired},step.signal):null;
+          if(mine!==generation.current||c.signal.aborted)return;
+          setThread(current);threadRef.current=current;if(current){hydrate(current,true);setTypedBudget(current.shopper_request?.budget??null);}else{setBudget(null);setBudgetCurrency(null);setGradePreference("");flow.setCountry("HK");flow.setRegion("");}if(current&&(!browsingBeta||readOnlyOffers)){
             const resume=shared.researchResumeContext(current);
             if(resume){
               try{
@@ -200,6 +205,22 @@ export default function useMobileAgent({selectedMarketSources,customGradeFilter,
   // Adopting an already-loaded conversation keeps the current check mounted.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   },[desired,boot]);
+  // signedIn: once per page; another chat opened in it needs no second sign-in. saves: how many cards were saved here.
+  const signedIn=useRef(false),listsMissing=useRef(false),left=useRef(false),saves=useRef(0);
+  async function loadLists(){
+    const before=saves.current;listsMissing.current=false;
+    // A failed attempt aborts its sibling read so they stop contending for quota.
+    try{for(let attempt=0;;attempt++){const step=new AbortController();try{
+      const [saved,chats]=await Promise.all([api<Bookmark[]>("bookmark-list",{},step.signal),api<ConversationSummary[]>("chat-list",{},step.signal)]);
+      if(left.current)return;
+      // A card saved or a chat answered on this page meanwhile is newer than these lists.
+      if(saves.current===before){setBookmarks(saved);setBookmarkUnverified(false);}
+      setBookmarksLoaded(true);setHistory(prev=>[...prev.filter(h=>!chats.some(row=>row.id===h.id&&row.updatedAt>=h.updatedAt)),...chats.filter(row=>!prev.some(h=>h.id===row.id&&h.updatedAt>row.updatedAt))].sort((a,b)=>b.updatedAt-a.updatedAt));
+      return;
+    }catch(e){step.abort();if(attempt+1>=BOOT_ATTEMPTS||(e as {code?:string})?.code!==BOOT_RETRY||left.current)throw e;await new Promise(resolve=>setTimeout(resolve,BOOT_BACKOFF_MS));}}}
+    catch(e){listsMissing.current=true;if(!left.current)setError(e instanceof Error?e.message:"Your saved cards and chats could not be loaded.");}
+  }
+  useEffect(()=>{left.current=false;return()=>{left.current=true;};},[]);
   useEffect(()=>()=>{generation.current++;chatEpoch.current++;flight.current?.abort();},[]);
   useEffect(()=>{setCertificate("");setCertificateOfferId("");if(sheet==="psa"||sheet==="certificate-evidence")setSheet(null);setCertificateEvidenceOffer(null);},[flow.bindingKey]); // eslint-disable-line react-hooks/exhaustive-deps
   // A busy conversation with nothing running here is a check still finishing on the server (after Stop, or after
@@ -229,6 +250,7 @@ export default function useMobileAgent({selectedMarketSources,customGradeFilter,
   }
   async function refreshConversation(){
     if(running.current)return;
+    if(listsMissing.current)void loadLists();
     const active=threadRef.current,mine=generation.current;
     // Without a conversation there is nothing to re-read: load the session again.
     if(!active){if(ready)setError("");else setBoot(n=>n+1);return;}
@@ -495,7 +517,7 @@ export default function useMobileAgent({selectedMarketSources,customGradeFilter,
       if(!existing&&!sourceMessage){const made=!active;active??=emptyThread();active=await api<Conversation>("chat-send",{id:active.id,version:active.version,text:"Inspect catalog record "+value.card_id,...(made?{create:true}:{})},signal);sent=true;sourceMessage=[...active.messages].reverse().find(m=>m.status==="accepted"&&m.cards?.some(c=>c.card_id===value.card_id))?.id;}
       if(!existing&&(!active||!sourceMessage))throw Error("The catalog agent could not confirm this record for saving.");
       const result=await changeBookmark({api,cardId:value.card_id,existingId:existing?.id,signal,payload:existing?{id:existing.id}:{conversation_id:active!.id,message_id:sourceMessage,card_id:value.card_id}});
-      if(!current())return;if(result.bookmarks){setBookmarks(result.bookmarks);setBookmarksLoaded(true);}setBookmarkUnverified(result.unverified);
+      if(!current())return;if(result.bookmarks){saves.current++;setBookmarks(result.bookmarks);setBookmarksLoaded(true);}setBookmarkUnverified(result.unverified);
       // A bookmark changes nothing in the chat. Only a chat-send made here did, and its answer is the current chat; the
       // extra chat read added about a second to every Watch (live walkthrough 2026-12-09).
       if(sent&&active)adopt(active);if(result.error)throw result.error;
@@ -514,16 +536,15 @@ export default function useMobileAgent({selectedMarketSources,customGradeFilter,
   function newChat(){
     if(running.current||flow.running.current||shopify.running.current||psaPending||transportRunning.current)return false;
     const previous=threadRef.current;
-    if(desired){running.current=true;setReady(false);}
     generation.current++;chatEpoch.current++;noting.current=null;flight.current?.abort();transport.invalidate?.();setThread(null);threadRef.current=null;
     clearCurrent();savedGradeSeen.current="";lastLanguage.current="unknown";setTypedBudget(null);flow.setGrade("");
     setBudget(null);setBudgetCurrency(null);setGradePreference("");flow.setCountry("HK");flow.setRegion("");setError("");setPending("");
-    if(desired)router.replace(ROOT,{scroll:false});
-    // A first answer can have written its address before Next delivers the search-param update.
-    else if(previous&&typeof window!=="undefined")window.history.replaceState(null,"",ROOT);
+    // The address alone (see adopt): asking the router for it reloaded the whole page, 2 seconds for an empty chat (live
+    // 2026-12-24). A first answer can have written its address before Next delivers the search-param update.
+    if((desired||previous)&&typeof window!=="undefined")window.history.replaceState(null,"",ROOT);
     return true;
   }
-  function resume(id:string){if(running.current||flow.running.current||shopify.running.current||psaPending||transportRunning.current)return;setSheet(null);if(id!==thread?.id)router.replace(ROOT+"?conversation="+encodeURIComponent(id),{scroll:false});}
+  function resume(id:string){if(running.current||flow.running.current||shopify.running.current||psaPending||transportRunning.current)return;setSheet(null);if(id!==thread?.id&&typeof window!=="undefined")window.history.replaceState(null,"",ROOT+"?conversation="+encodeURIComponent(id));}
   function toggleCompare(id:string){if(!canAct())return;setCompareIds(prev=>prev.includes(id)?prev.filter(v=>v!==id):prev.length<2?[...prev,id]:[prev[1],id]);}
   const messages=thread?.messages||[],cards=[...new Map([...messages.flatMap(m=>m.cards||[]),...(draft?.cards||[]),...bookmarks.map(b=>b.card),...(card?[card]:[])].map(c=>[c.card_id,c])).values()].slice(0,100),
     latestCatalogMessage=[...messages].reverse().find(m=>m.role==="assistant"&&!m.commerce&&!m.local&&m.status==="accepted"),feedback=thread?.workspace?.collecting_feedback||{};
