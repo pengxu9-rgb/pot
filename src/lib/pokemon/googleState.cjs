@@ -723,21 +723,27 @@ function createDurableState({
     active.get(owner)?.controller.abort();
     return { cancellation_requested: true };
   }
+  // A session's record only says when it ends, and nothing ends it sooner. Each request read it three to six times, one
+  // after another (two storage calls each, live 2026-12-24: about 35 ms): once a minute is enough.
+  const sessions = new Map(), SESSION_KNOWN_MS = 60000;
   async function validSession(id, deadline = Infinity) {
     if (!uuid(id)) return false;
     alive();
     deadline = Math.min(deadline, scope.getStore()?.deadline || Infinity);
     if (deadline <= now()) fail("state_timeout");
-    const record = await backend.read(
-      root + "sessions/" + hash(id) + ".json",
-      deadline,
-    );
-    return (
+    const name = hash(id);
+    if (sessions.get(name) > now()) return true;
+    const record = await backend.read(root + "sessions/" + name + ".json", deadline);
+    const valid = (
       !!record &&
       Number.isFinite(record.value.expiresAt) &&
       record.value.expiresAt > now() &&
       record.value.expiresAt <= config.expiresAt
     );
+    sessions.delete(name);
+    if (valid) sessions.set(name, Math.min(record.value.expiresAt, now() + SESSION_KNOWN_MS));
+    if (sessions.size > 512) sessions.delete(sessions.keys().next().value);
+    return valid;
   }
   async function createSession(deadline = Infinity, accountSession) {
     alive();
