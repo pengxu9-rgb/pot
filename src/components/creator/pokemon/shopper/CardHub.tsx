@@ -76,7 +76,8 @@ function routesFor(row:Row,{quotable,storeCheckout}:{quotable:boolean;storeCheck
   const list:RouteKind[]=[];
   if(quotable&&!setAside(row))list.push("forwarder");
   if(row.route.kind==="store"&&storeCheckout&&storeLink(row.offer))list.push("store");
-  if(listingLink(row.offer))list.push("link");
+  // The listing itself is always linked under the title, so beside a store checkout it is no second way to buy.
+  if(listingLink(row.offer)&&!list.includes("store"))list.push("link");
   return list;
 }
 
@@ -153,7 +154,7 @@ function OfferDetail({row,research,clock,quotable,storeCheckout,onBack,onQuote,o
       <legend>How you buy</legend>
       {routes.length?routes.map(kind=><label key={kind} className={s.routeOption} data-on={kind===route}>
         <input type="radio" name={`route-${row.id}`} checked={kind===route} onChange={()=>setPicked(kind)}/>
-        <span><strong>{kind==="link"&&setAside(row)?"See the listing ↗":kind==="link"&&row.offer.source.startsWith("ebay")?"Buy on eBay ↗":kind==="link"&&isShopify(row)?"View on the store ↗":ROUTE_TEXT[kind].title}</strong><small>{kind==="link"&&setAside(row)?asideNote(row):kind==="link"&&isShopify(row)?(checkout?"Opens the listing’s own page.":"Opens the listing’s own page. Pot has no checkout link for this one."):ROUTE_TEXT[kind].note(row)}</small></span>
+        <span><strong>{kind==="link"&&setAside(row)?"See the listing ↗":kind==="link"&&row.offer.source.startsWith("ebay")?"Buy on eBay ↗":kind==="link"&&isShopify(row)?"View on the store ↗":ROUTE_TEXT[kind].title}</strong><small>{kind==="link"&&setAside(row)?asideNote(row):kind==="link"&&isShopify(row)?"Opens the listing’s own page. Pot has no checkout link for this one.":ROUTE_TEXT[kind].note(row)}</small></span>
       </label>):<p className={s.fine}>This offer can’t be bought through Pot right now.</p>}
       {unquoted&&<p className={s.fine} role="note">{unquoted}</p>}
     </fieldset>

@@ -92,6 +92,17 @@ test("a slow listing read holds no turn: the saved choice is answered while it r
   open(); assert.equal((await research).status, 200);
 });
 
+test("a check's answer is saved although other requests arrive as it comes back", async () => {
+  let open; const held = new Promise(resolve => { open = resolve; });
+  const a = await app({sidecar: () => held}), chat = await a.chat(), other = await a.chat();
+  const research = a.research(chat);
+  while (!a.calls.sidecar) await wait(2);
+  const reads = [a.savedChoice(other), a.savedChoice(other), a.savedChoice(other)]; open(); reads.push(a.savedChoice(other));
+  assert.equal((await research).status, 200);
+  assert.deepEqual((await Promise.all(reads)).map(r => r.status), [200, 200, 200, 200]);
+  assert.equal((await a.read(chat.id)).messages[0].status, "accepted");
+});
+
 const OWNER = "c".repeat(64);
 test("a write that never got its turn says a turn is running, and never runs", async () => {
   let release, ran = 0; const held = new Promise(resolve => { release = resolve; });

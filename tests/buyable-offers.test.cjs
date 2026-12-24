@@ -108,6 +108,7 @@ test("an offer with a link opens the checkout itself; Orders keeps the listing's
   const left = [], offer = offerWith(`${SELLER}/cart/1:1?_gsid=x`), h = opened(offer, {onOutside: (o, platform, url) => left.push([o.offer_id, platform, url])}), page = text(h.html);
   assert.match(page, /Check out on the store ↗ Opens the store’s own checkout with one of this item\. Check there that it ships to you\./);
   assert.ok(h.html.includes(`href="${offer.shopify_catalog.checkout_url}"`)); assert.doesNotMatch(page, /Continue to store checkout|Buying options/);
+  assert.equal((page.match(/See listing/g) || []).length, 1); assert.doesNotMatch(page, /View on the store/, "one way to buy, and the listing under its title");
   const [link, ...more] = actions(h); assert.equal(more.length, 0);
   link.props.onClick(); assert.deepEqual(left, [["shopify:1", "Shopify", offer.url]]);
 });
