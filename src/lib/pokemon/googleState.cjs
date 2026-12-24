@@ -285,6 +285,15 @@ function createDurableState({
       for (const value of await inOrder(ids, (id) => read(owner, selected, id))) if (value) values.push(value);
       return values;
     }
+    // How many records there are, by their names alone: one storage call.
+    async function count(owner, selected) {
+      alive();
+      const held = scope.getStore();
+      if (!held || held.owner !== owner) fail("state_lease_lost");
+      const prefix = root + "owners/" + owner + "/" + selected + "/", keys = await backend.list(prefix, held.deadline);
+      if (held.readOnly) note(held, held.lists, prefix, [...keys].sort().join("\n"));
+      return keys.length;
+    }
     async function remove(owner, selected, id) {
       const held = await fence();
       if (held.owner !== owner) fail("state_lease_lost");
@@ -336,10 +345,11 @@ function createDurableState({
           put: (o, id, v) => write(o, kind, id, v),
           putCatalog: (o, id, v) => write(o, kind, id, v, {origin:"catalog",sources:["catalog"]}),
           list: (o) => list(o, kind),
+          count: (o) => count(o, kind),
           delete: (o, id) => remove(o, kind, id),
         }
       : {
-          get: read, put: write, list, delete: remove, listChatNavigation,
+          get: read, put: write, list, count, delete: remove, listChatNavigation,
           putCatalog: (o, selected, id, v) => {
             if (selected !== "bookmarks") fail("invalid_chat_request");
             return write(o, selected, id, v, {origin:"catalog",sources:["catalog"]});
