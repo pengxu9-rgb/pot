@@ -230,7 +230,7 @@ test('an exclusion after exact coordinates keeps the printing scope and asks for
   chat = await chats.send(ctx, {id: chat.id, version: chat.version, text: goal});
   assert.deepEqual(printingIds(chat.messages), ['ja:SV4A:348/190:holo']);
   chat = await chats.send(ctx, {id: chat.id, version: chat.version, text: 'Anything except Pikachu'});
-  assert.equal(chat.workspace.result.goal_question, goal);
+  assert.equal(chat.workspace.result.goal_question, 'Japanese ピカチュウ SV4A 348/190', 'asked for by the name the Japanese card prints');
   assert.equal(chat.workspace.result.status, 'followup_clarification_needed');
   assert.equal(chat.workspace.result.selection_allowed, false);
   assert.deepEqual(printingIds(chat.messages), []);

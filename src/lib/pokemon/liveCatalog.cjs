@@ -681,8 +681,9 @@ function createLiveCatalog({
       if (
         !payload ||
         Object.keys(payload).some(
-          (k) => !["q", "offset", "with_source_scans", "printing_lookup"].includes(k),
+          (k) => !["q", "offset", "with_source_scans", "printing_lookup", "near"].includes(k),
         ) ||
+        (payload.near !== undefined && (payload.near!==true || payload.printing_lookup!==true)) ||
         (payload.printing_lookup !== undefined && (payload.printing_lookup!==true || payload.with_source_scans!==undefined)) ||
         (payload.with_source_scans !== undefined &&
           typeof payload.with_source_scans !== "boolean") ||
@@ -696,11 +697,9 @@ function createLiveCatalog({
         fail("invalid_catalog_request");
       return bounded(async (s) => {
         const query=payload.q.trim().normalize("NFKC");
-        const {printingSearch,matchedPage}=require("./shopperCatalogPrinting.cjs");
+        const {printingSearch,matchedPage,speciesNames}=require("./shopperCatalogPrinting.cjs");
         const plan=payload.printing_lookup===true?printingSearch(query):null;
-        const wireQuery=plan?.query||query;
-        const filterPage=plan && (!plan.set||plan.filterPage);
-        const limit=filterPage?36:12,offset=filterPage?0:payload.offset;
+        const page=async (wireQuery,limit,offset)=>{
         const value = await read(
           "/catalog-search?q=" +
             encodeURIComponent(wireQuery) +
@@ -745,11 +744,31 @@ function createLiveCatalog({
           new Set(value.cards.map((c) => c.card_id)).size !== value.cards.length
         )
           fail("invalid_live_catalog_response");
-        return {
-          ...matchedPage(value,plan,query,payload.offset,limit),
-          backend: config.baseUrl,
-          data_source: "live_catalog",
+        return value;
         };
+        const served={backend: config.baseUrl, data_source: "live_catalog"};
+        const asTyped=async()=>{
+          const wireQuery=plan?.query||query,filterPage=plan&&plan.filterPage;
+          const limit=filterPage?36:12,offset=filterPage?0:payload.offset;
+          return {...matchedPage(await page(wireQuery,limit,offset),plan,query,payload.offset,limit),...served};
+        };
+        if(payload.printing_lookup!==true)return asTyped();
+        // A complete name, set code and number is asked as it is.
+        const first=plan?await asTyped():null;
+        if(first?.cards.length)return {...first,checked:true};
+        if(first&&payload.near!==true)return first;
+        // Else it is read as a shopper writes it. read: that was done. checked: every card carries what the question
+        // names, or `searched` says what the cards do carry (only for a caller that shows it: near).
+        const records=speciesNames(),heard=records.length?{read:true}:{};
+        const {findPrintings,plainQuestion}=require("./cardQuestion.cjs");
+        const found=await findPrintings(query,{records,near:payload.near===true,page:(q,limit)=>page(q,limit,0)});
+        // Before cards that carry only part of the question, the catalog's own answer to all of it ("shiny", "POP Series 8").
+        const typed=!found||found.searched?first||await asTyped():null;
+        if(found&&!typed?.cards.length)return {...found.value,query,total:found.cards.length,total_before_source_scan_filter:found.cards.length,offset:payload.offset,
+          cards:found.cards.slice(payload.offset,payload.offset+12),...heard,checked:true,...(found.searched?{searched:found.searched}:{}),...served};
+        const plain=typed.cards.length||payload.near!==true?"":plainQuestion(query,records);
+        if(!plain||plain.toLowerCase()===query.toLowerCase())return {...typed,...heard};
+        return {...await page(plain,12,payload.offset),query,...heard,...served};
       }, signal);
     },
     async card(id, signal) {

@@ -20,4 +20,6 @@ Offline tests that use the real shopper page the way a shopper does: type in the
 3. Undo your fix and confirm the journey fails on the assertion you meant. A journey that passes without the fix tests nothing.
 4. End every journey with `nothingUnscripted(backend)`. A new request the page starts making must be scripted on purpose.
 
+A journey about finding a card sets `realSearch: true` in `createCatalog`: the page's card search then goes through Pot's own catalog reader to `catalogPage`, which keeps the real catalog's rules (every word must match; a number with no set code beside it finds nothing). `backend.reads` lists what the catalog was asked.
+
 Prefer a journey over a test that matches source text with a regex: a journey fails when the behaviour breaks, wherever the code moves.

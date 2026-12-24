@@ -29,9 +29,9 @@ test('the chat keeps the shopper\'s own words; the catalog is asked without the 
   c=await h.chats.send(h.ctx,{id:c.id,version:c.version,text:'Japanese Charizard ex SV4A 349/190 PSA 10',grade_kept:true});
   assert.equal(c.messages[0].role,'user');assert.equal(c.messages[0].text,'Japanese Charizard ex SV4A 349/190 PSA 10');
   assert.ok(h.calls.length>0);assert.doesNotMatch(asked(h.calls),/PSA\s*10/i,'no grade reaches the catalog');
-  assert.match(asked(h.calls),/Charizard ex SV4A 349\/190/);
+  assert.match(asked(h.calls),/Japanese リザードンex SV4A 349\/190/,'a Japanese card is asked for by its Japanese name');
   assert.equal(c.messages.at(-1).role,'assistant');assert.equal(c.messages.at(-1).status,'accepted');
-  assert.equal(c.messages[0].catalogText,'Japanese Charizard ex SV4A 349/190','what the catalog was asked is kept for the next turn');
+  assert.equal(c.messages[0].catalogText,'Japanese リザードンex SV4A 349/190','what the catalog was asked is kept for the next turn');
   assert.equal(c.title,'Japanese Charizard ex SV4A 349/190 PSA 10');
 });
 test('a reply the catalog cannot use quotes the shopper\'s own words, grade included',async()=>{

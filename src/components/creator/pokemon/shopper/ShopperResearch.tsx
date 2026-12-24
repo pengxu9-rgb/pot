@@ -91,7 +91,7 @@ export default function ShopperResearch({filterControls,filtersActive,previousOf
       {error&&<p className={s.help} role="alert">{error} <button onClick={()=>void search(submitted)}>Retry search</button></p>}
       {result&&<p className={s.resultCount} role="status">{result.needs_set_code ? "Add the set code before the number." :
         result.total ? <>{result.total.toLocaleString()} {result.total===1?"printing":"printings"}</> :
-        <>No printings found for “{submitted}”. {/^\d+\/\d+$/.test(submitted)&&"Add a set code."}</>}</p>}
+        <>No printings found for “{submitted}”. {/^\d+\/\d+$/.test(submitted)&&"Check the number at the bottom of the card."}</>}</p>}
       <CurrentCards cards={artworkCards}><div className={s.grid}>{visible.map(card=>{
         const selected=chosen.some(c=>c.card_id===card.card_id);
         const expanded=inspected?.card_id===card.card_id;
