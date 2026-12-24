@@ -253,6 +253,21 @@ test("a price Pot has just read outlives a search that still has the old one, bu
   answer = newer({}); await h.value.check(card.card_id, "q"); await h.settle(); assert.equal(price(), offer.price_minor); h.value.adopt(later); await h.settle(); assert.equal(price(), 169999);
   answer = newer({availability: "sold_out"}); await h.value.check(card.card_id, "q"); await h.settle(); h.value.adopt(later); await h.settle(); assert.equal(price(), offer.price_minor);
   answer = newer({}); await h.value.check(card.card_id, "q"); await h.settle(); h.value.adopt({...later, fresh_until: new Date(Date.now() - 1).toISOString()}); await h.settle(); assert.equal(price(), offer.price_minor, "an old read");
+  // The shopper's own recheck of that one listing is an exact read too: the newer of the two stays.
+  const again = {...offer, price_minor: 155500, observed_at: new Date(Date.parse(offer.observed_at) + 2000).toISOString()};
+  answer = {...old, offers: [again]}; h.value.detail(h.value.research.offers.find(o => o.offer_id === offer.offer_id)); await h.settle(); assert.equal(price(), 155500);
+  h.value.adopt(later); await h.settle(); assert.equal(price(), 155500);
+});
+
+test("Refresh does not bring back the price Pot has just found changed", async () => {
+  const at = await atOffers(), {page} = at;
+  // Shopify's search still has the old price; the listing itself has the new one.
+  at.refuse = route => { at.products[0].variants[0].price.amount = route === "commerce/research" ? 132999 : 144999; return null; };
+  try {
+    await page.tap(FIRST); await page.tap("Ask Buy&Ship to buy it"); await page.settle(60); assert.match(page.hub, /\$1,449\.99/);
+    await page.tap("All offers"); const reads = at.reads; await page.tap("Refresh offers"); await page.settle(60); assert.equal(at.reads, reads + 1);
+    assert.ok(rows(page).some(label => /^Shopify offer, \$1,449\.99/.test(label))); assert.ok(!rows(page).some(label => FIRST.test(label)));
+  } finally { page.close(); }
 });
 
 test("prepared Buy&Ship details keep the place they were prepared for", async t => {
