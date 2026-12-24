@@ -24,6 +24,8 @@ export type ListingFilters={
 };
 export type WorkspaceProps={
   onMarketResearch:(card:Card,intent?:GradedIntent)=>void;listingFilters?:ListingFilters; offerCount?:number;
+  // A Back that only closes a sheet or an offer (backSteps.cjs): the page under it stays the one it was.
+  ownBack?:(event:Event)=>boolean;
   agent:Agent; cardHub?:boolean; watchlist?:ReactNode; conversation:ReactNode; dialog:ReactNode; resume:ReactNode;
   input:string; onInput:(text:string)=>void; onSubmit:(text:string)=>void; onStop:()=>void;
   busy:boolean; canAct:boolean; soldEnabled:boolean; canFindSellers:boolean; orderPartition:string|null; ebaySearch:boolean; ebayStandalonePage?:boolean;
@@ -31,7 +33,7 @@ export type WorkspaceProps={
 
 const { viewFromHash } = require("@/lib/pokemon/shopperSections.cjs") as {viewFromHash:(hash:string,cardHub:boolean)=>ShopperView};
 
-export default function PrivateWorkspace({onMarketResearch,listingFilters,offerCount,agent:a,cardHub=false,watchlist,conversation,dialog,resume,input,onInput,onSubmit,onStop,busy,canAct,soldEnabled,canFindSellers,orderPartition,ebaySearch,ebayStandalonePage=true}:WorkspaceProps) {
+export default function PrivateWorkspace({ownBack,onMarketResearch,listingFilters,offerCount,agent:a,cardHub=false,watchlist,conversation,dialog,resume,input,onInput,onSubmit,onStop,busy,canAct,soldEnabled,canFindSellers,orderPartition,ebaySearch,ebayStandalonePage=true}:WorkspaceProps) {
   const [view,setView]=useState<ShopperView>("chat"), [visitedResearch,setVisitedResearch]=useState(false);
   const labels:Record<string,string>={snkrdunk:"SNKRDUNK",mercari:"Mercari",shopify:"Shopify stores",ebay:"eBay US",ebay_us:"eBay US"};
   const markets=listingFilters?.marketSources?.map(id=>labels[id]||id) || [];
@@ -56,7 +58,10 @@ export default function PrivateWorkspace({onMarketResearch,listingFilters,offerC
   },[a.sheet,clearGraded]);
   const welcome=!turn&&a.ready&&!busy&&!a.error&&!a.thread?.busy&&!a.restoringConversation&&!a.messages.length&&!a.draft&&!a.notice&&!a.localTurn;
   useEffect(()=>{
-    function sync(){
+    function sync(event?:Event){
+      if(event?.type==="popstate"&&ownBack?.(event))return;
+      // Its address may already have been replaced by such a step.
+      if(event?.type==="hashchange"&&(event as HashChangeEvent).newURL!==window.location.href)return;
       const next=viewFromHash(window.location.hash,cardHub);
       if(next==="explorer"||next==="compare")setVisitedResearch(true);
       setView(next);
@@ -65,7 +70,7 @@ export default function PrivateWorkspace({onMarketResearch,listingFilters,offerC
     window.addEventListener("hashchange",sync);
     window.addEventListener("popstate",sync);
     return ()=>{window.removeEventListener("hashchange",sync);window.removeEventListener("popstate",sync);};
-  },[cardHub]);
+  },[cardHub,ownBack]);
   useEffect(()=>{
     const field=textarea.current;
     if(field){field.style.height="auto";field.style.height=Math.min(140,field.scrollHeight)+"px";}
