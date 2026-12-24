@@ -4,6 +4,7 @@ const {memory,gate,KEY,stateKey,uuid,identityRecord}=require('./helpers/ebay-mem
 const {withDeletionGuard,tombstone}=require('../src/lib/pokemon/ebayDeletionStore.cjs');
 const {identityHash}=require('../src/lib/pokemon/ebayDeletion.cjs');
 const {createDurableState}=require('../src/lib/pokemon/googleState.cjs');
+const {verifyNonEbaySeal}=require('../src/lib/pokemon/ebayStateProvenance.cjs');
 const {createConversationService}=require('../src/lib/pokemon/conversations.cjs');
 const {createBetaQuota}=require('../src/lib/pokemon/betaQuota.cjs');
 const samples=require('./commerceSamples.cjs');
@@ -37,14 +38,24 @@ test('D1 research context survives the guarded durable service and navigation; a
  const next=await chats.send(h.ctx,{id:r.id,version:restored.version,text:'Find a different catalog printing'});
  assert.equal(next.research_resume,undefined);assert.equal((await h.state.read(stateKey('chats',h.who,r.id))).value.researchResume,null);
 });
-test('a chat made by its first check, question or note passes the deletion guard and is kept as one made on its own',async()=>{
- const h=await harness(),chats=h.make(),request={card_id:CARD,query:'Pikachu SV2A 173/165 PSA 9',platforms:['mercari']},make=()=>({id:randomUUID(),version:0,create:true});
- const check=make(),begun=await chats.beginCommerce(h.ctx,{...check,request_id:randomUUID(),operation:'research',request});
- await chats.finishCommerce(h.ctx,{id:check.id,event_id:begun.event_id,operation:'research',request,response:samples.research()});
- assert.deepEqual((await chats.get(h.ctx,{id:check.id})).research_resume,{event_id:begun.event_id,card_id:CARD,grade_filter:'9'});
- const asked=make();await chats.send(h.ctx,{...asked,text:'Find a different catalog printing'}).catch(()=>{});assert.equal((await chats.get(h.ctx,{id:asked.id})).messages[0].text,'Find a different catalog printing');
- const noted=make(),kept=await chats.action(h.ctx,{...noted,action:{type:'note',kind:'lookup',text:'Pikachu under $50'}});assert.equal(kept.id,noted.id);assert.equal(kept.shopper_request.budget.minor,5000);
- assert.deepEqual((await chats.list(h.ctx,{})).map(row=>row.id).sort(),[check.id,asked.id].sort(),'an empty chat stays off the list, as before');
+// Review of pot#147: with one unrelated eBay deletion on record, only a chat signed as free of eBay data may be used, and a
+// chat is signed only from the moment it is empty. With no deletion on record none of this shows.
+test('with a deletion on record, a chat made by its first check, question or note is signed and stays usable',async()=>{
+ const request={card_id:CARD,query:'Pikachu SV2A 173/165 PSA 9',platforms:['mercari']},words=text=>[{id:randomUUID(),text}],make=()=>({id:randomUUID(),version:0,create:true});
+ const signed=async(h,id)=>{const key=stateKey('chats',h.who,id);assert.equal(verifyNonEbaySeal(key,(await h.state.read(key)).value,KEY),true,'signed');};
+ const check=async(h,chats,at,lookups)=>{const begun=await chats.beginCommerce(h.ctx,{...at,request_id:randomUUID(),operation:'research',request,...(lookups?{lookups}:{})});
+  await chats.finishCommerce(h.ctx,{id:at.id,event_id:begun.event_id,operation:'research',request,response:samples.research()});await signed(h,at.id);return chats.get(h.ctx,{id:at.id});};
+ const h=await harness(),chats=h.make();await tombstone(h.queue,identityRecord([identityHash('unrelated-user',KEY)],'unrelated-user-deletion'));
+ // Made by a check that carries a question; checked again with another; then a question of its own.
+ let chat=await check(h,chats,make(),words('Pikachu 173/165 PSA 9 under $50'));assert.deepEqual(chat.research_resume.card_id,CARD);assert.equal(chat.shopper_request.budget.minor,5000);assert.equal(chat.lookups_read.length,1);
+ chat=await check(h,chats,{id:chat.id,version:chat.version},words('Pikachu 173/165 under $70'));assert.equal(chat.shopper_request.budget.minor,7000);assert.equal(chat.lookups_read.length,2);
+ await chats.send(h.ctx,{id:chat.id,version:chat.version,text:'Find a different catalog printing',lookups:words('Pikachu 173/165 under $80')}).catch(()=>{});await signed(h,chat.id);
+ chat=await chats.get(h.ctx,{id:chat.id});await check(h,chats,{id:chat.id,version:chat.version});
+ // Made by a question, and by a note, each then checked.
+ const asked=make();await chats.send(h.ctx,{...asked,text:'Find a different catalog printing',lookups:words('Pikachu 173/165 PSA 10')}).catch(()=>{});await signed(h,asked.id);
+ let next=await chats.get(h.ctx,{id:asked.id});assert.equal(next.messages[0].text,'Find a different catalog printing');assert.equal(next.shopper_request.grade,'10');assert.equal(next.messages[0].lookups,undefined,'the record stays on the server');await check(h,chats,{id:next.id,version:next.version},words('Pikachu under $90'));
+ const noted=make();next=await chats.action(h.ctx,{...noted,action:{type:'note',kind:'lookup',text:'Pikachu under $50'}});await signed(h,noted.id);await check(h,chats,{id:next.id,version:next.version},words('Pikachu PSA 9'));
+ assert.equal((await chats.list(h.ctx,{})).filter(row=>row.unavailable).length,0);assert.equal((await chats.list(h.ctx,{})).length,3);
 });
 test('D1 private resume intent cannot escape through navigation or full get when its chat is quarantined',async()=>{
  const h=await harness(),r=await research(h),key=stateKey('chats',h.who,r.id),row=await h.state.read(key);
