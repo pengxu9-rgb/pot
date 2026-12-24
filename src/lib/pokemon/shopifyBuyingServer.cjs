@@ -147,10 +147,11 @@ function createService({authenticate,store,transaction,reading,getCard,readOffer
    await store.put(user,'shopify_choices',conversation,next);
    return {record:next,conversationVersion:doc.version,target:request.action==='select'?request:next,operation:next.operation_id};
   },options);
+  // Only reads: the last step below checks the same again under the lock, where it counts.
   const stillCurrent=()=>state(user,conversation,(doc,record)=>{
    if(record?.operation_id!==reservation.operation||record.version!==reservation.record.version||doc.version!==reservation.conversationVersion||Date.parse(record.operation_expires_at)<=now())fail('shopify_choice_version_conflict');
    return record;
-  },options);
+  },options,reading);
   try{
    const result=await fresh(reservation.target,options.signal);await stillCurrent();
    if(contract.BUYING_ACTIONS.includes(request.action))refuseSetAside(result.offer,reservation.target.card_id,now(),request.requested_grade);
