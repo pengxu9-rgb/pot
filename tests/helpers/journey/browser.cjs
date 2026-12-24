@@ -51,10 +51,13 @@ function createBrowser({url, fetch, renderer, persisted = {}, width = 390}) {
     if (!state?.__NA) { state = {...state, ...(entries[at].state?.__NA ? {__NA: true} : {})}; if (next) restore(next); }
     native[name](state, "", next);
   };
+  // Steps through the history still on their way: the page isn't settled before they land.
+  let moving = 0;
   const history = {
     get state() { return entries[at].state; }, get length() { return entries.length; },
     replaceState: wrapped("replaceState"), pushState: wrapped("pushState"),
-    go(by = 0) { win.setTimeout(() => {
+    go(by = 0) { moving++; win.setTimeout(() => {
+      moving--;
       if (!by || !entries[at + by]) return;
       const old = new URL(location.href); at += by; go(entries[at].url); arrived(old);
     }, 0); },
@@ -143,7 +146,7 @@ function createBrowser({url, fetch, renderer, persisted = {}, width = 390}) {
   }
   return {
     load: relative => load(path.join(ROOT, relative)), window: win, document: doc,
-    get url() { return location.href; }, get entries() { return entries; }, get at() { return at; }, get reloads() { return reloads; },
+    get url() { return location.href; }, get entries() { return entries; }, get at() { return at; }, get reloads() { return reloads; }, get moving() { return moving; },
     // A navigation that takes its time: Next's router.replace waits until this is called.
     holdNavigation() { hold = []; return () => { const waiting = hold; hold = null; for (const done of waiting) done(); }; },
     keep: () => ({url: location.href, entries, at, local: local.map, session: session.map}),

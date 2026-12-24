@@ -7,6 +7,7 @@ const {money} = require("@/lib/pokemon/mobileAgent.cjs");
 const {absoluteTime: time} = require("@/lib/pokemon/displayTime.cjs");
 const {rowLine} = require("@/lib/pokemon/offerRowText.cjs");
 const {cautions} = require("@/lib/pokemon/shopifyBuying.cjs");
+const BNS_COUNTRIES = [["HK", "Hong Kong"], ["US", "United States"]];
 
 // Why a saved listing doesn't continue here (see choicePanelView), and what the shopper can do about it.
 const SET_ASIDE_TEXT = {
@@ -28,7 +29,7 @@ function setAsideText(reason: keyof typeof SET_ASIDE_TEXT, expired: boolean, sav
   return (expired ? EXPIRED_SET_ASIDE_TEXT : SET_ASIDE_TEXT)[reason];
 }
 
-export default function ShopifyBuyingPaths({controller, disabled = false, filteredOut = null, savedCard = null, refreshable = false, justRead = false, listing = null, onAskAgain}: {
+export default function ShopifyBuyingPaths({controller, disabled = false, filteredOut = null, savedCard = null, refreshable = false, justRead = false, listing = null, onAskAgain, shipTo}: {
   controller: ShopifyChoiceController;
   disabled?: boolean;
   // Why the saved listing doesn't fit what the shopper is looking at (see choicePanelView): no buying path shows.
@@ -42,18 +43,30 @@ export default function ShopifyBuyingPaths({controller, disabled = false, filter
   // Inside an open offer (its Shopify variant id): only the Buy&Ship request for that listing shows. The offer already
   // shows the title, photos, price and store link. Live 2026-12-16: the whole panel sat on top of the open offer.
   listing?: string | null;
+  // Where the shopper asked to ship to: the Buy&Ship request starts there.
+  shipTo?: {country: string; state?: string};
   // With listing: ask for this listing again after Pot declined or couldn't read it.
   onAskAgain?: () => void;
 }) {
-  const {result, pending, error, hidden} = controller;
+  const {result, pending, hidden} = controller;
   // Hand-made controllers in older callers carry no assessment: treat that as not set aside.
   const setAside = controller.setAside || null;
   // After a reload, before any read: Pot doesn't know whether the listing still fits, so it offers only a refresh.
   const unread = controller.offerKnown === false && !setAside;
   const [path, setPath] = useState<"direct" | "bns" | null>(null);
-  const [country, setCountry] = useState("HK"), [state, setState] = useState("");
+  // Buy&Ship takes requests for these two only. Anywhere else, the shopper chooses, or doesn't: Pot doesn't pick for them.
+  const covered = !shipTo || BNS_COUNTRIES.some(([value]) => value === shipTo.country);
+  // Details already prepared keep the place they were prepared for: the offer closed and opened again showed them beside
+  // another place, and copying them then did nothing (review 2026-12-24).
+  const from = controller.result.bns?.handoff?.destination || (shipTo ? covered ? shipTo : {country: ""} : {country: "HK"});
+  const [country, setCountry] = useState<string>(from.country), [state, setState] = useState<string>(from.country === "US" ? from.state || "" : "");
   const [copyStatus, setCopyStatus] = useState("");
   const choice = result.choice, offer = result.offer;
+  // A request for another listing that Pot declined says nothing about this one; where it still blocks the panel, the
+  // panel says what it needs instead (review 2026-12-24). Every other message is about the saved listing, also when
+  // another tab has just changed which one that is.
+  const elsewhere = controller.errorAction === "select" && !!controller.errorListing && !!(listing || choice) && controller.errorListing !== (listing || choice?.variant_id);
+  const error = !controller.error ? "" : !elsewhere ? controller.error : controller.errorSettled ? "" : "Pot needs to read your saved listing again.";
   // An error the hook has moved past (the read-again has the server's version, or a choose Pot declined) leaves the
   // panel usable; any other error waits for Reopen saved listing. Hand-made controllers carry no errorSettled.
   const busy = disabled || !!pending || result.busy || hidden || !!error && !controller.errorSettled;
@@ -124,9 +137,10 @@ export default function ShopifyBuyingPaths({controller, disabled = false, filter
         </div>
       </details>;
   const request = <section className={s.pathDetail} aria-label="BNS proxy buying review"><h4>Use Buy&amp;Ship</h4><p>Confirm availability, price and delivery with Buy&amp;Ship.</p>
-        <div className={s.destination}><label>Deliver to<select aria-label="Shopify BNS destination" disabled={busy} value={country} onChange={event => {controller.release(); setCountry(event.target.value); setState("");}}>{[["HK", "Hong Kong"], ["US", "United States"]].map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
+        <div className={s.destination}><label>Deliver to<select aria-label="Shopify BNS destination" disabled={busy} value={country} onChange={event => {controller.release(); setCountry(event.target.value); setState("");}}>{!country && <option value="">Choose a place</option>}{BNS_COUNTRIES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
           {country === "US" && <label>US state<input aria-label="Shopify BNS US state" disabled={busy} maxLength={2} value={state} onChange={event => {controller.release(); setState(event.target.value.toUpperCase());}}/></label>}</div>
-        <button type="button" disabled={busy || confirmation || expired || country === "US" && !/^[A-Z]{2}$/.test(state)} onClick={() => controller.bns({country, ...(country === "US" ? {state} : {})})}>Prepare Buy&amp;Ship details</button>
+        {!covered && <p>Buy&amp;Ship takes requests for Hong Kong and the United States only. Choose one if you can receive the card there.</p>}
+        <button type="button" disabled={busy || confirmation || expired || !country || country === "US" && !/^[A-Z]{2}$/.test(state)} onClick={() => controller.bns({country, ...(country === "US" ? {state} : {})})}>Prepare Buy&amp;Ship details</button>
         {result.bns && <p role="status">{result.status === "bns_unavailable" ? "Buy&Ship is unavailable for this listing. " : ""}{result.bns.message}</p>}
         {!confirmation && result.bns?.status === "manual" && <div className={s.recheck}><strong>Copy details for Buy&amp;Ship</strong><p>Use these details to request your own quote. Check how many cards the listing includes.</p>
           {result.bns.handoff?.mode === "synthetic_fixture" ? <p>Simulation only. Outbound buying actions are unavailable.</p> : <><button type="button" disabled={busy || !offer} onClick={() => void copyPacket()}>Copy buying details</button>{result.bns.entry_url && <a className={s.continue} href={result.bns.entry_url} target="_blank" rel="noopener noreferrer" onClick={event => follow(event, "bns")}>{country === "US" ? "Open Buy&Ship Global website ↗" : "Open Buy&Ship request form ↗"}</a>}</>}

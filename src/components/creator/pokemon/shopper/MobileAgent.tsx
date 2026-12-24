@@ -91,9 +91,12 @@ export default function MobileAgent({Workspace,listingFilters,marketReadPreview=
   const choicePanel:{show:boolean;filteredOut:"other_card"|"filters"|"not_listed"|null;refreshable:boolean;justRead:boolean}=require("@/lib/pokemon/shopifyChoicePanel.cjs").choicePanelView({choice:shopChoice,cardId:a.card?.card_id,filtered:!!scope || !!listingFilters?.customized,
     showShopify:listingFilters?.showShopify!==false,offers:combined?.offers||[],matchingOffers,freshOffer:shopifyChoice?.lastRead||shopifyChoice?.result?.offer||null,freshIsRead:shopifyChoice?.lastReadSource==="read",freshJustRead:shopifyChoice?.lastReadSource==="server",inFilters,
     pending:shopifyChoice?.pending,error:shopifyChoice?.error,busy:shopifyChoice?.result?.busy});
+  // "Review selected Shopify offer" opens the list at that listing's panel.
+  const [reviewSaved,setReviewSaved]=useState(false);
+  useEffect(()=>{if(a.sheet!=="compare")setReviewSaved(false);},[a.sheet]);
   // One saved Shopify choice, one place at a time: the whole panel above a list, or its Buy&Ship request inside the open
   // offer it is for.
-  const choiceView=(offer?:import("@/lib/pokemon/commerceTypes").Offer)=>shopifyBuyingEnabled&&choicePanel.show?<ShopifyBuyingPaths controller={shopifyChoice} filteredOut={choicePanel.filteredOut} refreshable={choicePanel.refreshable} justRead={choicePanel.justRead} savedCard={savedCard} disabled={!!a.pending||!a.ready}
+  const choiceView=(offer?:import("@/lib/pokemon/commerceTypes").Offer)=>shopifyBuyingEnabled&&choicePanel.show?<ShopifyBuyingPaths key={"to:"+a.flow.country+a.flow.region} shipTo={{country:a.flow.country,state:a.flow.region}} controller={shopifyChoice} filteredOut={choicePanel.filteredOut} refreshable={choicePanel.refreshable} justRead={choicePanel.justRead} savedCard={savedCard} disabled={!!a.pending||!a.ready}
     {...(offer?{listing:offer.shopify_catalog?.variant_id,onAskAgain:()=>void shopifyChoice.choose(offer)}:{})}/>:null;
   const savedCard:string|null=choicePanel.filteredOut==="other_card"?require("@/lib/pokemon/shopifyChoicePanel.cjs").savedCardLabel(shopChoice,[...a.cards,...a.bookmarks.map(b=>b.card)],a.card):null;
   const filteredSelection=!!a.flow.chosen && ((!!listingFilters && !listingFilters.matches(a.flow.chosen)) || (!!scope && !matchingOffers.some(o=>o.offer_id===a.flow.chosen!.offer_id)));
@@ -134,12 +137,21 @@ export default function MobileAgent({Workspace,listingFilters,marketReadPreview=
   const arrival=useRef<{card:string;first:"shopify"|"primary"}|null>(null),primaryHere=!!a.card&&a.flow.research?.card_id===a.card.card_id,shopifyHere=!!a.card&&liveShopify?.card_id===a.card.card_id;
   if(!primaryHere&&!shopifyHere){if(!shopifyReleased)arrival.current=null;}else if(arrival.current?.card!==a.card!.card_id)arrival.current={card:a.card!.card_id,first:shopifyHere&&!primaryHere?"shopify":"primary"};
   const channelRows:any[]=comparisonChannels(f.research)?.rows||[];
-  // Reopening the card hub for the card already on screen. Closing the sheet clears the Shopify rows by design; read
-  // them again so the hub is whole (live walkthrough 2026-12-08: 21 offers became 4 until "Refresh Shopify").
-  function reopenCompare(){
-    a.setSheet("compare");
-    if(cardHub&&shopifyEnabled&&!a.shopify.research&&a.shopify.released?.reason==="closed")readShopifyAgain();
-  }
+  // Closing the sheet clears the Shopify rows by design. Whatever opens the card hub again, they are read again (for the
+  // card Pot last read them for; a page left and restored, or a refresh without Shopify, starts over), so the
+  // hub is whole (live 2026-12-08: 21 offers became 4; live 2026-12-24: 15 became 7 from "View listings", as only the
+  // card's own button read them again, and two suspiciously cheap offers lost their warning and came first). At most once
+  // per opening, and never after a check in it: a check that failed is for the shopper to try again.
+  // checksBefore: how many had been started when it opened, counted by the hook itself, so a check answered before the
+  // page drew again still counts.
+  const checksBefore=useRef(0),hubOpen=cardHub&&shopifyEnabled&&a.sheet==="compare"&&!!a.card,checksNow=():number=>a.shopify?.started?.()??0;
+  useEffect(()=>{
+    if(!hubOpen){checksBefore.current=checksNow();return;}
+    if(checksNow()===checksBefore.current&&!a.shopify.research&&a.shopify.readFor?.()===a.card?.card_id&&canMutate&&canReadShopify&&!a.shopify.hidden)readShopifyAgain();
+  });
+  // Pot's exact read of the chosen listing replaces its search row, also in a list read again after it.
+  const readOffer=shopifyChoice?.result?.offer;
+  useEffect(()=>{if(readOffer)a.shopify?.adopt?.(readOffer);},[readOffer,a.shopify?.research,a.shopify?.adopt]);
   function readShopifyAgain(){if(a.card&&canMutate&&canReadShopify&&!a.shopify.hidden)void a.shopify.check(a.card.card_id,require("@/lib/pokemon/commerceChat.cjs").cardResearchQuery(a.card,(()=>{const g=requestedGrade(listingFilters,f.grade);return g?`PSA ${g}`:"";})()));}
   function channelState(source:string):{text:string;detail?:string;note?:string;tone?:"ok"|"warn"}{
     const row=channelRows.find(r=>r.source===source),seconds=row?.duration_ms!=null?` · ${(row.duration_ms/1000).toFixed(1)}s`:"",count=(n:number)=>`${n} ${n===1?"listing":"listings"}`;
@@ -214,7 +226,7 @@ export default function MobileAgent({Workspace,listingFilters,marketReadPreview=
       {current&&feedbackAllowed&&<div className={s.cardActions}><button disabled={!canMutate} onClick={()=>void a.catalogAction({type:"feedback",card_id:card.card_id,reaction:"like"})}>More like this</button><button disabled={!canMutate} onClick={()=>void a.catalogAction({type:"feedback",card_id:card.card_id,reaction:"dismiss"})}>Dismiss</button><label><input type="checkbox" checked={a.compareIds.includes(card.card_id)} disabled={!canMutate} onChange={()=>a.toggleCompare(card.card_id)}/>Compare card</label></div>}
       {current&&message?.selectionAllowed&&!blockers.length&&<button className={s.catalogTarget} disabled={!canMutate||a.thread?.target?.card_id===card.card_id} onClick={()=>void a.catalogAction({type:"select",card_id:card.card_id})}>{a.thread?.target?.card_id===card.card_id?"Current catalog target":"Set catalog target"}</button>}
       {browsingBeta&&!readOnlyOffers&&<button className={s.secondary+" "+s.sellerAccess} disabled={busy} onClick={()=>a.setSheet("offers")}><Columns2 size={16}/>Why seller offers are off</button>}
-      {(!browsingBeta||readOnlyOffers)&&<button className={s.compareButton} disabled={sameAnchor?busy:!canMutate} onClick={()=>sameAnchor?reopenCompare():void researchSellerListings(card)}><Columns2 size={16}/>Compare buying options<ArrowRight size={16}/></button>}
+      {(!browsingBeta||readOnlyOffers)&&<button className={s.compareButton} disabled={sameAnchor?busy:!canMutate} onClick={()=>sameAnchor?a.setSheet("compare"):void researchSellerListings(card)}><Columns2 size={16}/>Compare buying options<ArrowRight size={16}/></button>}
       {current&&!result?.recommendation&&!result?.discovery?.comparison&&<Link href={"/creator/pokemon-collector/card/"+encodeURIComponent(card.card_id)+(a.thread?"?conversation="+encodeURIComponent(a.thread.id):"")}>Open current catalog details and credits</Link>}
       {draft&&a.draft?.catalogOnly&&<Link href={"/creator/pokemon-collector/card/"+encodeURIComponent(card.card_id)}>Open catalog details and credits</Link>}
     </article>;
@@ -222,7 +234,7 @@ export default function MobileAgent({Workspace,listingFilters,marketReadPreview=
   function comparison(m:ChatMessage){if(!m.comparison)return null;return <section className={s.catalogComparison} aria-label="Catalog card comparison"><h3>Recorded card differences</h3><p>Catalog evidence only. No seller price or physical-copy comparison.</p>{(["left","right"] as const).map(side=>{const records:(Card&{variant:string})[]=comparisonRecords(m.comparison,side);return <div key={side}><h4>Option {side==="left"?"A":"B"}</h4>{records.map(record=><article key={record.card_id}><strong>{record.name}</strong><p>{record.set_code} · {record.language} · {record.collector_number}</p><p>Source version: {record.variant}. Physical edition unverified.</p><small>Rarity and illustrator are not supplied by this comparison.</small><button disabled={!canMutate||m.id!==a.latestCatalogMessage?.id||!!m.comparisonNeedsRefresh||!canChooseComparison(m.comparison,side,record.card_id)} onClick={()=>void a.catalogAction({type:"choose_comparison",side,card_id:record.card_id})}>Inspect this record</button></article>)}{!records.length&&<p>No usable catalog records supplied for this side. Refresh or refine the comparison.</p>}{m.comparison?.[side]?.records_truncated&&<p>Results truncated. Refine this side before choosing.</p>}</div>;})}<p>{m.comparison.artwork?.scope}</p><p>{m.comparison.next_question}</p>{m.comparisonNeedsRefresh&&<p>Preferences changed. Refresh the catalog comparison before choosing a side.</p>}</section>;}
   const conversation=<div ref={transcript} className={s.transcript} role="log" aria-label="Shopping conversation" aria-live="polite" onScroll={()=>{const el=transcript.current;if(el)follow.current=el.scrollHeight-el.scrollTop-el.clientHeight<100;}}>
         {!Workspace&&<div className={s.dayLabel}>YOUR NEXT FIND · PRIVATE AGENT CHAT</div>}
-        {shopifyBuyingEnabled&&shopifyChoice?.result?.choice&&<div className={s.evidenceNotice}><strong>Saved Shopify listing</strong><p>Check the latest price and photos before you choose.</p><button className={s.secondary} disabled={busy} onClick={()=>a.setSheet("compare")}>Review selected Shopify offer</button></div>}
+        {shopifyBuyingEnabled&&shopifyChoice?.result?.choice&&<div className={s.evidenceNotice}><strong>Saved Shopify listing</strong><p>Check the latest price and photos before you choose.</p><button className={s.secondary} disabled={busy} onClick={()=>{setReviewSaved(true);a.setSheet("compare");}}>Review selected Shopify offer</button></div>}
         {!a.ready&&!a.error&&!a.messages.length&&!a.draft&&<div className={s.evidenceNotice} role="status"><strong>{a.restoringConversation?"Opening your conversation…":"Connecting to Pot…"}</strong><p>{a.restoringConversation?"Loading your saved messages. You can continue here when they are ready.":"Loading your catalog session."}</p></div>}
         {!Workspace&&a.ready&&!busy&&!a.error&&!a.thread?.busy&&!a.restoringConversation&&!a.messages.length&&!a.draft&&<div className={s.welcome}><Avatar/><h2>What would you<br/>love to collect?</h2><p>Start with a character, artist, or an exact printing. {readOnlyOffers?"I’ll confirm the exact printing, then line up seller listings with their evidence.":browsingBeta?"I’ll explain recorded catalog evidence and help you save cards.":"I’ll explain the recorded evidence and help you review seller listings."}</p><button disabled={!canMutate} onClick={()=>void submit("Recommend Japanese Pikachu cards")}><Sparkles size={16}/>Recommend Japanese Pikachu cards<ArrowUpRight size={16}/></button>{(!browsingBeta||readOnlyOffers)&&<button disabled={!canMutate} onClick={()=>void submit(WELCOME_RESEARCH.text)}><Search size={16}/>{WELCOME_RESEARCH.label}<ArrowUpRight size={16}/></button>}<small>{readOnlyOffers?"Seller asks are not completed sales or an investment valuation. History is retained for 30 days.":browsingBeta?"Catalog records are not seller offers or investment valuations. History is retained for 30 days.":"Seller asks are not completed sales or an investment valuation."}</small></div>}
         {a.messages.map(m=><div key={m.id} className={m.role==="user"?s.userMessage:s.agentMessage}>
@@ -273,7 +285,11 @@ export default function MobileAgent({Workspace,listingFilters,marketReadPreview=
     }
     void a.prepareHandoff(id);
   }
-  const sourcesNeedingReview=requestedChannels.filter(source=>channelState(source).tone==="warn");
+  // Of the platforms the last check asked: only those the shopper still wants (review 2026-12-24).
+  const sourcesNeedingReview=requestedChannels.filter(source=>selectedSources.includes(source)&&channelState(source).tone==="warn");
+  // The stores a shopper can check out at are missing from the list: it says so where the offers are, not only in the
+  // folded list of platforms (review 2026-12-24: a failed Shopify check read as "no offers").
+  const shopifyGap=shopifyEnabled&&!busy&&!liveShopify&&checksNow()!==checksBefore.current&&sourcesNeedingReview.includes("shopify");
   const sourceChecks=useRef<HTMLDetailsElement>(null);
   function showSourceChecks(){
     const target=sourceChecks.current;
@@ -343,13 +359,14 @@ export default function MobileAgent({Workspace,listingFilters,marketReadPreview=
               {showNeedsCheck?"Hide":"Show"} {needsCheck.length} additional listings needing a language, quantity or currency check</button>}
             {showNeedsCheck && <p>Additional listings keep their seller currency. Their language, single-card quantity or USD price still needs checking.</p>}
           </section>}
-          {hub&&<CardHub onOpenOffer={close=>{closeOffer.current=close;setOfferOpen(!!close);}} identity={null} offers={matchingOffers} filterHidden={filterHidden} onShowAll={listingFilters?.showAll} research={f.research} cardId={a.card.card_id} clock={listingClock} certificateResults={f.certificateResults}
+          {hub&&<CardHub onOpenOffer={close=>{closeOffer.current=close;setOfferOpen(!!close);}} identity={null} offers={matchingOffers} known={combined?.offers} filterHidden={filterHidden} onShowAll={listingFilters?.showAll} research={f.research} cardId={a.card.card_id} clock={listingClock} certificateResults={f.certificateResults}
             requestedPsaGrade={requestedGrade(listingFilters,f.grade)} gradeLabel={listingFilters?.customGrade?listingFilters.researchGrade?`PSA ${listingFilters.researchGrade}`:"Your filter":f.grade?`PSA ${f.grade}`:"Any grade"}
             shipToLabel={shipToLabel+(f.country==="US"&&f.region?" · "+f.region:"")} budget={hubBudget} budgetLabel={hubBudget?money(hubBudget.minor,hubBudget.currency)+(chatLimitShown?" · this chat"+(savedLimit&&savedLimit.currency!==a.typedBudget!.currency?" · saved "+money(savedLimit.minor,savedLimit.currency)+" also applies":""):a.typedBudget?" · saved, lower than this chat’s":""):"Not set"}
             watching={a.bookmarks.some(b=>b.card.card_id===a.card!.card_id)} watchPending={a.pending==="save"} watchIntent={a.watchIntent?.cardId===a.card!.card_id?(a.watchIntent.add?"add":"remove"):undefined} onWatch={canMutate?()=>void a.saveCard(a.card!):undefined} onEditTerms={()=>a.setSheet("preferences")}
             history={saleRead?(saleRead.reference||saleRead.pending||saleRead.error?saleHistory:<button type="button" className={s.secondary} onClick={()=>saleRead.onRead?.({history_grade:"Ungraded"})}>Check sold prices</button>):undefined}
             filters={listingFilters?.controls} marketChecks={channelStrip||undefined} summarySlot={manualEbay?setEbayComparisonSlot:undefined}
-            notices={<>{busy&&<p role="status">Checking seller listings…</p>}{hasSandboxOffer&&!quoteReady&&<div><p role="status">Choose where to ship before getting an exact price.</p>{quoteDestination}</div>}</>}
+            savedOpen={reviewSaved} unchecked={sourcesNeedingReview.map(sourceName)}
+            notices={<>{busy&&<p role="status">Checking seller listings…</p>}{shopifyGap&&<div role="status" className={s.hubNotice}><p>Shopify’s offers aren’t in this list. {a.shopify.error||"The check didn’t finish."}</p><button type="button" className={s.secondary} disabled={!canMutate} onClick={readShopifyAgain}>Check Shopify again</button></div>}{shopifyEnabled&&canReadShopify&&!!liveShopify&&a.shopify.notice&&<p role="status">{a.shopify.notice}</p>}{hasSandboxOffer&&!quoteReady&&<div><p role="status">Choose where to ship before getting an exact price.</p>{quoteDestination}</div>}</>}
             quotable={hubQuotable} storeCheckout={shopifyBuyingEnabled}
             savedChoice={shopChoice||shopifyChoice?.error&&shopifyChoice.errorAction!=="select"?choiceView():undefined}
             onAskForwarder={shopifyBuyingEnabled&&canMutate&&a.thread?.id&&!a.shopify.hidden?offer=>void shopifyChoice.choose(offer):undefined}

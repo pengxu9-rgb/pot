@@ -8,6 +8,7 @@ const {cardHubOffers,hubHeadline,hubBuyLine,unquotedReason}=require("@/lib/pokem
 const {purchaseDestination}=require("@/lib/pokemon/purchaseLink.cjs");
 const {photosAllowed}=require("@/lib/pokemon/sourceReadiness.cjs");
 const {offerEvidence}=require("@/lib/pokemon/offerEvidence.cjs");
+const {disclosures}=require("@/lib/pokemon/shopifyBuying.cjs");
 
 type Money={minor:number;currency:string;label:string};
 type Row={id:string;offer:Offer;section:string;platform:string;seller:string;price:Money|null;estimate:(Money&{note:string;siteNote:string})|null;
@@ -18,7 +19,8 @@ type RouteKind=Row["route"]["kind"];
 
 export type CardHubProps={
   identity:ReactNode;
-  offers:Offer[];research?:Research|null;cardId:string;clock:number;
+  // known: every offer Pot has for the card, also those outside the filters, so an open one stays open.
+  offers:Offer[];known?:Offer[];research?:Research|null;cardId:string;clock:number;
   certificateResults?:Record<string,PsaVerification>;requestedPsaGrade:string;
   gradeLabel:string;shipToLabel:string;budget:Budget;budgetLabel:string;
   watching:boolean;onWatch?:()=>void;onEditTerms?:()=>void;
@@ -40,6 +42,10 @@ export type CardHubProps={
   onAskForwarder?:(offer:Offer)=>void;forwarderPanel?:(offer:Offer,asked:boolean)=>ReactNode;
   // The saved Shopify listing, folded above the list. An open offer never shows it.
   savedChoice?:ReactNode;
+  // Opened to review that listing: its panel starts open.
+  savedOpen?:boolean;
+  // Platforms asked for whose check gave no answer, by name: an empty list says so.
+  unchecked?:string[];
   deliveryPreview?:(offer:Offer)=>ReactNode;
   busy:boolean;recheckRequired?:boolean;onRefresh?:()=>void;
   // Called with the list once a check settles, so the Watchlist can keep the last price seen.
@@ -53,9 +59,10 @@ export type CardHubProps={
   quotePanel?:(offer:Offer,back:()=>void)=>{node:ReactNode;exact:boolean}|null;
 };
 
-const ROUTE_TEXT:Record<RouteKind,{title:string;note:(row:Row)=>string}>={
+const ROUTE_TEXT:Record<RouteKind,{title:string;note:(row:Row,shipTo:string)=>string}>={
   forwarder:{title:"Buy&Ship buys it for you",note:row=>`Buy&Ship buys from ${row.platform} and ships to you.`},
-  store:{title:"Check out on the store ↗",note:()=>"Opens the store’s own checkout with one of this item. Check there that it ships to you."},
+  store:{title:"Check out on the store ↗",// Pot asks Shopify for stores that ship to the United States (shopifyCatalogServer.cjs), wherever the shopper is.
+    note:(_row,shipTo)=>`Opens the store’s own checkout with one of this item. ${shipTo.startsWith("United States")?"Check there that it ships to you.":`Check there that it ships to ${shipTo}: Pot only looks for stores that ship to the United States.`}`},
   link:{title:"Buy on the listing’s site ↗",note:row=>`You finish on ${row.platform}. Pot can’t see orders placed there.`},
 };
 
@@ -128,6 +135,8 @@ function OfferDetail({row,research,clock,quotable,storeCheckout,onBack,onQuote,o
   const grade=row.offer.grade;
   const gradeText=grade?.kind==="slab"&&grade.company&&grade.value?`${grade.company} ${grade.value} · seller claim`:grade?.kind==="raw"?"Ungraded":"Grade not reported";
   const cert=row.offer.certificate_number_claim||row.offer.certificate?.number_claim;
+  // Said right above the way to pay, not only in the saved listing's panel (review 2026-12-24).
+  const said:string[]=disclosures(row.offer),stock=!!row.offer.shopify_catalog?.stock_photo_disclosed;
   return <section className={s.detail} aria-label={`${row.platform} offer`}>
     <button type="button" className={s.back} onClick={onBack}><ArrowLeft size={16} aria-hidden="true"/>All offers</button>
     {/* Wide screens: the listing on the left, how to buy and the price on the right. Live walkthrough (2026-12-09): the
@@ -150,7 +159,7 @@ function OfferDetail({row,research,clock,quotable,storeCheckout,onBack,onQuote,o
       {/* Walkthrough 4 (2026-12-09): the slab photo showed a readable certificate while this said "Not in the listing".
           Pot reads the seller's text, not the photos. Only a slab claim points at a slab: walkthrough 5 showed an ungraded
           "Condition: A-" copy told to look for one. */}
-      <div><dt>PSA certificate</dt><dd>{cert?`#${cert} · not checked`:photos.length&&grade?.kind==="slab"?"Not in the seller’s text · it may be on the slab in the photos":"Not in the seller’s text"}</dd></div>
+      <div><dt>PSA certificate</dt><dd>{cert?`#${cert} · ${row.offer.shopify_catalog?.certificate_varies?"the store says it may differ":"not checked"}`:photos.length&&!stock&&grade?.kind==="slab"?"Not in the seller’s text · it may be on the slab in the photos":"Not in the seller’s text"}</dd></div>
     </dl>
     </div><div className={s.detailBuy}>
 
@@ -158,7 +167,7 @@ function OfferDetail({row,research,clock,quotable,storeCheckout,onBack,onQuote,o
       <legend>How you buy</legend>
       {routes.length?routes.map(kind=><label key={kind} className={s.routeOption} data-on={kind===route}>
         <input type="radio" name={`route-${row.id}`} checked={kind===route} onChange={()=>setPicked(kind)}/>
-        <span><strong>{kind==="link"&&setAside(row)?"See the listing ↗":kind==="link"&&row.offer.source.startsWith("ebay")?"Buy on eBay ↗":kind==="link"&&isShopify(row)?"View on the store ↗":ROUTE_TEXT[kind].title}</strong><small>{kind==="link"&&setAside(row)?asideNote(row):kind==="link"&&isShopify(row)?(checkout?"Opens the listing’s own page.":"Opens the listing’s own page. Pot has no checkout link for this one."):ROUTE_TEXT[kind].note(row)}</small></span>
+        <span><strong>{kind==="link"&&setAside(row)?"See the listing ↗":kind==="link"&&row.offer.source.startsWith("ebay")?"Buy on eBay ↗":kind==="link"&&isShopify(row)?"View on the store ↗":ROUTE_TEXT[kind].title}</strong><small>{kind==="link"&&setAside(row)?asideNote(row):kind==="link"&&isShopify(row)?(checkout?"Opens the listing’s own page.":"Opens the listing’s own page. Pot has no checkout link for this one."):ROUTE_TEXT[kind].note(row,shipToLabel)}</small></span>
       </label>):<p className={s.fine}>This offer can’t be bought through Pot right now.</p>}
       {unquoted&&<p className={s.fine} role="note">{unquoted}</p>}
     </fieldset>
@@ -181,6 +190,7 @@ function OfferDetail({row,research,clock,quotable,storeCheckout,onBack,onQuote,o
         <button type="button" className={s.primary} disabled={busy||!onQuote} onClick={()=>onQuote?.(row.id)}>Get exact price</button>
         <p className={s.fine}>Buy&amp;Ship answers in about 20 to 45 seconds. The exact price holds about 15 minutes and includes every fee you pay.</p>
       </>}
+      {route!=="forwarder"&&said.map(text=><p key={text} className={s.match} data-tone="check">{text}</p>)}
       {route==="store"&&checkout&&<>
         {/* Orders keeps the listing's page, not the one-use checkout link. */}
         <a className={s.primary} href={checkout} target="_blank" rel="noopener noreferrer" onClick={()=>onOutside?.(row.offer,row.platform,row.offer.url)}>Check out on the store<ArrowUpRight size={15} aria-hidden="true"/></a>
@@ -202,12 +212,19 @@ function OfferDetail({row,research,clock,quotable,storeCheckout,onBack,onQuote,o
 export default function CardHub(p:CardHubProps){
   const [openId,setOpenId]=useState<string|null>(null);
   const [showOther,setShowOther]=useState(false);
+  // Open when the shopper came to review it; from then on only they open or close it.
+  const [savedShown,setSavedShown]=useState(!!p.savedOpen);
   const adding=p.watchIntent?p.watchIntent==="add":!p.watching;
   const settling=!!p.watchPending&&(p.watchIntent?(adding?!p.watching:p.watching):true);
-  const list=cardHubOffers(p.offers,{cardId:p.cardId,clock:p.clock,certificateResults:p.certificateResults||{},
-    requestedPsaGrade:p.requestedPsaGrade,budget:p.budget,quotable:p.quotable,storeCheckout:p.storeCheckout});
+  const terms={cardId:p.cardId,clock:p.clock,certificateResults:p.certificateResults||{},
+    requestedPsaGrade:p.requestedPsaGrade,budget:p.budget,quotable:p.quotable,storeCheckout:p.storeCheckout};
+  const list=cardHubOffers(p.offers,terms);
   const all:Row[]=[...list.exact,...list.check,...list.other];
-  const open=openId?all.find(r=>r.id===openId):undefined;
+  // An open offer stays open when Pot's newer read of it no longer fits the search: a price that rose past the budget
+  // closed it under the shopper, without a word (review 2026-12-24).
+  // Built among the others, so a price far below them still says so.
+  const rowOf=(id:string):Row|undefined=>{const known=cardHubOffers(p.known||[],terms);return [...known.exact,...known.check,...known.other].find(r=>r.id===id);};
+  const open=openId?all.find(r=>r.id===openId)||rowOf(openId):undefined;
   const cheapestId=list.cheapest?.id;
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(()=>{p.onOpenOffer?.(open?()=>setOpenId(null):null);return ()=>p.onOpenOffer?.(null);},[open?.id]);
@@ -247,7 +264,7 @@ export default function CardHub(p:CardHubProps){
       <h3 id="card-hub-offers">{list.total} {list.total===1?"offer":"offers"}</h3>
       <p className={s.headline}>{!list.total&&p.filterHidden?`Your filters hide all ${p.filterHidden} offers.`:hubHeadline(list,p.budget)}</p>
       {buyLine&&<p className={s.buyLine}>{buyLine}</p>}
-      {p.savedChoice&&<details className={s.disclosure} open={!list.total||undefined}><summary>Your saved Shopify listing</summary>{p.savedChoice}</details>}
+      {p.savedChoice&&<details className={s.disclosure} open={savedShown} onToggle={e=>setSavedShown(e.currentTarget.open)}><summary>Your saved Shopify listing</summary>{p.savedChoice}</details>}
       {p.summarySlot&&<div ref={p.summarySlot} className={s.summary}/>}
       {list.currencies.length>1&&<p className={s.fine}>Prices are shown in each seller’s currency and ranked within it. <MapPin size={12} aria-hidden="true"/> Delivered totals come with the exact price.</p>}
       {/* Pot reads a few SNKRDUNK copies per check, in the order the product page lists them, not the cheapest first.
@@ -266,7 +283,7 @@ export default function CardHub(p:CardHubProps){
         {showOther&&<ul className={s.rows}>{list.other.map((r:Row)=><OfferRow key={r.id} row={r} onOpen={()=>setOpenId(r.id)}/>)}</ul>}
       </>}
       {!list.total&&!!p.filterHidden&&<div className={s.empty}><p>Nothing here matches the platforms and grades you chose.</p>{p.onShowAll&&<button type="button" className={s.secondary} onClick={p.onShowAll}>Show all platforms and grades</button>}</div>}
-      {!list.total&&!p.filterHidden&&<div className={s.empty}><p>No offers yet for this card.</p>{p.onRefresh&&<button type="button" className={s.secondary} disabled={p.busy} onClick={p.onRefresh}>Check offers</button>}</div>}
+      {!list.total&&!p.filterHidden&&<div className={s.empty}><p>{!p.busy&&p.unchecked?.length?`Pot couldn’t check ${p.unchecked.join(", ")}, so there may be offers it hasn’t seen.`:"No offers yet for this card."}</p>{p.onRefresh&&<button type="button" className={s.secondary} disabled={p.busy} onClick={p.onRefresh}>Check offers</button>}</div>}
       {p.marketChecks&&<details className={s.disclosure}><summary>Which platforms were checked</summary>{p.marketChecks}</details>}
     </section>
   </div></div>;

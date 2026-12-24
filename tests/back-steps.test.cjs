@@ -82,7 +82,7 @@ test("a check from the Watchlist makes its chat under the open list: Back keeps 
   } finally { page.close(); }
 });
 
-test("a chat made under the open list on the start page is still there after Back", async () => {
+test("Back from a list opened on the start page keeps the chat", async () => {
   const at = shop({slowChat: 40}), {page} = at;
   try {
     await page.settle(); await page.tap("Seller offers", {index: 0}); await page.settle(20);

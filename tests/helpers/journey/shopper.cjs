@@ -32,7 +32,7 @@ function openShopper(backend, {flags = LIVE_FLAGS, persisted, url = PAGE} = {}) 
       for (let i = 0; i < 4000; i++) {
         await tick();
         if (renderer.dirty) { renderer.flush(); quiet = 0; continue; }
-        if (inFlight) { quiet = 0; await pause(1); continue; }
+        if (inFlight || browser.moving) { quiet = 0; await pause(1); continue; }
         if (++quiet > 6 && Date.now() >= end) break;
         if (quiet > 6) await pause(5);
       }

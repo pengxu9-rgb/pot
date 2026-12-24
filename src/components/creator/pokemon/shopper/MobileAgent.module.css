@@ -486,3 +486,5 @@
   :global([data-pot-shopper]) .sheet.comparisonSheet {inset:auto 0 0;height:94dvh}
   :global([data-pot-shopper]) .comparisonSheet .sheetContent {flex:1}
 }
+/* A message above the offer list, with its own button. */
+.hubNotice{display:flex;flex-direction:column;gap:10px;font-size:13px;line-height:1.5}.hubNotice p{margin:0}
