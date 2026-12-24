@@ -62,7 +62,7 @@ async function app({sidecar = async () => {}, slow = 3} = {}) {
   const ctx = {demoSession: session};
   return {calls, events, service, rows, ctx, post: (operation, payload) => post(commerce, payload, {operation}),
     chat: () => service.chats.create(ctx, {}), read: id => service.chats.get(ctx, {id}),
-    research: (chat, request_id = randomUUID()) => post(commerce, {card_id: samples.research().card_id, query: "Pikachu SV2A 173/165", platforms: ["mercari"], conversation: {id: chat.id, version: chat.version, request_id, ...(chat.create ? {create: true} : {})}}, {operation: "research"}),
+    research: (chat, request_id = randomUUID()) => post(commerce, {card_id: samples.research().card_id, query: "Pikachu SV2A 173/165", platforms: ["mercari"], conversation: {id: chat.id, version: chat.version, request_id, ...(chat.create ? {create: true} : {}), ...(chat.lookups ? {lookups: chat.lookups} : {})}}, {operation: "research"}),
     savedChoice: chat => post(choice, {action: "current", conversation_id: chat.id})};
 }
 
@@ -111,6 +111,12 @@ test("only reading listings starts before its save: a choice is saved first", as
 test("a first check with no room for its chat says so, so the page can compare without one", async () => {
   const a = await app(); let make = 50; while (make--) { const chat = await a.chat(); await a.service.chats.beginCommerce(a.ctx, {id: chat.id, version: 0, request_id: randomUUID(), operation: "research", request: {card_id: samples.research().card_id, query: "Pikachu SV2A 173/165", platforms: ["mercari"]}}); }
   const answer = await a.research({id: randomUUID(), version: 0, create: true}); assert.equal(answer.status, 409); assert.equal(answer.body.error, "workspace_retention_limit"); assert.equal(a.calls.sidecar, 0);
+});
+test("an earlier question's words reach the chat through the check that carries them", async () => {
+  const a = await app(), chat = {id: randomUUID(), version: 0, create: true, lookups: ["Pikachu 173/165 PSA 9 under $50"]};
+  assert.equal((await a.research(chat)).status, 200); const {shopper_request: request} = await a.read(chat.id); assert.equal(request.grade, "9"); assert.equal(request.budget.minor, 5000);
+  const now = await a.read(chat.id); assert.equal((await a.research({id: chat.id, version: now.version, lookups: ["Pikachu 173/165 PSA 10"]})).status, 200); assert.equal((await a.read(chat.id)).shopper_request.grade, "10");
+  assert.equal((await a.research({id: chat.id, version: now.version + 2, lookups: [7]})).status, 400);
 });
 test("only a new chat's first check may name a chat that doesn't exist", async () => {
   const a = await app();

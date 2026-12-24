@@ -92,8 +92,43 @@ test("a question for the agent, a grade change and a Watch each take earlier que
       await page.settle(); await page.say(QUESTION); await page.settle(20); await act(page); await page.settle(40);
       const sent = at.sent.filter(r => /^chat-(send|action)$/.test(r.route)); assert.equal(sent[0].route, route); assert.deepEqual(sent[0].payload.lookups, [QUESTION]); assert.equal(sent[0].payload.create, true);
       assert.equal(sent.slice(1).some(r => r.payload.lookups), false, "once"); const chat = await at.backend.chats.get(at.backend.owner, {id: sent[0].payload.id}); assert.equal(chat.shopper_request.budget.minor, 150000); assert.equal(chat.shopper_request.grade, act.toString().includes("instead") ? "10" : "9");
+      if (act.toString().includes("Watch")) continue; // this catalog doesn't know that request, so its words stay for the next try
+      at.sent.length = 0; await page.say("Which Umbreon cards are popular?"); await page.settle(40); assert.equal(at.sent.some(r => r.payload.lookups), false, "and never again");
     } finally { page.close(); }
   }
+});
+
+test("a chat opened from the history takes nothing along from the page before it", async () => {
+  const at = shop(), {page} = at;
+  try {
+    await page.settle(); await page.say("Which Umbreon cards are popular?"); await page.settle(40); const old = chatOf(page); await page.tap("New chat", {index: 0}); await page.settle(20);
+    await page.say(QUESTION); await page.settle(20); await page.tap("Conversation history", {index: 0}); await page.settle(20); await page.tap(/Which Umbreon cards are popular/, {index: 0}); await page.settle(40);
+    assert.equal(chatOf(page), old); at.sent.length = 0; await page.say("Which Umbreon cards are popular?"); await page.settle(40); assert.equal(at.sent.some(r => r.payload.lookups), false);
+    assert.equal((await chatNow(at)).shopper_request.budget, null);
+  } finally { page.close(); }
+});
+
+test("until it is saved, a question's grade and limit hold on the page: for the next question, and when the chat is read again", async () => {
+  let fail = false; const at = shop(route => route === "chat-send" && fail ? lost() : null), {page} = at;
+  try {
+    await page.settle(); await page.say(QUESTION); await page.settle(20); await page.say("Find offers for Umbreon V 189/203"); await page.settle(20);
+    await page.tapIn("189/203", "Compare buying options"); await page.settle(40); assert.match(checkOf(at).payload.query, /189\/203 PSA 9$/, "the grade of the question before");
+    await page.tap("Close panel"); await page.settle(20); await page.say("Umbreon VMAX 215/203 PSA 10 under $900"); await page.settle(20);
+    fail = true; await page.say("Which Umbreon cards are popular?"); await page.settle(60); fail = false; // the chat is read again, and knows only the first limit
+    await page.say("actually PSA 9 instead"); await page.settle(40); assert.equal((await chatNow(at)).shopper_request.budget.minor, 90000);
+  } finally { page.close(); }
+});
+
+test("the chat read again after Stop does not bring back the limit of an earlier question", async () => {
+  let held = false; const at = shop(), {page} = at, answer = at.backend.fetch;
+  at.backend.fetch = (url, init) => { const never = held && /"conversation":/.test(init?.body || "");
+    return Promise.race([never ? new Promise(() => {}) : answer(url, init), new Promise((_, reject) => init?.signal?.addEventListener("abort", () => reject(init.signal.reason), {once: true}))]); };
+  try {
+    await page.settle(); await page.say(QUESTION); await page.settle(20); await page.tapIn(CARD, "Compare buying options"); await page.settle(40); assert.match(page.hub, /\$1,500\.00/);
+    await page.tap("Close panel"); await page.settle(20); await page.say("Umbreon V 189/203 PSA 10 under $900"); await page.settle(20); held = true;
+    page.tapIn("189/203", "Compare buying options").catch(() => {}); await turns(page); page.tap(/^Stop/, {index: 0}).catch(() => {}); await turns(page, 80);
+    assert.match(page.hub, /\$900\.00/); assert.doesNotMatch(page.hub, /\$1,500\.00/);
+  } finally { page.close(); }
 });
 
 test("words that could not be saved stay for the next try", async () => {
