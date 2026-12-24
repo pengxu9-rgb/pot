@@ -9,6 +9,13 @@ const fs = require("node:fs"), path = require("node:path"), vm = require("node:v
 const ROOT = path.resolve(__dirname, "..");
 const {createDurableState} = require("../src/lib/pokemon/googleState.cjs");
 const {withOwnerTurn, withStateRequestAdmission} = require("../src/lib/pokemon/stateRequestAdmission.cjs");
+// As live: the eBay deletion guard stands before the bucket, with a deletion on record. Without one it refuses nothing, and
+// a chat it would refuse passed every test here (review of pot#147).
+const {withDeletionGuard, tombstone} = require("../src/lib/pokemon/ebayDeletionStore.cjs"), {identityHash} = require("../src/lib/pokemon/ebayDeletion.cjs"), {memory, gate, KEY, identityRecord} = require("./helpers/ebay-memory.cjs");
+async function guarded(rows) {
+  const queue = memory(); await gate(queue, "open"); await tombstone(queue, identityRecord([identityHash("unrelated-user", KEY)], "unrelated-user-deletion"));
+  return withDeletionGuard(rows, {queue, hashKey: KEY, now: Date.now});
+}
 const contract = require("../src/lib/pokemon/commerceContract.cjs"), samples = require("./commerceSamples.cjs");
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -35,9 +42,9 @@ function load(file, stubs, globals = {}) {
   return mod.exports;
 }
 async function app({sidecar = async () => {}, slow = 3} = {}) {
-  const rows = bucket(slow);
+  const rows = bucket(slow), store = await guarded(rows);
   const runtime = load("src/lib/pokemon/demoRuntime.ts", {
-    "./googleState.cjs": {stateConfiguration: () => ({namespace: "collision-tests", expiresAt: Infinity}), createDurableState: options => createDurableState({...options, backend: rows})},
+    "./googleState.cjs": {stateConfiguration: () => ({namespace: "beta-v1", expiresAt: Infinity}), createDurableState: options => createDurableState({...options, backend: store})},
     "./liveCatalog.cjs": {configuration: () => ({baseUrl: "http://127.0.0.1:1", audience: "synthetic"}), identityToken: () => async () => "synthetic", liveCatalog: () => ({validateFamilyPresentation: async v => v})},
     "./syntheticDemo.cjs": {syntheticEnabled: () => false, manualResearchEnabled: () => false},
     "./vendor/collectorClient.cjs": {createCollectorClient: () => new Proxy({}, {get: () => async () => { throw Error("no catalog call here"); }})},
@@ -189,7 +196,7 @@ test("waiting takes nothing from the work's own time, and work with too little l
 test("a check that waited five seconds still runs, and the listing saved in another chat stays saved", async () => {
   const a = await app(), other = await a.chat(), chat = await a.chat(), owner = createHash("sha256").update("owner-local-demo:" + a.ctx.demoSession).digest("hex");
   const at = Date.now(), iso = ms => new Date(ms).toISOString(), keep = at + 86400000;
-  a.rows.rows.set(`collision-tests/owners/${owner}/shopify_choices/${other.id}.json`, {generation: "1", value: {schema: "pokemon.shopify-choice-reference.v1", id: other.id, conversation_id: other.id, version: 1,
+  a.rows.rows.set(`beta-v1/owners/${owner}/shopify_choices/${other.id}.json`, {generation: "1", value: {schema: "pokemon.shopify-choice-reference.v1", id: other.id, conversation_id: other.id, version: 1,
     retention_expires_at: iso(keep), expiresAt: keep, operation_id: null, operation_expires_at: null, choice_id: randomUUID(), card_id: "ja:SV4A:349/190:holo", product_id: "gid://shopify/p/synthetic1",
     variant_id: "gid://shopify/ProductVariant/1", merchant_id: "gid://shopify/Shop/1", fingerprint: "a".repeat(64), candidate_fingerprint: null, observed_at: iso(at), selected_at: iso(at), expires_at: iso(at + 1800000)}});
   assert.equal((await a.savedChoice(other)).body.status, "needs_recheck");
