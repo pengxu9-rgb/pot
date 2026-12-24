@@ -19,6 +19,7 @@ QUERIES = [
     ('テスト', {}), ('Pikchu', {}), ('nothing', {}), ('ja', {}), ('normal', {}), ('Prism Star', {}), ('プリズムスター', {}),
     ('Bulk', {'limit': 100}), ('Bulk', {'limit': 100, 'offset': 450}), ('Bulk', {'offset': 5000}), ('Bulk 7', {}),
     ('Pikachu', {'variant': 'holo'}), ('Pikachu', {'language': 'ja'}), ('Pikachu', {'set_code': 'fix'}),
+    ('Pikachu', {'set_code': 'ALT'}), ('normal', {'set_code': 'FIX'}), ('Bulk', {'dex_id': 25}),
     ('Pikachu', {'dex_id': 25}), ('Pikachu', {'illustrator': 'Test Artist'}), ('Pikachu', {'illustrator': ''}),
     ('', {'printing_type': 'prism_star'}), ('Pikachu', {'with_source_scans': True}),
     ('shiny Pikachu', {}), ('en shiny Pikachu', {}), ('shiny Pikachu FIX', {}), (JA, {}),
