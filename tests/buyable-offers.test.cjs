@@ -114,6 +114,8 @@ test("an offer with a link opens the checkout itself; Orders keeps the listing's
 });
 
 test("an offer without a link, or with buying off, only offers the listing", () => {
+  const list = component("CardHub.tsx", {...HUB, offers: [offerWith(undefined)]});
+  assert.match(text(list.html), /View on store ↗/); assert.doesNotMatch(text(list.html), /Store checkout/); assert.match(text(list.html), /Pot can’t check out for any of these/);
   for (const h of [opened(offerWith(undefined)), opened(offerWith(`${SELLER}/cart/1:1`), {storeCheckout: false})]) {
     assert.match(text(h.html), /View on the store ↗/); assert.doesNotMatch(text(h.html), /Check out on the store|Store checkout/); assert.doesNotMatch(h.html, /\/cart\//);
   }
