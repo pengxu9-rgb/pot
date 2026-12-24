@@ -27,7 +27,7 @@ function routeHarness(commerce=false){
   '@/lib/pokemon/demoRuntime':{demoCookieName:()=> 'synthetic-cookie',requestAllowed:()=>true,validDemoSession:async()=>true,
    demoRuntime:()=>{calls.runtime++;return service;},recordDemoEvent:async event=>{calls.events.push(event);},
    createDemoSession:async()=>{throw Error('unexpected session creation');}},
-  '@/lib/pokemon/stateRequestAdmission.cjs':{withStateRequestAdmission:()=>{throw Error('unexpected public dispatch');},withOwnerTurn:async(owner,work)=>{calls.turns.push(owner);return work();}},
+  '@/lib/pokemon/stateRequestAdmission.cjs':{withStateRequestAdmission:()=>{throw Error('unexpected public dispatch');},withOwnerTurn:async(owner,work)=>{calls.turns.push(owner);return work(Date.now()+8000);}},
   '@/lib/pokemon/sourceFamilyAdvisory.cjs':{withFamilyOperation:()=>{throw Error('unexpected public dispatch');}},
   '@/lib/pokemon/liveCatalog.cjs':{liveCatalog:()=>{throw Error('unexpected catalog call');}},
   '@/lib/pokemon/requestBudgets.cjs':require('../src/lib/pokemon/requestBudgets.cjs'),
@@ -88,6 +88,7 @@ test('valid public research reaches begin/finish only through the server route a
  const h=routeHarness(true),response=await h.post('research',{...request(),conversation});
  assert.equal(response.status,200);const actual=await response.json();assert.equal(actual.card_id,CARD);
  assert.equal(h.calls.begin.length,1);assert.equal(h.calls.fetch.length,1);assert.equal(h.calls.finish.length,1);
+ assert.equal(h.calls.turns.length,2,'begin and finish each wait their turn');assert.equal(new Set(h.calls.turns).size,1);
  assert.equal(h.calls.begin[0].payload.operation,'research');assert.equal(h.calls.finish[0].payload.event_id,REQUEST_ID);
  assert.equal(JSON.stringify(h.calls.finish[0].payload.response),JSON.stringify(samples.research()));
  assert.equal(Object.hasOwn(h.calls.begin[0].payload.request,'conversation'),false);

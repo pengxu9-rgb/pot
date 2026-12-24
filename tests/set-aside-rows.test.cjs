@@ -47,7 +47,7 @@ test("a set-aside row names what the seller's title says differently and offers 
   assert.match(page, /\$173\.00 The seller’s title names another rarity See listing ↗/);
   assert.match(page, /\$277\.00 Check the finish and edition Store checkout ↗/, "the asked card keeps its checkout");
   assert.equal((page.match(/Store checkout/g) || []).length, 1);
-  assert.match(page, /You can go straight to the store’s checkout for this one\./);
+  assert.match(page, /3 offers .*You can go straight to the store’s checkout for 1 of these\. The other 2 open on the seller’s own site\./);
   assert.doesNotMatch(page, /Printing or language evidence conflicts/);
 });
 
