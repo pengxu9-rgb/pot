@@ -66,6 +66,10 @@ async function floodAfterRefusal(handler, { headers, url, limit = 8 * 1048576, t
     socket.write(head("POST", url, { ...headers, "transfer-encoding": "chunked" }));
     const chunk = Buffer.alloc(65536, 0x20), frame = Buffer.concat([Buffer.from("10000\r\n"), chunk, Buffer.from("\r\n")]);
     const stop = Date.now() + timeoutMs;
+    // The refusal is read before the flood: cutting the client off resets the connection, which can throw away an answer
+    // it had not read yet (seen once locally, 2026-12-24).
+    socket.write(frame); sent += chunk.length;
+    while (!received && !closed && Date.now() < stop) await new Promise(resolve => setTimeout(resolve, 1));
     while (!closed && sent < limit && Date.now() < stop) {
       sent += chunk.length;
       if (!socket.write(frame)) await Promise.race([new Promise(resolve => socket.once("drain", resolve)), ended]);

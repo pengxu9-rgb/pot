@@ -55,7 +55,7 @@ function boot({read=async id=>({card:card(id)}),initial='A'}={}){
 test('reload restores a fresh exact catalog printing and requested filter without seller reads or selection authority',async t=>{
  const {h,calls,flow}=boot();t.after(()=>h.dispose());await h.settle();
  assert.equal(h.value.ready,true);assert.equal(h.value.card.card_id,A);assert.equal(h.value.restoredResearchAnchor,true);assert.equal(flow.grade,'10');assert.equal(flow.research,null);assert.equal(h.value.thread.target,null);assert.equal(h.value.sheet,null);
- assert.deepEqual(calls.map(c=>c.op),['bootstrap','bookmark-list','chat-list','chat-get','catalog/card']);
+ assert.deepEqual(calls.map(c=>c.op),['bootstrap','chat-get','bookmark-list','chat-list','catalog/card'],'the chat first: the lists would hold it up');
  assert.deepEqual({...calls.at(-1).payload},{card_id:A});
  await h.value.researchCard(h.value.card);await h.settle();assert.equal(h.value.restoredResearchAnchor,false);assert.match(calls.at(-1).payload.query,/PSA 10$/);assert.equal(calls.at(-1).payload.card_id,A);assert.equal(calls.at(-1).payload.product_urls,undefined);
 });
