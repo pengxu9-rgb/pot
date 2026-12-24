@@ -23,9 +23,12 @@ const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 function bucket(ms = 3) {
   const rows = new Map(); let next = 0;
   const conflict = () => Object.assign(Error("state_version_conflict"), {code: "state_version_conflict"});
-  return {rows,
+  // locks: how often a lease was taken.
+  const at = {locks: 0};
+  return {rows, at,
+    async generation(key) { await wait(ms); return rows.get(key)?.generation ?? null; },
     async read(key) { await wait(ms); return structuredClone(rows.get(key) || null); },
-    async write(key, value, generation) { await wait(ms); if ((rows.get(key)?.generation || "0") !== generation) throw conflict();
+    async write(key, value, generation) { await wait(ms); if (generation === "0" && key.endsWith("/lease.json")) at.locks++; if ((rows.get(key)?.generation || "0") !== generation) throw conflict();
       const id = String(++next); rows.set(key, {value: structuredClone(value), generation: id}); return id; },
     async remove(key, generation) { await wait(ms); if (rows.get(key)?.generation !== generation) throw conflict(); rows.delete(key); },
     async list(prefix) { return [...rows.keys()].filter(k => k.startsWith(prefix)).sort(); }};
@@ -205,4 +208,41 @@ test("a check that waited five seconds still runs, and the listing saved in anot
   assert.equal(research.status, 200, JSON.stringify(research.body).slice(0, 120));
   assert.equal((await a.read(chat.id)).messages[0].status, "accepted");
   assert.equal((await a.savedChoice(other)).body.status, "needs_recheck", "the other chat's saved listing is untouched");
+});
+
+// Live 2026-12-24: reading the saved listing took the shopper's lock, 1.5 to 2.3 s on every opened chat, though it hardly
+// ever writes.
+const choiceKey = (a, id) => `beta-v1/owners/${createHash("sha256").update("owner-local-demo:" + a.ctx.demoSession).digest("hex")}/shopify_choices/${id}.json`;
+function savedListing(a, id, {expiresAt = Date.now() + 86400000} = {}) {
+  const at = Date.now() - 3600000, iso = ms => new Date(ms).toISOString();
+  a.rows.rows.set(choiceKey(a, id), {generation: "1", value: {schema: "pokemon.shopify-choice-reference.v1", id, conversation_id: id, version: 1,
+    retention_expires_at: iso(expiresAt), expiresAt, operation_id: null, operation_expires_at: null, choice_id: randomUUID(), card_id: "ja:SV4A:349/190:holo", product_id: "gid://shopify/p/synthetic1",
+    variant_id: "gid://shopify/ProductVariant/1", merchant_id: "gid://shopify/Shop/1", fingerprint: "a".repeat(64), candidate_fingerprint: null, observed_at: iso(at), selected_at: iso(at), expires_at: iso(at + 1800000)}});
+}
+test("reading the saved listing takes no lock, also while a check runs in the chat", async () => {
+  let open; const held = new Promise(resolve => { open = resolve; });
+  const a = await app({sidecar: () => held}), chat = await a.chat(), locks = a.rows.at; locks.locks = 0;
+  const none = await a.savedChoice(chat); assert.equal(none.status, 200); assert.equal(none.body.status, "empty"); assert.equal(none.body.version, 0);
+  savedListing(a, chat.id); const saved = await a.savedChoice(chat); assert.equal(saved.body.status, "expired"); assert.equal(saved.body.version, 1); assert.ok(saved.body.choice);
+  const gone = await a.savedChoice({id: randomUUID()}); assert.equal(gone.status, 409); assert.equal(gone.body.error, "chat_not_found");
+  assert.equal(locks.locks, 0);
+  const research = a.research(chat); while (!a.calls.sidecar || !stored(a)[0].commercePending) await wait(2); await wait(40); locks.locks = 0;
+  for (let i = 0; i < 3; i++) { const busy = await a.savedChoice(chat); assert.equal(busy.status, 409); assert.equal(busy.body.error, "logical_turn_in_progress"); }
+  assert.equal(locks.locks, 0, "the check's own save never waits for them"); open(); assert.equal((await research).status, 200);
+});
+test("a saved listing past its time is cleared away under the lock, and a lock left behind is repaired before the answer", async () => {
+  const a = await app(), chat = await a.chat(), locks = a.rows.at;
+  savedListing(a, chat.id, {expiresAt: Date.now() - 1000}); locks.locks = 0;
+  const past = await a.savedChoice(chat); assert.equal(past.body.status, "empty"); assert.equal(locks.locks, 1); assert.equal(a.rows.rows.has(choiceKey(a, chat.id)), false);
+  savedListing(a, chat.id);
+  a.rows.rows.set(choiceKey(a, chat.id).replace(/shopify_choices.*/, "lease.json"), {generation: "1", value: {id: randomUUID(), conversationId: null, phase: "working", expiresAt: Date.now() - 1, cancelled: false, cancellable: true}});
+  const after = await a.savedChoice(chat); assert.equal(after.body.choice, null, "an interrupted turn withdraws it, as before"); assert.equal(after.body.version, 2);
+});
+test("the saved-listing read runs beside the list reads, and waits for a write ahead of it", async () => {
+  const owner = "d".repeat(64), order = []; let end; const held = new Promise(resolve => { end = resolve; });
+  const list = withStateRequestAdmission(owner, () => held, null, Date.now() + 5000, {shared: true});
+  const time = await withOwnerTurn(owner, async deadline => deadline - Date.now(), {reads: true}); assert.ok(time > 15900, "a locked run behind it keeps 8 s");
+  end(); await list; let done; const writing = new Promise(resolve => { done = resolve; });
+  const write = withOwnerTurn(owner, async () => { await writing; order.push("write"); }), read = withOwnerTurn(owner, async () => { order.push("read"); }, {reads: true});
+  await wait(10); assert.deepEqual(order, []); done(); await Promise.all([write, read]); assert.deepEqual(order, ["write", "read"]);
 });
