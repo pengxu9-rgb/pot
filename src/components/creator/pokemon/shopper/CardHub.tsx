@@ -222,7 +222,8 @@ export default function CardHub(p:CardHubProps){
   const all:Row[]=[...list.exact,...list.check,...list.other];
   // An open offer stays open when Pot's newer read of it no longer fits the search: a price that rose past the budget
   // closed it under the shopper, without a word (review 2026-12-24).
-  const rowOf=(id:string):Row|undefined=>{const one=cardHubOffers((p.known||[]).filter(o=>o.offer_id===id),terms);return [...one.exact,...one.check,...one.other][0];};
+  // Built among the others, so a price far below them still says so.
+  const rowOf=(id:string):Row|undefined=>{const known=cardHubOffers(p.known||[],terms);return [...known.exact,...known.check,...known.other].find(r=>r.id===id);};
   const open=openId?all.find(r=>r.id===openId)||rowOf(openId):undefined;
   const cheapestId=list.cheapest?.id;
   // eslint-disable-next-line react-hooks/exhaustive-deps

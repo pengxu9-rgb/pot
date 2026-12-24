@@ -232,6 +232,9 @@ test("an offer outside the filters stays open; its row does not come back to the
   ui.update({offers: []}); assert.match(text(ui.html), /All offers/); assert.match(text(ui.html), /Check out on the store/);
   ui.find(n => typeof n.props?.onBack === "function")[0].props.onBack(); ui.update({}); assert.match(text(ui.html), /0 offers/);
   const gone = opened(offer, {known: [offer]}); t.after(() => gone.dispose()); gone.update({offers: [], known: []}); assert.doesNotMatch(text(gone.html), /All offers/, "Pot no longer has it");
+  // Kept open, it is still weighed against the others.
+  const many = [["1", 4000], ["2", 32000], ["3", 33000], ["4", 34000]].map(([id, amount]) => offerOf((v, p) => { p.id = "gid://shopify/p/far" + id; v.id = "gid://shopify/ProductVariant/9" + id; v.price.amount = amount; }));
+  const low = opened(many[0], {known: many}); t.after(() => low.dispose()); low.update({offers: many.slice(1)}); assert.match(text(low.html), /\$40\.00/); assert.match(text(low.html), /Far below the other 3 USD asks/);
 });
 
 test("a platform the shopper left out is not called unchecked, and has no button to check it", async () => {
