@@ -125,7 +125,7 @@ test('anything else goes to the catalog search, not the card on screen: another 
   // Each question is asked with the AR on screen; the full query first. A second try without the question's words is
   // made only when it still names a printing by number. Nothing matched here, so each goes on to the catalog agent,
   // without its PSA grade.
-  for(const [text,searches,agent] of [['price of the other one',['of other one'],'price of the other one'],
+  for(const [text,searches,agent] of [['price of the other one',[],'price of the other one'],
     ['prices for pikachu SV2A 025/165',['pikachu SV2A 025/165'],'prices for pikachu SV2A 025/165'],
     ['PSA 10 price for the 173/165',['173/165'],'PSA 10 price for the 173/165']]){
     const h=harness({});await h.settle();await onScreen(h);

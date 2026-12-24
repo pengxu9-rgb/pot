@@ -9,7 +9,7 @@
 // language: the card language the shopper named for the card they are looking for ("ja", "en"), or null.
 // qualifiers: what the shopper said about the printing beside its name: an alternate art, a rarity mark ("SAR").
 // Language and qualifiers belong to one card question: a new question replaces them, a follow-up keeps them (pot.shopper_request.v2).
-const {keptGrade, typedPsaGrade, gradeRange, withdrawsGrade} = require("./chatGrade.cjs");
+const {keptGrade, typedPsaGrade, gradeRange, withdrawsGrade, otherGrade} = require("./chatGrade.cjs");
 const {namedMarks, MARK_NAMES} = require("./rarityMark.cjs");
 
 const SCHEMA = "pot.shopper_request.v2";
@@ -132,6 +132,8 @@ function orderBudgetIssue(limits, amount) {
 function gradeAfter(text, before) {
   const kept = keptGrade(text);
   if (kept) return kept;
+  // "raw", "BGS 9.5", "any grade": the PSA grade asked for before is not this copy's.
+  if (otherGrade(text)) return "";
   if (typedPsaGrade(text) || gradeRange(text)) {
     if (gradeRange(text) || withdrawsGrade(text, before || "")) return "";
   }

@@ -14,7 +14,6 @@ const requestRecord=require("@/lib/pokemon/shopperRequest.cjs");
 const localTurns=require("@/lib/pokemon/localTurn.cjs");
 const {languageAfterRefresh}=require("@/lib/pokemon/replyLanguage.cjs");
 const {variantLabel}=require("@/lib/pokemon/variantLabel.cjs");
-const {askedFirst}=require("@/lib/pokemon/rarityMark.cjs");
 const {changeBookmark}=require("@/lib/pokemon/bookmarkChange.cjs");
 const {preferencePatch}=require("@/lib/pokemon/bnsChatState.cjs");
 const ROOT="/creator/pokemon-collector/shopper";
@@ -291,7 +290,11 @@ export default function useMobileAgent({selectedMarketSources,customGradeFilter,
     finally{if(current()){running.current=false;setPending("");}}
   }
   async function agentTurn(text:string,gradeKept=false):Promise<boolean>{
-    clearCurrent();choice.current=null;let answered=false;
+    // Choices on the page stay until an answer shows cards of its own: "2" or "the cheaper one" got a question back and
+    // lost them (blind list 2026-12-24). A question about another card ends them: "Japanese" after it is not about these.
+    const own=shared.asksForCard(text),kept=own?null:draft;clearCurrent();
+    if(own)choice.current=noCards(text);else if(kept){const grade=gradeAsked(text,kept);flow.setGrade(grade);offerChoice({...kept,grade});}
+    let answered=false;
     if(canAct())setSending({text,after:threadRef.current?.messages.length??0});
     try{await task("agent",async(signal,current)=>{
       const active=threadRef.current??emptyThread(),sent=active,made=active!==threadRef.current,carried=saidBefore();
@@ -316,11 +319,14 @@ export default function useMobileAgent({selectedMarketSources,customGradeFilter,
           // it becomes the page's, so Refresh opens it.
           if(current()&&!(made&&neverMade(active,f))){if(made&&!threadRef.current)adopt(active);setReady(false);}}}throw e;}
     });}finally{setSending(null);}
+    // From here the chat's own last question and answer are what a reply is about.
+    if(answered&&(own||shared.answerHasCards(threadRef.current))){choice.current=null;setDraft(null);}
+    if(answered&&shared.answerHasCards(threadRef.current))setNotice(notLeftOut(text));
     return answered;
   }
   async function catalogAction(action:CollectorAction){
     const active=threadRef.current;if(!canAct()||!active?.workspace)return false;
-    clearCurrent();
+    clearCurrent();choice.current=null;
     let accepted=false;
     // An action's stored message text is built on the server. A recovery read refreshes the
     // chat, but cannot prove which tab submitted the action.
@@ -342,16 +348,16 @@ export default function useMobileAgent({selectedMarketSources,customGradeFilter,
   }
   // Returns true when the question should go to the catalog agent instead: no URL, and the catalog search found no
   // printing for it. A search box saying "No catalog match" was a dead end that the chat never recorded.
-  // named: the question names a printing but no price or grade; only a few printings are shown for it, never the first of
-  // many. about: the question this message answers ("the Japanese one"); shown: the choices it was asked about, which
-  // stay when nothing fits.
+  // The search reads the question without its grade and price, so the same cards come with and without them. It shows
+  // cards that carry all of it, or a line saying what they do carry: anything else is the catalog agent's.
+  // named: the question names a printing. about: the question this message answers ("the Japanese one"); shown: the
+  // choices it was asked about, which stay when nothing fits.
   async function findCatalog(text:string,urls:string[]=[],{named=false,about="",shown=null}:{named?:boolean;about?:string;shown?:CatalogDraft|null}={}):Promise<boolean>{
-    const whole=about?about+", "+text:text;
-    // "PSA 9 or 10" would lose only its first grade below, and the 10 read as a card's number.
-    if(!canAct())return false;const q=shared.catalogQuery((shared.gradeRange(whole)?shared.withoutGradeOrPrice(whole):whole).normalize("NFKC")).slice(0,200),toAgent=!urls.length;
+    const whole=about?about+", "+text:text,toAgent=!urls.length,asked:{q:string;hint:string|null}=toAgent?shared.searchWords(whole):{q:whole,hint:null};
+    if(!canAct())return false;const q=shared.catalogQuery(asked.q.normalize("NFKC")).slice(0,200);
     if(!q){if(toAgent&&shared.withoutPsaGrade(text))return true;clearCurrent();setError("Name the catalog printing before checking a product URL.");return false;}
-    clearCurrent();
-    const grade=gradeAsked(text,shown?.grade);flow.setGrade(grade);
+    clearCurrent();if(!about)choice.current=noCards(text);
+    const grade=gradeAsked(text,shown);flow.setGrade(grade);
     let agent=false;
     // The shopper's words show from the first moment, as for a chat turn: the catalog lookup takes about a second
     // before a question goes on to the catalog agent (live walkthrough 2026-12-09).
@@ -370,45 +376,64 @@ export default function useMobileAgent({selectedMarketSources,customGradeFilter,
         if(q2&&q2!==q&&(!toAgent||shared.relaxedNamesPrinting(q2))){const second=await search(q2);if(second.cards.length){result=second;relaxed=q2;}}}
       if(!current())return;
       const total=result.total??result.cards.length;
+      // More than a page: the cards with that number are on it.
+      if(asked.hint&&result.checked&&total>result.cards.length){const own=await search(q+" "+asked.hint).then(r=>r.cards,()=>[]);if(!current())return;
+        result={...result,cards:[...own.filter(c=>shared.hasNumber(c,asked.hint)),...result.cards.filter(c=>!own.some(o=>o.card_id===c.card_id))]};}
       // The search read every card with that number: the agent could only ask back for the set.
       if(toAgent&&!about&&!result.cards.length&&result.read&&text.length<=200&&shared.namesOne(text)){hear(text);setLocalTurn(said(text,shared.NOT_IN_CATALOG));return;}
-      if(toAgent&&(!result.cards.length||named&&(!result.checked||total>12))){
+      if(toAgent&&(!result.cards.length||(result.read?!result.checked:named))){
         // The agent's turn reads the question into the chat itself; in a chat it has answered before, it is also told
         // that this is a new question, not a reply.
         if(shown)setDraft(shown);else if(threadRef.current?.workspace)hear(text);
         agent=true;return;
       }
-      offerChoice({text:whole,cards:askedFirst(result.cards.slice(0,12),whole),product_urls:shown?.product_urls||urls,grade,total,...(relaxed?{relaxed}:{})});
+      offerChoice({text:whole,cards:shared.inAskedOrder(result.cards,whole,asked.hint).slice(0,12),product_urls:shown?.product_urls||urls,grade,total,...(relaxed?{relaxed}:{})});
       // Saving what the question said held its cards back 5 to 6 seconds (live 2026-12-24).
       hear(about?answered(about,text):text);
+      if(shared.asksForeign(whole))setLocalTurn(said(text,shared.ONLY_JA_EN));
     });}finally{if(!agent)setSending(null);}
     return agent;
   }
-  // The message's own grade (none for a range), else the grade of the question it answers, else the chat's or the saved one.
-  const gradeAsked=(text:string,before="")=>shared.keptGrade(text)||(shared.gradeRange(text)?"":before||shopGrade());
+  // The message's own PSA grade; none where it names a range, another grader or a raw card; else the grade of the
+  // question it answers, else the chat's or the saved one.
+  const gradeAsked=(text:string,before:CatalogDraft|null=null):string=>shared.keptGrade(text)||(shared.gradeRange(text)||shared.otherGrade(text)?"":before?.grade||shopGrade());
   // A question and its answer, read into the chat together for the card asked for; the question's grade and price were
   // read when it was asked, and may have changed since ("PSA 9 instead").
   const answered=(about:string,text:string)=>shared.withoutGradeOrPrice(about)+", "+text;
-  // The printings last offered: "the English one" is still about them once one of them is being compared.
+  // The page's latest question and the printings offered for it, none where it found none: only these can be answered.
+  // "The English one" is still about them once one of them is being compared. null: the chat's last question is newer.
   const choice=useRef<CatalogDraft|null>(null);
   function offerChoice(next:CatalogDraft){choice.current=next;setDraft(next);}
+  const noCards=(text:string):CatalogDraft=>({text,cards:[],product_urls:[],grade:gradeAsked(text)});
   // "the Japanese one", "SV2a", "215/203": which of the cards shown, or the answer to what Pot just asked. Read alone, it
   // found nothing and the chat refused it (live 2026-12-24). False when the message is a question of its own.
   async function answerChoice(value:string):Promise<boolean>{
     const words=shared.refines(value);if(!words||card&&shared.narrow([card],words).length)return false;
-    const shown=draft||choice.current,turn=shown?null:shared.lastCatalogTurn(threadRef.current?.messages);
-    const about=shown?.catalogOnly?"":(shown||turn)?.text||"",text=about+", "+value,cards:Card[]=(shown||turn)?.cards||[];
-    // The catalog agent narrows its own list by language, set or finish.
-    if(!about||text.length>200||!shown&&!words.number&&(cards.length||!shared.namesPrinting(about)))return false;
+    const last=draft||choice.current,turn=last?null:shared.lastCatalogTurn(threadRef.current?.messages),shown=last?.cards.length?last:null;
+    const about=last?.catalogOnly?"":(last||turn)?.text||"",text=about+", "+value,cards:Card[]=(last||turn)?.cards||[];
+    // The catalog agent narrows its own list by language or set where the two together name too much for a search.
+    if(!about||text.length>200||!shown&&!words.number&&!shared.namesPrinting(text))return false;
     const all=shown?(shown.total??cards.length)<=cards.length:!!words.number?.total,kept=all?shared.narrow(cards,words) as Card[]:[];
     if(kept.length){
-      const grade=gradeAsked(value,shown?.grade);clearCurrent();flow.setGrade(grade);
+      const grade=gradeAsked(value,last);clearCurrent();flow.setGrade(grade);
       offerChoice({text,cards:kept,product_urls:shown?.product_urls||[],grade});hear(answered(about,value));return true;
     }
     if(!await findCatalog(value,[],{named:!shown,about,shown}))return true;
     setSending(null);
-    if(words.number||!shown)return false;
-    setLocalTurn(said(value,shared.NOT_AMONG_SHOWN));return true;
+    if(words.number||!last)return false;
+    setLocalTurn(said(value,shown?shared.NOT_AMONG_SHOWN:shared.NOT_IN_CATALOG));return true;
+  }
+  // "alt art", "which one is the SAR?", "the second one": read from the cards on the page, with no search. Choices are cut
+  // to the ones meant, and stay when none is; an answer's own cards take a place in the list only. Nothing is selected.
+  function pickFromPage(value:string):boolean{
+    const turn=draft||card||choice.current?null:shared.lastCatalogTurn(threadRef.current?.messages),shown:CatalogDraft|null=draft||(turn?.cards.length?{text:turn.text,cards:turn.cards,product_urls:[],grade:shopGrade()}:null);
+    const whole=!shown||(shown.total??0)<=shown.cards.length,picked=shown&&shared.pickChoice(value,shown.cards,{whole});
+    if(!shown||!picked||!draft&&!picked.place)return false;
+    setError("");
+    if(picked.cards){const grade=gradeAsked(value,shown);flow.setGrade(grade);
+      offerChoice({...shown,text:shown.text+", "+value,cards:picked.cards,grade,total:whole||picked.place?undefined:shown.total});hear(answered(shown.text,value));}
+    if(picked.said)setLocalTurn(said(value,picked.said));
+    return true;
   }
   // The question goes to the catalog agent, so it is answered and kept in the chat. A typed PSA grade is taken out
   // (the catalog stops at a grade it cannot verify) and kept for the seller-listing check of the card chosen next.
@@ -419,10 +444,11 @@ export default function useMobileAgent({selectedMarketSources,customGradeFilter,
     if(grade)flow.setGrade(grade);
     // After an answer that found no card the note read as a contradiction, and that answer already says to leave the
     // grade out (live walkthrough 2026-12-09). The grade is still kept for the next card chosen.
-    if(await agentTurn(text,!!grade)&&grade&&shared.answerHasCards(threadRef.current))setNotice(shared.localize(shared.gradeNotice(grade,listings),languageOf(text)));
+    if(await agentTurn(text,!!grade)&&grade&&shared.answerHasCards(threadRef.current))setNotice([notLeftOut(text),shared.localize(shared.gradeNotice(grade,listings),languageOf(text))].filter(Boolean).join(" "));
   }
+  const notLeftOut=(text:string):string=>shared.rulesOut(text)?shared.localize(shared.NOT_LEFT_OUT,languageOf(text)):"";
   async function searchCatalog(query:string){
-    clearCurrent();
+    clearCurrent();choice.current=null;
     await task("catalog",async(signal,current)=>{const result=await api<{cards:Card[];total:number}>("catalog/search",{q:query,offset:0,printing_lookup:true},signal);if(current())setDraft({text:query,cards:result.cards.slice(0,12),product_urls:[],grade:"",catalogOnly:true,total:result.total});});
   }
   // turn: the shopper's line and Pot's answer that led to this check, shown beside it; any earlier pair goes.
@@ -491,6 +517,7 @@ export default function useMobileAgent({selectedMarketSources,customGradeFilter,
     if(card&&shared.buyingAdviceAboutCard(value)){
       setError("");await noteTurn("buying_advice",value,shared.BUYING_ADVICE);return;
     }
+    if(pickFromPage(value))return;
     // "Which one is the alt art?" is answered from the cards last shown, not sent to the catalog as a refinement.
     const altArt=shared.altArtAnswer(value,draft?.cards.length?draft.cards:[...(threadRef.current?.messages||[])].reverse().find(m=>m.role==="assistant"&&m.cards?.length)?.cards||[]);
     if(altArt){setError("");if(draft)setLocalTurn(said(value,altArt));else await noteTurn("alt_art",value,altArt);return;}
@@ -513,6 +540,13 @@ export default function useMobileAgent({selectedMarketSources,customGradeFilter,
       const started=!!threadRef.current?.messages?.length||!!draft;
       flow.setGrade(onlyGrade);if(draft)offerChoice({...draft,grade:onlyGrade});setError("");
       await noteTurn("grade",value,shared.gradeOnlyNotice(onlyGrade,{listings,started}));return;
+    }
+    // A new price limit or grade and nothing else ("make it under $300", "raw instead"): the cards stay, their checks follow.
+    const terms=listings&&(draft||card)?shared.onlyTerms(value):null,regraded=!!terms?.grade&&(!!typed||shared.otherGrade(value)&&!shared.typedPsaGrade(value));
+    if(terms&&(!terms.price||requestRecord.typedBudget(value))&&(!terms.grade||regraded)){
+      setError("");hear(value);const answer=!regraded?shared.LIMIT_KEPT:typed?shared.gradeOnlyNotice(typed,{listings,started:true}):shared.ANY_GRADE;
+      if(regraded){flow.setGrade(typed);if(card){await researchCard(card,undefined,typed,said(value,answer));return;}if(draft)offerChoice({...draft,grade:typed});}
+      setLocalTurn(said(value,answer));return;
     }
     if(await answerChoice(value))return;
     if(!typed&&!shared.namesPrinting(value)&&(shared.typedPsaGrade(value)||shared.gradeRange(value))){
@@ -544,6 +578,8 @@ export default function useMobileAgent({selectedMarketSources,customGradeFilter,
       const sameCard=!!card&&!intent.product_urls?.length&&!/\bPSA\s*\d/i.test(value.normalize("NFKC"))&&shared.refersToCard(shared.questionlessQuery(value.normalize("NFKC")),card);
       if(/^(?:refresh|refresh offers|check again)[.!]?$/i.test(value)&&card)await researchCard(card);
       else if(sameCard&&card)await researchCard(card,undefined,undefined,shared.asksPriceHistory(value)?said(value,shared.priceHistoryNote(answerFlags)):undefined);
+      // Asked as it would be without its price or grade; in a chat the agent has answered before, told as a new question.
+      else if(!intent.product_urls?.length&&!shared.namesPrinting(value)){if(threadRef.current?.workspace)hear(value);await askAgent(value);}
       else if(await findCatalog(value,intent.product_urls||[]))await askAgent(value);
     }else if(intent.kind==="select"){
       // Visible board filters and sorting are local presentation state. Never

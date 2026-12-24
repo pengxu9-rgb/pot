@@ -760,15 +760,18 @@ function createLiveCatalog({
         // Else it is read as a shopper writes it. read: that was done. checked: every card carries what the question
         // names, or `searched` says what the cards do carry (only for a caller that shows it: near).
         const records=speciesNames(),heard=records.length?{read:true}:{};
-        const {findPrintings,plainQuestion}=require("./cardQuestion.cjs");
-        const found=await findPrintings(query,{records,near:payload.near===true,page:(q,limit)=>page(q,limit,0)});
+        const {findPrintings,plainQuestion,carriesAll}=require("./cardQuestion.cjs");
+        const found=await findPrintings(query,{records,near:payload.near===true,page});
         // Before cards that carry only part of the question, the catalog's own answer to all of it ("shiny", "POP Series 8").
         const typed=!found||found.searched?first||await asTyped():null;
         if(found&&!typed?.cards.length)return {...found.value,query,total:found.cards.length,total_before_source_scan_filter:found.cards.length,offset:payload.offset,
           cards:found.cards.slice(payload.offset,payload.offset+12),...heard,checked:true,...(found.searched?{searched:found.searched}:{}),...served};
+        // One page of more says nothing of the rest.
+        const sure=(words,value)=>value.cards.length&&value.total<=value.cards.length&&carriesAll(words,value,records)?{checked:true}:{};
         const plain=typed.cards.length||payload.near!==true?"":plainQuestion(query,records);
-        if(!plain||plain.toLowerCase()===query.toLowerCase())return {...typed,...heard};
-        return {...await page(plain,12,payload.offset),query,...heard,...served};
+        if(!plain||plain.toLowerCase()===query.toLowerCase())return {...typed,...heard,...sure(query,typed)};
+        const value=await page(plain,12,payload.offset);
+        return {...value,query,...heard,...sure(plain,value),...served};
       }, signal);
     },
     async card(id, signal) {

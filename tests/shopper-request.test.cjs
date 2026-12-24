@@ -47,6 +47,8 @@ test("each message folds into the chat's request: the latest grade and limit win
     ["actually PSA 10", "10", {minor: 150000, currency: "USD"}],
     ["not PSA 10 please", "", {minor: 150000, currency: "USD"}],
     ["up to ¥200,000", "", {minor: 200000, currency: "JPY"}],
+    ["PSA 9 please", "9", {minor: 200000, currency: "JPY"}], ["raw instead", "", {minor: 200000, currency: "JPY"}],
+    ["PSA 9 then", "9", {minor: 200000, currency: "JPY"}], ["or BGS 9.5", "", {minor: 200000, currency: "JPY"}], ["PSA 9", "9", {minor: 200000, currency: "JPY"}], ["forget the grade", "", {minor: 200000, currency: "JPY"}],
   ];
   let r = R.EMPTY;
   for (const [text, grade, budget] of steps) {

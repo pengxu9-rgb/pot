@@ -58,6 +58,10 @@ function keptGrade(text) {
   const value = prose(text);
   return NEGATION.test(value) || OTHER_SCALE.test(value) || gradeRange(value) ? '' : typedPsaGrade(value);
 }
+// A copy that is not to be a PSA one: another grader, a grade with no grader, ungraded, or any grade at all. The PSA grade
+// asked for earlier is not that copy's.
+const OTHER_GRADE = /(?<![a-z])(?:bgs|cgc|sgc|beckett)(?![a-z])|(?<![a-z])(?:ars|pgc|tag|ace)\s*(?:[a-z]+\s+)?\d{1,2}(?![\d/])|(?<![a-z])(?:raw(?!\s+fury)|un[\s-]?graded|non[\s-]?graded|not\s+graded|(?:no|any|without(?:\s+an?y?)?|(?:forget|ignore|drop|skip|never\s?mind)(?:\s+about)?(?:\s+the)?)\s+(?:grad(?:e|es|ing)|slabs?)|(?:no|not)\s+psa)(?![a-z])|(?<![a-z])(?:graded?|gem\s*(?:mint|mt)|mint|pristine)\s*(?:at\s+|an?\s+)?(?:10|[1-9](?:\.5)?)(?![\d/])|未鑑定|素体|裸卡|生卡|未(?:评级|評級)|(?:任何|不限|不要)(?:评级|評級)/iu;
+const otherGrade = text => !keptGrade(text) && OTHER_GRADE.test(prose(text));
 // Scope a withdrawal to the grade itself. A negative instruction about a
 // purchase or another card need not erase an existing preference.
 const DECLINES_GRADE = /(?:\b(?:not|except|avoid|exclude|without|no|(?:don['’]?t|do\s+not|no\s+longer)\s+want)|不要|不想要|排除|[别別][买買]|唔要|唔想要?)\s*(?:(?:a|any|the)\s+)?psa\s*\d+(?:\.\d+)?/iu;
@@ -72,4 +76,4 @@ function withdrawsGrade(text, grade) {
   if (declined && GRADE_OBJECT_END.test(value.slice(declined.index + declined[0].length))) return true;
   return POSTPOSED_EXCLUSION.test(value);
 }
-module.exports = { typedPsaGrade, withoutPsaGrade, keptGrade, withdrawsGrade, gradeRange, NEGATION };
+module.exports = { typedPsaGrade, withoutPsaGrade, keptGrade, withdrawsGrade, gradeRange, otherGrade, NEGATION };

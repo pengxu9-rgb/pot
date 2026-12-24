@@ -137,6 +137,14 @@ const SENTENCES = [
   ['None of the cards shown match that. Choose one of them, or type the card’s name and number.',
     '显示的卡里没有符合的。请选其中一张，或输入卡名和卡号。', '顯示的卡裡沒有符合的。請選其中一張，或輸入卡名和卡號。',
     '表示中のカードに当てはまるものがありません。その中から選ぶか、カード名と番号を入力してください。'],
+  ['Pot’s catalog has Japanese and English cards only.',
+    'Pot 的目录只有日文版和英文版的卡。', 'Pot 的目錄只有日文版和英文版的卡。', 'Pot のカタログにあるのは日本語版と英語版のカードだけです。'],
+  ['Pot’s search can’t leave cards out, so some of these may be ones you didn’t want.',
+    'Pot 的搜索不能排除卡片，所以这里可能有你不想要的卡。', 'Pot 的搜尋不能排除卡片，所以這裡可能有你不想要的卡。', 'Pot の検索では特定のカードを除外できないため、不要なカードが含まれている場合があります。'],
+  ['Got it. Compare buying options uses that price limit.',
+    '好的。“Compare buying options”会按这个价格上限来比较。', '好的。「Compare buying options」會按這個價格上限來比較。', '承知しました。「Compare buying options」ではこの上限価格を使います。'],
+  ['Got it: no PSA grade. Compare buying options shows listings of every grade.',
+    '好的，不限 PSA 评级。“Compare buying options”会显示所有评级的卖家报价。', '好的，不限 PSA 評級。「Compare buying options」會顯示所有評級的賣家報價。', '承知しました。PSA のグレードは指定しません。「Compare buying options」にすべてのグレードの出品を表示します。'],
   // The catalog's prompts that shoppers meet most (collector_journey.py, collector_discovery.py, collector_recommendation.py).
   ['Which character, illustrator or release would you like to explore, or which shown card do you like?',
     '想看哪个角色、画师或系列？或者，上面哪张卡你喜欢？', '想看哪個角色、畫師或系列？或者，上面哪張卡你喜歡？', 'どのキャラクター・イラストレーター・シリーズを見たいですか？表示中のカードで気になるものはありますか？'],
@@ -259,6 +267,14 @@ const TEMPLATES = [
     'zh-Hans': `我在 Pot 的目录里没找到“${k(m[1])}”。`,
     'zh-Hant': `我在 Pot 的目錄裡沒找到「${k(m[1])}」。`,
     ja: `Pot のカタログで「${k(m[1])}」が見つかりませんでした。`})[lang]],
+  [/None of these cards is marked “(.+?)” in Pot’s card data\./gu, (lang, m, k) => ({
+    'zh-Hans': `Pot 的卡片资料里，这些卡都没有标注“${k(m[1])}”。`,
+    'zh-Hant': `Pot 的卡片資料裡，這些卡都沒有標註「${k(m[1])}」。`,
+    ja: `Pot のカードデータでは、この中に「${k(m[1])}」と記載されたカードはありません。`})[lang]],
+  [/Pot’s card data doesn’t say whether these are alternate arts too: (.+)\./gu, (lang, m, k) => ({
+    'zh-Hans': `Pot 的卡片资料没有写明这些卡是不是异图：${k(m[1])}。`,
+    'zh-Hant': `Pot 的卡片資料沒有寫明這些卡是不是異圖：${k(m[1])}。`,
+    ja: `次のカードもオルタネートアートかどうかは、Pot のカードデータに記載がありません：${k(m[1])}。`})[lang]],
   [/Here (?:is one source-backed option|are (\d+) source-backed options) for your collection\. Save any you want to revisit, or tell me what to change\./gu, (lang, m) => {
     const n = m[1] || '1';
     return ({'zh-Hans': `这里有 ${n} 个有来源依据的选项。想之后再看的可以保存，或者告诉我要改什么。`,

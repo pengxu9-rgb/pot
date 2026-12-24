@@ -26,7 +26,7 @@ async function search(q, more = {}, printings = PRINTINGS) {
   const result = await reader.search({q, offset: 0, printing_lookup: true, ...more});
   return {...result, reads, ids: result.cards.map(c => `${c.language} ${c.set_code} ${c.collector_number}`)};
 }
-const near = q => search(q, {near: true});
+const near = (q, printings) => search(q, {near: true}, printings);
 
 test("the scripted catalog refuses a number with no set code, as the real one does", () => {
   const ask = q => catalogPage(PRINTINGS, {q, limit: 12, offset: 0}).cards.length;
@@ -45,6 +45,9 @@ test("without a number, a name with its type or set is asked once for English an
   assert.deepEqual(all.ids, ["en SWSH7 095/203", "en SWSH7 215/203", "en SWSH9TG TG23/0030", "ja S6A 095/069"]); assert.deepEqual(all.reads, ["en Umbreon vmax", "ja ブラッキー vmax"]);
   assert.deepEqual((await near("Umbreon VMAX Evolving Skies")).reads, ["en Umbreon vmax SWSH7"], "that set has English cards only");
   assert.deepEqual((await near("Umbreon V MAX 215 Evolving Skies")).ids, ["en SWSH7 215/203"], "MAX 215 is no price"); assert.deepEqual((await near("Mega Gengar ex Mega Dream")).ids, ["ja M2A 230/193"]);
+  assert.deepEqual((await near("unlimited Blastoise")).reads, ["en Blastoise unlimited", "ja カメックス unlimited"], "nor cards of other finishes");
+  const hau = await near("Hau SM10", Array.from({length: 14}, (_, i) => ({...printing("ja", "SM10", "ダブルブレイズ", String(i + 10).padStart(3, "0") + "/095", "ハウ", "Uncommon"), also: "Hau"})));
+  assert.equal(hau.total, 14); assert.equal(hau.checked, true, "the catalog's own name for each of them");
   assert.deepEqual((await near("Dedenne GX SM10")).ids, ["en SM10 195/214", "ja SM10 101/095"], "a set code both languages use");
   assert.deepEqual((await near("Umbreon V Evolving Skies")).ids, ["en SWSH7 189/203"], "a V is not a VMAX");
   assert.deepEqual((await near("Mew ex 151")).ids, ["en SV03.5 205/165", "ja SV2A 205/165"], "151 is the set; Mewtwo is not Mew");
@@ -64,18 +67,32 @@ test("what does not match every word is a choice only for a caller that says so 
     assert.deepEqual(strict.ids, [], q + ": another caller gets no near card"); assert.equal(strict.searched, undefined, q);
   }
 });
-test("too many cards for one page are never shown as all of them", async () => {
-  const many = Array.from({length: 130}, (_, i) => printing("en", "SV" + i, "Set " + i, "001/100", "Umbreon VMAX", "Rare"));
-  const result = await search("umbreon vmax", {near: true}, many);
-  assert.equal(result.checked, undefined, "the catalog's own first page, as before"); assert.equal(result.total, 130); assert.equal(result.cards.length, 12);
+test("the set named counts for more than a loose word, and a number beside a loose word only comes first", async () => {
+  const mew = [printing("en", "SWSH11TG", "Lost Origin Trainer Gallery", "TG30/0030", "Mew VMAX", "Secret Rare", "holo_gold"), printing("en", "SV03.5", "151", "151/165", "Mew ex", "Double rare"), printing("en", "SV03.5", "151", "205/165", "Mew ex", "Hyper rare")];
+  const gold = await near("mew gold card 151", mew);
+  assert.deepEqual(gold.ids, ["en SV03.5 151/165", "en SV03.5 205/165"]); assert.equal(gold.searched, "mew card 151");
+  const loose = await near("mew ex 151 wtb 205", mew);
+  assert.deepEqual(loose.ids, ["en SV03.5 205/165", "en SV03.5 151/165"]); assert.equal(loose.searched, "mew ex 151");
+});
+test("a card type is read over four pages at the most; more are never shown as all of them", async () => {
+  const sets = (count, name) => Array.from({length: count}, (_, i) => printing("en", "SV" + i, "Vivid " + i, "001/100", name, "Rare"));
+  const mew = await near("Mew V", [...sets(130, "Mewtwo"), printing("en", "SWSH8", "Fusion Strike", "113/264", "Mew V", "Rare")]);
+  assert.deepEqual(mew.ids, ["en SWSH8 113/264"], "the catalog finds a v in Vivid, and Mew in Mewtwo"); assert.equal(mew.checked, true);
+  const all = await near("umbreon vmax", sets(190, "Umbreon VMAX"));
+  assert.deepEqual(all.reads, ["en Umbreon vmax", "en Umbreon vmax", "en Umbreon vmax", "en Umbreon vmax", "ja ブラッキー vmax"]); assert.equal(all.total, 190); assert.equal(all.checked, true); assert.equal(all.cards.length, 12);
+  const result = await near("umbreon vmax", sets(241, "Umbreon VMAX"));
+  assert.equal(result.total, 241, "the catalog's own first page"); assert.equal(result.checked, undefined, "nothing is known of the other pages"); assert.equal(result.cards.length, 12);
+  assert.equal(result.reads.length, 2, "no page after the first is read");
 });
 test("where only part of a question can be read, the catalog's own answer to all of it comes first", async () => {
   const found = await near("Piplup POP Series 8");
-  assert.deepEqual(found.ids, ["en POP8 015/017"], "the 8 is no card number"); assert.equal(found.searched, undefined); assert.equal(found.checked, undefined, "a question without a grade still goes to the chat");
+  assert.deepEqual(found.ids, ["en POP8 015/017"], "the 8 is no card number"); assert.equal(found.searched, undefined); assert.equal(found.checked, true, "each word of it is on the card");
+  const shiny = await near("shiny Pikachu ex", [{...printing("en", "SV04.5", "Paldean Fates", "233/091", "Pikachu ex", "Rare"), also: "Shiny"}, printing("en", "SV08", "Surging Sparks", "057/191", "Pikachu ex", "Double rare")]);
+  assert.deepEqual(shiny.ids, ["en SV04.5 233/091"], "a word only the catalog knows the card by"); assert.equal(shiny.searched, undefined);
 });
 test("a known name left with the question's own words is asked for by itself; any other words are not", async () => {
   const found = await near("Pikachu , any one"), other = await near("track this price of it");
-  assert.deepEqual(found.reads.at(-1), "Pikachu"); assert.deepEqual(found.ids, ["en SWSHP SWSH020/0000307"]); assert.equal(found.checked, undefined);
+  assert.deepEqual(found.reads.at(-1), "Pikachu"); assert.deepEqual(found.ids, ["en SWSHP SWSH020/0000307"]); assert.equal(found.checked, true);
   assert.deepEqual((await near("ja Umbreon")).ids, ["ja S6A 095/069"], "a Japanese card is asked for by its Japanese name"); assert.equal(other.reads.length, 1); assert.deepEqual(other.ids, []);
 });
 test("the request's shape is checked: near goes with a printing lookup only", async () => {

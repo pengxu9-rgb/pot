@@ -73,6 +73,7 @@ function setsNamed(text, {letters = false} = {}) {
   return {named: found.filter(f => f.sets.length).sort((a, b) => a.at - b.at), rest};
 }
 const lettersSet = letters => LETTERS.get(letters) || null;
-const codeSets = code => CODES.get(String(code).toUpperCase()) || null;
+// "SV3.5" and "sv3pt5", as other card sites write SV03.5.
+const codeSets = code => { const own = String(code).toUpperCase(); return CODES.get(own) || CODES.get(own.replace(/(?<=\d)PT(?=\d)/u, ".").replace(/^SV(?=\d\.)/u, "SV0")) || null; };
 
 module.exports = {setsNamed, lettersSet, codeSets};

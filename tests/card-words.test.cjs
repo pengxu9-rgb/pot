@@ -1,7 +1,7 @@
 "use strict";
 // How a card question is read (cardWords.cjs, cardSets.cjs). Card facts are public printing facts.
 const test = require("node:test"), assert = require("node:assert/strict");
-const {readWords, namesPrinting, namesOne, refines, narrow, withoutGradeOrPrice} = require("../src/lib/pokemon/cardWords.cjs");
+const {readWords, rulesOut, searchWords, namesPrinting, namesOne, refines, narrow, withoutGradeOrPrice} = require("../src/lib/pokemon/cardWords.cjs");
 const {setsNamed} = require("../src/lib/pokemon/cardSets.cjs");
 const {lastCatalogTurn} = require("../src/lib/pokemon/mobileAgent.cjs");
 
@@ -40,9 +40,22 @@ test("only a question naming a printing by number, set or type is searched for b
     "Inspect catalog record en:SWSH7:215/203:holo", "https://example.com/Umbreon-VMAX-215/203", "Umbreon VMAX 215/203 " + "x".repeat(200), "", null]) assert.equal(namesPrinting(text), false, String(text));
   assert.equal(namesOne("Pikachu 215/203"), true); assert.equal(namesOne("215/203"), false); assert.equal(namesOne("Pikachu V"), false);
 });
+test("a bare number is the card's only where the message is the card's words and nothing else", () => {
+  const number = text => readWords(text).number?.n ?? null, hint = text => searchWords(text).hint;
+  for (const text of ["Umbreon VMAX 215", "Umbreon VMAX card 215", "umbreon vmax number 215", "Umbreon VMAX #215 PSA 10 under $900", "the 215 one", "173 please", "ブラッキーVMAXのカード 215"]) assert.match(number(text) || "", /^(?:215|173)$/, text);
+  for (const text of ["Umbreon VMAX 95, is that fair?", "show me umbreon vmax 95", "any umbreon vmax 95", "umbreon vmax asking 95", "umbreon vmax 95 PSA 9", "umbreon vmax cheap 95", "umbreon vmax 95 each", "2021 umbreon vmax 95", "3x umbreon vmax 95", "umbreon vmax 95+", "umbreon vmax @95", "umbreon vmax =95", "ブラッキーVMAX 95 ありますか", "想要 ブラッキーVMAX 95"]) {
+    assert.equal(number(text), null, text); assert.equal(hint(text), "95", text);
+  }
+  assert.equal(number("Surfing Pikachu V 8/25"), "8"); assert.equal(number("Surfing Pikachu V by 8/25"), null, "a day");
+  for (const text of ["umbreon vmax $95-150", "umbreon vmax 95€", "umbreon vmax 95 or best offer", "umbreon vmax around 95", "umbreon vmax <$95", "umbreon vmax ~95", "umbreon vmax <95", "umbreon vmax psa 9", "umbreon vmax 9.5", "umbreon vmax a 10"]) assert.deepEqual([number(text), hint(text)], [null, null], text);
+});
+test("what a message rules out is told from any other no", () => {
+  for (const text of ["umbreon vmax but not Evolving Skies", "pikachu ex aside from surging sparks", "no japanese cards of pikachu", "umbreon vmax without the alt art", "charizard ex 151, leave out the english ones", "ブラッキーVMAX 095/069以外", "皮卡丘 不要日文版"]) assert.equal(rulesOut(text), true, text);
+  for (const text of ["Umbreon VMAX, not PSA 10", "no rush, umbreon cards", "I don't want to spend much on umbreon", "best charizard", "sell my umbreon vmax 215/203", "Umbreon VMAX 215/203"]) assert.equal(rulesOut(text), false, text);
+});
 test("an answer names no card of its own; a place in the list or a bare grade is not one", () => {
-  for (const text of ["the Japanese one", "English please", "SV2a", "Pokemon Card 151, SV2a", "215/203", "#215", "English, holo", "1st edition", "the VMAX", "日版"]) assert.ok(refines(text), text);
-  for (const text of ["gengar", "2", "10", "yes", "PSA 10", "the second one", "not Japanese", "Japanese Umbreon", "thanks"]) assert.equal(refines(text), null, text);
+  for (const text of ["the Japanese one", "English please", "SV2a", "Pokemon Card 151, SV2a", "215/203", "#215", "English, holo", "1st edition", "the VMAX", "日版", "not Japanese"]) assert.ok(refines(text), text);
+  for (const text of ["gengar", "2", "10", "yes", "PSA 10", "the second one", "not the SV2a one", "Japanese Umbreon", "thanks"]) assert.equal(refines(text), null, text);
 });
 test("narrowing keeps the cards that carry every word of the answer", () => {
   const card = (language, set_code, collector_number, variant, name) => ({language, set_code, collector_number, variant, name});

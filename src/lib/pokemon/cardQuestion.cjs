@@ -6,9 +6,10 @@
 const {readWords, missing, openSets, finishFirst, plain, PEOPLE} = require("./cardWords.cjs");
 const {catalogNames} = require("./chineseNames.cjs");
 
-// A full page costs the catalog up to half a second. At most 33 cards share a number; more than 36 of a name are not a
-// few, and are left to the catalog's own list.
-const PAGE = {number: 60, name: 36};
+// A full page costs the catalog up to half a second. At most 33 cards share a number; a name with more cards than a page
+// is left to the catalog's own list. The catalog finds a "v" or an "ex" in any word (105 cards for "ミュウ v", five of them
+// Mew V), so a card type reads up to four pages: enough for Charizard V, not for Pikachu V.
+const PAGE = 60, TYPE_PAGES = 4;
 const NATIVE = /[\p{Script=Hiragana}\p{Script=Katakana}]/u;
 const escape = value => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
@@ -67,10 +68,9 @@ function misses(card, words, asked, lookup, unread) {
   if (!out) return null;
   const own = lookup.read(card.name);
   if (asked.who.some(who => !own.who.includes(who))) return null;
-  const nameWords = wordsOf(card.name), otherWords = plain([card.set_name, card.set_code, card.rarity, String(card.collector_number).split("/")[0]].filter(Boolean).join(" ")).split(/\s+/u);
+  const nameWords = wordsOf(card.name), otherWords = plain([card.set_name, card.set_code, card.rarity, String(card.collector_number).split("/")[0], String(card.variant || "").replaceAll("_", " ")].filter(Boolean).join(" ")).split(/\s+/u);
   const lost = asked.rest.filter(word => !carries(nameWords, word) && !carries(otherWords, word));
-  if (!asked.who.length && asked.rest.length && !asked.rest.some(word => carries(nameWords, word)) &&
-    !(unread && card.language === "ja" && !own.who.length)) return null;
+  if (!unread && !asked.who.length && asked.rest.length && !asked.rest.some(word => carries(nameWords, word))) return null;
   return {out, lost, cost: lost.length + out.reduce((sum, name) => sum + (name === "type" ? 2 : 3), 0)};
 }
 const TYPES = {ex: "ex", gx: "GX", v: "V", vmax: "VMAX", vstar: "VSTAR"};
@@ -88,22 +88,29 @@ function plainQuestion(query, records) {
   return [words.language, ...(words.language === "ja" ? [...who.map(one => one.japanese), ...rest] : words.names), words.type, ...words.sets.map(s => s.words), words.number && [words.number.n, words.number.total].filter(Boolean).join("/")].filter(Boolean).join(" ");
 }
 
-// page(query, limit) reads one page of the catalog's search. Returns {value, cards, searched}, cards in the order to
+// page(query, limit, offset) reads one page of the catalog's search. Returns {value, cards, searched}, cards in the order to
 // show, or null when the question names no printing this can find. searched: the part of the question the cards carry,
 // when that is not all of it; only given where near is true, for a caller that shows it beside the choices.
 async function findPrintings(query, {page, records, near = false}) {
-  const text = catalogNames(query).text, words = readWords(text);
+  const text = catalogNames(query).text;
+  let words = readWords(text), finishes = words.finish.map(f => f.wire).filter(Boolean);
   if (words.several || !records.length) return null;
   const lookup = names(records);
   let spelled = words.names, asked = lookup.read(spelled.join(" ")), value = null;
   const pages = async queries => {
-    const cards = [], limit = words.number ? PAGE.number : PAGE.name;
-    for (const q of queries) { value = await page(q, limit); if (value.total > value.cards.length) return null; cards.push(...value.cards.filter(c => !cards.some(o => o.card_id === c.card_id))); }
+    const cards = [];
+    for (const q of queries) {
+      value = await page(q, PAGE, 0);
+      const rest = Math.ceil(value.total / PAGE) - 1;
+      if (value.total > value.cards.length && (!words.type || rest >= TYPE_PAGES)) return null;
+      const all = value.total > value.cards.length ? [value, ...await Promise.all(Array.from({length: rest}, (_, i) => page(q, PAGE, (i + 1) * PAGE)))] : [value];
+      cards.push(...all.flatMap(one => one.cards).filter(c => !cards.some(o => o.card_id === c.card_id)));
+    }
     return cards;
   };
   // One question for English cards and one for Japanese ones, each by the name that card prints.
   const byName = (number, language_ = words.language) => {
-    const sets = openSets(words.sets), number_ = number ? numberWords(number) : [], type = words.type ? [words.type] : [];
+    const sets = openSets(words.sets), number_ = number ? numberWords(number) : [], type = [...(words.type ? [words.type] : []), ...(number ? [] : finishes)];
     const code = sets?.length === 1 ? [sets[0].slice(3)] : [];
     if (!asked.who.length && asked.rest.length) return [[language_, ...asked.rest, ...type, ...code, ...number_].filter(Boolean).join(" ")];
     const native = spelled.some(word => NATIVE.test(word));
@@ -124,10 +131,13 @@ async function findPrintings(query, {page, records, near = false}) {
     let chosen = rows.filter(row => row.miss.cost === cost);
     // A name typed in Japanese is the Japanese card's own.
     if (!words.language && spelled.some(word => NATIVE.test(word)) && chosen.some(row => row.card.language === "ja")) chosen = chosen.filter(row => row.card.language === "ja");
-    // A finish none of them has: they are choices, not that card.
-    const finish = words.finish.every(f => chosen.some(row => f.test(row.card.variant)));
-    if (!finish && !near) return null;
-    return {value, cards: finishFirst(chosen.map(row => row.card), words), searched: cost || fixed || !finish ? searchedFor(words, nameOn(chosen[0].card), chosen[0].miss) : null};
+    // The finish asked for, where a card has it, and cards whose finish the catalog doesn't know. None has it: they are
+    // choices, not that card. The same where the question is for another language than the catalog's.
+    const has = row => words.finish.every(f => f.test(row.card.variant)), finish = !words.finish.length || chosen.some(has);
+    if (finish && words.finish.length) chosen = chosen.filter(row => has(row) || /^unverified/u.test(row.card.variant));
+    if ((!finish || words.foreign) && !near) return null;
+    return {value, cards: finishFirst(chosen.map(row => row.card), words), searched: cost || fixed || !finish || words.foreign ? searchedFor(words, nameOn(chosen[0].card), chosen[0].miss) : null,
+      unread: chosen[0].miss.lost.length > 0};
   };
   // The typed words the card's own name carries.
   const nameOn = card => spelled.filter(word => lookup.read(word).who.length || carries(wordsOf(card.name), plain(word)));
@@ -149,28 +159,58 @@ async function findPrintings(query, {page, records, near = false}) {
       asked = {who: [], rest: []}; found = best(numbered.filter(card => known.has(card.card_id))); asked = {who: [], rest};
     }
     if (!found && near && respell()) found = best(numbered, {fixed: true});
-    // A Japanese trainer card named in English: Pot can't read its name, so its number alone makes it a choice.
-    if (!found && near && !words.type) found = best(numbered, {unread: true});
-    if (found || !near || !asked.who.length || !(words.type || words.sets.length)) return found;
-    // No such number on this card: the card's other printings, closest number first, are choices and never a match.
-    const {number} = words, half = card => card.collector_number.split("/");
-    const others = {...words, number: null}, cards = (await pages(byName(null)) || []).filter(card => misses(card, others, {...asked, rest: []}, lookup)?.cost === 0);
-    const closest = cards.filter(card => half(card)[0] === pad(number.n) || half(card)[1] === pad(number.total));
-    const shown = closest.length ? closest : cards.length <= 12 ? cards : [];
-    return shown.length ? {value, cards: shown, searched: searchedFor(words, nameOn(shown[0]), {}, false)} : null;
+    // A name Pot can't read ("moonbreon", a trainer named in English): the number alone makes its cards choices.
+    if (!found && near && !asked.who.length) found = best(numbered, {unread: true});
+    const {number} = words, day = number.dated && (!found || found.searched), others = {...words, number: null};
+    if (!day) {
+      if (found || !near || !asked.who.length || !(words.type || words.sets.length)) return found;
+      // No such number on this card: the card's other printings, closest number first, are choices and never a match.
+      const half = card => card.collector_number.split("/"), cards = (await pages(byName(null)) || []).filter(card => misses(card, others, {...asked, rest: []}, lookup)?.cost === 0);
+      const closest = cards.filter(card => half(card)[0] === pad(number.n) || half(card)[1] === pad(number.total));
+      const shown = closest.length ? closest : cards.length <= 12 ? cards : [];
+      return shown.length ? {value, cards: shown, searched: searchedFor(words, nameOn(shown[0]), {}, false)} : null;
+    }
+    words = others; // "12/31" that is no card of that name is a day
   }
+  const byWords = async more => best(await pages(byName(words.number)), more);
   const enough = () => words.number ? asked.who.length || asked.rest.length || words.sets.length
-    : (asked.who.length || asked.rest.length > 1 || asked.rest.length && words.sets.length) && (asked.rest.length || words.type || words.sets.length || near && words.language);
-  let found = enough() ? best(await pages(byName(words.number)), {aliased: true}) : null;
-  if (!found && near && respell() && enough()) found = best(await pages(byName(words.number)), {fixed: true});
-  // Words no card of that name carries: its cards for the rest of the question are choices.
-  if (!found && near && asked.who.length && asked.rest.length && (words.number || words.type || words.sets.length)) {
+    : (asked.who.length || asked.rest.length > 1 || asked.rest.length && words.sets.length) && (asked.rest.length || words.type || words.sets.length || finishes.length || near && words.language);
+  let found = enough() ? await byWords({aliased: true}) : null;
+  if (!found && near && respell() && enough()) found = await byWords({fixed: true});
+  // Words no card of that name carries: its cards for the rest of the question are choices. So they are where the cards
+  // that do carry them are of another set than the one named ("mew gold card 151").
+  const partly = async () => {
+    if (!near || !asked.who.length || !asked.rest.length || !(words.number || words.type || words.sets.length)) return null;
     const all = asked;
     asked = {who: all.who, rest: []}; const cards = await pages(byName(words.number)); asked = all;
-    found = best(cards);
+    return best(cards);
+  };
+  if (!found || found.searched && words.sets.length) found = await partly() || found;
+  // Beside a word no card carries, a bare number may be a price ("asking 95"): it picks no card, those that have it come first.
+  if (found?.unread && words.number && !words.number.marked && !words.number.total) {
+    const first = new Set(found.cards.map(card => card.card_id)); words = {...words, number: null};
+    found = await partly();
+    if (found) found.cards = [...found.cards.filter(card => first.has(card.card_id)), ...found.cards.filter(card => !first.has(card.card_id))];
   }
+  // No such finish of it.
+  if (!found && near && finishes.length) { finishes = []; if (enough()) found = await byWords(); }
   // "Japanese Umbreon VMAX Evolving Skies": that set has no Japanese card, so its English ones are choices.
   if (!found && near && words.language && words.sets.length && enough()) found = best(await pages(byName(words.number, null)));
   return found;
 }
-module.exports = {findPrintings, plainQuestion, oneSlip};
+// Whether each card of a catalog page carries every word of the question whole. The catalog matches parts of words: "ash"
+// is in "Flashfire". value: the page, which says when the catalog read a rarity word ("shiny") itself.
+function carriesAll(query, value, records) {
+  const text = catalogNames(query).text, words = readWords(text);
+  if (words.several || words.foreign || words.dropped.length || !records.length) return false;
+  const lookup = names(records), asked = lookup.read(words.names.join(" "));
+  // A bare number is the card's own, or one in its set's name ("POP Series 8").
+  const bare = words.number && !words.number.total ? words.number : null, others = bare ? {...words, number: null} : words;
+  const rest = asked.rest.filter(word => !(value.requested_rarity && /^(?:shiny|色違いの?|色ちがいの?)$/u.test(word)));
+  return value.cards.every(card => {
+    if (bare && !missing(card, {...words, sets: [], type: null}) && !plain(card.set_name).split(/\s+/u).includes(bare.n)) return false;
+    const miss = misses(card, others, {...asked, rest: card.language === "ja" ? rest.filter(word => NATIVE.test(word) || /\d/u.test(word)) : rest}, lookup, true);
+    return miss?.cost === 0 && words.finish.every(f => f.test(card.variant));
+  });
+}
+module.exports = {findPrintings, carriesAll, plainQuestion, oneSlip};
