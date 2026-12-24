@@ -242,6 +242,7 @@ export default function useMobileAgent({selectedMarketSources,customGradeFilter,
   async function task(kind:string,work:(signal:AbortSignal,current:()=>boolean)=>Promise<void>){
     if(!canAct())return;
     running.current=true;const c=new AbortController(),mine=++generation.current;flight.current=c;setPending(kind);setError("");
+    if(listsMissing.current)void loadLists(); // its message has just gone: read them again rather than say "Reading…" for good
     const current=()=>mine===generation.current&&!c.signal.aborted;
     try{
       if(noting.current&&kind!=="catalog"){await noting.current;if(!current())return;}

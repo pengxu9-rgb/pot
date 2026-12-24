@@ -102,7 +102,8 @@ test("the message box is ready after sign-in, before the saved cards and the cha
   const box = () => page.find(n => n.type === "textarea")[0].props;
   try {
     await turns(page); assert.equal(!!box().disabled, false); page.say("Which Umbreon cards are popular?").catch(() => {}); await turns(page);
-    assert.match(page.browser.url, /conversation=/); assert.match(page.text, /Umbreon/); lists.open(); await page.settle(40);
+    assert.match(page.browser.url, /conversation=/); assert.match(page.text, /Umbreon/);
+    page.tap("Watchlist", {index: 0}).catch(() => {}); await turns(page, 6); assert.doesNotMatch(page.text, /Nothing watched yet/, "not yet known"); page.tap("Find", {index: 0}).catch(() => {}); await turns(page, 6); lists.open(); await page.settle(40);
     await page.tap("Conversation history", {index: 0}); await page.settle(20); assert.match(page.find(n => n.type === "dialog" && n.dom?.open).map(words).join(" "), /Which Umbreon cards are popular\?/, "the list that arrived late doesn't drop the new chat");
   } finally { lists.open(); page.close(); }
 });
@@ -120,9 +121,11 @@ test("saved cards that fail to load leave the page usable, say so, and Refresh r
   let fail = true; const at = shop(route => route === "bookmark-list" && fail ? Promise.reject(Object.assign(Error("lost"), {name: "TypeError"})) : null), {page} = at;
   try {
     await page.settle(40); assert.equal(!!page.find(n => n.type === "textarea")[0].props.disabled, false);
+    await page.tap("Watchlist", {index: 0}); await page.settle(20); assert.doesNotMatch(page.text, /Nothing watched yet/, "unread is not empty"); await page.tap("Find", {index: 0}); await page.settle(20);
     const asked = () => at.sent.filter(r => r.route === "bookmark-list").length, before = asked(); fail = false;
     const again = page.buttons(/Refresh conversation|Try again|Refresh$/).filter(b => !b.props.disabled); assert.ok(again.length, page.text.slice(-300));
     await page.tap(/Refresh conversation|Try again|Refresh$/, {index: 0}); await page.settle(40); assert.ok(asked() > before);
+    await page.tap("Watchlist", {index: 0}); await page.settle(20); assert.match(page.text, /Nothing watched yet/);
   } finally { page.close(); }
 });
 
@@ -147,5 +150,14 @@ test("in a chat the agent has answered before, a new question is noted as one be
     assert.deepEqual(chats(at), ["chat-action", "chat-send"]); assert.equal(at.sent.some(r => r.payload.create), false);
     const chat = await at.backend.chats.get(at.backend.owner, {id: new URL(page.browser.url).searchParams.get("conversation")});
     assert.equal(chat.shopper_request.language, null, "the first question's language is not carried into the new one"); assert.equal(chat.shopper_request.grade, "10"); assert.equal(chat.shopper_request.budget.minor, 90000);
+  } finally { page.close(); }
+});
+
+test("saved cards that failed to load are read again with the shopper's next action", async () => {
+  let fail = true; const at = shop(route => route === "bookmark-list" && fail ? Promise.reject(Object.assign(Error("lost"), {name: "TypeError"})) : null), {page} = at;
+  try {
+    await page.settle(40); fail = false; const asked = () => at.sent.filter(r => r.route === "bookmark-list").length, before = asked();
+    await page.say("Which Umbreon cards are popular?"); await page.settle(40); assert.equal(asked(), before + 1);
+    await page.tap("Watchlist", {index: 0}); await page.settle(20); assert.match(page.text, /Nothing watched yet/);
   } finally { page.close(); }
 });
