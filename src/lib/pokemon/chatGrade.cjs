@@ -69,10 +69,12 @@ const PARTS = /[,;!?，。；！？、()（）]|\.(?!\d)|(?<![a-z])but(?![a-z])/
 const ABOUT_CARD = /(?<![a-z])(?:not?|non)[\s-]+(?:the\s+|an?\s+)?(?:japanese|jpn?|english|eng?)(?![a-z])/giu;
 const CHANGED_TO = /(?<![a-z])(?:instead(?!\s+of)|rather(?!\s+than))(?![a-z])/giu; // "the Japanese PSA 9 instead"
 const NOT_NEEDED = /^\W*(?:(?:is|it['’]?s|does)\s*)?(?:not|n['’]?t|isn['’]?t|doesn['’]?t|no\s+longer|don['’]?t)\s+(?:need|necess|requir|want|matter|care|import)/iu;
+// "PSA 10? No, too expensive", "PSA 10, no thanks": refused in the next words. "Is a PSA 10 too expensive?" only asks.
+const REFUSED = /^[\s,.!…、，。-]*[?？]?[\s,.!…、，。-]*(?:(?:no|nope|nah)(?=\s*(?:$|[,.!;…、，。])|\s+(?:thanks?|thank\s+you|thx|ty|way)(?![a-z]))|not\s+(?:interested|really|for\s+me)(?![a-z])|(?:(?:it|that)(?:['’]?s|\s+is)\s+|is\s+|way\s+|just\s+)*too\s+(?:expensive|much|pricey|high)(?![a-z])(?!\s*[?？])|(?:[はも]?(?:いらない|要らない)|不要了?|不用了?|算了|太[贵貴]|結構です|いいえ|高すぎ))/iu;
 function negatesGrade(value) {
   return [...value.matchAll(TYPED_GRADE)].some(grade => {
     const before = value.slice(0, grade.index).split(PARTS).at(-1), after = value.slice(grade.index + grade[0].length);
-    return NEGATION.test((before + ' PSA ' + after.split(PARTS)[0]).replace(ABOUT_CARD, ' ').replace(CHANGED_TO, ' ')) || NOT_NEEDED.test(after);
+    return NEGATION.test((before + ' PSA ' + after.split(PARTS)[0]).replace(ABOUT_CARD, ' ').replace(CHANGED_TO, ' ')) || NOT_NEEDED.test(after) || REFUSED.test(after);
   });
 }
 function keptGrade(text) {

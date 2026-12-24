@@ -28,6 +28,7 @@ function catalogPage(printings, {q, limit, offset}) {
 }
 
 // answers: [{ask: RegExp (matched against the question or reply text), cards: [card_id], status?, next_question?, task?}]
+// question: true: only as a question of its own, as the live catalog takes a record's id; a reply with it finds nothing.
 // realSearch: the page's card search goes through Pot's own catalog reader (liveCatalog.cjs) to catalogPage.
 function createCatalog({printings, answers, realSearch = false}) {
   const byId = new Map(printings.map(p => [p.card_id, p]));
@@ -83,7 +84,7 @@ function createCatalog({printings, answers, realSearch = false}) {
         return {schema: "pokemon.collector-journey.v1", status: "accepted", target_intent: null, result: r, next_step: r.next_step};
       }
       const said = action.type === "ask" ? action.question : action.text ?? "";
-      const answer = answers.find(a => a.ask.test(said));
+      const answer = answers.find(a => a.ask.test(said) && (!a.question || action.type === "ask"));
       if (!answer) return null;
       const r = result({question: action.type === "ask" ? said : question, turns, cards: pick(answer.cards), status: answer.status || (action.type === "ask" ? "candidate_clarification_needed" : "followup_clarification_needed"),
         next_question: answer.next_question, task: answer.task || "character_cards", limit});

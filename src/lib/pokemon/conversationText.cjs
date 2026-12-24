@@ -148,7 +148,11 @@ function borrowedSetRequest(value,result){
   return request&&!request.price&&!request.segmented?{question:request.question,set:first.set_name||first.set_code}:null;
 }
 
+// Watch on a card the page found itself: the page sends its record, in a chat that has an answer already too. Read as a
+// reply it was refused, so only the first card of a chat could be saved.
+const RECORD=/^Inspect catalog record (?:en|ja):\S+$/u;
 function conversationText(text,result,previousUserText) {
+  if(result&&typeof text==='string'&&RECORD.test(text.trim()))return {action:{type:'ask',question:text.trim()},notice:''};
   const interpreted=normalize(text,result?200:2000),value=interpreted.text;
   // A recommendation reply refines the current goal. A discovery reply keeps
   // its original text and asks for clarification if that goal cannot be refined.

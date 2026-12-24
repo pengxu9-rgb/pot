@@ -94,3 +94,8 @@ test("a number right behind its set's code is the card's, as printed, also besid
   for (const text of ["Umbreon VMAX SWSH7 $215", "Umbreon VMAX SWSH7 max 215", "Umbreon ex SV8a PSA 10", "Umbreon VMAX SWSH7 95 PSA 10", "SWSH7 Umbreon VMAX 215 PSA 10"]) assert.equal(read(text)[0], null, text);
   assert.deepEqual(read("Umbreon ex SV8a 10")[1], ["SV8a"], "not SV8 and \"a 10\"");
 });
+test("a grade is refused in the next words, or only asked about", () => {
+  const {keptGrade} = require("../src/lib/pokemon/chatGrade.cjs");
+  for (const text of ["psa 10? no thanks", "PSA 10? no, too expensive", "PSA 10, nah", "PSA 10 is way too much", "PSA 10 not interested", "PSA10？不要", "PSA10はいらない", "PSA 10，太贵了"]) assert.equal(keptGrade(text), "", text);
+  for (const text of ["is a PSA 10 too expensive?", "PSA 10, no rush", "PSA 10, no japanese", "PSA 10 no raw", "PSA 10, no limit"]) assert.equal(keptGrade(text), "10", text);
+});

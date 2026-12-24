@@ -21,6 +21,7 @@ const PRINTINGS = [
 const LIST = PRINTINGS.filter(p => p.name === "Umbreon VMAX").map(p => p.card_id);
 const ASKED_BACK = "Which printed set code or release name accompanies that number?";
 const pot = (printings = PRINTINGS) => createBackend({catalog: createCatalog({printings, realSearch: true, answers: [
+  ...printings.map(p => ({ask: new RegExp("^Inspect catalog record " + p.card_id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "$"), question: true, cards: [p.card_id]})),
   {ask: /SWSH7 215\/203|Umbreon cards/i, cards: LIST}, {ask: /^ブラッキーVMAX S6A 095\/069$/i, cards: ["ja:S6A:095/069:unverified_hr_sa"]}, {ask: /^Gengar cards$/i, cards: ["en:SWSH8:157/264:holo"]}, {ask: /anything else like that/i, cards: LIST},
   {ask: /./, cards: [], next_question: ASKED_BACK}]})});
 function shop() { const backend = pot(); return {backend, page: openShopper(backend)}; }
@@ -501,4 +502,24 @@ test("no limit: Pot says the limit in force still holds, and what changes it", a
   const {page} = shop();
   await page.settle(); await page.say("Mew ex 205/165 under $400"); await page.say("no limit"); await page.say("under $500"); await page.tapIn("SV2A · 205/165", "Compare buying options");
   assert.match(page.hub, /Budget\$500\.00/, "as Pot said"); page.close();
+});
+test("a grade turned down in the next words is not asked for: the one before stays", async () => {
+  for (const [steps, grade] of [[["Mew ex 205/165 PSA 9", "psa 10? no thanks"], "9"], [["Mew ex 205/165 PSA 9", "PSA 10? no, too expensive"], "9"], [["Mew ex 205/165 PSA 9", "PSA 10, nah"], "9"], [["Mew ex 205/165 PSA 9", "PSA 10 is way too much"], "9"], [["Mew ex 205/165 PSA 9", "PSA10？太贵"], "9"],
+    [["Mew ex 205/165 PSA 9", "PSA 10, no rush"], "10"]]) {
+    const {backend, page} = shop();
+    await page.settle(); for (const said of steps) await page.say(said);
+    await page.tapIn("SV2A · 205/165", "Compare buying options");
+    const query = backend.requests.filter(r => r.route === "commerce/research").at(-1)?.payload.query || "";
+    assert.match(query, new RegExp(`PSA ${grade}$`), steps.join(" / ")); page.close();
+  }
+});
+test("every card offered can be watched, not only the first one of a chat", async () => {
+  const {backend, page} = shop();
+  await page.settle(); await page.say("Umbreon VMAX Evolving Skies PSA 9 under $900");
+  for (const number of ["215/203", "214/203", "095/203"]) { await page.tapIn("SWSH7 · " + number, /^Watch/); await page.settle(20); assert.doesNotMatch(page.text, /could not confirm/, number); }
+  assert.deepEqual(choices(page).length, 3, "the choices stay");
+  const saved = backend.requests.filter(r => r.route === "bookmark-add"); assert.deepEqual([saved.length, saved.every(r => r.status === 200)], [3, true]);
+  const chat = backend.chats.get(backend.owner, {id: new URL(page.browser.url).searchParams.get("conversation")}); const {shopper_request: request} = await chat;
+  assert.equal(request.grade, "9"); assert.equal(request.budget.minor, 90000, "and what was asked for holds");
+  page.close();
 });
