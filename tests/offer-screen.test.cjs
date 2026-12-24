@@ -143,7 +143,9 @@ test("what the store says about its photos and certificate stands right above th
   for (const line of disclosures(said)) { const at = html.indexOf(line); assert.ok(at > html.indexOf("Item price") && at < pay, line); }
   // A stock photo shows no slab of this card, and a number the store says may vary is not this card's.
   const slab = structuredClone(said); slab.certificate_number_claim = null; slab.certificate = {...slab.certificate, number_claim: null, status: "number_missing"};
-  assert.doesNotMatch(text(opened(slab).html), /on the slab in the photos/);
+  const own = structuredClone(slab); own.shopify_catalog.stock_photo_disclosed = false;
+  const research = normalizeCatalog({products: [product()]}, card, {now}); // photos may be shown, as live
+  assert.match(text(opened(own, {research}).html), /on the slab in the photos/); assert.doesNotMatch(text(opened(slab, {research}).html), /on the slab in the photos/);
   const numbered = structuredClone(said); numbered.certificate_number_claim = "12345678"; assert.match(text(opened(numbered).html), /#12345678 · the store says it may differ/);
   // Without a checkout link the way to pay is the store's page: said there too.
   const page = structuredClone(said); page.shopify_catalog.checkout_url = null; assert.match(text(opened(page).html), /stock photos, not this card\..*View on the store/);
