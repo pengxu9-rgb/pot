@@ -8,6 +8,7 @@ import unicodedata
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from statistics import median
+from types import MappingProxyType
 from typing import Any, Iterable
 
 from . import number_conflicts, number_graph
@@ -1313,6 +1314,72 @@ def _shiny_rarity_status(db, row, requested):
     return 'different'
 
 
+_CARD_ROWS_SQL = """SELECT c.*, s.name AS set_name, e.official_printing_type,
+        CASE WHEN c.language='ja' THEN s.name END AS set_name_ja FROM card c
+        LEFT JOIN catalog_set_localized s
+        ON s.language=c.language AND s.set_code=c.set_code
+        LEFT JOIN card_identity_exception e ON e.card_id=c.card_id"""
+_CARD_SEARCH_SQL = _CARD_ROWS_SQL + """
+        WHERE (? IS NULL OR c.set_code=?) AND (? IS NULL OR c.variant=?)
+        AND (? IS NULL OR (c.set_code=? AND c.collector_number=?))
+        AND (? IS NULL OR e.official_printing_type=?)
+        AND (? IS NULL OR EXISTS (SELECT 1 FROM discovery_card_facet f WHERE f.card_id=c.card_id
+            AND f.facet_type='dex_id' AND f.value=?))
+        AND (? IS NULL OR EXISTS (SELECT 1 FROM discovery_card_facet f WHERE f.card_id=c.card_id
+            AND f.facet_type='illustrator' AND lower(f.value)=lower(?)))
+        ORDER BY c.set_code, c.collector_number, c.variant"""
+_MAX_KEPT_CARDS = 200000
+
+
+def _search_aliases(db, set_code=None):
+    from . import catalog_locale, product_text
+    aliases = catalog_locale.search_aliases(db, set_code=set_code)
+    for cid, names in product_text.search_aliases(db).items():
+        aliases.setdefault(cid, []).extend(names)
+    return aliases
+
+
+def _card_search_text(row, aliases):
+    return unicodedata.normalize(
+        "NFKC", f"{row['name']} {row['set_name'] or ''} {row['set_code']} {row['collector_number']} "
+        f"{row['language']} {row['variant']} {row['official_printing_type'] or ''} "
+        f"{' '.join(aliases.get(row['card_id'], []))} "
+        f"{'プリズムスター Prism Star' if row['official_printing_type'] == 'prism_star' else ''}"
+    ).casefold()
+
+
+def _snapshot_search_facts(db):
+    """Every card's alternate names and search text, built once per served snapshot.
+
+    They live on the read model, which stands for one verified read-only file, so
+    they cannot reach another snapshot. Returns None when the database can change.
+    """
+    from . import collector_runtime
+    model = collector_runtime._trusted_snapshot_model(db)
+    if model is None:
+        return None
+    facts = getattr(model, '_search_facts', None)
+    if facts is None:
+        aliases = MappingProxyType({cid: tuple(names) for cid, names in _search_aliases(db).items()})
+        # The search query itself, unfiltered: this order is the result order.
+        texts = tuple((row['card_id'], _card_search_text(row, aliases))
+                      for row in db.execute(_CARD_SEARCH_SQL, (None,) * 13))
+        facts = (aliases, texts)
+        # Raises if the snapshot changed during the build, so nothing is kept then.
+        collector_runtime._trusted_snapshot_model(db)
+        if len(texts) <= _MAX_KEPT_CARDS:
+            model._search_facts = facts
+    return facts
+
+
+def _cards_by_id(db, ids):
+    for start in range(0, len(ids), 500):
+        part = ids[start:start + 500]
+        rows = {row['card_id']: row for row in db.execute(
+            _CARD_ROWS_SQL + ' WHERE c.card_id IN (' + ','.join('?' for _ in part) + ')', part)}
+        yield from (rows[cid] for cid in part)
+
+
 def catalog_search_internal(db: sqlite3.Connection, query: str, *,
                             set_code: str | None = None, variant: str | None = None,
                             language: str | None = None,
@@ -1458,31 +1525,22 @@ def catalog_search_internal(db: sqlite3.Connection, query: str, *,
                          for dex, _, _ in exact_species.values() for spelling in _SPECIES_PAIRS[dex-1]}
     if language is not None:
         requested_languages.add(normalize_language(language))
-    candidates = db.execute(
-        """SELECT c.*, s.name AS set_name, e.official_printing_type,
-        CASE WHEN c.language='ja' THEN s.name END AS set_name_ja FROM card c
-        LEFT JOIN catalog_set_localized s
-        ON s.language=c.language AND s.set_code=c.set_code
-        LEFT JOIN card_identity_exception e ON e.card_id=c.card_id
-        WHERE (? IS NULL OR c.set_code=?) AND (? IS NULL OR c.variant=?)
-        AND (? IS NULL OR (c.set_code=? AND c.collector_number=?))
-        AND (? IS NULL OR e.official_printing_type=?)
-        AND (? IS NULL OR EXISTS (SELECT 1 FROM discovery_card_facet f WHERE f.card_id=c.card_id
-            AND f.facet_type='dex_id' AND f.value=?))
-        AND (? IS NULL OR EXISTS (SELECT 1 FROM discovery_card_facet f WHERE f.card_id=c.card_id
-            AND f.facet_type='illustrator' AND lower(f.value)=lower(?)))
-        ORDER BY c.set_code, c.collector_number, c.variant""",
-        (set_code.upper() if set_code else None, set_code.upper() if set_code else None,
-         variant.lower() if variant else None, variant.lower() if variant else None,
-         coordinate_code,coordinate_code,coordinate_number,
-         printing_type, printing_type,
-         dex_id, str(dex_id) if dex_id is not None else None,
-         illustrator, illustrator),
-    )
-    from . import catalog_locale, product_text
-    aliases = catalog_locale.search_aliases(db, set_code=coordinate_code or set_code)
-    for cid, names in product_text.search_aliases(db).items():
-        aliases.setdefault(cid, []).extend(names)
+    alias_code = coordinate_code or set_code
+    facts = None if alias_code else _snapshot_search_facts(db)
+    aliases, texts = facts or (_search_aliases(db, alias_code), None)
+    if texts is not None and not qualified_search and not variant and printing_type is None \
+            and dex_id is None and illustrator is None:
+        # Same text test as matches() below, which still decides every card.
+        candidates = _cards_by_id(db, [cid for cid, text in texts if all(term in text for term in terms)])
+    else:
+        candidates = db.execute(_CARD_SEARCH_SQL,
+            (set_code.upper() if set_code else None, set_code.upper() if set_code else None,
+             variant.lower() if variant else None, variant.lower() if variant else None,
+             coordinate_code,coordinate_code,coordinate_number,
+             printing_type, printing_type,
+             dex_id, str(dex_id) if dex_id is not None else None,
+             illustrator, illustrator),
+        )
     def matches(row: sqlite3.Row) -> bool:
         if ambiguous_coordinates:return False
         if named_sets and named_sets != {row['set_code'].casefold()}:return False
@@ -1496,12 +1554,7 @@ def catalog_search_internal(db: sqlite3.Connection, query: str, *,
         if requested_languages and requested_languages != {row['language']}:
             return False
         if not qualified_search:
-            text = unicodedata.normalize(
-                "NFKC", f"{row['name']} {row['set_name'] or ''} {row['set_code']} {row['collector_number']} "
-                f"{row['language']} {row['variant']} {row['official_printing_type'] or ''} "
-                f"{' '.join(aliases.get(row['card_id'], []))} "
-                f"{'プリズムスター Prism Star' if row['official_printing_type'] == 'prism_star' else ''}"
-            ).casefold()
+            text = _card_search_text(row, aliases)
             return all(term in text for term in terms)
         title_text=unicodedata.normalize('NFKC',row['name']+' '+' '.join(aliases.get(row['card_id'],[]))).casefold()
         if species_spellings and not any(spelling in title_text for spelling in species_spellings):

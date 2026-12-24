@@ -27,3 +27,10 @@ test('exact shopper printing requests and replies use the independent catalog', 
   assert.ifError(result.error);
   assert.equal(result.status, 0, result.stderr);
 });
+
+test('search facts kept for one served catalog snapshot never change a result or reach another snapshot', () => {
+  const script = path.resolve(root, '../cloud/pokemon/catalog/test_search_snapshot_facts.py');
+  const result = spawnSync('python3', ['-B', script], { encoding: 'utf8', timeout: 60000 });
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stderr);
+});
