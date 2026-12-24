@@ -3,7 +3,7 @@
 // prices and the words of the question itself are set aside, so none of them can keep a card from being found (live
 // 2026-12-24: "Umbreon VMAX 215/203 Evolving Skies PSA 10" showed no card). Used by the page and by the card search.
 const {questionlessQuery} = require("./commerceChat.cjs");
-const {NEGATION} = require("./chatGrade.cjs");
+const {NEGATION, NOT_OTHERS} = require("./chatGrade.cjs");
 const {setsNamed, codeSets} = require("./cardSets.cjs");
 const {looksIn} = require("./rarityMark.cjs");
 const {ja: JA_NAMES, dex: DEX_NAMES} = require("./pokeinvestNames.cjs");
@@ -11,24 +11,41 @@ const {ja: JA_NAMES, dex: DEX_NAMES} = require("./pokeinvestNames.cjs");
 // "PSA 10", "BGS 9.5", "PSA 9 or 10", "at least PSA 9", "PSA 9+", "graded 10", "near mint", "no PSA".
 const GRADES = /(?:(?<![a-z])(?:at\s+least|at\s+most|above|below|over|under|between|minimum|maximum|no|not|without)\s+(?:an?\s+)?)?(?<![a-z])(?:psa|bgs|cgc|ars|pgc|sgc|tag|ace|beckett)\s*(?:(?:gem|pristine|black\s*label)\s*(?:mint|mt)?\s*)?\d{1,2}(?:\.\d)?(?!\d|\/(?!(?:10|[1-9])(?!\d)))(?:\s*(?:\+|(?:or|and|&)\s+(?:better|higher|above|up|lower|below|worse)(?![a-z])|(?:or|and|to|&|[-–~\/])\s*(?:psa\s*)?(?:10|[1-9](?:\.5)?)(?![\d./])|(?:or|and|&|\/)\s*(?=(?:psa|bgs|cgc|ars|sgc|beckett)\s*\d)))?|(?<![a-z])(?:(?:no|not|without(?:\s+an?y?)?|non-?|any|(?:forget|ignore|drop|skip|never\s?mind)(?:\s+about)?(?:\s+the)?)\s*)?(?:graded?|grading|gem\s*(?:mint|mt)|near\s*mint|mint|slab(?:s|bed)?|un-?graded|raw(?!\s+fury)|pristine|psa|bgs|cgc|sgc|beckett)(?![a-z])(?:\s+(?:at\s+|an?\s+)?(?:10|[1-9](?:\.5)?)(?![\d/]))?|鑑定(?:済み?|品)?|鉴定|评级|評級/giu;
 // "a 10", "9.5": a grade with no word for it, once prices are out of the way.
-const BARE_GRADE = /(?<![a-z\d])an?\s(?:10|[1-9])(?:\.5)?(?![\d./])|(?<![\d./])(?:10|[1-9])\.5(?![\d/])/giu;
+const BARE_GRADE = /(?<![a-z\d])an?\s(?:10|[1-9])(?:\.5)?(?![\d./])|(?<![a-z\d./])(?:10|[1-9])\.5(?![\d/])/giu;
 // Prices as shoppers write them, ranges and either side of the number: "$100-150", "95$", "around 100", "300 max".
 const SIGN = String.raw`(?:(?<![a-z])(?:us|hk|ca?|au?|nz|sg?|nt|rm|s)\s?)?[$¥￥€£₩₹฿]`;
-const UNIT = String.raw`(?:[$¥￥€£₩₹฿]|(?:usd|hkd|jpy|sgd|cad|aud|nzd|gbp|eur|krw|twd|cny|rmb|thb|php|myr|idr|inr|mxn|brl|chf|sek|(?:us|hk|hong\s+kong|canadian|australian|aussie|singapore|new\s+zealand|american)?\s*(?:dollars?|bucks?)|quid|pounds?|euros?|yen|yuan|won|pesos?|ringgit|baht|francs?|rupees?|grand)(?![a-z])|円|元|ドル|ユーロ|ウォン|日元|美元|美金|[港人][币幣民](?:[币幣])?|块钱?|塊錢?|刀|蚊|원)`;
+const UNIT = String.raw`(?:[$¥￥€£₩₹฿](?!\s?\d)|(?:usd|hkd|jpy|sgd|cad|aud|nzd|gbp|eur|krw|twd|cny|rmb|thb|php|myr|idr|inr|mxn|brl|chf|sek|(?:us|hk|hong\s+kong|canadian|australian|aussie|singapore|new\s+zealand|american)?\s*(?:dollars?|bucks?)|quid|pounds?|euros?|yen|yuan|won|pesos?|ringgit|baht|francs?|rupees?|grand)(?![a-z])|円|元|ドル|ユーロ|ウォン|日元|美元|美金|[港人][币幣民](?:[币幣])?|块钱?|塊錢?|刀|蚊|원)`;
 const N = String.raw`\d[\d,]*(?:\.\d+)?\s?(?:k(?![a-z])|[万萬千])?`;
 const TO = String.raw`\s?(?:-|–|—|~|〜|to|and|till?|or|到|至|から)\s?`;
 const CAP = String.raw`(?:under|below|less than|up to|at most|no more than|not more than|max(?:imum)?(?: of)?|within|over|above|more than|at least|from|(?<!what )(?<!how )about|around|approx(?:imately)?|roughly|circa|near(?:ly)?|like|for|spend(?:ing)?|pay(?:ing)?|offer(?:ing)?|(?:budget|limit|price|range|cap|spend)(?: (?:is|of|at|around|about|up to|max|under|below|like|now))*|between)`;
-const END = String.raw`(?:\s?(?:max(?:imum)?|tops?|or\s(?:less|under|below|so|(?:best|nearest)\soffer)|obo|以下|以[内內]|まで|未満|左右)(?![a-z]))`;
+const END = String.raw`(?:\s?(?:max(?:imum)?|tops|or\s(?:less|under|below|so|(?:best|nearest)\soffer)|obo|以下|以[内內]|まで|未満|左右)(?![a-z]))`;
+// "no limit", "forget the budget", "any price".
+const NO_LIMIT = String.raw`(?:(?<![a-z])(?:(?:no|without(?:\s+an?y?)?|forget|ignore|drop|remove|skip|never\s?mind|lift|cancel)(?:\s+about)?(?:\s+(?:the|my|that|a|any))?(?:\s+(?:price|spending|money))?\s+(?:limit|budget|cap)|any\s+(?:price|budget)|(?:limit|budget|price)\s+(?:does(?:n['’]?t|\s+not)\s+matter|is(?:n['’]?t|\s+not)\s+(?:an?\s+)?(?:issue|important|problem|concern)|is\s+no\s+(?:issue|object))|money\s+(?:is\s+)?no\s+object)(?=\s*(?:$|[,.;!?)。、，！]|(?:please|pls|now|then|any\s?more|at\s+all)(?![a-z])))|(?:不限|没有|沒有|无|無|取消|不要)(?:预算|預算|价格|價格|价钱|價錢)?(?:上限|限制|预算|預算)|不限(?:价格?|價格?)|(?:预算|預算|价格|價格)(?:不限|无所谓|無所謂|没关系|沒關係)|(?:予算|上限|価格)(?:は)?(?:なし|無し|ない|問わない|問いません|気にしない)|いくらでも(?:いい|OK|大丈夫)?)`;
 const MONEY = new RegExp([
   String.raw`(?:[<>≤≥~≈]\s?|(?<![a-z])${CAP}\s?:?\s?)?${SIGN}\s?${N}(?![\d/])(?:${TO}${SIGN}?\s?${N}(?![\d/]))?(?:\s?${UNIT})?${END}?`,
   String.raw`(?:(?<![a-z])${CAP}\s?:?\s?)?(?<![\d/a-z#.])${N}(?:\s?${UNIT})?${TO}${SIGN}?\s?${N}\s?${UNIT}${END}?`,
   String.raw`(?:(?<![a-z])${CAP}\s?:?\s?)?(?<![\d/a-z#.])${N}\s?${UNIT}${END}?`,
   String.raw`(?<![a-z])${CAP}\s?:?\s?(?!(?:19|20)\d\d(?!\d))${N}(?![\d/a-z])(?:${TO}${N}(?![\d/]))?${END}?`,
-  String.raw`[<>≤≥~≈]\s?${N}(?![\d/])${END}?`, String.raw`(?<![\d/a-z#.])${N}${END}`, String.raw`(?<![a-z])(?:budget|limit)(?![a-z])`,
+  String.raw`[<>≤≥~≈]\s?${N}(?![\d/])${END}?`, String.raw`(?<![\d/a-z#.])${N}${END}`, NO_LIMIT, String.raw`(?<![a-z])(?:budget|limit)(?![a-z])`,
 ].map(part => `(?:${part})`).join("|"), "giu");
 // What else a number in a message can be. Beside any of these a bare one is not taken for a card's number.
 const PRICED = new RegExp(String.raw`${SIGN}|(?<![a-z])${UNIT}|(?<![a-z])(?:prices?|priced|budget|cheap\w*|cost\w*|spend\w*|pay\w*|offer\w*|under|below|over|above|around|between|max|tops|limit|afford\w*|less|more|deal|worth|cash|asking|each|apiece|a\spiece)(?![a-z])|多少|价|價|预算|預算|予算|値段|いくら`, "iu");
-const COUNTED = /(?<![a-z\d/])(?:\d{1,3}\s?x|x\s?\d{1,3}|\d{1,3}\s?(?:cop(?:y|ies)|pcs|pieces|cards?|of|張|张|枚))(?![a-z\d/])|(?<!\d)(?:19|20)\d\d(?!\d)/iu;
+const COUNTED = /(?<![a-z\d/.])(?:\d{1,3}\s?x|x\s?\d{1,3}|1\s?card|\d{1,3}\s?(?:cop(?:y|ies)|pcs|pieces|cards|of|張|张|枚))(?![a-z\d/])|(?<!\d)(?:19|20)\d\d(?!\d)/iu;
+const asksNoLimit = value => new RegExp(NO_LIMIT, "iu").test(spoken(value));
+const EVERY_COUNT = new RegExp(COUNTED.source, "giu");
+// A number in a set's own name ("151", "Base Set 2", "POP Series 5", "McDonald's 2021"), hidden while prices, counts and
+// grades are read. With money or a limit word right beside it, or in a range, "151" is an amount.
+const LIMITED = String.raw`(?<![a-z])(?:under|below|less\sthan|up\sto|at\s(?:most|least)|not?\smore\sthan|not\sover|over|above|more\sthan|max(?:imum)?(?:\sof)?|within|between|around|about|approx(?:imately)?|roughly|asking|cash|spend(?:ing)?|pay(?:ing)?|offer(?:ing)?|(?:budget|limit|price)(?:\s(?:is|of))?)`;
+const SET_NUMBER = new RegExp([
+  String.raw`(?<!(?:${SIGN}|[<>≤≥~≈]|${LIMITED}|\d\s?(?:[-–—~〜]|to|and|or))\s?)(?<![a-z\d#/.])151(?![a-z\d/]|\.\d)` +
+    String.raw`(?!\s?(?:${UNIT}|(?:or\s(?:less|under|below|so|(?:best|nearest)\soffer)|obo)(?![a-z])|以下|以[内內]|まで|未満|左右|(?:max(?:imum)?|tops)(?![a-z])(?!\s*(?:of\s|is\s)?(?:${SIGN})?\s?\d)|to\s\d|(?:[-–—~〜]|to)\s?(?:${SIGN}\s?\d|\d[\d,]*\s?${UNIT})))`,
+  String.raw`(?<=(?<![a-z])base\sset\s)2(?![\d/])`, String.raw`(?<=(?<![a-z])pop(?:\sseries)?\s)[1-9](?![\d/])`,
+  String.raw`(?<=(?<![a-z])mcdonald'?s(?:\scollection)?\s)20\d\d(?!\d)|(?<!\d)20\d\d(?=\smcdonald'?s(?![a-z]))`,
+].join("|"), "giu");
+const hidden = text => text.replace(SET_NUMBER, all => all.replace(/\d/gu, d => String.fromCharCode(0xE000 + Number(d))));
+const shown = text => text.replace(/[\uE000-\uE009]/gu, c => String(c.charCodeAt(0) - 0xE000));
+// The text without what these patterns match, a set's own number kept.
+const without = (text, ...patterns) => shown(patterns.reduce((rest, pattern) => rest.replace(pattern, " "), hidden(text)));
 // "before 12/31" is a day, and so is "12/31" where no card has that number (cardQuestion.cjs).
 const DAY = String.raw`(?:0?[1-9]|1[0-2])\/(?:0?[1-9]|[12]\d|3[01])(?:\/(?:20)?\d\d)?(?![\d/])`;
 const DATED = new RegExp(String.raw`(?<![a-z])(?:before|by|until|till|after|on|due|arrive\w*|arriving|deliver\w*|ship\w*|need(?:ed)?)\s(?:\w+\s)?(?<![\d/])${DAY}`, "giu"), LOOKS_DATED = new RegExp(`^${DAY}$`, "u");
@@ -54,20 +71,37 @@ const plain = value => String(value ?? "").normalize("NFKC").toLowerCase().repla
 const digits = value => plain(value).replace(/\d+/gu, n => String(Number(n)));
 // Cards in other languages: Pot's catalog has none.
 const FOREIGN = /(?<![a-z])(?:(?:simplified|traditional)\s+)?(?:korean|chinese|mandarin|thai|indonesian|vietnamese|german|french|italian|spanish|portuguese|dutch|russian|polish)(?![a-z])|[韩韓][版国國]版?|韓国語版?|한국어?판?|한글판|中文版?|[简簡繁]中版?|(?:简|簡|繁)[体體]中?文?版?|[台臺]版|泰[文版]版?|印尼版|ドイツ語版?|フランス語版?|イタリア語版?/giu;
-const spoken = value => String(value ?? "").normalize("NFKC").replace(/\s+/gu, " ").replace(/[’‘]/gu, "'")
+const spoken = value => String(value ?? "").normalize("NFKC").replace(/\s+/gu, " ").replace(NOT_OTHERS, " no raw ").replace(/\s+/gu, " ").replace(/[’‘]/gu, "'")
+  .replace(/(?<![a-z])no\s(?:trades?|fakes?|prox(?:y|ies)|reprints?|returns?|rush|hurry|lowballs?|scams?)(?![a-z])/giu, " ")
+  .replace(/(?<![a-z])(swsh|sm|sv|me)\s(?=\d{1,2}\.5(?!\d))/giu, "$1")
   // "V MAX" first: "MAX 215" would read as a price limit.
   .replace(/(?<![a-z])v[ -](max|star)(?![a-z])/giu, "V$1");
 // The catalog has two languages, so for a search not the one is the other. Kept words stay as they were said.
 const oneLanguage = text => text.replace(/(?<![a-z])(?:not?|non|isn't|except|excluding)[ -](?:the |in |an? )?(japanese|japan|jpn?|ja|english|eng?)(?![a-z])/giu, (all, name) => /^j/iu.test(name) ? " english " : " japanese ");
+// An answer that puts an earlier one right: "japanese instead", "no, the second one", "actually the rainbow", "やっぱり日本語版",
+// "换成日文的". Left: what it asks for now.
+const CORRECTS = /^(?:(?:no+|nope|nah)(?=\s*[,.!;…—-]|\s+(?:the|i|it['’]?s|wait|sorry|actually|make|show|give|rather|instead)(?![a-z]))|(?:sorry|oops|wait|hmm+|well|actually|on\s+second\s+thoughts?|i\s+mean(?:t)?|rather(?!\s+than)|instead(?!\s+of)|make\s+(?:it|that)|(?:change|switch|go\s+back)\s+(?:(?:it|that)\s+)?to|i(?:['’]?d|\s+would)\s+rather(?:\s+(?:have|want|see|take|get|like))?|i\s+(?:would\s+)?prefer|i['’]d\s+prefer)(?![a-z])|不对|不對|错了|錯了|不(?=[,，、。\s])|算了|还是|還是|换成|換成|改成|改为|改為|やっぱり?|いや(?=[,，、。\s]|やっぱ)|違う|違います|ごめん(?:なさい)?|すみません|じゃあ)[\s,，、.。!！;…—-]*/iu;
+const INSTEAD = /[\s,]*(?<![a-z])(?:instead|rather|after\s+all)[\s.!]*$/iu;
+const ASKS_FOR = /^(?:(?:give\s+me|show\s+me|let['’]?s\s+(?:see|do|take|go\s+(?:with|for)))(?![a-z])|我?想?要(?:的是)?)\s*/iu;
+const CORRECTED = /[\s,，]*(?:(?<![a-z])(?:instead|rather|after\s+all|then|please|pls)(?![a-z])|(?:に(?:変えて|変更|して|します)|で)(?:ください|お願いします)?|吧|好了)[\s.!。！]*$/iu;
+const settle = (value, ...patterns) => {
+  let text = String(value ?? "").normalize("NFKC").replace(/\s+/gu, " ").trim(), before;
+  do { before = text; for (const pattern of patterns) text = text.replace(pattern, "").trim(); } while (text !== before);
+  return text || String(value ?? "").trim();
+};
+const corrected = value => settle(value, CORRECTS, INSTEAD, ASKS_FOR, CORRECTED);
+// The same for a card asked for anew: "Charizard ex 199/165 instead", "no, Umbreon VMAX 215/203".
+const righted = value => settle(value, CORRECTS, INSTEAD);
+const putsRight = value => { const text = String(value ?? "").normalize("NFKC").trim(); return CORRECTS.test(text) || INSTEAD.test(text); };
 // language: the last one named, so an answer ("the English one") replaces what was asked first. dropped: bare
 // numbers beside a price, a grade, a year, a count or a sentence's other words, which may be one of those and not the card's.
 function readWords(value) {
-  let text = oneLanguage(spoken(value)).replace(/^ ?["“'「]?new (?:collection )?question ?[:：]?/iu, " ");
+  let text = hidden(oneLanguage(spoken(righted(value)))).replace(/^ ?["“'「]?new (?:collection )?question ?[:：]?/iu, " ");
   const said = text, take = (pattern, note = () => {}) => { text = text.replace(pattern, (...match) => { note(...match); return " "; }); };
   let graded = false;
   take(GRADES, () => { graded = true; }); take(MONEY); take(BARE_GRADE, () => { graded = true; }); take(DATED);
   const priced = PRICED.test(said) || COUNTED.test(text);
-  take(new RegExp(COUNTED.source, "giu"));
+  take(EVERY_COUNT); text = shown(text);
   text = text.replace(/((?<![a-z])(?:v\s?max|v\s?star|ex|gx|v))(?=\d{1,3}\/)/giu, "$1 ");
   const numbers = new Map();
   take(NUMBER, (all, n, total) => numbers.set(digits(n) + "/" + digits(total), {n, total, ...(LOOKS_DATED.test(n + "/" + total) ? {dated: true} : {})}));
@@ -118,7 +152,7 @@ function readWords(value) {
 // it picks no card, but the cards that have it come first.
 function searchWords(value) {
   const words = readWords(value);
-  let q = oneLanguage(withoutGradeOrPrice(value)).replace(DATED, " ").replace(new RegExp(COUNTED.source, "giu"), " ");
+  let q = without(oneLanguage(withoutGradeOrPrice(righted(value))), DATED, EVERY_COUNT);
   for (const n of words.dropped) q = q.replace(new RegExp(`(?<![\\d/#.\\p{L}])${n}(?![\\d/.\\p{L}])`, "u"), " ");
   return {q: q.replace(/\s+/gu, " ").trim(), hint: words.dropped.length === 1 && Number(words.dropped[0]) > 10 ? words.dropped[0] : null};
 }
@@ -155,7 +189,7 @@ const OTHER_TALK = /https?:|www\.|[\r\n<>\\]|(?<![a-z])(?:ja|en):|(?<![a-z])(?:c
 const NOT_A_NAME = /^(?:who|artist|illustrat\w*|when|where|dr[ae]w\w*|best|most|new(?:est)?|old(?:est)?|latest|popular|cute(?:st)?|cool|rar(?:e|est|er)|valu\w*|invest\w*|collect\w*|story|box(?:es)?|boosters?|packs?|sealed|decks?|recent|sold|sales?|every\w*|recommend\w*|suggest\w*)$/u;
 function readable(value) {
   if (typeof value !== "string" || value.length > 200) return false;
-  const talk = setsNamed(oneLanguage(withoutGradeOrPrice(value))).rest;
+  const talk = setsNamed(oneLanguage(withoutGradeOrPrice(righted(value)))).rest;
   return !OTHER_TALK.test(talk) && !NEGATION.test(talk) && !EXCLUDES.test(talk) && !OWNED.test(talk);
 }
 // The message rules out a set, number, language or look ("but not Evolving Skies"): the catalog agent may show it all the same.
@@ -169,7 +203,7 @@ function rulesOut(value) {
   });
 }
 // Whitespace first: long runs of it would make the price pattern slow.
-const withoutGradeOrPrice = value => spoken(value).replace(GRADES, " ").replace(MONEY, " ").replace(BARE_GRADE, " ").replace(/\s+/gu, " ").trim();
+const withoutGradeOrPrice = value => without(spoken(value), GRADES, MONEY, BARE_GRADE).replace(/\s+/gu, " ").trim();
 // The message names one printing, or a few, by number, set or card type: the card search can show them at once.
 function namesPrinting(value) {
   if (!readable(value)) return false;
@@ -202,7 +236,7 @@ function asksForCard(value) {
 // "make it under $300", "raw instead", "ungraded": a new grade or price and nothing else.
 const TERMS_FILLER = /(?<![a-z])(?:make|change|switch|keep|set|do|go|it|that|this|to|with|in|for|and|but|ok(?:ay)?|now|actually|only|just|please|pls|plz|thanks?|thx|instead|rather|my|is|are|the|an?|one|ones|copy|copies|cards?|fine|good|too|i|i'd|like|want|prefer|let's|show|me|then)(?![a-z])|[,.!?\s]|也可以|就行|就好|吧|の|で|が(?:いい)?|に(?:して)?|を?お願いします|ください|改成|换成|換成|要|我/giu;
 function onlyTerms(value) {
-  const text = spoken(value), left = withoutGradeOrPrice(value).replace(TERMS_FILLER, "");
+  const text = hidden(spoken(value)), left = withoutGradeOrPrice(value).replace(TERMS_FILLER, "");
   return text && !left && (text.search(GRADES) >= 0 || text.search(MONEY) >= 0) ? {price: text.search(MONEY) >= 0, grade: text.search(GRADES) >= 0} : null;
 }
 // The message only says which of the cards asked about: "the Japanese one", "SV2a", "215/203", "English, holo".
@@ -212,6 +246,13 @@ function refines(value) {
   // "2" or "10" alone may be a place in the list or a grade.
   if (words.number?.total === null && !words.number.marked && !/\d{3}|[a-z]/iu.test(words.number.n)) return null;
   return !words.several && !words.names.length && (words.number || words.language || words.sets.length || words.type || words.finish.length) ? words : null;
+}
+// The question an answer is read with: a number or finish in the answer takes the place of the question's own.
+function askedAgain(about, value) {
+  const words = readWords(value);let text = String(about ?? "");
+  if (words.finish.length) for (const [pattern] of FINISH) text = text.replace(pattern, " ");
+  if (words.number) text = without(withoutGradeOrPrice(text), NUMBER, /(?<![\p{L}\p{N}./])#?\d{1,3}(?![\p{L}\p{N}/]|\.\d)/giu);
+  return text.replace(/\s+/gu, " ").trim();
 }
 // The cards shown that carry every such word, or [].
 function narrow(cards, words) {
@@ -246,4 +287,4 @@ function aboutChoices(value) {
   return words.several || words.names.length ? null : {looks, words, plain: !words.number && !words.language && !words.sets.length && !words.type && !words.finish.length};
 }
 
-module.exports = {aboutChoices, rulesOut, asksForCard, onlyTerms, searchWords, withoutGradeOrPrice, readWords, missing, openSets, finishFirst, namesPrinting, namesOne, refines, narrow, plain, typeOf, PEOPLE};
+module.exports = {asksNoLimit, corrected, putsRight, askedAgain, aboutChoices, rulesOut, asksForCard, onlyTerms, searchWords, withoutGradeOrPrice, readWords, missing, openSets, finishFirst, namesPrinting, namesOne, refines, narrow, plain, typeOf, PEOPLE};

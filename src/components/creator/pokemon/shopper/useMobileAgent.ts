@@ -25,7 +25,7 @@ const BOOT_RETRY="beta_limit_unavailable",BOOT_ATTEMPTS=2,BOOT_BACKOFF_MS=1500;
 import type {GradedIntent} from "./GradedListingSearch";
 type Sheet="offers"|"compare"|"preferences"|"saved"|"history"|"handoff"|"psa"|"certificate-evidence"|null;
 type Found={cards:Card[];total?:number;read?:boolean;checked?:boolean;searched?:string}; // liveCatalog.cjs search
-export type CatalogDraft={text:string;cards:Card[];product_urls:string[];grade:string;catalogOnly?:boolean;total?:number;relaxed?:string};
+export type CatalogDraft={text:string;cards:Card[];product_urls:string[];grade:string;catalogOnly?:boolean;total?:number;relaxed?:string;first?:CatalogDraft};
 const readQuotePreview=(payload:unknown,signal:AbortSignal)=>api<import("./DeliveredPricePreview").DeliveredPreview>("commerce/quote-preview",payload,signal);
 export default function useMobileAgent({selectedMarketSources,customGradeFilter,marketReadPreview=false,browsingBeta=false,readOnlyOffers=false,readOnlySources=["snkrdunk"],shopifyEnabled=false,shopifyBuyingEnabled=false,soldReferenceEnabled=false,manualMercariHandoff=false,bnsSandboxPreview=false}:{selectedMarketSources?:string[];customGradeFilter?:{selectPsaGrade:(grade:string)=>boolean;researchGrade?:string};marketReadPreview?:boolean;browsingBeta?:boolean;readOnlyOffers?:boolean;readOnlySources?:string[];shopifyEnabled?:boolean;shopifyBuyingEnabled?:boolean;soldReferenceEnabled?:boolean;manualMercariHandoff?:boolean;bnsSandboxPreview?:boolean}={}){
   const params=useSearchParams(),desired=params.get("conversation");
@@ -321,7 +321,7 @@ export default function useMobileAgent({selectedMarketSources,customGradeFilter,
     });}finally{setSending(null);}
     // From here the chat's own last question and answer are what a reply is about.
     if(answered&&(own||shared.answerHasCards(threadRef.current))){choice.current=null;setDraft(null);}
-    if(answered&&shared.answerHasCards(threadRef.current))setNotice(notLeftOut(text));
+    if(answered)setNotice(asides(text));
     return answered;
   }
   async function catalogAction(action:CollectorAction){
@@ -350,10 +350,10 @@ export default function useMobileAgent({selectedMarketSources,customGradeFilter,
   // printing for it. A search box saying "No catalog match" was a dead end that the chat never recorded.
   // The search reads the question without its grade and price, so the same cards come with and without them. It shows
   // cards that carry all of it, or a line saying what they do carry: anything else is the catalog agent's.
-  // named: the question names a printing. about: the question this message answers ("the Japanese one"); shown: the
-  // choices it was asked about, which stay when nothing fits.
-  async function findCatalog(text:string,urls:string[]=[],{named=false,about="",shown=null}:{named?:boolean;about?:string;shown?:CatalogDraft|null}={}):Promise<boolean>{
-    const whole=about?about+", "+text:text,toAgent=!urls.length,asked:{q:string;hint:string|null}=toAgent?shared.searchWords(whole):{q:whole,hint:null};
+  // named: the question names a printing. about: the question this message answers ("the Japanese one"), say: what it
+  // answers; shown: the choices it was asked about, which stay when nothing fits.
+  async function findCatalog(text:string,urls:string[]=[],{named=false,about="",say=text,shown=null}:{named?:boolean;about?:string;say?:string;shown?:CatalogDraft|null}={}):Promise<boolean>{
+    const whole=about?about+", "+say:text,toAgent=!urls.length,asked:{q:string;hint:string|null}=toAgent?shared.searchWords(whole):{q:whole,hint:null};
     if(!canAct())return false;const q=shared.catalogQuery(asked.q.normalize("NFKC")).slice(0,200);
     if(!q){if(toAgent&&shared.withoutPsaGrade(text))return true;clearCurrent();setError("Name the catalog printing before checking a product URL.");return false;}
     clearCurrent();if(!about)choice.current=noCards(text);
@@ -377,8 +377,8 @@ export default function useMobileAgent({selectedMarketSources,customGradeFilter,
       if(!current())return;
       const total=result.total??result.cards.length;
       // More than a page: the cards with that number are on it.
-      if(asked.hint&&result.checked&&total>result.cards.length){const own=await search(q+" "+asked.hint).then(r=>r.cards,()=>[]);if(!current())return;
-        result={...result,cards:[...own.filter(c=>shared.hasNumber(c,asked.hint)),...result.cards.filter(c=>!own.some(o=>o.card_id===c.card_id))]};}
+      if(asked.hint&&result.checked&&total>result.cards.length){const numbered=(await search(q+" #"+asked.hint).then(r=>r.cards,()=>[])).filter(c=>shared.hasNumber(c,asked.hint));if(!current())return;
+        result={...result,cards:[...numbered,...result.cards.filter(c=>!numbered.some(o=>o.card_id===c.card_id))]};}
       // The search read every card with that number: the agent could only ask back for the set.
       if(toAgent&&!about&&!result.cards.length&&result.read&&text.length<=200&&shared.namesOne(text)){hear(text);setLocalTurn(said(text,shared.NOT_IN_CATALOG));return;}
       if(toAgent&&(!result.cards.length||(result.read?!result.checked:named))){
@@ -389,8 +389,9 @@ export default function useMobileAgent({selectedMarketSources,customGradeFilter,
       }
       offerChoice({text:whole,cards:shared.inAskedOrder(result.cards,whole,asked.hint).slice(0,12),product_urls:shown?.product_urls||urls,grade,total,...(relaxed?{relaxed}:{})});
       // Saving what the question said held its cards back 5 to 6 seconds (live 2026-12-24).
-      hear(about?answered(about,text):text);
+      hear(about?answered(about,say):text);
       if(shared.asksForeign(whole))setLocalTurn(said(text,shared.ONLY_JA_EN));
+      sayLimit(text);
     });}finally{if(!agent)setSending(null);}
     return agent;
   }
@@ -408,30 +409,45 @@ export default function useMobileAgent({selectedMarketSources,customGradeFilter,
   // "the Japanese one", "SV2a", "215/203": which of the cards shown, or the answer to what Pot just asked. Read alone, it
   // found nothing and the chat refused it (live 2026-12-24). False when the message is a question of its own.
   async function answerChoice(value:string):Promise<boolean>{
-    const words=shared.refines(value);if(!words||card&&shared.narrow([card],words).length)return false;
+    const say=shared.corrected(value),words=shared.refines(say);if(!words)return false;
+    if(card&&shared.narrow([card],words).length){if(shared.commerceIntent(value)||shared.keptGrade(value))return false;setError("");setLocalTurn(said(value,cardLine(card)));return true;}
     const last=draft||choice.current,turn=last?null:shared.lastCatalogTurn(threadRef.current?.messages),shown=last?.cards.length?last:null;
-    const about=last?.catalogOnly?"":(last||turn)?.text||"",text=about+", "+value,cards:Card[]=(last||turn)?.cards||[];
+    const about=last?.catalogOnly?"":shared.askedAgain((last||turn)?.text,say),text=about+", "+say,cards:Card[]=(last||turn)?.cards||[];
     // The catalog agent narrows its own list by language or set where the two together name too much for a search.
     if(!about||text.length>200||!shown&&!words.number&&!shared.namesPrinting(text))return false;
-    const all=shown?(shown.total??cards.length)<=cards.length:!!words.number?.total,kept=all?shared.narrow(cards,words) as Card[]:[];
+    const all=(list:CatalogDraft)=>(list.total??0)<=list.cards.length,fits=(list:Card[])=>shared.narrow(list,words) as Card[];
+    let kept=(shown?all(shown):words.number?.total)?fits(cards):[],from=about;
+    // "No, the Japanese one": not among the cards the earlier answer left, but on the question's first list.
+    if(!kept.length&&shown?.first&&all(shown.first)&&fits(shown.first.cards).length){kept=fits(shown.first.cards);from=shown.first.text;}
     if(kept.length){
-      const grade=gradeAsked(value,last);clearCurrent();flow.setGrade(grade);
-      offerChoice({text,cards:kept,product_urls:shown?.product_urls||[],grade});hear(answered(about,value));return true;
+      const grade=gradeAsked(value,draft);clearCurrent();flow.setGrade(grade);
+      offerChoice({text:from+", "+say,cards:kept,product_urls:shown?.product_urls||[],grade,...(shown?{first:shown.first||shown}:{})});hear(answered(from,say));return true;
     }
-    if(!await findCatalog(value,[],{named:!shown,about,shown}))return true;
+    if(!await findCatalog(value,[],{named:!shown,about,say,shown}))return true;
     setSending(null);
     if(words.number||!last)return false;
     setLocalTurn(said(value,shown?shared.NOT_AMONG_SHOWN:shared.NOT_IN_CATALOG));return true;
   }
   // "alt art", "which one is the SAR?", "the second one": read from the cards on the page, with no search. Choices are cut
   // to the ones meant, and stay when none is; an answer's own cards take a place in the list only. Nothing is selected.
+  // The same while one of them is being compared, and for an answer put right ("actually the rainbow"): what the cards left
+  // don't have is looked for on the question's first list.
   function pickFromPage(value:string):boolean{
-    const turn=draft||card||choice.current?null:shared.lastCatalogTurn(threadRef.current?.messages),shown:CatalogDraft|null=draft||(turn?.cards.length?{text:turn.text,cards:turn.cards,product_urls:[],grade:shopGrade()}:null);
-    const whole=!shown||(shown.total??0)<=shown.cards.length,picked=shown&&shared.pickChoice(value,shown.cards,{whole});
-    if(!shown||!picked||!draft&&!picked.place)return false;
+    const say=shared.corrected(value),page=draft||(choice.current?.cards.length?choice.current:null),turn=page||choice.current?null:shared.lastCatalogTurn(threadRef.current?.messages);
+    // An answer's own list may be cut, so only a place in it is certain.
+    let from:CatalogDraft|null=page||(turn?.cards.length?{text:turn.text,cards:turn.cards,product_urls:[],grade:shopGrade(),total:Infinity}:null);
+    const whole=(list:CatalogDraft)=>(list.total??0)<=list.cards.length,pick=(list:CatalogDraft|null)=>list&&shared.pickChoice(say,list.cards,{whole:whole(list)});
+    let picked=pick(from);
+    // "The first one instead", with one card left, is not that card.
+    if(from?.first&&(!picked?.cards||shared.putsRight(value)&&picked.cards.length===from.cards.length)){const again=pick(from.first);if(again?.cards){picked=again;from=from.first;}}
+    if(!from||!picked||!page&&!picked.place)return false;
     setError("");
-    if(picked.cards){const grade=gradeAsked(value,shown);flow.setGrade(grade);
-      offerChoice({...shown,text:shown.text+", "+value,cards:picked.cards,grade,total:whole||picked.place?undefined:shown.total});hear(answered(shown.text,value));}
+    if(card&&picked.cards?.length===1&&picked.cards[0].card_id===card.card_id){setLocalTurn(said(value,cardLine(card)));return true;}
+    if(picked.cards||page&&!draft){
+      const grade=gradeAsked(value,draft),{first,...list}=from;clearCurrent();flow.setGrade(grade);
+      offerChoice(picked.cards?{...list,text:list.text+", "+say,cards:picked.cards,grade,total:whole(list)||picked.place?undefined:list.total,first:first||list}:{...from,grade});
+      if(picked.cards)hear(answered(list.text,say));
+    }
     if(picked.said)setLocalTurn(said(value,picked.said));
     return true;
   }
@@ -444,9 +460,14 @@ export default function useMobileAgent({selectedMarketSources,customGradeFilter,
     if(grade)flow.setGrade(grade);
     // After an answer that found no card the note read as a contradiction, and that answer already says to leave the
     // grade out (live walkthrough 2026-12-09). The grade is still kept for the next card chosen.
-    if(await agentTurn(text,!!grade)&&grade&&shared.answerHasCards(threadRef.current))setNotice([notLeftOut(text),shared.localize(shared.gradeNotice(grade,listings),languageOf(text))].filter(Boolean).join(" "));
+    if(await agentTurn(text,!!grade)&&grade&&shared.answerHasCards(threadRef.current))setNotice([asides(text),shared.localize(shared.gradeNotice(grade,listings),languageOf(text))].filter(Boolean).join(" "));
   }
-  const notLeftOut=(text:string):string=>shared.rulesOut(text)?shared.localize(shared.NOT_LEFT_OUT,languageOf(text)):"";
+  // Said beside the agent's answer: cards it can't leave out, a price limit it doesn't lift.
+  const asides=(text:string):string=>[shared.rulesOut(text)&&shared.answerHasCards(threadRef.current)?shared.NOT_LEFT_OUT:"",limitStill(text)].filter(Boolean).map(line=>shared.localize(line,languageOf(text))).join(" ");
+  // "No limit": the limit in force and what changes it, else "".
+  const limits=()=>[requestOf().budget,shared.hasBudget(budget,budgetCurrency)?{minor:budget,currency:budgetCurrency}:null];
+  const limitStill=(text:string):string=>listings&&shared.asksNoLimit(text)&&limits().some(Boolean)?shared.limitHolds(...limits()):"";
+  const sayLimit=(text:string)=>{const line=limitStill(text);if(line)setLocalTurn(prev=>prev||said(text,line));};
   async function searchCatalog(query:string){
     clearCurrent();choice.current=null;
     await task("catalog",async(signal,current)=>{const result=await api<{cards:Card[];total:number}>("catalog/search",{q:query,offset:0,printing_lookup:true},signal);if(current())setDraft({text:query,cards:result.cards.slice(0,12),product_urls:[],grade:"",catalogOnly:true,total:result.total});});
@@ -500,6 +521,8 @@ export default function useMobileAgent({selectedMarketSources,customGradeFilter,
   useEffect(()=>{
     if(!bnsSandboxPreview && flow.receipt)setSheet(current=>current==="compare"||current==="handoff"?"handoff":current);
   },[flow.receipt,bnsSandboxPreview]);
+  const cardLine=(value:Card)=>{const finish=value.card_id.split(":").slice(3).join(":");
+    return [value.name,value.set_name,value.set_code,value.collector_number,finish&&variantLabel(finish)].filter(Boolean).join(" · ");};
   async function send(text:string){
     const value=text.trim();if(!value||!canAct())return;lastLanguage.current=languageOf(value);setNotice("");setLocalTurn(null);
     const lookup=browsingBeta?shared.catalogSearchCommand(value):null;
@@ -510,14 +533,12 @@ export default function useMobileAgent({selectedMarketSources,customGradeFilter,
     // A history question keeps the card and seller comparison on screen.
     if(card&&shared.asksCurrentPriceHistory(value)){setError("");await noteTurn("price_history",value,shared.priceHistoryNote(answerFlags));return;}
     if(card&&shared.currentPrintingReminder(value)){
-      const finish=card.card_id.split(":").slice(3).join(":");
-      const answer=[card.name,card.set_name,card.set_code,card.collector_number,finish&&variantLabel(finish)].filter(Boolean).join(" · ");
-      setError("");setLocalTurn({asked:value,answer,lang:languageOf(value)});return;
+      setError("");setLocalTurn({asked:value,answer:cardLine(card),lang:languageOf(value)});return;
     }
     if(card&&shared.buyingAdviceAboutCard(value)){
       setError("");await noteTurn("buying_advice",value,shared.BUYING_ADVICE);return;
     }
-    if(pickFromPage(value))return;
+    if(pickFromPage(value)){sayLimit(value);return;}
     // "Which one is the alt art?" is answered from the cards last shown, not sent to the catalog as a refinement.
     const altArt=shared.altArtAnswer(value,draft?.cards.length?draft.cards:[...(threadRef.current?.messages||[])].reverse().find(m=>m.role==="assistant"&&m.cards?.length)?.cards||[]);
     if(altArt){setError("");if(draft)setLocalTurn(said(value,altArt));else await noteTurn("alt_art",value,altArt);return;}
@@ -543,12 +564,14 @@ export default function useMobileAgent({selectedMarketSources,customGradeFilter,
     }
     // A new price limit or grade and nothing else ("make it under $300", "raw instead"): the cards stay, their checks follow.
     const terms=listings&&(draft||card)?shared.onlyTerms(value):null,regraded=!!terms?.grade&&(!!typed||shared.otherGrade(value)&&!shared.typedPsaGrade(value));
-    if(terms&&(!terms.price||requestRecord.typedBudget(value))&&(!terms.grade||regraded)){
-      setError("");hear(value);const answer=!regraded?shared.LIMIT_KEPT:typed?shared.gradeOnlyNotice(typed,{listings,started:true}):shared.ANY_GRADE;
+    // "PSA only, no CGC": the grade in force stays. "No limit": the limit does.
+    const inForce=terms?.grade&&!regraded&&shared.staysGraded(value)?draft?.grade||shopGrade():"",limitless=!!terms?.price&&shared.asksNoLimit(value);
+    if(terms&&(!terms.price||limitless||requestRecord.typedBudget(value))&&(!terms.grade||regraded||inForce)){
+      setError("");hear(value);const psa=typed||inForce,answer=[!terms.grade?"":psa?shared.gradeOnlyNotice(psa,{listings,started:true}):shared.ANY_GRADE,limitless?shared.limitHolds(...limits()):!terms.grade?shared.LIMIT_KEPT:""].filter(Boolean).join(" ");
       if(regraded){flow.setGrade(typed);if(card){await researchCard(card,undefined,typed,said(value,answer));return;}if(draft)offerChoice({...draft,grade:typed});}
       setLocalTurn(said(value,answer));return;
     }
-    if(await answerChoice(value))return;
+    if(await answerChoice(value)){sayLimit(value);return;}
     if(!typed&&!shared.namesPrinting(value)&&(shared.typedPsaGrade(value)||shared.gradeRange(value))){
       // Preserve exclusions and ranges verbatim. They cannot safely become a
       // search with the grading words removed or an exact seller filter.

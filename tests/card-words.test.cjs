@@ -1,7 +1,7 @@
 "use strict";
 // How a card question is read (cardWords.cjs, cardSets.cjs). Card facts are public printing facts.
 const test = require("node:test"), assert = require("node:assert/strict");
-const {readWords, rulesOut, searchWords, namesPrinting, namesOne, refines, narrow, withoutGradeOrPrice} = require("../src/lib/pokemon/cardWords.cjs");
+const {readWords, corrected, askedAgain, rulesOut, searchWords, namesPrinting, namesOne, refines, narrow, withoutGradeOrPrice} = require("../src/lib/pokemon/cardWords.cjs");
 const {setsNamed} = require("../src/lib/pokemon/cardSets.cjs");
 const {lastCatalogTurn} = require("../src/lib/pokemon/mobileAgent.cjs");
 
@@ -48,6 +48,20 @@ test("a bare number is the card's only where the message is the card's words and
   }
   assert.equal(number("Surfing Pikachu V 8/25"), "8"); assert.equal(number("Surfing Pikachu V by 8/25"), null, "a day");
   for (const text of ["umbreon vmax $95-150", "umbreon vmax 95€", "umbreon vmax 95 or best offer", "umbreon vmax around 95", "umbreon vmax <$95", "umbreon vmax ~95", "umbreon vmax <95", "umbreon vmax psa 9", "umbreon vmax 9.5", "umbreon vmax a 10"]) assert.deepEqual([number(text), hint(text)], [null, null], text);
+});
+test("a set's own number is read before prices, counts and grades; with money beside it, it is money", () => {
+  const sets = text => readWords(text).sets.map(s => s.sets.join());
+  for (const text of ["mew ex from 151", "mew ex 151 max $300", "mew ex 151 $300", "mew ex 151 - $300", "mew ex for 151", "mew 151 cards psa 9", "mew ex 151 100-150 usd", "ミュウex 151 3万円以下", "梦幻ex 151 100元"]) assert.deepEqual(sets(text), ["en:SV03.5,ja:SV2A"], text);
+  for (const text of ["mew ex $151", "mew ex 151 usd", "mew ex 151€", "mew ex under 151", "mew ex 151 or less", "mew ex $100-151", "mew ex 100 to 151 usd", "mew ex 151円以下", "mew ex 151 max", "mew 151/165", "mew #151"]) assert.deepEqual(sets(text), [], text);
+  assert.equal(readWords("mew ex 151 205 cheap").sets.length, 1); assert.deepEqual(readWords("mew ex 151 205 cheap").dropped, ["205"], "the other number may be a price");
+  for (const [text, code] of [["charizard base set 2 cards", "en:BASE4"], ["umbreon pop series 5 psa 9", "en:POP5"], ["umbreon pop 5 cards under $40", "en:POP5"], ["pikachu mcdonalds 2021 psa 10", "en:2021SWSH"], ["2021 McDonald's pikachu", "en:2021SWSH"], ["charizard vmax SWSH3.5 74", "en:SWSH3.5"], ["mewtwo SM 3.5 psa 9.5", "en:SM3.5"], ["umbreon ex sv8.5", "en:SV08.5"]]) assert.deepEqual(sets(text), [code], text);
+});
+test("an answer put right is read without the words that put it right; a no that rules out stays", () => {
+  for (const [text, left] of [["japanese instead", "japanese"], ["No, the Japanese one", "the Japanese one"], ["no the second one", "the second one"], ["i'd rather have english", "english"], ["sorry, I meant the first", "the first"], ["switch to 214 please", "214"], ["不对，要日文的", "日文的"], ["还是第二张吧", "第二张"], ["やっぱり日本語版で", "日本語版"], ["いや、2番目", "2番目"], ["no japanese", "no japanese"], ["not the rainbow", "not the rainbow"], ["不要日文", "不要日文"], ["no", "no"]]) assert.equal(corrected(text), left, text);
+  assert.equal(askedAgain("Charizard 4/102 1st edition PSA 9", "unlimited"), "Charizard 4/102 PSA 9"); assert.equal(askedAgain("Mew ex 151 205", "199"), "Mew ex 151"); assert.equal(askedAgain("Mew ex 205/165", "japanese"), "Mew ex 205/165");
+});
+test("a link is never read as part of a card question", () => {
+  for (const text of ["Umbreon VMAX 215/203 https://www.ebay.com/itm/1", "https://example.com/a Mew ex 205/165 no raw"]) { assert.equal(namesPrinting(text), false, text); assert.equal(refines(text), null, text); }
 });
 test("what a message rules out is told from any other no", () => {
   for (const text of ["umbreon vmax but not Evolving Skies", "pikachu ex aside from surging sparks", "no japanese cards of pikachu", "umbreon vmax without the alt art", "charizard ex 151, leave out the english ones", "ブラッキーVMAX 095/069以外", "皮卡丘 不要日文版"]) assert.equal(rulesOut(text), true, text);

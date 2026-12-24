@@ -196,6 +196,12 @@ async function findPrintings(query, {page, records, near = false}) {
   if (!found && near && finishes.length) { finishes = []; if (enough()) found = await byWords(); }
   // "Japanese Umbreon VMAX Evolving Skies": that set has no Japanese card, so its English ones are choices.
   if (!found && near && words.language && words.sets.length && enough()) found = best(await pages(byName(words.number, null)));
+  // No card of that name in the set ("umbreon vmax for 151"): its cards of other sets are choices.
+  if (!found && near && words.sets.length === 1 && asked.who.length && words.type) {
+    const all = {...words, number: null};
+    words = {...all, sets: []}; const cards = await pages(byName(null)); words = all;
+    found = best(cards);
+  }
   return found;
 }
 // Whether each card of a catalog page carries every word of the question whole. The catalog matches parts of words: "ash"

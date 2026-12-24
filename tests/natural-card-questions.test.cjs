@@ -178,14 +178,15 @@ test("a page kept open over a release that is taken back still finds cards the o
   page.close();
 });
 test("an answer keeps the grade as it is now, not as the question had it", async () => {
-  const {backend, page} = shop();
-  await page.settle();
-  for (const said of ["Umbreon VMAX Evolving Skies PSA 10", "PSA 9 instead", "215/203"]) await page.say(said);
-  assert.deepEqual(choices(page), UMBREON);
-  await page.tapIn("SWSH7 · 215/203", "Compare buying options");
-  assert.match(page.hub, /GradePSA 9(?!\.)/); const [{id}] = await backend.chats.list(backend.owner, {});
-  assert.equal((await backend.chats.get(backend.owner, {id})).shopper_request.grade, "9", "and in the chat");
-  page.close();
+  for (const [steps, card, row] of [[["Umbreon VMAX Evolving Skies PSA 10", "PSA 9 instead", "215/203"], UMBREON, "SWSH7 · 215/203"], [["Mew ex 205/165 PSA 10", "PSA 9 instead", "the Japanese one"], [BOTH[1]], "SV2A · 205/165"], [["Mew ex 205/165 PSA 10", "english", "PSA 9 instead", "no, japanese"], [BOTH[1]], "SV2A · 205/165"]]) {
+    const {backend, page} = shop();
+    await page.settle(); for (const said of steps) await page.say(said);
+    assert.deepEqual(choices(page), card);
+    await page.tapIn(row, "Compare buying options");
+    assert.match(page.hub, /GradePSA 9(?!\.)/); const [{id}] = await backend.chats.list(backend.owner, {});
+    assert.equal((await backend.chats.get(backend.owner, {id})).shopper_request.grade, "9", "and in the chat");
+    page.close();
+  }
 });
 test("an answer is about the cards offered, not once another card is being compared", async () => {
   const {page} = shop();
@@ -229,6 +230,8 @@ test("\"the second one\" is the second card shown, and nothing is bought or chec
     assert.deepEqual(seen.shown, [card], answer); assert.deepEqual(seen.backend.requests.filter(r => !/^catalog\/card$/.test(r.route)).map(r => r.route), [], answer);
   }
   assert.deepEqual((await ask("show me Umbreon cards", "the third one")).shown, UMBREON, "in the chat agent's own list too");
+  const art = await ask("show me Umbreon cards", "alt art");
+  assert.equal(art.sent, 1, "that list may be cut: which of its cards is an alternate art is the agent's to say"); assert.deepEqual(art.shown, []);
   const none = await ask("Mew ex 205/165", "the third one");
   assert.deepEqual(none.shown, BOTH); assert.match(none.text, /None of the cards shown match that\./);
 });
@@ -388,7 +391,7 @@ test("a name Pot can't read shows the number's cards and says so; a type written
   }
 });
 test("what the shopper rules out is not searched for", async () => {
-  for (const question of ["umbreon vmax excluding evolving skies", "umbreon vmax besides 215/203", "umbreon vmax other than Evolving Skies PSA 10", "anything but umbreon vmax 215/203", "it isn't umbreon vmax 215/203", "umbreon vmax apart from 215/203 under $900", "all umbreon vmax but 215/203", "umbreon vmax sans Evolving Skies", "every umbreon vmax save 215/203", "I already have umbreon vmax 215/203"]) {
+  for (const question of ["umbreon vmax excluding evolving skies", "umbreon vmax besides 215/203", "umbreon vmax other than Evolving Skies PSA 10", "anything but umbreon vmax 215/203", "it isn't umbreon vmax 215/203", "something instead of umbreon vmax 215/203", "instead of umbreon vmax 215/203", "rather than umbreon vmax 215/203", "umbreon vmax apart from 215/203 under $900", "all umbreon vmax but 215/203", "umbreon vmax sans Evolving Skies", "every umbreon vmax save 215/203", "I already have umbreon vmax 215/203"]) {
     const seen = await ask(question);
     assert.equal(seen.searches, 0, question); assert.equal(seen.sent, 1, question);
   }
@@ -405,4 +408,97 @@ test("a card in a language the catalog doesn't have: Pot says which it has", asy
     const seen = await ask(question);
     assert.ok(seen.text.includes(said), question); assert.match(seen.text, /No catalog record matched every word/, question);
   }
+});
+test("a number that is a set's own name is the set, with a price, a count or a grade beside it", async () => {
+  const cards = [...PRINTINGS, printing(...JP151, "201/165", "リザードンex", "SAR"), printing("en", "ME02", "Phantasmal Flames", "125/094", "Mega Charizard X ex", "Ultra Rare"), printing("en", "BASE4", "Base Set 2", "002/130", "Blastoise", "Rare"), printing("en", "POP5", "POP Series 5", "017/017", "Umbreon ☆", "Rare"), printing("en", "POP3", "POP Series 3", "017/017", "Umbreon", "Rare")];
+  const seen = async question => { const page = openShopper(pot(cards)); await page.settle(); await page.say(question); const shown = choices(page); page.close(); return shown; };
+  const CHARIZARD = ["en SV03.5 199/165", "ja SV2A 201/165"], MEW = ["en SV03.5 205/165", "en SV03.5 151/165", "ja SV2A 205/165", "ja SV2A 151/165"];
+  for (const question of ["charizard ex from 151", "charizard ex 151 card psa 9", "charizard ex 151 max $300", "charizard ex 151 $300", "a charizard ex like 151 for $80", "2 charizard ex 151 cards", "喷火龙ex 151 300美元以下", "リザードンex 151 PSA10 3万円まで"])
+    assert.ok((await seen(question)).every(c => / (?:SV03\.5|SV2A) /.test(c)), question);
+  assert.deepEqual(await seen("charizard ex from 151"), CHARIZARD); assert.deepEqual((await seen("mew ex from 151 under $90")).sort(), [...MEW].sort());
+  for (const question of ["charizard ex under $151", "charizard ex 151 usd", "charizard ex 151 or less", "charizard ex $100-151"]) assert.ok((await seen(question)).includes("en ME02 125/094"), question + ": money, not the set");
+  assert.deepEqual(await seen("blastoise base set 2 cards psa 8"), ["en BASE4 002/130"]); assert.deepEqual(await seen("umbreon pop series 5 psa 9 $200 max"), ["en POP5 017/017"]);
+});
+test("a set code with .5 in it is a set, not a grade", async () => {
+  const cards = [...PRINTINGS, printing("en", "SWSH3.5", "Champion's Path", "074/073", "Charizard VMAX", "Secret Rare"), printing("en", "SWSHP", "SWSH Black Star Promos", "SWSH261/0000307", "Charizard VMAX", "Promo"), printing("en", "SM3.5", "Shining Legends", "072/073", "Mewtwo GX", "Ultra Rare"), printing("en", "SM7.5", "Dragon Majesty", "068/070", "Reshiram GX", "Ultra Rare"), printing("en", "SM1", "Sun & Moon", "068/149", "Reshiram GX", "Ultra Rare")];
+  for (const [question, card] of [["charizard vmax SWSH3.5 74", "en SWSH3.5 074/073"], ["charizard vmax swsh 3.5 psa 9.5", "en SWSH3.5 074/073"], ["mewtwo gx SM3.5 72 psa 10", "en SM3.5 072/073"], ["Reshiram GX SM7.5", "en SM7.5 068/070"], ["喷火龙vmax SWSH3.5 PSA 9.5", "en SWSH3.5 074/073"]]) {
+    const page = openShopper(pot(cards));
+    await page.settle(); await page.say(question);
+    assert.deepEqual(choices(page), [card], question); assert.doesNotMatch(page.text, /matched every word/, question);
+    page.close();
+  }
+});
+test("raw or another grader ruled out takes nothing from the PSA grade", async () => {
+  for (const [steps, tap] of [[["Mew ex 205/165 PSA 10 no raw"], "SV2A · 205/165"], [["Mew ex 205/165 psa 10 not cgc"], "SV2A · 205/165"], [["Mew ex 205/165 PSA 10 (no BGS/CGC)"], "SV2A · 205/165"], [["Mew ex 205/165, no trades, PSA 10"], "SV2A · 205/165"], [["Mew ex 205/165 PSA 10", "japanese, not raw"], "SV2A · 205/165"],
+    [["Mew ex 205/165 PSA 10", "PSA only, no CGC"], "SV2A · 205/165"], [["Mew ex 205/165", "PSA 10, skip the ungraded ones"], "SV2A · 205/165"], [["Mew ex 205/165 PSA 10", "not the English one"], "SV2A · 205/165"], [["Mew ex 205/165 PSA 10 不要裸卡"], "SV2A · 205/165"], [["Mew ex 205/165 PSA 10, and please not a raw copy"], "SV2A · 205/165"], [["Mew ex 205/165 PSA 9", "not PSA 9, PSA 10"], "SV2A · 205/165"], [["Mew ex 205/165", "PSA10、未鑑定は不要"], "SV2A · 205/165"]]) {
+    const {backend, page} = shop();
+    await page.settle(); for (const said of steps) await page.say(said);
+    assert.doesNotMatch(page.text, /no PSA grade/, steps.join(" / "));
+    await page.tapIn(tap, "Compare buying options");
+    assert.match(backend.requests.filter(r => r.route === "commerce/research").at(-1)?.payload.query || "", /PSA 10$/, steps.join(" / "));
+    page.close();
+  }
+  const only = await ask("Mew ex 205/165 PSA 10", "PSA only, no CGC");
+  assert.match(only.text, /Got it: PSA 10\./); assert.equal(only.sent, 0);
+});
+test("a number that may be a price hides none of the other cards", async () => {
+  const cards = [...Array.from({length: 14}, (_, i) => printing("en", "SV0" + i, "Set " + i, "101/149", "Eevee VMAX", "Rare Holo VMAX")), printing("en", "SV09", "Set 9", "127/149", "Eevee VMAX", "Rare Holo VMAX")];
+  for (const question of ["i have 127 for an eevee vmax", "eevee vmax got 127 to spend", "eevee vmax, 127 is all i can do", "想要 伊布VMAX 127"]) {
+    const page = openShopper(pot(cards));
+    await page.settle(); await page.say(question);
+    assert.equal(choices(page)[0], "en SV09 127/149", question); assert.equal(choices(page).length, 12, question + ": the others too");
+    page.close();
+  }
+});
+test("an answer put right is looked for on the question's first list", async () => {
+  const EVOLVING = "Umbreon VMAX Evolving Skies";
+  for (const [steps, cards] of [[["Mew ex 205/165", "english", "japanese instead"], [BOTH[1]]], [["Mew ex 205/165", "english", "no, the japanese one"], [BOTH[1]]], [["Mew ex 205/165", "the Japanese one", "i'd rather have english"], [BOTH[0]]], [["Mew ex 205/165", "英文的", "不对，要日文的"], [BOTH[1]]], [["Mew ex 205/165", "英語版", "やっぱり日本語版で"], [BOTH[1]]],
+    [[EVOLVING, "215", "214"], ["en SWSH7 214/203"]], [[EVOLVING, "215/203", "sorry, 95"], ["en SWSH7 215/203"]], [[EVOLVING, "the alt art", "actually the rainbow"], ["en SWSH7 214/203"]], [[EVOLVING, "the first one", "no the third one"], UMBREON], [[EVOLVING, "第一张", "不对，第二张"], ["en SWSH7 214/203"]], [[EVOLVING, "the rainbow", "the alt art", "2nd"], ["en SWSH7 214/203"]], [[EVOLVING, "last one", "first one instead"], ["en SWSH7 095/203"]], [[EVOLVING, "last one", "the first one"], UMBREON],
+    [["Mew ex 205/165 english", "japanese instead"], [BOTH[1]]], [["Umbreon VMAX 215/203", "214 instead"], ["en SWSH7 214/203"]]]) {
+    const seen = await ask(...steps);
+    assert.deepEqual(seen.shown, cards, steps.join(" / "));
+  }
+  for (const asked of ["Umbreon VMAX 215/203 instead", "no, Umbreon VMAX 215/203", "Actually Umbreon VMAX 215/203 PSA 9", "sorry, i meant umbreon vmax 215/203", "不对，Umbreon VMAX 215/203", "やっぱり Umbreon VMAX 215/203"]) {
+    const seen = await ask("Mew ex 205/165", "english", asked);
+    assert.deepEqual(seen.shown, UMBREON, asked); assert.equal(seen.sent, 0, asked); assert.doesNotMatch(seen.text, /matched every word/, asked);
+  }
+  assert.equal((await ask("Mew ex 205/165", "english", "japanese instead")).searches, 0, "read from the list, not searched again");
+  const edition = await ask("Blastoise 2/102 1st edition", "unlimited instead");
+  assert.deepEqual(edition.shown, ["en BASE1 002/102"]); assert.match(edition.text, /Printing: Holo Unlimited/i); assert.doesNotMatch(edition.text, /matched every word/);
+  assert.deepEqual((await ask("Mew ex 205/165", "english", "no japanese")).shown, [BOTH[0]], "not a correction");
+});
+test("with a card open, a place, art or finish picks from the cards it was chosen from, as a number does", async () => {
+  for (const [answer, cards] of [["the second one", ["en SWSH7 214/203"]], ["the alt art", UMBREON], ["which one is the alt art?", UMBREON], ["rainbow", ["en SWSH7 214/203"]], ["215", UMBREON], ["第三张", UMBREON], ["SAの方", UMBREON]]) {
+    const {backend, page} = shop();
+    await page.settle(); await page.say("Umbreon VMAX Evolving Skies PSA 9"); await page.tapIn("SWSH7 · 095/203", "Compare buying options"); await page.say("PSA 10");
+    backend.requests.length = 0; await page.say(answer);
+    assert.deepEqual(choices(page), cards, answer); assert.equal(count(backend, "chat-send") + count(backend, "catalog/search"), 0, answer);
+    await page.tapIn(cards[0].slice(3).replace(" ", " · "), "Compare buying options");
+    assert.match(backend.requests.filter(r => r.route === "commerce/research").at(-1).payload.query, /PSA 10$/, answer + ": at the grade asked for last");
+    page.close();
+  }
+  const {backend, page} = shop();
+  await page.settle(); await page.say("Umbreon VMAX Evolving Skies"); await page.tapIn("SWSH7 · 215/203", "Compare buying options");
+  for (const answer of ["the alt art", "215", "the third one"]) {
+    backend.requests.length = 0; await page.say(answer);
+    assert.match(page.text, /Umbreon VMAX · Evolving Skies · SWSH7 · 215\/203/, answer + ": the open card is the one"); assert.deepEqual(choices(page), []); assert.match(page.hub, /215\/203/); assert.equal(backend.requests.filter(r => /^(?:chat-|catalog|commerce)/.test(r.route)).length, 0);
+  }
+  await page.say("the ninth one");
+  assert.deepEqual(choices(page), ["en SWSH7 095/203", "en SWSH7 214/203", "en SWSH7 215/203"], "none of them: the list is back"); assert.match(page.text, /None of the cards shown/);
+  page.close();
+});
+test("no limit: Pot says the limit in force still holds, and what changes it", async () => {
+  for (const said of ["no limit", "forget the budget", "price doesn't matter", "any price", "money is no object"]) {
+    const seen = await ask("Mew ex 205/165 under $400", said);
+    assert.match(seen.text, /Your \$400\.00 price limit still holds in this chat\. A new one, such as “under \$500”, replaces it\./, said); assert.deepEqual(seen.shown, BOTH, said); assert.equal(seen.sent, 0, said);
+    assert.match((await ask("Mew ex 205/165", said)).text, /Got it: no price limit is set\./, said);
+  }
+  for (const said of ["japanese, no limit", "the second one, no limit"]) { const seen = await ask("Mew ex 205/165 under $400", said); assert.match(seen.text, /\$400\.00 price limit still holds/, said); }
+  assert.deepEqual((await ask("Mew ex 205/165 under $400", "japanese, no limit")).shown, [BOTH[1]]);
+  assert.match((await ask("Mew ex 205/165 under $400", "Umbreon VMAX 215/203, no limit")).text, /\$400\.00 price limit still holds/); assert.doesNotMatch((await ask("Umbreon VMAX 215/203, no limit")).text, /still holds/);
+  assert.match((await ask("Mew ex 205/165 under $400", "show me Umbreon cards, no budget")).text, /\$400\.00 price limit still holds/, "beside the agent's answer too");
+  assert.match((await ask("Mew ex 205/165 under $400", "不限价格")).text, /这个聊天里的价格上限 \$400\.00 仍然有效/); assert.match((await ask("Mew ex 205/165 を探しています under $400", "予算は気にしない")).text, /このチャットの上限価格 \$400\.00 はまだ有効です/);
+  const {page} = shop();
+  await page.settle(); await page.say("Mew ex 205/165 under $400"); await page.say("no limit"); await page.say("under $500"); await page.tapIn("SV2A · 205/165", "Compare buying options");
+  assert.match(page.hub, /Budget\$500\.00/, "as Pot said"); page.close();
 });

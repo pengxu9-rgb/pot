@@ -49,6 +49,9 @@ test("each message folds into the chat's request: the latest grade and limit win
     ["up to ¥200,000", "", {minor: 200000, currency: "JPY"}],
     ["PSA 9 please", "9", {minor: 200000, currency: "JPY"}], ["raw instead", "", {minor: 200000, currency: "JPY"}],
     ["PSA 9 then", "9", {minor: 200000, currency: "JPY"}], ["or BGS 9.5", "", {minor: 200000, currency: "JPY"}], ["PSA 9", "9", {minor: 200000, currency: "JPY"}], ["forget the grade", "", {minor: 200000, currency: "JPY"}],
+    ["PSA 10 no raw", "10", {minor: 200000, currency: "JPY"}], ["japanese, not cgc or bgs", "10", {minor: 200000, currency: "JPY"}], ["PSA 9, not the English one", "9", {minor: 200000, currency: "JPY"}], ["裸卡不要", "9", {minor: 200000, currency: "JPY"}], ["no PSA 9", "", {minor: 200000, currency: "JPY"}],
+    ["not PSA 10, PSA 9", "9", {minor: 200000, currency: "JPY"}], ["PSA 8 instead of PSA 9", "8", {minor: 200000, currency: "JPY"}], ["BGS is no good for me", "8", {minor: 200000, currency: "JPY"}], ["PSA 9じゃなくてPSA 10", "10", {minor: 200000, currency: "JPY"}],
+    ["over BGS 9 is fine", "", {minor: 200000, currency: "JPY"}],
   ];
   let r = R.EMPTY;
   for (const [text, grade, budget] of steps) {

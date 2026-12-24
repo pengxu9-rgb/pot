@@ -143,6 +143,7 @@ const SENTENCES = [
     'Pot 的搜索不能排除卡片，所以这里可能有你不想要的卡。', 'Pot 的搜尋不能排除卡片，所以這裡可能有你不想要的卡。', 'Pot の検索では特定のカードを除外できないため、不要なカードが含まれている場合があります。'],
   ['Got it. Compare buying options uses that price limit.',
     '好的。“Compare buying options”会按这个价格上限来比较。', '好的。「Compare buying options」會按這個價格上限來比較。', '承知しました。「Compare buying options」ではこの上限価格を使います。'],
+  ['Got it: no price limit is set.', '好的，目前没有设置价格上限。', '好的，目前沒有設定價格上限。', '承知しました。上限価格は設定されていません。'],
   ['Got it: no PSA grade. Compare buying options shows listings of every grade.',
     '好的，不限 PSA 评级。“Compare buying options”会显示所有评级的卖家报价。', '好的，不限 PSA 評級。「Compare buying options」會顯示所有評級的賣家報價。', '承知しました。PSA のグレードは指定しません。「Compare buying options」にすべてのグレードの出品を表示します。'],
   // The catalog's prompts that shoppers meet most (collector_journey.py, collector_discovery.py, collector_recommendation.py).
@@ -267,6 +268,14 @@ const TEMPLATES = [
     'zh-Hans': `我在 Pot 的目录里没找到“${k(m[1])}”。`,
     'zh-Hant': `我在 Pot 的目錄裡沒找到「${k(m[1])}」。`,
     ja: `Pot のカタログで「${k(m[1])}」が見つかりませんでした。`})[lang]],
+  [/Your (\S+(?: [A-Z]{3})?) price limit still holds in this chat\. A new one, such as “under \$500”, replaces it\./gu, (lang, m) => ({
+    'zh-Hans': `这个聊天里的价格上限 ${m[1]} 仍然有效。说一个新的上限（例如“under $500”）就会替换它。`,
+    'zh-Hant': `這個聊天裡的價格上限 ${m[1]} 仍然有效。說一個新的上限（例如「under $500」）就會取代它。`,
+    ja: `このチャットの上限価格 ${m[1]} はまだ有効です。新しい上限（例：「under $500」）を伝えると置き換わります。`})[lang]],
+  [/Your saved price limit of (\S+(?: [A-Z]{3})?) still holds\. You can change it in Shopping preferences\./gu, (lang, m) => ({
+    'zh-Hans': `你保存的价格上限 ${m[1]} 仍然有效。可以在“Shopping preferences”里修改。`,
+    'zh-Hant': `你儲存的價格上限 ${m[1]} 仍然有效。可以在「Shopping preferences」裡修改。`,
+    ja: `保存された上限価格 ${m[1]} はまだ有効です。「Shopping preferences」で変更できます。`})[lang]],
   [/None of these cards is marked “(.+?)” in Pot’s card data\./gu, (lang, m, k) => ({
     'zh-Hans': `Pot 的卡片资料里，这些卡都没有标注“${k(m[1])}”。`,
     'zh-Hant': `Pot 的卡片資料裡，這些卡都沒有標註「${k(m[1])}」。`,

@@ -3,7 +3,7 @@ const { commerceIntent, catalogLanguageQuery, catalogQuery, questionlessQuery, c
 const { catalogChatRequest } = require("./catalogChatRequest.cjs");
 const requestRecord = require("./shopperRequest.cjs");
 const { marksAltArt, askedFirst } = require("./rarityMark.cjs");
-const { namesPrinting, namesOne, refines, narrow, aboutChoices, withoutGradeOrPrice, asksForCard, onlyTerms, rulesOut, searchWords, finishFirst, readWords } = require("./cardWords.cjs");
+const { namesPrinting, namesOne, refines, narrow, aboutChoices, withoutGradeOrPrice, asksForCard, onlyTerms, rulesOut, asksNoLimit, corrected, putsRight, askedAgain, searchWords, finishFirst, readWords } = require("./cardWords.cjs");
 function catalogSearchCommand(value){
   if(typeof value!=="string")return null;
   const text=value.normalize("NFKC").trim();
@@ -218,7 +218,7 @@ function recordsOwnTurn(before, text, {acceptedOnly = false} = {}) {
 // Pot keeps no price history of its own. Compare buying options does show recent sold prices where a source has them,
 // so the note points there rather than saying no past prices exist (live persona rerun, 2026-11-26).
 const PRICE_HISTORY_NOTE = priceHistoryNote();
-const { typedPsaGrade, withoutPsaGrade, keptGrade, withdrawsGrade, gradeRange, otherGrade, NEGATION } = require("./chatGrade.cjs");
+const { typedPsaGrade, withoutPsaGrade, keptGrade, withdrawsGrade, gradeRange, otherGrade, staysGraded, NEGATION } = require("./chatGrade.cjs");
 const { messageLanguage, chatLanguage, localize } = require("./replyLanguage.cjs");
 // A message that only changes the grade ("PSA 9", "actually PSA 9 instead", "go with PSA 9", "改成PSA 9", "PSA9にして",
 // "PSA 9 instead of 10"): the grade, or "". Anything that also names a card or asks something else is not only that.
@@ -408,9 +408,12 @@ const inAskedOrder = (cards, text, hint) => {
 const ONLY_JA_EN = "Pot’s catalog has Japanese and English cards only.";
 const asksForeign = text => readWords(text).foreign;
 const NOT_LEFT_OUT = "Pot’s search can’t leave cards out, so some of these may be ones you didn’t want.";
+// "no limit": a typed limit guards an order too, so only another limit or the saved preferences change it (shopperRequest.cjs).
+const limitHolds = (typed, saved) => typed ? `Your ${money(typed.minor, typed.currency)} price limit still holds in this chat. A new one, such as “under $500”, replaces it.`
+  : saved ? `Your saved price limit of ${money(saved.minor, saved.currency)} still holds. You can change it in Shopping preferences.` : "Got it: no price limit is set.";
 const LIMIT_KEPT = "Got it. Compare buying options uses that price limit.";
 const ANY_GRADE = "Got it: no PSA grade. Compare buying options shows listings of every grade.";
 const NOT_AMONG_SHOWN = "None of the cards shown match that. Choose one of them, or type the card’s name and number.";
 // The search looked at every card with that number, in every set.
 const NOT_IN_CATALOG = "I couldn’t find that card in Pot’s catalog. Check the name and the number printed at the bottom of the card.";
-module.exports = { rulesOut, NOT_LEFT_OUT, inAskedOrder, hasNumber, asksForCard, onlyTerms, searchWords, asksForeign, otherGrade, ONLY_JA_EN, LIMIT_KEPT, ANY_GRADE, pickChoice, withoutGradeOrPrice, lastCatalogTurn, namesPrinting, namesOne, refines, narrow, NOT_AMONG_SHOWN, NOT_IN_CATALOG, gradeFilteredNotice, altArtAnswer, answerHasCards, messageLanguage, chatLanguage, localize, typedPsaGrade, withoutPsaGrade, keptGrade, INVALID_GRADE_NOTICE, requestedStandaloneGrade, gradeOnlyChange, unsupportedAsk, unsupportedAnswer, priceHistoryNote, BUYING_ADVICE, buyingAdviceAboutCard, currentPrintingReminder, withdrawsGrade, gradeRange, UNSUPPORTED_TEXT, UNSUPPORTED_TEXT_NO_LISTINGS, gradeNotice, gradeOnlyNotice, relaxedNamesPrinting, boundedTurn, recordsOwnTurn, abortableSleep, TURN_TIMEOUT_TEXT, TURN_NOT_RECORDED_TEXT, PAGE_OUTDATED_TEXT, clearSettling, settleConversation, refersToCard, asksPriceHistory, asksCurrentPriceHistory, questionlessQuery, PRICE_HISTORY_NOTE, WELCOME_RESEARCH, previewScope, researchResumeContext, researchShortcutCard, catalogSearchCommand, savedBudget, hasBudget, budgetFormDraft, budgetMinorFromDraft, nativePsaGrade, requestedResearchGrade, gradeForResearch, urlsForResearch, mutationReady, visibleOffers, money, selectionRequest, sameEvidence, commerceIntent, catalogQuery, cardResearchQuery };
+module.exports = { staysGraded, asksNoLimit, corrected, putsRight, askedAgain, limitHolds, rulesOut, NOT_LEFT_OUT, inAskedOrder, hasNumber, asksForCard, onlyTerms, searchWords, asksForeign, otherGrade, ONLY_JA_EN, LIMIT_KEPT, ANY_GRADE, pickChoice, withoutGradeOrPrice, lastCatalogTurn, namesPrinting, namesOne, refines, narrow, NOT_AMONG_SHOWN, NOT_IN_CATALOG, gradeFilteredNotice, altArtAnswer, answerHasCards, messageLanguage, chatLanguage, localize, typedPsaGrade, withoutPsaGrade, keptGrade, INVALID_GRADE_NOTICE, requestedStandaloneGrade, gradeOnlyChange, unsupportedAsk, unsupportedAnswer, priceHistoryNote, BUYING_ADVICE, buyingAdviceAboutCard, currentPrintingReminder, withdrawsGrade, gradeRange, UNSUPPORTED_TEXT, UNSUPPORTED_TEXT_NO_LISTINGS, gradeNotice, gradeOnlyNotice, relaxedNamesPrinting, boundedTurn, recordsOwnTurn, abortableSleep, TURN_TIMEOUT_TEXT, TURN_NOT_RECORDED_TEXT, PAGE_OUTDATED_TEXT, clearSettling, settleConversation, refersToCard, asksPriceHistory, asksCurrentPriceHistory, questionlessQuery, PRICE_HISTORY_NOTE, WELCOME_RESEARCH, previewScope, researchResumeContext, researchShortcutCard, catalogSearchCommand, savedBudget, hasBudget, budgetFormDraft, budgetMinorFromDraft, nativePsaGrade, requestedResearchGrade, gradeForResearch, urlsForResearch, mutationReady, visibleOffers, money, selectionRequest, sameEvidence, commerceIntent, catalogQuery, cardResearchQuery };

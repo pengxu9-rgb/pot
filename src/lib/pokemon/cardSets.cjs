@@ -29,6 +29,8 @@ const ROWS = [
   ["en", "GYM1", "Gym Heroes"], ["en", "GYM2", "Gym Challenge"], ["en", "NEO1", "Neo Genesis"], ["en", "NEO2", "Neo Discovery"],
   ["en", "NEO3", "Neo Revelation"], ["en", "NEO4", "Neo Destiny"], ["en", "LC", "Legendary Collection"],
   ["en", "ECARD1", "Expedition|Expedition Base Set"], ["en", "ECARD2", "Aquapolis"], ["en", "ECARD3", "Skyridge"],
+  ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => ["en", "POP" + n, `POP Series ${n}|POP ${n}`]),
+  ..."2011BW 2012BW 2014XY 2015XY 2016XY 2017SM 2018SM 2019SM 2021SWSH 2022SWSH 2023SV 2024SV".split(" ").map(code => ["en", code, ["McDonald's Collection #", "McDonald's #", "# McDonald's Collection", "# McDonald's"].map(name => name.replace("#", code.slice(0, 4))).join("|")]),
   ["ja", "SV1S", "Scarlet ex|スカーレットex"], ["ja", "SV1V", "Violet ex|バイオレットex"], ["ja", "SV1A", "Triplet Beat|トリプレットビート"], ["ja", "SV2P", "Snow Hazard|スノーハザード"], ["ja", "SV2D", "Clay Burst|クレイバースト"],
   ["ja", "SV2A", "151|ポケモンカード151"], ["ja", "SV3", "Ruler of the Black Flame|黒炎の支配者"], ["ja", "SV3A", "Raging Surf|レイジングサーフ"], ["ja", "SV4K", "Ancient Roar|古代の咆哮"], ["ja", "SV4M", "Future Flash|未来の一閃"],
   ["ja", "SV4A", "Shiny Treasure ex|Shiny Treasures ex|Shiny Treasure|Shiny Treasures|シャイニートレジャーex"], ["ja", "SV5K", "Wild Force|ワイルドフォース"], ["ja", "SV5M", "Cyber Judge|サイバージャッジ"], ["ja", "SV5A", "Crimson Haze|クリムゾンヘイズ"],

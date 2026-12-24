@@ -74,6 +74,12 @@ test("the set named counts for more than a loose word, and a number beside a loo
   const loose = await near("mew ex 151 wtb 205", mew);
   assert.deepEqual(loose.ids, ["en SV03.5 205/165", "en SV03.5 151/165"]); assert.equal(loose.searched, "mew ex 151");
 });
+test("a set that has no such card: the card's printings in other sets are choices, and said", async () => {
+  for (const [q, searched] of [["umbreon vmax for 151", "umbreon VMAX"], ["Umbreon VMAX Lost Origin", "Umbreon VMAX"], ["Mew ex SM7.5", "Mew ex"], ["umbreon vmax SWSH3.5 35", "umbreon VMAX"]]) {
+    const found = await near(q);
+    assert.ok(found.ids.length > 1, q); assert.equal(found.searched, searched, q); assert.deepEqual((await search(q)).ids, [], q + ": only for a caller that says so");
+  }
+});
 test("a card type is read over four pages at the most; more are never shown as all of them", async () => {
   const sets = (count, name) => Array.from({length: count}, (_, i) => printing("en", "SV" + i, "Vivid " + i, "001/100", name, "Rare"));
   const mew = await near("Mew V", [...sets(130, "Mewtwo"), printing("en", "SWSH8", "Fusion Strike", "113/264", "Mew V", "Rare")]);
