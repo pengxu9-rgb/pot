@@ -156,7 +156,8 @@ function createService({authenticate,store,transaction,getCard,readOffer,quoteBn
     options.signal?.throwIfAborted();
     contract.validateBns(bns,result.offer,request.destination);
    }
-   return state(user,conversation,async(doc,record)=>{
+   // Awaited here, so a last step that fails still releases the reservation below (review 2026-12-24).
+   return await state(user,conversation,async(doc,record)=>{
     if(record?.operation_id!==reservation.operation||record.version!==previous.version||doc.version!==reservation.conversationVersion||Date.parse(record.operation_expires_at)<=now())fail('shopify_choice_version_conflict');
     if(request.action!=='select'&&Date.parse(record.expires_at)<=now())fail('shopify_choice_expired');
     eligibleOffer(result.offer,now());

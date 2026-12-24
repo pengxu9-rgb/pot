@@ -125,6 +125,25 @@ test("a declined request says why in its offer, and is no saved listing in the l
   } finally { page.close(); }
 });
 
+test("a saved listing cleared in another tab says so, in its offer and in the list", async () => {
+  const backend = createBackend({catalog: scenes.catalog(), offers: scenes.offers()}), page = openShopper(backend);
+  const choice = async payload => (await backend.fetch("/api/creator-agent/pokemon-collector/shopify-choice", {body: JSON.stringify(payload)})).json();
+  try {
+    await page.settle(); await page.say("Umbreon VMAX alt art Evolving Skies PSA 9 under $1500");
+    await page.tapIn("215/203 Secret Rare · Alternate art", "Compare buying options"); await page.tap(/^Shopify offer, \$1,329\.99/);
+    await page.tap("Ask Buy&Ship to buy it"); await page.settle(50);
+    // Reopened, so the request shows because it is saved, not because it was just asked for.
+    await page.tap("All offers"); await page.tap(/^Shopify offer, \$1,329\.99/);
+    const conversation_id = backend.requests.filter(r => r.route === "shopify-choice").at(-1).payload.conversation_id, saved = await choice({action: "current", conversation_id});
+    assert.equal((await choice({action: "clear", conversation_id, choice_id: saved.choice.choice_id, version: saved.version})).status, "empty");
+    await page.tap("Prepare Buy&Ship details"); await page.settle(50);
+    assert.match(page.hub, /Your choice changed in another tab or check\. Pot has read it again; try once more\..*Try again/);
+    await page.tap("All offers"); assert.match(page.hub, /Your saved Shopify listing.*Your choice changed in another tab/);
+    // It belongs to that listing: another one just has its button.
+    await page.tap(/^Shopify offer, \$1,495\.00/); assert.doesNotMatch(page.hub, /changed in another tab/); assert.equal(page.buttons("Ask Buy&Ship to buy it").length, 1);
+  } finally { page.close(); }
+});
+
 // The open offer, as the page renders it.
 const HUB = {identity: null, cardId: card.card_id, clock: now, requestedPsaGrade: "10", gradeLabel: "PSA 10", shipToLabel: "Hong Kong", budget: null, budgetLabel: "Not set",
   watching: false, onWatch() {}, onEditTerms() {}, quotable: () => false, storeCheckout: true, onQuote() {}, busy: false};

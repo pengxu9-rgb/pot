@@ -103,6 +103,21 @@ test("a check's answer is saved although other requests arrive as it comes back"
   assert.equal((await a.read(chat.id)).messages[0].status, "accepted");
 });
 
+test("a choice whose last step never gets its turn is released, not left busy", async () => {
+  const {createService} = require("../src/lib/pokemon/shopifyBuyingServer.cjs"), {fingerprint} = require("../src/lib/pokemon/shopifyBuying.cjs");
+  const {normalizeCatalog} = require("../src/lib/pokemon/shopifyCatalog.cjs"), {card, product} = require("./shopifyCatalogSamples.cjs");
+  const chat = randomUUID(), rows = new Map(), read = () => normalizeCatalog({products: [product()]}, card); let steps = 0, refuse = 3;
+  const service = createService({authenticate: async () => ({id: "synthetic"}), isEnabled: () => true, getCard: async () => ({card}), readOffer: async () => read(),
+    transaction: async (_o, _c, work) => { if (++steps === refuse) throw Object.assign(Error("logical_turn_in_progress"), {code: "logical_turn_in_progress"}); return work(); },
+    store: {get: async (_o, k) => k === "chats" ? {id: chat, version: 1, expiresAt: Date.now() + 86400000} : structuredClone(rows.get(k) || null), put: async (_o, k, _i, v) => { rows.set(k, structuredClone(v)); }, delete: async (_o, k) => { rows.delete(k); }}});
+  const offer = read().offers[0], c = offer.shopify_catalog;
+  const select = async version => service.invoke({}, {action: "select", conversation_id: chat, choice_id: null, version, card_id: card.card_id, product_id: c.product_id, variant_id: c.variant_id, merchant_id: c.merchant_id, expected_fingerprint: await fingerprint(offer)});
+  await assert.rejects(select(0), {code: "logical_turn_in_progress"});
+  assert.equal(steps, 4, "reserve, check, the refused last step, and the release"); refuse = 0;
+  const now = await service.invoke({}, {action: "current", conversation_id: chat});
+  assert.equal(now.busy, false); assert.equal((await select(now.version)).status, "selected", "it can be asked for again at once");
+});
+
 const OWNER = "c".repeat(64);
 test("a write that never got its turn says a turn is running, and never runs", async () => {
   let release, ran = 0; const held = new Promise(resolve => { release = resolve; });
