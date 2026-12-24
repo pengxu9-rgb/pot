@@ -71,3 +71,17 @@ test("a chat made on this page is asked about from the second time on: a listing
   props.enabled = false; h.render(); await h.settle(); props.enabled = true; h.render(); await h.settle(); assert.deepEqual(actions(), ["select", "current"]); assert.equal(h.value.result.choice?.choice_id, savedId);
   props.conversationId = old; h.render(); await h.settle(); props.conversationId = chat; h.render(); await h.settle(); assert.deepEqual(actions(), ["select", "current", "current", "current"]); assert.equal(h.value.result.choice?.choice_id, savedId);
 });
+
+// Review of pot#149: the choice that ended the first read was left, and the listing saved before stayed off the page.
+for (const [leave, act] of [["the sheet is closed", h => h.value.release()], ["the tab is hidden", async h => { h.hide(); await h.settle(); h.show(); }], ["another card is opened", (h, props) => { props.cardId = "another"; h.render(); }]])
+  for (const stage of ["while the saved one is still being read", "while the new one is being checked"]) test(`a listing saved earlier stays on the page when a new choice is left ${stage}: ${leave}`, async t => {
+    const never = new Promise(() => {}), reads = stage.includes("saved one") ? 2 : 1, {h, props, offer, actions} = hook(t, {}, async (p, o) => {
+      if (p.action !== "current" || actions().filter(a => a === "current").length <= reads) await (p.action === "current" && reads === 1 && actions().length > 1 ? null : never); return reference(await chosen(o, 7));
+    });
+    await h.settle(); h.value.choose(offer); await pause(20); await h.settle(); assert.deepEqual(actions(), reads === 2 ? ["current", "current"] : ["current", "current", "select"]);
+    await act(h, props); await pause(5); await h.settle(); assert.equal(h.value.result.choice?.choice_id, savedId); assert.equal(h.value.working, false);
+  });
+test("leaving a choice in a chat whose saved listing is known, or that has none, asks nothing more", async t => {
+  const never = new Promise(() => {}), {h, offer, actions} = hook(t, {madeHere: chat}, () => never);
+  await h.settle(); h.value.choose(offer); await pause(20); await h.settle(); h.value.release(); await pause(5); await h.settle(); assert.deepEqual(actions(), ["select"]);
+});

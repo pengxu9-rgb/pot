@@ -72,12 +72,13 @@ export default function useMobileAgent({selectedMarketSources,customGradeFilter,
   const shopify=useShopifyCatalog({enabled:shopifyEnabled});
   const soldReference=useSoldReference({enabled:soldReferenceEnabled});
   useEffect(()=>{if(sheet!=="compare")shopify.release("closed");},[sheet,shopify.release]);
-  function hydrate(value:Conversation,syncGrade=false){
+  // made: the page's first question or check has just made this chat. The destination on screen is what that asks for.
+  function hydrate(value:Conversation,syncGrade=false,made=false){
     const grade=shared.nativePsaGrade(value.workspace?.result?.preferences);
     // Empty conversation adoption during the first research must preserve its explicit grade.
     // When the saved grade changes (or on a sync), the grade on screen becomes the chat's grade again.
     if(syncGrade||grade!==savedGradeSeen.current)flow.setGrade(shopGrade(value));savedGradeSeen.current=grade;
-    const p=value.workspace?.result?.preferences;if(!p){setBudget(null);setBudgetCurrency(null);setGradePreference("");flow.setCountry("HK");flow.setRegion("");return;}
+    const p=value.workspace?.result?.preferences;if(!p){setBudget(null);setBudgetCurrency(null);setGradePreference("");if(!made){flow.setCountry("HK");flow.setRegion("");}return;}
     const stored=shared.savedBudget(p);setBudget(stored.budget);setBudgetCurrency(stored.currency);setGradePreference(p.grade_company&&p.grade_value?`${p.grade_company} ${p.grade_value}`:"");
     if(p.destination)flow.setCountry(p.destination);
   }
@@ -86,7 +87,7 @@ export default function useMobileAgent({selectedMarketSources,customGradeFilter,
     if(lastLanguage.current!=="unknown")
       lastLanguage.current=languageAfterRefresh(lastLanguage.current,old?.messages,value.messages);
     threadRef.current=value;setThread(value);transport.sync?.(value);
-    if(syncGrade||old?.id!==value.id||old?.workspace?.version!==value.workspace?.version)hydrate(value,syncGrade);
+    if(syncGrade||old?.id!==value.id||old?.workspace?.version!==value.workspace?.version)hydrate(value,syncGrade,!old);
     // The chat's own price limit is the one the server read from the shopper's words and keeps with the chat
     // (shopperRequest.cjs): after every turn, on another chat and after a reload alike.
     setTypedBudget(requestOf(value).budget??null);

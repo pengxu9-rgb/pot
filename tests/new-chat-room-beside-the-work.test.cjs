@@ -11,10 +11,10 @@ const answer = {status: "accepted", session: {turns: []}, result: {status: "foll
 
 // `old` chats, each with a question answered and so a workspace, made `hours` ago; chats last one hour here.
 async function shopper({old = 3, hours = 0} = {}) {
-  const at = {now: Date.parse("2026-12-24T12:00:00Z"), asked: () => {}}, now = () => at.now, queue = memory(), state = memory(), log = [], hold = {read: () => null};
+  const at = {now: Date.parse("2026-12-24T12:00:00Z"), asked: () => {}}, now = () => at.now, queue = memory(), state = memory(), log = [], hold = {read: () => null, remove: () => null};
   await gate(queue, "open"); await tombstone(queue, identityRecord([identityHash("unrelated-user", KEY)], "unrelated-user-deletion"));
   const bucket = {...state, async generation(key) { return state.map.get(key)?.generation ?? null; }, async read(key) { log.push(["read", key]); const wait = hold.read(key); if (wait) await wait; return state.read(key); },
-    async write(key, ...rest) { log.push(["write", key]); return state.write(key, ...rest); }, async remove(key, ...rest) { log.push(["remove", key]); return state.remove(key, ...rest); }};
+    async write(key, ...rest) { log.push(["write", key]); return state.write(key, ...rest); }, async remove(key, ...rest) { const wait = hold.remove(key); if (wait) await wait; log.push(["remove", key]); return state.remove(key, ...rest); }};
   const durable = createDurableState({backend: withDeletionGuard(bucket, {queue, hashKey: KEY, now}), now, config: {scope: "beta", bucket: "synthetic-state", namespace: "beta-v1", expiresAt: Infinity}});
   const session = await durable.createSession(), owner = durable.ownerFor(session), ctx = {demoSession: session}, authenticate = async c => ({id: "owner-local-demo:" + c.demoSession});
   const workspace = createPrivateCollectorWorkspace({client: {advance: async () => { at.asked(); return structuredClone(answer); }}, authenticate, store: durable.workspaceStore, now, retentionMs: HOUR});
@@ -74,4 +74,23 @@ test("with 50 chats, room is made first, as before", async () => {
   const h = await shopper({old: 0}); let made = 0, read = null; while (made++ < 50) { const chat = h.make(); h.ids.push(chat.id); await h.chats.action(h.ctx, {...chat, action: {type: "note", kind: "lookup", text: "Mew ex under $400"}}); h.at.now += 1000; }
   assert.equal(h.names("chats").length, 50); h.log.length = 0; const chat = h.make(); await h.check(chat, () => { read = h.others(); });
   assert.ok(read >= 50, "looked through first"); assert.equal(h.names("chats").length, 50); assert.equal(h.names("chats").includes(h.nameOf("chats", h.ids[0])), false, "the least recently used one went"); h.signed(chat.id); h.orderly();
+});
+
+// Review of pot#149: the work was saved already, so waiting for a slow read ran the turn out of time, and a turn that
+// runs out of time after a write is withdrawn, with the shopper's saved listings.
+test("a slow read of another chat is given up once the work is saved, and removes nothing later", async t => {
+  for (const [slowly, stuck] of [["the list", h => h.names("chats")], ["an expired chat itself", h => [h.nameOf("chats", h.ids[0])]]]) {
+    const h = await shopper({old: 2, hours: 2}), slow = gated(t), chat = h.make(), held = new Set(stuck(h)); let reads = 0;
+    // The list reads each chat first; "itself" is the read after that.
+    h.hold.read = key => held.has(key) && (slowly === "the list" || ++reads > 1) ? slow.closed : null;
+    const began = Date.now(); await h.check(chat); const took = Date.now() - began; assert.ok(took < 2000, `${slowly}: ${took} ms`); h.signed(chat.id); h.orderly();
+    const before = h.names("chats").length; h.log.length = 0; slow.open(); await wait(30); assert.equal(h.names("chats").length, before, slowly);
+    // Not even tried: a removal looks at the lease first, and would hold up the shopper's next turn.
+    assert.deepEqual(h.log.filter(([, key]) => /lease\.json$/.test(key)), [], slowly);
+  }
+});
+test("a removal under way is waited for, however long it takes", async t => {
+  const h = await shopper({old: 1, hours: 2}), slow = gated(t), chat = h.make(); let done = false;
+  h.hold.remove = key => key === h.nameOf("chats", h.ids[0]) ? slow.closed : null; const check = h.check(chat).then(() => { done = true; });
+  await wait(700); assert.equal(done, false); slow.open(); await check; assert.deepEqual(h.names("chats"), [h.nameOf("chats", chat.id)]); h.orderly();
 });

@@ -161,11 +161,11 @@ export default function useShopifyChoice({enabled, conversationId, madeHere, car
   // The next action reads the saved choice first, so it carries the server's version (review 2026-12-11: after a
   // stopped check the next action said "Your choice changed in another tab", and a quick second choose could save the
   // first listing). The same until the saved choice of a chat has been read: the page doesn't wait for that read, so a
-  // listing can be chosen before it is in.
-  const outOfStep = useRef(false), skipped = useRef<string | null>(null);
+  // listing can be chosen before it is in ("unread").
+  const outOfStep = useRef<boolean | "unread">(false), skipped = useRef<string | null>(null);
   function abortFlight() {
     // Only a request on the wire can have reached the server; choose() holds "select" while it fingerprints.
-    if (running.current && running.current !== "current" && flight.current && !flight.current.signal.aborted) outOfStep.current = true;
+    if (running.current && running.current !== "current" && flight.current && !flight.current.signal.aborted) outOfStep.current ||= true;
     flight.current?.abort();
   }
   const busyRetry = useRef<ReturnType<typeof setTimeout> | null>(null), busyTries = useRef(0);
@@ -194,6 +194,9 @@ export default function useShopifyChoice({enabled, conversationId, madeHere, car
     running.current = ""; selecting.current = ""; setPending(""); setError("");
     // Only the server reference survives. Source prices, photos and path responses do not.
     show(referenceOnly());
+    // A choice that was left before the saved one was known ended that read too: ask again, or a saved listing would
+    // stay off the page (review of pot#149).
+    if (outOfStep.current === "unread") void request("current");
   }, []);
 
   async function request(action: string, payload: Record<string, unknown> = {}, replace = false) {
@@ -225,7 +228,8 @@ export default function useShopifyChoice({enabled, conversationId, madeHere, car
         // Choosing or clearing replaces whatever is saved now; an action on the shown choice keeps its choice id, so
         // the server refuses it if the saved choice is another one.
         payload = {...payload, version: fresh.version, ...(action === "select" || action === "clear" ? {choice_id: fresh.choice?.choice_id || null} : {})};
-        current.current = {...current.current, version: fresh.version, busy: fresh.busy};
+        // What is saved shows, also when this action is left before its answer is in.
+        show(referenceOnly(fresh));
       }
       const value = await transport<ShopifyChoiceResponse>("shopify-choice", {action, conversation_id: ctx.conversationId, ...payload, ...grade}, controller.signal);
       validateResponse(value);
@@ -347,11 +351,11 @@ export default function useShopifyChoice({enabled, conversationId, madeHere, car
   }
 
   useEffect(() => {
-    release(); show(EMPTY); setHidden(document.visibilityState === "hidden");
-    stopBusyRetry(); busyTries.current = 0; outOfStep.current = false;
+    outOfStep.current = false; release(); show(EMPTY); setHidden(document.visibilityState === "hidden");
+    stopBusyRetry(); busyTries.current = 0;
     // Once per chat: a choice made in it since must come back when the page is ready again after Stop.
     if (enabled && conversationId && conversationId === madeHere && skipped.current !== conversationId) skipped.current = conversationId;
-    else if (enabled && conversationId) {outOfStep.current = true; void request("current");}
+    else if (enabled && conversationId) {outOfStep.current = "unread"; void request("current");}
     return () => {generation.current++; stopBusyRetry(); flight.current?.abort(); running.current = ""; current.current = EMPTY;};
   }, [enabled, conversationId]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {if (seenCard.current !== cardId) {seenCard.current = cardId; release();}}, [cardId, release]);
