@@ -16,7 +16,7 @@ function harness(overrides={},browsingBeta=true){
   for(const name of ['send','researchCard','prepareHandoff','openCertificate','saveCard','historicalResearch','catalogAction'])state[name]=()=>{requests.push(name);throw Error('Unexpected data operation '+name);};
   state.setSheet=value=>{state.sheet=typeof value==='function'?value(state.sheet):value;sheets.push(state.sheet);};
   const dialog={open:false,showModalCalls:0,closeCalls:0,showModal(){this.showModalCalls++;this.open=true;},close(){this.closeCalls++;if(this.open){this.open=false;closeEvents.push(()=>currentDialogProps.onClose());}}};
-  const hookReact={...React,useState(initial){const i=cursor++;if(!cells[i])cells[i]={value:typeof initial==='function'?initial():initial};return[cells[i].value,next=>{cells[i].value=typeof next==='function'?next(cells[i].value):next;}];},useRef(initial){const i=cursor++;if(!cells[i])cells[i]={current:initial};return cells[i];},useEffect(fn,deps){const i=cursor++,old=cells[i];if(!old||deps.some((v,j)=>!Object.is(v,old.deps[j]))){cells[i]={deps};effects.push(fn);}}};
+  const hookReact={...React,useState(initial){const i=cursor++;if(!cells[i])cells[i]={value:typeof initial==='function'?initial():initial};return[cells[i].value,next=>{cells[i].value=typeof next==='function'?next(cells[i].value):next;}];},useRef(initial){const i=cursor++;if(!cells[i])cells[i]={current:initial};return cells[i];},useEffect(fn,deps){const i=cursor++,old=cells[i];if(!old||!deps||deps.some((v,j)=>!Object.is(v,old.deps[j]))){cells[i]={deps};effects.push(fn);}}};
   const root=path.resolve(__dirname,'../src/components/creator'),cache=new Map();
   function load(relative){
     const filename=path.resolve(root,relative);if(cache.has(filename))return cache.get(filename);

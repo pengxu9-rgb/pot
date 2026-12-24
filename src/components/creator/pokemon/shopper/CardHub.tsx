@@ -46,6 +46,9 @@ export type CardHubProps={
   onListed?:(list:{exact:Row[];check:Row[]})=>void;
   // Called when the shopper leaves to buy on the listing's own site, so Orders can ask whether they bought it.
   onOutside?:(offer:Offer,platform:string,url:string)=>void;
+  // Called when an offer opens (with what closes it, as All offers does) and when the list shows again (null): the
+  // browser's Back takes the same step.
+  onOpenOffer?:(close:(()=>void)|null)=>void;
   // The exact-price step for a forwarder offer once it has started; exact: it shows the delivered total, so the estimate steps aside.
   quotePanel?:(offer:Offer,back:()=>void)=>{node:ReactNode;exact:boolean}|null;
 };
@@ -206,6 +209,8 @@ export default function CardHub(p:CardHubProps){
   const all:Row[]=[...list.exact,...list.check,...list.other];
   const open=openId?all.find(r=>r.id===openId):undefined;
   const cheapestId=list.cheapest?.id;
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(()=>{p.onOpenOffer?.(open?()=>setOpenId(null):null);return ()=>p.onOpenOffer?.(null);},[open?.id]);
   const snkrRead=p.offers.filter(o=>o.source==="snkrdunk"&&o.scope==="listing").length;
   // Runs when a check settles: keyed on what the offers say, since the caller builds a new array each render.
   const listedKey=p.busy?"":p.cardId+"|"+p.offers.map(o=>`${o.offer_id}:${o.price_minor}:${o.observed_at}`).join("|");

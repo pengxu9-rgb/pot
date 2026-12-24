@@ -13,7 +13,13 @@ function events() {
   return {
     addEventListener(type, fn) { if (!listeners.has(type)) listeners.set(type, new Set()); listeners.get(type).add(fn); },
     removeEventListener(type, fn) { listeners.get(type)?.delete(fn); },
-    dispatchEvent(event) { for (const fn of [...(listeners.get(event.type) || [])]) (typeof fn === "function" ? fn : fn.handleEvent).call(fn, event); return true; },
+    // In the order they were added, capturing or not: what Chrome does for events on the window itself (measured in
+    // Chrome 156, 2026-12-24). stopImmediatePropagation ends it.
+    dispatchEvent(event) {
+      let stopped = false; event.stopImmediatePropagation = () => { stopped = true; };
+      for (const fn of [...(listeners.get(event.type) || [])]) { if (stopped) break; (typeof fn === "function" ? fn : fn.handleEvent).call(fn, event); }
+      return true;
+    },
   };
 }
 
@@ -23,10 +29,48 @@ function createBrowser({url, fetch, renderer, persisted = {}, width = 390}) {
   const location = new URL(persisted.url || url);
   const local = storage(persisted.local), session = storage(persisted.session);
   const go = next => { const u = new URL(next, location.href); location.href = u.href; renderer.markDirty(); };
-  const history = {state: null, length: 1, replaceState(state, _t, next) { this.state = state; if (next != null) go(String(next)); },
-    pushState(state, _t, next) { this.state = state; this.length++; if (next != null) go(String(next)); }, back() {}, forward() {}, go() {}};
-  const loc = new Proxy({}, {get: (_, k) => k === "assign" || k === "replace" ? go : k === "reload" ? () => {} : k === "toString" ? () => location.href : location[k],
-    set: (_, k, v) => { if (k === "href") go(v); else location[k] = v; return true; }});
+  // The tab's own history: Back and go() land later, as in a browser, and tell the page with popstate.
+  const entries = persisted.entries || [{url: location.href, state: null}]; let at = persisted.at || 0, reloads = 0;
+  const native = {
+    replaceState(state, _t, next) { if (next != null) go(String(next)); entries[at] = {url: location.href, state}; },
+    pushState(state, _t, next) { if (next != null) go(String(next)); entries.splice(at + 1, entries.length, {url: location.href, state}); at++; },
+  };
+  // Next's app router on that history (next 15.5.28, app-router.js): it wraps pushState and replaceState, hears popstate
+  // before the page does, ignores an entry with an empty state, reloads for one it didn't write, and writes its own
+  // address and state on the current entry when a change commits, a moment later. A new address drops a navigation still
+  // loading.
+  let shown = location.href, coming = shown, loading = null, hold = null;
+  const commit = () => { shown = coming; native.replaceState({...entries[at].state, __NA: true}, "", shown); renderer.markDirty(); };
+  const restore = next => { coming = new URL(next, location.href).href; loading = null; queueMicrotask(commit); };
+  const navigate = next => {
+    const mine = loading = {}, to = new URL(next, location.href).href;
+    const done = () => { if (loading === mine) { loading = null; coming = to; commit(); } };
+    if (hold) hold.push(done); else queueMicrotask(done);
+  };
+  const wrapped = name => (state, _t, next) => {
+    if (!state?.__NA) { state = {...state, ...(entries[at].state?.__NA ? {__NA: true} : {})}; if (next) restore(next); }
+    native[name](state, "", next);
+  };
+  const history = {
+    get state() { return entries[at].state; }, get length() { return entries.length; },
+    replaceState: wrapped("replaceState"), pushState: wrapped("pushState"),
+    go(by = 0) { win.setTimeout(() => {
+      if (!by || !entries[at + by]) return;
+      const old = new URL(location.href); at += by; go(entries[at].url); arrived(old);
+    }, 0); },
+    back() { this.go(-1); }, forward() { this.go(1); },
+  };
+  // The address moved within the page: popstate, then hashchange when only the #part differs.
+  function arrived(old) {
+    const now = new URL(location.href);
+    win.dispatchEvent({type: "popstate", state: entries[at].state});
+    if (old.hash !== now.hash && old.pathname + old.search === now.pathname + now.search) win.dispatchEvent({type: "hashchange", oldURL: old.href, newURL: now.href});
+    renderer.markDirty();
+  }
+  const loc = new Proxy({}, {get: (_, k) => k === "assign" || k === "replace" ? go : k === "reload" ? () => { reloads++; } : k === "toString" ? () => location.href : location[k],
+    set: (_, k, v) => { if (k === "href") go(v);
+      else if (k === "hash") { const old = new URL(location.href), next = new URL(location.href); next.hash = v; if (next.hash !== old.hash) { native.pushState(null, "", next.href); arrived(old); } }
+      else location[k] = v; return true; }});
   const doc = Object.assign(events(), {visibilityState: "visible", hidden: false, activeElement: null, title: "", cookie: "",
     body: {style: {}, classList: {add() {}, remove() {}}, appendChild() {}, removeChild() {}}, documentElement: {style: {}, classList: {add() {}, remove() {}}, lang: "en"},
     createElement: () => ({style: {}, setAttribute() {}, appendChild() {}, click() {}, remove() {}}), getElementById: () => null, querySelector: () => null, querySelectorAll: () => []});
@@ -42,7 +86,9 @@ function createBrowser({url, fetch, renderer, persisted = {}, width = 390}) {
     navigator: {userAgent: "pot-journey", language: "en-US", languages: ["en-US"], onLine: true, clipboard: {async writeText() {}}, share: undefined},
     fetch, crypto: globalThis.crypto, alert() { throw Error("the page opened an alert"); }, confirm() { throw Error("the page opened a confirm"); },
   });
-  win.window = win; win.self = win; win.globalThis = win;
+  win.window = win; win.self = win; win.globalThis = win; win.History = {prototype: native};
+  win.addEventListener("popstate", event => { if (!event.state) return; if (!event.state.__NA) { reloads++; return; } restore(location.href); });
+  commit(); // the page's first render
   class Observer { observe() {} unobserve() {} disconnect() {} takeRecords() { return []; } }
   const globals = {window: win, self: win, document: doc, navigator: win.navigator, location: loc, history, localStorage: local, sessionStorage: session,
     fetch, matchMedia: win.matchMedia, requestAnimationFrame: win.requestAnimationFrame, cancelAnimationFrame: win.cancelAnimationFrame,
@@ -61,9 +107,9 @@ function createBrowser({url, fetch, renderer, persisted = {}, width = 390}) {
     "lucide-react": new Proxy({}, {get: (_, k) => k === "__esModule" ? true : icon(String(k))}),
     "next/link": {__esModule: true, default: ({href, children, prefetch, ...rest}) => React.createElement("a", {href: typeof href === "string" ? href : href?.pathname, ...rest}, children)},
     "next/navigation": {
-      useSearchParams: () => new URL(location.href).searchParams,
-      useRouter: () => ({replace: u => go(u), push: u => go(u), back() {}, refresh() {}, prefetch() {}}),
-      usePathname: () => new URL(location.href).pathname, notFound() { throw Error("notFound"); },
+      useSearchParams: () => new URL(shown).searchParams,
+      useRouter: () => ({replace: navigate, push: navigate, back() {}, refresh() {}, prefetch() {}}),
+      usePathname: () => new URL(shown).pathname, notFound() { throw Error("notFound"); },
     },
   };
   const cache = new Map();
@@ -97,8 +143,10 @@ function createBrowser({url, fetch, renderer, persisted = {}, width = 390}) {
   }
   return {
     load: relative => load(path.join(ROOT, relative)), window: win, document: doc,
-    get url() { return location.href; },
-    keep: () => ({url: location.href, local: local.map, session: session.map}),
+    get url() { return location.href; }, get entries() { return entries; }, get at() { return at; }, get reloads() { return reloads; },
+    // A navigation that takes its time: Next's router.replace waits until this is called.
+    holdNavigation() { hold = []; return () => { const waiting = hold; hold = null; for (const done of waiting) done(); }; },
+    keep: () => ({url: location.href, entries, at, local: local.map, session: session.map}),
     hide() { doc.visibilityState = "hidden"; doc.hidden = true; doc.dispatchEvent({type: "visibilitychange"}); renderer.markDirty(); },
     show() { doc.visibilityState = "visible"; doc.hidden = false; doc.dispatchEvent({type: "visibilitychange"}); renderer.markDirty(); },
     close() { for (const t of timers) { clearTimeout(t); clearInterval(t); } timers.clear(); },
