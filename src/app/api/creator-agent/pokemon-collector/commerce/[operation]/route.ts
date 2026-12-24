@@ -270,7 +270,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ ope
     if(code==="pokeinvest_unavailable")return json(503,{error:code});
     if(["source_shared_allowance_exhausted","source_shared_budget_unavailable","source_window_closed"].includes(code))return json(409,{error:code});
     if(code==="read_only_scope")return json(403,{error:code});
-    if(["grade_review_required","chat_version_conflict","logical_turn_in_progress","commerce_check_already_recorded","commerce_reselection_required","commerce_history_limit","commerce_reservation_expired","offer_changed","offer_unavailable","selection_expired","selection_not_found"].includes(code))return json(409,{error:code});
+    if(["grade_review_required","chat_version_conflict","logical_turn_in_progress","commerce_check_already_recorded","commerce_reselection_required","commerce_history_limit","commerce_reservation_expired","workspace_retention_limit","offer_changed","offer_unavailable","selection_expired","selection_not_found"].includes(code))return json(409,{error:code});
     return json(code === "invalid_commerce_request" ? 400 : 503, { error:
       ["invalid_commerce_request", "invalid_commerce_response", "commerce_not_configured"].includes(code) ? code : "commerce_unavailable" });
   }

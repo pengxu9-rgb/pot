@@ -51,7 +51,7 @@ async function app({sidecar = async () => {}, slow = 3} = {}) {
     "@/lib/pokemon/betaScope.cjs": {betaScope: () => null, principalSession: () => ""},
     "@/lib/pokemon/syntheticDemo.cjs": {syntheticEnabled: () => false, manualResearchEnabled: () => false},
     "@/lib/pokemon/commerceContract.cjs": {...contract, publicReadOperationAllowed: () => true, validateCommerceMode: () => {}, commerceConfiguration: () => ({url: "http://synthetic-backend.invalid", token: "synthetic"})},
-  }, {fetch: async (_url, init) => { calls.sidecar++; await sidecar(init.signal); return new Response(JSON.stringify(samples.research()), {status: 200, headers: {"Content-Type": "application/json"}}); }});
+  }, {fetch: async (url, init) => { calls.sidecar++; await sidecar(init.signal, String(url)); return new Response(JSON.stringify(samples.research()), {status: 200, headers: {"Content-Type": "application/json"}}); }});
   const choice = load("src/app/api/creator-agent/pokemon-collector/shopify-choice/route.ts", {"next/server": next, "@/lib/pokemon/demoRuntime": real, "@/lib/pokemon/shopifyBuyingServer.cjs": {enabled: () => true}});
   const calls = {sidecar: 0};
   const post = async (route, payload, params) => {
@@ -60,7 +60,7 @@ async function app({sidecar = async () => {}, slow = 3} = {}) {
     return {status: response.status, body: await response.json()};
   };
   const ctx = {demoSession: session};
-  return {calls, events, service, rows, ctx,
+  return {calls, events, service, rows, ctx, post: (operation, payload) => post(commerce, payload, {operation}),
     chat: () => service.chats.create(ctx, {}), read: id => service.chats.get(ctx, {id}),
     research: (chat, request_id = randomUUID()) => post(commerce, {card_id: samples.research().card_id, query: "Pikachu SV2A 173/165", platforms: ["mercari"], conversation: {id: chat.id, version: chat.version, request_id, ...(chat.create ? {create: true} : {})}}, {operation: "research"}),
     savedChoice: chat => post(choice, {action: "current", conversation_id: chat.id})};
@@ -99,6 +99,18 @@ test("a check that can't be saved stops the marketplaces it had already asked", 
   const write = a.rows.write; a.rows.write = (key, ...rest) => /\/chats\//.test(key) ? Promise.reject(Object.assign(Error("state_unavailable"), {code: "state_unavailable"})) : write(key, ...rest);
   const chat = {id: randomUUID(), version: 0, create: true}, answer = await a.research(chat);
   assert.equal(answer.status, 503); assert.equal(stopped, true); await assert.rejects(a.read(chat.id), {code: "chat_not_found"});
+});
+const stored = a => [...a.rows.rows].filter(([k]) => /\/chats\//.test(k)).map(([, row]) => row.value);
+test("only reading listings starts before its save: a choice is saved first", async () => {
+  const seen = []; let a; a = await app({slow: 15, sidecar: async (_signal, url) => { seen.push([url.split("/").pop(), stored(a).some(chat => chat.commercePending)]); }});
+  const chat = await a.chat(), offer = samples.research().offers[0]; assert.equal((await a.research(chat)).status, 200);
+  const now = await a.read(chat.id);
+  await a.post("select", {card_id: samples.research().card_id, offer_id: offer.offer_id, expected_observed_at: offer.observed_at, expected_price_minor: offer.price_minor, currency: offer.currency, conversation: {id: chat.id, version: now.version, request_id: randomUUID()}});
+  assert.deepEqual(seen, [["research", false], ["select", true]]);
+});
+test("a first check with no room for its chat says so, so the page can compare without one", async () => {
+  const a = await app(); let make = 50; while (make--) { const chat = await a.chat(); await a.service.chats.beginCommerce(a.ctx, {id: chat.id, version: 0, request_id: randomUUID(), operation: "research", request: {card_id: samples.research().card_id, query: "Pikachu SV2A 173/165", platforms: ["mercari"]}}); }
+  const answer = await a.research({id: randomUUID(), version: 0, create: true}); assert.equal(answer.status, 409); assert.equal(answer.body.error, "workspace_retention_limit"); assert.equal(a.calls.sidecar, 0);
 });
 test("only a new chat's first check may name a chat that doesn't exist", async () => {
   const a = await app();

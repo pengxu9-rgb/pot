@@ -238,15 +238,18 @@ function createConversationService({workspace,authenticate,store,now=Date.now,re
     if(!doc||doc.pending||doc.commercePending)return false;
     return !doc.commerceAnchor||doc.commerceAnchor.expiresAt<=now();
   }
-  // Removes a chat and its workspace, as delete does, so neither list fills with records nobody can open.
+  // Removes a chat and its workspace, as delete does, so neither list fills with records nobody can open. An expired
+  // workspace is left to the next one started (privateCollector start): refusing here kept every new chat from being made.
   async function dropChat(context,user,doc){
-    if(doc.workspaceId){try{await workspace.delete(context,doc.workspaceId);}catch(error){if(error?.code!=='workspace_not_found')throw error;}}
+    if(doc.workspaceId){try{await workspace.delete(context,doc.workspaceId);}catch(error){if(!['workspace_not_found','workspace_expired'].includes(error?.code))throw error;}}
     await store.delete(user,'chats',doc.id);
   }
-  // Room for one more chat of this shopper.
+  // Room for one more chat of this shopper. Expired chats go a few at a time: each costs several storage steps, and a
+  // seller check that makes its chat has about five seconds to be saved (review 2026-12-24).
   async function makeRoom(context,user){
-      const records=await navigation(user),kept=[];let count=0;
-      for(const r of records){if(r.unavailable)count++;else if(r.expiresAt<=now())await dropChat(context,user,await storedChat(user,r.id)||{id:r.id});else{count++;kept.push(r);}}
+      const records=await navigation(user),expired=[],kept=[];let count=records.length;
+      for(const r of records)if(!r.unavailable)(r.expiresAt<=now()?expired:kept).push(r);
+      for(const [i,r] of expired.entries()){if(i>=3&&count<50)break;await dropChat(context,user,await storedChat(user,r.id)||{id:r.id});count--;}
       // A full list makes room instead of refusing: an empty chat goes first, then the one used least recently. A chat
       // with a turn, a check or a live offer selection in progress is never dropped; orders are kept apart from chats.
       const order=kept.sort((a,b)=>(a.hasMessages?1:0)-(b.hasMessages?1:0)||a.updatedAt-b.updatedAt);

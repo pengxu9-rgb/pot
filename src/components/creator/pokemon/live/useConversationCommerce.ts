@@ -8,6 +8,7 @@ import type {CommerceTransport} from "@/lib/pokemon/commerceTypes";
 // most once. Live 2026-12-16: the check was dropped, the chat stayed empty, and its link opened a blank page.
 export const TURN_BUSY_PAUSE_MS=1500,TURN_BUSY_RETRIES=3;
 export const TURN_BUSY_TEXT="Pot is still finishing another check in this chat. Wait a few seconds, then try again.";
+const {PAGE_OUTDATED_TEXT}=require("@/lib/pokemon/mobileAgent.cjs");
 const turnBusy=(error:unknown)=>(error as {code?:string})?.code==="logical_turn_in_progress";
 const pause=(signal?:AbortSignal)=>new Promise<void>(resolve=>{
   const done=()=>{clearTimeout(timer);signal?.removeEventListener("abort",done);resolve();};
@@ -120,6 +121,8 @@ export default function useConversationCommerce(thread:Conversation|null,onConve
       // A read that ran out of time is not the caller's Stop: never show the browser's abort text (every caller of
       // this transport displays error messages). The same text as useCommerceFlow, which clears it on Refresh.
       if((error as {name?:string})?.name==="AbortError"&&!signal?.aborted)throw Error("This check could not finish. Refresh before continuing.");
+      // An older server doesn't let a check make its chat (see useMobileAgent).
+      if(fresh&&!latest.current&&(error as {code?:string})?.code==="invalid_commerce_request"&&!(payload as {product_urls?:unknown})?.product_urls)throw Object.assign(Error(PAGE_OUTDATED_TEXT),{sellerResearchNotStarted:true});
       if(turnBusy(error))throw Object.assign(Error(TURN_BUSY_TEXT),{code:"logical_turn_in_progress"});
       throw error;
     }finally{if(fresh&&making.current===fresh)making.current=null;release();if(--busyCount.current===0)callbacks.current.onBusyChange?.(false);}

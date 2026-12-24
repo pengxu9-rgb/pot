@@ -7,7 +7,7 @@ const {createConversationService}=require('../src/lib/pokemon/conversations.cjs'
 const NOW=Date.UTC(2026,11,8,12),DAY=86400000;
 const id=i=>'00000000-0000-4000-8000-'+i.toString(16).padStart(12,'0');
 
-function harness(){
+function harness({expired=false}={}){
   const records=new Map(),deletedWorkspaces=[];
   const store={
     async get(o,k,key){return structuredClone(records.get(o+'/'+k+'/'+key)||null);},
@@ -15,7 +15,7 @@ function harness(){
     async list(o,k){return [...records.entries()].filter(([key])=>key.startsWith(o+'/'+k+'/')).map(([,v])=>structuredClone(v));},
     async delete(o,k,key){records.delete(o+'/'+k+'/'+key);},
   };
-  const workspace={async delete(_context,wid){deletedWorkspaces.push(wid);if(wid.startsWith('gone'))throw Object.assign(Error('workspace_not_found'),{code:'workspace_not_found'});return {deleted:true};}};
+  const workspace={async delete(_context,wid){deletedWorkspaces.push(wid);if(expired)throw Object.assign(Error('workspace_expired'),{code:'workspace_expired'});if(wid.startsWith('gone'))throw Object.assign(Error('workspace_not_found'),{code:'workspace_not_found'});return {deleted:true};}};
   const chats=createConversationService({workspace,authenticate:async c=>({id:c.id}),store,now:()=>NOW,retentionMs:30*DAY});
   return {records,deletedWorkspaces,chats,ctx:{id:'retire-test-shopper'},
     ids(){return [...records.values()].map(doc=>doc.id);}};
@@ -91,4 +91,18 @@ test('a first question makes its own chat, with the same room made for it, and n
   for(const bad of [{version:1,create:true},{version:0,create:false},{version:0,create:'yes'},{id:'x',version:0,create:true}])
     for(const [call,payload] of [['action',{action:note}],['send',{text:'Pikachu'}]])await assert.rejects(h.chats[call](h.ctx,{id:id(901),...bad,...payload}),{code:'invalid_chat_request'},JSON.stringify(bad));
   await assert.rejects(h.chats.beginCommerce(h.ctx,{id:id(902),version:0,create:true,request_id:id(903),operation:'select',request:{}}),{code:'invalid_commerce_request'},'only a check makes a chat');
+});
+
+// Review of pot#147: a seller check that makes its chat has about five seconds to be saved, and each dropped chat costs
+// several storage steps.
+test('expired chats go a few at a time, and all the same when the list is full of them',async()=>{
+  const old=i=>chat(i,{expiresAt:NOW-1000});
+  const few=harness();await seed(few,Array.from({length:20},(_,i)=>old(i)));await few.chats.create(few.ctx,{});assert.equal(few.records.size,18);assert.equal(few.deletedWorkspaces.length,3);
+  const full=harness();await seed(full,[...Array.from({length:10},(_,i)=>old(i)),...Array.from({length:40},(_,i)=>chat(100+i))]);
+  await full.chats.create(full.ctx,{});assert.deepEqual(full.deletedWorkspaces,['ws-0','ws-1','ws-2'],'no chat still in use makes room while an expired one is there');
+});
+// A chat past its 30 days whose workspace is past them too: dropping it was refused, and with it every new chat.
+test('an expired chat with an expired workspace does not keep new chats from being made',async()=>{
+  const h=harness({expired:true});await seed(h,[chat(1,{expiresAt:NOW-1000})]);
+  const made=await h.chats.create(h.ctx,{});assert.deepEqual(h.ids(),[made.id]);
 });

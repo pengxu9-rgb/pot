@@ -22,6 +22,8 @@ const ROOT="/creator/pokemon-collector/shopper";
 // replayed. Each attempt costs quota, so state_* codes stay with readRetry and
 // the generic Retry-After (60 s) is not honoured: contention clears in seconds.
 const BOOT_RETRY="beta_limit_unavailable",BOOT_ATTEMPTS=2,BOOT_BACKOFF_MS=1500;
+const NOTE_WAIT_MS=10000;
+type Note={work:Promise<void>;gone:Promise<void>;drop:()=>void;dropped:boolean};
 import type {GradedIntent} from "./GradedListingSearch";
 type Sheet="offers"|"compare"|"preferences"|"saved"|"history"|"handoff"|"psa"|"certificate-evidence"|null;
 export type CatalogDraft={text:string;cards:Card[];product_urls:string[];grade:string;catalogOnly?:boolean;total?:number;relaxed?:string};
@@ -55,8 +57,8 @@ export default function useMobileAgent({selectedMarketSources,customGradeFilter,
     testQuotes:bnsSandboxPreview&&readOnlyOffers&&primaryMarkets.some(id=>id==="snkrdunk"||id==="mercari")};
   // A question the page looked up itself is read into the chat once its cards show (findCatalog). Turns and seller checks
   // wait for it: it may be making the chat they belong to. epoch: another chat was opened meanwhile, so it isn't adopted.
-  const noting=useRef<Promise<void>|null>(null),chatEpoch=useRef(0);
-  const afterNote:CommerceTransport=async<T,>(operation:string,payload:unknown,signal?:AbortSignal)=>{if(noting.current)await noting.current;return transport<T>(operation,payload,signal);};
+  const noting=useRef<Note|null>(null),chatEpoch=useRef(0);
+  const afterNote:CommerceTransport=async<T,>(operation:string,payload:unknown,signal?:AbortSignal)=>{await noteSettled();return transport<T>(operation,payload,signal);};
   const flow=useCommerceFlow({transport:ebayBrowseOnly?api:afterNote,canStart:()=>canAct(),manualMercariHandoff,bnsSandboxPreview});
   const shopify=useShopifyCatalog({enabled:shopifyEnabled});
   const soldReference=useSoldReference({enabled:soldReferenceEnabled});
@@ -80,6 +82,7 @@ export default function useMobileAgent({selectedMarketSources,customGradeFilter,
     // (shopperRequest.cjs): after every turn, on another chat and after a reload alike.
     setTypedBudget(value.shopper_request?.budget??null);
     // A chat with nothing said in it yet is not in the history, as in the server's own list.
+    heard.current.add(value.id);
     setHistory(prev=>[...(value.messages.length?[{id:value.id,title:value.title,updatedAt:value.updatedAt,expiresAt:value.expiresAt}]:[]),...prev.filter(h=>h.id!==value.id)].sort((a,b)=>b.updatedAt-a.updatedAt));
     // The reply is already loaded. Updating its address must not request a new
     // server-rendered page (private proxies do not relay Next's Flight headers).
@@ -147,10 +150,28 @@ export default function useMobileAgent({selectedMarketSources,customGradeFilter,
     if(JSON.stringify(requestRecord.foldShopperRequest(before,text,{savedGrade,fresh:true}))===JSON.stringify(before))return;
     await keepNote({type:"note",kind:"lookup",text},signal,current);
   }
+  // The question's own price limit applies on the page at once.
+  function showLimit(text:string){
+    const limit=requestRecord.foldShopperRequest(requestRecord.currentShopperRequest(threadRef.current?.shopper_request),text,{fresh:true}).budget;
+    if(limit)setTypedBudget(limit);
+  }
+  // One note at a time: the next goes into the chat the last one made.
   function noteLater(text:string){
-    const mine=chatEpoch.current;
-    const work=noteLookup(text,new AbortController().signal,()=>mine===chatEpoch.current).catch(()=>{}).then(()=>{if(noting.current===work)noting.current=null;});
-    noting.current=work;
+    const epoch=chatEpoch.current,before=noting.current;let letGo=()=>{};
+    const note:Note={work:Promise.resolve(),gone:new Promise<void>(resolve=>{letGo=resolve;}),drop(){note.dropped=true;letGo();if(noting.current===note)noting.current=null;},dropped:false};
+    const mine=()=>!note.dropped&&epoch===chatEpoch.current;
+    note.work=(async()=>{
+      if(before){await noteSettled(before);if(!mine())return;showLimit(text);}
+      await noteLookup(text,new AbortController().signal,mine);
+    })().catch(()=>{}).then(()=>{if(noting.current===note)noting.current=null;});
+    noting.current=note;
+  }
+  // Stop, or a note slower than this, lets the page go on without it. The note itself is left to finish, no longer
+  // adopted: a save cut off part way withdraws the shopper's saved listings.
+  async function noteSettled(note:Note|null=noting.current){
+    if(!note||note.dropped)return;
+    const timer=setTimeout(()=>note.drop(),NOTE_WAIT_MS);
+    try{await Promise.race([note.work,note.gone]);}finally{clearTimeout(timer);}
   }
   // A price limit typed in a card question ("… PSA 9 under $1500", "under ¥50,000") is kept for this chat and is newer
   // than the saved budget (walkthroughs 7 and 10). The server reads it and keeps it with the chat (shopper_request);
@@ -161,7 +182,7 @@ export default function useMobileAgent({selectedMarketSources,customGradeFilter,
     // Native address updates may be batched. An older echo must not open a chat we already left.
     if(typeof window!=="undefined"&&window.location&&new URLSearchParams(window.location.search).get("conversation")!==desired)return;
     if(desired?threadRef.current?.id===desired:ready&&!threadRef.current)return;
-    const c=new AbortController(),mine=++generation.current;flight.current?.abort();flight.current=c;running.current=true;chatEpoch.current++;noting.current=null;
+    const c=new AbortController(),mine=++generation.current;flight.current?.abort();flight.current=c;running.current=true;chatEpoch.current++;noting.current?.drop();
     setReady(false);setPending("");setError("");setThread(null);threadRef.current=null;clearCurrent();savedGradeSeen.current="";lastLanguage.current="unknown";setTypedBudget(null);flow.setGrade("");
     let listed=false;
     void(async()=>{
@@ -171,10 +192,12 @@ export default function useMobileAgent({selectedMarketSources,customGradeFilter,
         try{
           if(!signedIn.current){const session=await api<{synthetic_demo?:boolean}>("bootstrap",{},step.signal);if(session.synthetic_demo)throw Error("This route requires a connected catalog session.");signedIn.current=true;}
           if(mine!==generation.current||c.signal.aborted)return;
-          // The saved cards and the chat list load beside the page, never in front of it: the message box waited a second
-          // for them, and a chat that had arrived stayed hidden (live 2026-12-24).
-          if(!listed){listed=true;void loadLists();}
-          const current=desired?await api<Conversation>("chat-get",{id:desired},step.signal):null;
+          // The saved cards and the chat list never stand in front of the page: the message box waited a second for them,
+          // and a chat that had arrived stayed hidden (live 2026-12-24). The chat is asked for first, as the server
+          // answers it only after the reads ahead of it.
+          let current:Conversation|null=null;
+          try{if(desired)current=await api<Conversation>("chat-get",{id:desired},step.signal);}
+          finally{if(!listed&&!c.signal.aborted){listed=true;void loadLists();}}
           if(mine!==generation.current||c.signal.aborted)return;
           setThread(current);threadRef.current=current;if(current){hydrate(current,true);setTypedBudget(current.shopper_request?.budget??null);}else{setBudget(null);setBudgetCurrency(null);setGradePreference("");flow.setCountry("HK");flow.setRegion("");}if(current&&(!browsingBeta||readOnlyOffers)){
             const resume=shared.researchResumeContext(current);
@@ -207,16 +230,16 @@ export default function useMobileAgent({selectedMarketSources,customGradeFilter,
   // eslint-disable-next-line react-hooks/exhaustive-deps
   },[desired,boot]);
   // signedIn: once per page; another chat opened in it needs no second sign-in. saves: how many cards were saved here.
-  const signedIn=useRef(false),listsMissing=useRef(false),left=useRef(false),saves=useRef(0);
+  const signedIn=useRef(false),listsMissing=useRef(false),left=useRef(false),saves=useRef(0),heard=useRef(new Set<string>());
   async function loadLists(){
-    const before=saves.current;listsMissing.current=false;
+    const before=saves.current;listsMissing.current=false;heard.current=new Set();
     // A failed attempt aborts its sibling read so they stop contending for quota.
     try{for(let attempt=0;;attempt++){const step=new AbortController();try{
       const [saved,chats]=await Promise.all([api<Bookmark[]>("bookmark-list",{},step.signal),api<ConversationSummary[]>("chat-list",{},step.signal)]);
       if(left.current)return;
       // A card saved or a chat answered on this page meanwhile is newer than these lists.
       if(saves.current===before){setBookmarks(saved);setBookmarkUnverified(false);}
-      setBookmarksLoaded(true);setHistory(prev=>[...prev.filter(h=>!chats.some(row=>row.id===h.id&&row.updatedAt>=h.updatedAt)),...chats.filter(row=>!prev.some(h=>h.id===row.id&&h.updatedAt>row.updatedAt))].sort((a,b)=>b.updatedAt-a.updatedAt));
+      setBookmarksLoaded(true);const own=heard.current;setHistory(prev=>{const here=prev.filter(h=>own.has(h.id));return [...here,...chats.filter(row=>!here.some(h=>h.id===row.id))].sort((a,b)=>b.updatedAt-a.updatedAt);});
       return;
     }catch(e){step.abort();if(attempt+1>=BOOT_ATTEMPTS||(e as {code?:string})?.code!==BOOT_RETRY||left.current)throw e;await new Promise(resolve=>setTimeout(resolve,BOOT_BACKOFF_MS));}}}
     catch(e){listsMissing.current=true;if(!left.current)setError(e instanceof Error?e.message:"Your saved cards and chats could not be loaded.");}
@@ -245,14 +268,14 @@ export default function useMobileAgent({selectedMarketSources,customGradeFilter,
     if(listsMissing.current)void loadLists(); // its message has just gone: read them again rather than say "Reading…" for good
     const current=()=>mine===generation.current&&!c.signal.aborted;
     try{
-      if(noting.current&&kind!=="catalog"){await noting.current;if(!current())return;}
+      if(noting.current&&kind!=="catalog"){await noteSettled();if(!current())return;}
       await work(c.signal,current);
     }catch(e){if(current())setError(e instanceof Error?e.message:"This request could not finish.");}
     finally{if(mine===generation.current){running.current=false;setPending("");}}
   }
   async function refreshConversation(){
     if(running.current)return;
-    if(listsMissing.current)void loadLists();
+    if(listsMissing.current||bookmarkUnverified)void loadLists();
     const active=threadRef.current,mine=generation.current;
     // Without a conversation there is nothing to re-read: load the session again.
     if(!active){if(ready)setError("");else setBoot(n=>n+1);return;}
@@ -276,6 +299,7 @@ export default function useMobileAgent({selectedMarketSources,customGradeFilter,
     shopify.release("stopped");
     // A first seller check is making its chat: Stop reaches it by that id.
     const made=threadRef.current?null:transport.making?.()||null;
+    noting.current?.drop();
     transport.invalidate?.();
     if(sheet==='certificate-evidence'){setSheet(null);setCertificateEvidenceOffer(null);setPsaPending(false);}
     const active=threadRef.current,mine=++generation.current;flight.current?.abort();running.current=true;setPending("stopping");flow.stop();setReady(false);
@@ -296,7 +320,10 @@ export default function useMobileAgent({selectedMarketSources,customGradeFilter,
       const active=threadRef.current??emptyThread(),sent=active,made=active!==threadRef.current;
       try{
         const reply=await shared.boundedTurn({send:(s:AbortSignal)=>api<Conversation>("chat-send",{id:sent.id,version:sent.version,text,...(gradeKept?{grade_kept:true}:{}),...(made?{create:true}:{})},s),read:(s:AbortSignal)=>api<Conversation>("chat-get",{id:sent.id},s),sinceVersion:sent.version,accept:shared.recordsOwnTurn(sent,text),signal});if(current()){adopt(reply,true);answered=shared.recordsOwnTurn(sent,text,{acceptedOnly:true})(reply);}}
-      catch(e){if(current()){const id=active.id,before=active;
+      catch(e){
+        // An older server (a release taken back while this page was open) doesn't let a question make its chat.
+        if(made&&(e as {code?:string})?.code==="invalid_chat_request")throw Error(shared.PAGE_OUTDATED_TEXT);
+        if(current()){const id=active.id,before=active;
         // After the reply's own limit, one short read says what happened; any other failure keeps the usual wait.
         const code=(e as {code?:string})?.code,stalled=code==="catalog_timeout";
         const ambiguous=!code||stalled||code==="client_timeout";
@@ -359,13 +386,11 @@ export default function useMobileAgent({selectedMarketSources,customGradeFilter,
       if(!current())return;
       // The agent's turn reads the question into the chat itself; in a chat it has answered before, the note says first
       // that this is a new question.
-      if(!result.cards.length&&toAgent){if(threadRef.current?.workspace){await noteLookup(text,signal,current);if(!current())return;}agent=true;return;}
+      if(!result.cards.length&&toAgent){await noteSettled();if(!current())return;if(threadRef.current?.workspace){await noteLookup(text,signal,current);if(!current())return;}agent=true;return;}
       setDraft({text,cards:result.cards.slice(0,12),product_urls:urls,grade,...(relaxed?{relaxed}:{})});
       // The cards show now. What the question said (grade, price limit, language) is kept in the chat behind them, which
-      // held them back 5 to 6 seconds (live 2026-12-24); its price limit applies on the page at once.
-      const limit=requestRecord.foldShopperRequest(requestRecord.currentShopperRequest(threadRef.current?.shopper_request),text,{fresh:true}).budget;
-      if(limit)setTypedBudget(limit);
-      noteLater(text);
+      // held them back 5 to 6 seconds (live 2026-12-24).
+      showLimit(text);noteLater(text);
     });}finally{if(!agent)setSending(null);}
     return agent;
   }
@@ -538,12 +563,14 @@ export default function useMobileAgent({selectedMarketSources,customGradeFilter,
   function newChat(){
     if(running.current||flow.running.current||shopify.running.current||psaPending||transportRunning.current)return false;
     const previous=threadRef.current;
-    generation.current++;chatEpoch.current++;noting.current=null;flight.current?.abort();transport.invalidate?.();setThread(null);threadRef.current=null;
+    generation.current++;chatEpoch.current++;noting.current?.drop();flight.current?.abort();transport.invalidate?.();setThread(null);threadRef.current=null;
     clearCurrent();savedGradeSeen.current="";lastLanguage.current="unknown";setTypedBudget(null);flow.setGrade("");
     setBudget(null);setBudgetCurrency(null);setGradePreference("");flow.setCountry("HK");flow.setRegion("");setError("");setPending("");
     // The address alone (see adopt): asking the router for it reloaded the whole page, 2 seconds for an empty chat (live
     // 2026-12-24). A first answer can have written its address before Next delivers the search-param update.
     if((desired||previous)&&typeof window!=="undefined")window.history.replaceState(null,"",ROOT);
+    // What the reload used to mend: a save whose outcome was never read back keeps the page from acting.
+    if(listsMissing.current||bookmarkUnverified)void loadLists();
     return true;
   }
   function resume(id:string){if(running.current||flow.running.current||shopify.running.current||psaPending||transportRunning.current)return;setSheet(null);if(id!==thread?.id&&typeof window!=="undefined")window.history.replaceState(null,"",ROOT+"?conversation="+encodeURIComponent(id));}

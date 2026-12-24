@@ -161,3 +161,85 @@ test("saved cards that failed to load are read again with the shopper's next act
     await page.tap("Watchlist", {index: 0}); await page.settle(20); assert.match(page.text, /Nothing watched yet/);
   } finally { page.close(); }
 });
+
+// Independent review of pot#147.
+const SECOND = "Umbreon V 189/203 PSA 10 under $900";
+const chatOf = page => new URL(page.browser.url).searchParams.get("conversation");
+const box = page => page.find(n => n.type === "textarea")[0].props;
+const lost = () => Promise.reject(Object.assign(Error("The connection dropped"), {name: "TypeError"}));
+
+test("two quick questions share one chat, and the second one's limit is the one that counts", async () => {
+  let first = true; const note = gate(), at = shop(route => { if (route !== "chat-action" || !first) return null; first = false; return note.wait; }), {page} = at;
+  try {
+    await page.settle(); page.say(QUESTION).catch(() => {}); await turns(page); page.say(SECOND).catch(() => {}); await turns(page);
+    note.open(); await page.settle(40); const notes = at.sent.filter(r => r.route === "chat-action").map(r => r.payload);
+    assert.equal(notes.length, 2); assert.equal(notes[0].create, true); assert.equal(notes[1].create, undefined); assert.equal(notes[1].id, notes[0].id); assert.equal(chatOf(page), notes[0].id);
+    const chat = await at.backend.chats.get(at.backend.owner, {id: chatOf(page)}); assert.equal(chat.shopper_request.grade, "10"); assert.equal(chat.shopper_request.budget.minor, 90000);
+    await page.tap("Compare buying options", {index: 0}); await page.settle(20); assert.match(page.hub, /\$900\.00/);
+  } finally { note.open(); page.close(); }
+});
+
+test("a question for the agent waits for the note before it, and goes into the chat that note makes", async () => {
+  const note = gate(), at = shop(route => route === "chat-action" ? note.wait : null), {page} = at;
+  try {
+    await page.settle(); page.say(QUESTION).catch(() => {}); await turns(page); page.say("Which Umbreon cards are popular?").catch(() => {}); await turns(page);
+    assert.equal(at.sent.some(r => r.route === "chat-send"), false); note.open(); await page.settle(40);
+    const [send] = at.sent.filter(r => r.route === "chat-send").map(r => r.payload); assert.equal(send.create, undefined); assert.equal(send.version, 1); assert.equal(send.id, at.sent.find(r => r.route === "chat-action").payload.id);
+  } finally { note.open(); page.close(); }
+});
+
+test("Stop lets go of a stuck note: the next question is sent at once, and the note isn't cut off", async () => {
+  let cut = false; const note = gate(), at = shop(route => route === "chat-action" ? note.wait : null), {page} = at, answer = at.backend.fetch;
+  at.backend.fetch = (url, init) => { if (/chat-action$/.test(url)) init.signal?.addEventListener("abort", () => { cut = true; }); return answer(url, init); };
+  try {
+    await page.settle(); page.say(QUESTION).catch(() => {}); await turns(page); page.say("Which Umbreon cards are popular?").catch(() => {}); await turns(page);
+    page.tap(/^Stop/, {index: 0}).catch(() => {}); await turns(page); assert.equal(!!box(page).disabled, false);
+    page.say("Which Umbreon cards are popular?").catch(() => {}); await turns(page); const sends = at.sent.filter(r => r.route === "chat-send"); assert.equal(sends.length, 1); assert.equal(sends[0].payload.create, true);
+    const chat = chatOf(page); assert.equal(chat, sends[0].payload.id); note.open(); await page.settle(40); assert.equal(chatOf(page), chat, "the note that ends late doesn't change the chat"); assert.equal(cut, false);
+  } finally { note.open(); page.close(); }
+});
+
+test("a note that takes longer than ten seconds holds nothing up", async () => {
+  const note = gate(), at = shop(route => route === "chat-action" ? note.wait : null), {page} = at;
+  try {
+    await page.settle(); page.say(QUESTION).catch(() => {}); await turns(page); page.say("Which Umbreon cards are popular?").catch(() => {}); await turns(page, 100);
+    assert.equal(at.sent.some(r => r.route === "chat-send"), false); await pause(10200); await turns(page); assert.equal(at.sent.filter(r => r.route === "chat-send").length, 1);
+  } finally { note.open(); page.close(); }
+});
+
+test("New chat mends a page whose last save was never read back", async () => {
+  let fail = false; const at = shop(route => fail && /^bookmark-/.test(route) ? lost() : null), {page} = at;
+  try {
+    await page.settle(); await page.say("Which Umbreon cards are popular?"); await page.settle(40); fail = true;
+    await page.tap(/^Watch /, {index: 0}); await page.settle(60); assert.equal(!!box(page).disabled, true, "nothing may act on an unknown save"); fail = false;
+    await page.tap("New chat", {index: 0}); await page.settle(40); assert.equal(!!box(page).disabled, false); assert.doesNotMatch(page.browser.url, /conversation=/);
+  } finally { page.close(); }
+});
+
+test("an old chat is asked for before the lists, which the server would answer first", async () => {
+  const first = shop(); await first.page.settle(); await first.page.say("Which Umbreon cards are popular?"); await first.page.settle(40);
+  const kept = first.page.browser.keep(), held = gate(), answer = first.backend.fetch, sent = []; first.page.close();
+  first.backend.fetch = async (url, init) => { const route = String(url).split("/pokemon-collector/")[1]; sent.push(route); if (route === "chat-get") await held.wait; return answer(url, init); };
+  const page = openShopper(first.backend, {persisted: kept});
+  try { await turns(page); assert.deepEqual(sent, ["bootstrap", "chat-get"]); held.open(); await page.settle(40); assert.ok(sent.includes("chat-list") && sent.includes("bookmark-list")); }
+  finally { held.open(); page.close(); }
+});
+
+test("a chat the server no longer has leaves the history when the lists are read again", async () => {
+  const at = shop(), {page} = at;
+  try {
+    await page.settle(); await page.say("Which Umbreon cards are popular?"); await page.settle(40); const gone = chatOf(page);
+    await page.tap("New chat", {index: 0}); await page.settle(20); await page.say("Which Giratina cards are popular?"); await page.settle(40); const other = chatOf(page);
+    await page.tap("New chat", {index: 0}); await page.settle(20); await at.backend.chats.delete(at.backend.owner, {id: gone});
+    const history = async () => { await page.tap("Conversation history", {index: 0}); await page.settle(20); return page.find(n => n.type === "dialog" && n.dom?.open).map(words).join(" "); };
+    assert.match(await history(), /Which Umbreon/); await page.tap(/Which Giratina cards/, {index: 0}); await page.settle(40); assert.equal(chatOf(page), other);
+    const shown = await history(); assert.match(shown, /Which Giratina/); assert.doesNotMatch(shown, /Which Umbreon/);
+  } finally { page.close(); }
+});
+
+test("an older server that can't make a chat this way: the page says to reload", async () => {
+  const at = shop(), {page} = at, answer = at.backend.fetch;
+  at.backend.fetch = (url, init) => /"create":true/.test(init?.body || "") ? Promise.resolve(new Response(JSON.stringify({error: /commerce/.test(url) ? "invalid_commerce_request" : "invalid_chat_request"}), {status: 400})) : answer(url, init);
+  try { await page.settle(); await page.say("Which Umbreon cards are popular?"); await page.settle(40); assert.match(page.text, /Pot has changed since this page was opened\. Reload the page, then try again\./); }
+  finally { page.close(); }
+});
