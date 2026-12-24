@@ -183,7 +183,7 @@ export default function MobileAgent({Workspace,listingFilters,marketReadPreview=
   const backSteps=useRef<{update:(layers:number)=>void;listen:()=>()=>void;owns:(event:Event)=>boolean}|null>(null);
   const ownBack=useRef((event:Event)=>!!backSteps.current?.owns(event)).current;
   // In the commit itself: the address is read before a Back can land.
-  useCommitEffect(()=>{backSteps.current=createBackSteps(window,(layer:number)=>stepTo.current(layer));return backSteps.current!.listen();},[]);
+  useCommitEffect(()=>{backSteps.current=createBackSteps(typeof window==="undefined"?null:window,(layer:number)=>stepTo.current(layer));return backSteps.current!.listen();},[]);
   useCommitEffect(()=>{backSteps.current?.update(layers);});
   useEffect(()=>{if(follow.current)end.current?.scrollIntoView({behavior:"smooth",block:"end"});},[a.messages.length,a.draft,a.pending,a.localTurn,a.notice]);
   useEffect(()=>{if(a.sheet==="preferences"){const draft=budgetFormDraft(a.budget,a.budgetCurrency);setBudgetDraft(draft.amount);setCurrencyDraft(draft.currency);setGradeDraft(a.gradePreference);setCountryDraft(f.country);setRegionDraft(f.region);}},[a.sheet,a.budget,a.budgetCurrency,a.gradePreference,f.country,f.region]);

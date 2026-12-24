@@ -130,6 +130,8 @@ test("after a reload on a check from the Watchlist, Back goes to the Watchlist e
   try {
     assert.match(again.browser.url, /\?conversation=/); await again.back();
     assert.match(again.browser.url, /shopper#watchlist$/); assert.match(again.text, /Check now/); assert.equal(again.browser.reloads, 0);
+    // That address has no chat, so the page has none either: the next message starts a new one, not the old.
+    await again.tap("Find", {index: 0}); await again.settle(20); assert.match(again.text, /What’s on your wantlist\?/);
   } finally { again.close(); }
 });
 
