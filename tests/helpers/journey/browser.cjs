@@ -11,9 +11,14 @@ function storage(map = new Map()) {
 function events() {
   const listeners = new Map();
   return {
-    addEventListener(type, fn) { if (!listeners.has(type)) listeners.set(type, new Set()); listeners.get(type).add(fn); },
+    addEventListener(type, fn, capture) { if (!listeners.has(type)) listeners.set(type, new Map()); if (!listeners.get(type).has(fn)) listeners.get(type).set(fn, (capture?.capture ?? capture) === true); },
     removeEventListener(type, fn) { listeners.get(type)?.delete(fn); },
-    dispatchEvent(event) { for (const fn of [...(listeners.get(event.type) || [])]) (typeof fn === "function" ? fn : fn.handleEvent).call(fn, event); return true; },
+    // Capturing listeners first, as browsers do on the target itself; stopImmediatePropagation ends it.
+    dispatchEvent(event) {
+      let stopped = false; event.stopImmediatePropagation = () => { stopped = true; };
+      for (const [fn] of [...(listeners.get(event.type) || [])].sort((a, b) => b[1] - a[1])) { if (stopped) break; (typeof fn === "function" ? fn : fn.handleEvent).call(fn, event); }
+      return true;
+    },
   };
 }
 
@@ -23,10 +28,25 @@ function createBrowser({url, fetch, renderer, persisted = {}, width = 390}) {
   const location = new URL(persisted.url || url);
   const local = storage(persisted.local), session = storage(persisted.session);
   const go = next => { const u = new URL(next, location.href); location.href = u.href; renderer.markDirty(); };
-  const history = {state: null, length: 1, replaceState(state, _t, next) { this.state = state; if (next != null) go(String(next)); },
-    pushState(state, _t, next) { this.state = state; this.length++; if (next != null) go(String(next)); }, back() {}, forward() {}, go() {}};
+  // The tab's own history. Back and go() land later, as in a browser, and tell the page with popstate.
+  const entries = [{url: location.href, state: null}]; let at = 0;
+  const arrive = next => { const before = location.hash; go(next); return before !== location.hash; };
+  const history = {
+    get state() { return entries[at].state; }, get length() { return entries.length; },
+    replaceState(state, _t, next) { if (next != null) go(String(next)); entries[at] = {url: location.href, state}; },
+    pushState(state, _t, next) { if (next != null) go(String(next)); entries.splice(at + 1, entries.length, {url: location.href, state}); at++; },
+    go(by = 0) { win.setTimeout(() => {
+      if (!by || !entries[at + by]) return;
+      at += by; const hashMoved = arrive(entries[at].url);
+      win.dispatchEvent({type: "popstate", state: entries[at].state}); if (hashMoved) win.dispatchEvent({type: "hashchange"});
+      renderer.markDirty();
+    }, 0); },
+    back() { this.go(-1); }, forward() { this.go(1); },
+  };
   const loc = new Proxy({}, {get: (_, k) => k === "assign" || k === "replace" ? go : k === "reload" ? () => {} : k === "toString" ? () => location.href : location[k],
-    set: (_, k, v) => { if (k === "href") go(v); else location[k] = v; return true; }});
+    set: (_, k, v) => { if (k === "href") go(v);
+      else if (k === "hash" && location.hash !== v && location.hash !== "#" + v) { location.hash = v; entries.splice(at + 1, entries.length, {url: location.href, state: null}); at++; win.dispatchEvent({type: "hashchange"}); renderer.markDirty(); }
+      else if (k !== "hash") location[k] = v; return true; }});
   const doc = Object.assign(events(), {visibilityState: "visible", hidden: false, activeElement: null, title: "", cookie: "",
     body: {style: {}, classList: {add() {}, remove() {}}, appendChild() {}, removeChild() {}}, documentElement: {style: {}, classList: {add() {}, remove() {}}, lang: "en"},
     createElement: () => ({style: {}, setAttribute() {}, appendChild() {}, click() {}, remove() {}}), getElementById: () => null, querySelector: () => null, querySelectorAll: () => []});
@@ -97,7 +117,7 @@ function createBrowser({url, fetch, renderer, persisted = {}, width = 390}) {
   }
   return {
     load: relative => load(path.join(ROOT, relative)), window: win, document: doc,
-    get url() { return location.href; },
+    get url() { return location.href; }, get entries() { return entries.map(e => e.url); }, get at() { return at; },
     keep: () => ({url: location.href, local: local.map, session: session.map}),
     hide() { doc.visibilityState = "hidden"; doc.hidden = true; doc.dispatchEvent({type: "visibilitychange"}); renderer.markDirty(); },
     show() { doc.visibilityState = "visible"; doc.hidden = false; doc.dispatchEvent({type: "visibilitychange"}); renderer.markDirty(); },

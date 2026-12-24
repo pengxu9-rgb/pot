@@ -83,6 +83,8 @@ function openShopper(backend, {flags = LIVE_FLAGS, persisted, url = PAGE} = {}) 
       return sheet.length ? text(sheet.at(-1)) : "";
     },
     // The chat's messages as the shopper sees them, oldest first.
+    // The browser's Back button.
+    async back() { browser.window.history.back(); await page.settle(20); return page; },
     get said() { return walk(renderer.tree, n => n.type === "article" || n.props?.role === "article").map(text); },
     close() { renderer.unmount(); browser.close(); },
     // The shopper reloads the tab: the page starts again from the same address and storage, against the same server.

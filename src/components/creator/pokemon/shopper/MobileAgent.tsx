@@ -17,6 +17,7 @@ import type {GradedIntent} from "./GradedListingSearch";
 const {gradedOfferScope}=require("@/lib/pokemon/gradedOfferScope.cjs");
 const {lastCheckFrom,writeCheck}=require("@/lib/pokemon/watchlist.cjs");
 const {recordOutside}=require("@/lib/pokemon/orderTimeline.cjs");
+const {createBackSteps}=require("@/lib/pokemon/backSteps.cjs");
 const {rarityLabel,isAltArt}=require("@/lib/pokemon/rarityLabel.cjs");
 const {quoteState}=require("@/lib/pokemon/quoteState.cjs");
 import OfferEvidenceBoard from "./OfferEvidenceBoard";
@@ -173,6 +174,13 @@ export default function MobileAgent({Workspace,listingFilters,marketReadPreview=
     return {text:row.state==="Check unavailable"?"Didn’t respond":row.state,detail:row.message,note:row.state==="Check unavailable"?"Refresh selected marketplaces to try again.":undefined,tone:"warn"};
   }
   useEffect(()=>{if(a.sheet)dialog.current?.showModal();else dialog.current?.close();},[a.sheet]);
+  // The browser's Back closes an open offer, then the sheet, before it leaves the page (backSteps.cjs).
+  const [offerOpen,setOfferOpen]=useState(false),closeOffer=useRef<(()=>void)|null>(null);
+  const layers=!a.sheet?0:a.sheet==="compare"&&offerOpen?2:1;
+  const stepTo=useRef<(layer:number)=>void>(()=>{});stepTo.current=layer=>{if(layer)closeOffer.current?.();else a.setSheet(null);};
+  const backSteps=useRef<{update:(layers:number)=>void;listen:()=>()=>void}|null>(null);
+  useEffect(()=>{backSteps.current=createBackSteps(window,(layer:number)=>stepTo.current(layer));return backSteps.current!.listen();},[]);
+  useEffect(()=>{backSteps.current?.update(layers);});
   useEffect(()=>{if(follow.current)end.current?.scrollIntoView({behavior:"smooth",block:"end"});},[a.messages.length,a.draft,a.pending,a.localTurn,a.notice]);
   useEffect(()=>{if(a.sheet==="preferences"){const draft=budgetFormDraft(a.budget,a.budgetCurrency);setBudgetDraft(draft.amount);setCurrencyDraft(draft.currency);setGradeDraft(a.gradePreference);setCountryDraft(f.country);setRegionDraft(f.region);}},[a.sheet,a.budget,a.budgetCurrency,a.gradePreference,f.country,f.region]);
   // Walkthrough 9 (2026-12-09): a reopened chat restores its card but not its offers (prices expire), and its hub
@@ -285,7 +293,7 @@ export default function MobileAgent({Workspace,listingFilters,marketReadPreview=
               selectionExpiresAt={f.selection?.expires_at} clock={f.clock} title={f.chosen!.title} listing={f.chosen!} partnerSelection={{cardId:f.research?.card_id===a.card!.card_id && f.selection?.offer.offer_id===f.chosen!.offer_id && f.chosen!.identity_evidence?.status!=="conflict" ? a.card!.card_id : undefined,source:f.chosen!.source,listingId:f.chosen!.native_id,listingUrl:f.chosen!.url,quotedUrl:f.receipt!.product_url}}/>}</BnsReview>;
   const watchlist=cardHub?<Watchlist api={a.personalApi} bookmarks={a.bookmarks} loading={!a.bookmarksLoaded&&!a.error} unread={!a.bookmarksLoaded&&!!a.error} canMutate={canMutate} canCheck={!browsingBeta||readOnlyOffers} grade={f.grade} defaultCurrency={a.budgetCurrency}
     art={card=><CatalogArtwork card={card}/>} onCheck={card=>void researchSellerListings(card,[])} onRemove={card=>void a.saveCard(card)}/>:null;
-  const sheet=<dialog ref={dialog} className={s.sheet+(a.sheet==="compare"?" "+s.comparisonSheet:"")} onClose={()=>a.setSheet(null)} onClick={e=>{if(e.target===dialog.current)a.setSheet(null);}} aria-label={a.sheet==="offers"?"Seller offer access":a.sheet==="compare"?"Compare seller listings":a.sheet==="history"?"Conversation history":a.sheet==="preferences"?"Shopping preferences":a.sheet==="saved"?(cardHub?"Your Watchlist":"Your shortlist"):a.sheet==="certificate-evidence"?"Certificate number evidence":a.sheet==="psa"?"PSA certificate lookup":"Forwarder review"}>
+  const sheet=<dialog ref={dialog} className={s.sheet+(a.sheet==="compare"?" "+s.comparisonSheet:"")} onClose={()=>a.setSheet(null)} onCancel={e=>{if(layers===2&&e.target===dialog.current){e.preventDefault();closeOffer.current?.();}}} onClick={e=>{if(e.target===dialog.current)a.setSheet(null);}} aria-label={a.sheet==="offers"?"Seller offer access":a.sheet==="compare"?"Compare seller listings":a.sheet==="history"?"Conversation history":a.sheet==="preferences"?"Shopping preferences":a.sheet==="saved"?(cardHub?"Your Watchlist":"Your shortlist"):a.sheet==="certificate-evidence"?"Certificate number evidence":a.sheet==="psa"?"PSA certificate lookup":"Forwarder review"}>
       <div className={s.sheetHandle}/><header className={s.sheetHeader}>{listingFilters&&a.sheet==="compare"&&a.card?cardIdentity:<div>{a.sheet!=="compare"&&<span className={s.eyebrow}>YOUR PRIVATE WORKSPACE</span>}<h2>{a.sheet==="offers"?"Seller offers are off":a.sheet==="compare"?"Seller listings":a.sheet==="history"?"Your conversations":a.sheet==="preferences"?"Your collecting brief":a.sheet==="saved"?(cardHub?"Your Watchlist":"Your shortlist"):a.sheet==="certificate-evidence"?"Read certificate number":a.sheet==="psa"?"PSA record lookup":reviewTitle}</h2></div>}<button className={s.iconButton} aria-label="Close panel" onClick={()=>a.setSheet(null)}><X size={20}/></button></header>
       <div className={s.sheetContent}>
         {a.sheet==="offers"&&<OfferJourney browsingBeta={browsingBeta} research={browsingBeta?null:f.research} selection={f.selection} receipt={f.receipt} clock={f.clock}/>}
@@ -331,7 +339,7 @@ export default function MobileAgent({Workspace,listingFilters,marketReadPreview=
               {showNeedsCheck?"Hide":"Show"} {needsCheck.length} additional listings needing a language, quantity or currency check</button>}
             {showNeedsCheck && <p>Additional listings keep their seller currency. Their language, single-card quantity or USD price still needs checking.</p>}
           </section>}
-          {hub&&<CardHub identity={null} offers={matchingOffers} filterHidden={filterHidden} onShowAll={listingFilters?.showAll} research={f.research} cardId={a.card.card_id} clock={listingClock} certificateResults={f.certificateResults}
+          {hub&&<CardHub onOpenOffer={close=>{closeOffer.current=close;setOfferOpen(!!close);}} identity={null} offers={matchingOffers} filterHidden={filterHidden} onShowAll={listingFilters?.showAll} research={f.research} cardId={a.card.card_id} clock={listingClock} certificateResults={f.certificateResults}
             requestedPsaGrade={requestedGrade(listingFilters,f.grade)} gradeLabel={listingFilters?.customGrade?listingFilters.researchGrade?`PSA ${listingFilters.researchGrade}`:"Your filter":f.grade?`PSA ${f.grade}`:"Any grade"}
             shipToLabel={shipToLabel+(f.country==="US"&&f.region?" · "+f.region:"")} budget={hubBudget} budgetLabel={hubBudget?money(hubBudget.minor,hubBudget.currency)+(chatLimitShown?" · this chat"+(savedLimit&&savedLimit.currency!==a.typedBudget!.currency?" · saved "+money(savedLimit.minor,savedLimit.currency)+" also applies":""):a.typedBudget?" · saved, lower than this chat’s":""):"Not set"}
             watching={a.bookmarks.some(b=>b.card.card_id===a.card!.card_id)} watchPending={a.pending==="save"} watchIntent={a.watchIntent?.cardId===a.card!.card_id?(a.watchIntent.add?"add":"remove"):undefined} onWatch={canMutate?()=>void a.saveCard(a.card!):undefined} onEditTerms={()=>a.setSheet("preferences")}
