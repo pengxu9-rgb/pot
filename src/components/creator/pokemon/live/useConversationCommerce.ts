@@ -15,16 +15,16 @@ const pause=(signal?:AbortSignal)=>new Promise<void>(resolve=>{
   const timer=setTimeout(done,TURN_BUSY_PAUSE_MS);
   if(signal?.aborted)done();else signal?.addEventListener("abort",done,{once:true});
 });
-// What earlier questions asked for, not in a chat yet: a check takes it along (useMobileAgent).
-export type UnsavedWords={unsaved:()=>string[];kept:(words:string[])=>void};
-export default function useConversationCommerce(thread:Conversation|null,onConversation:(value:Conversation)=>void,onUnavailable:(made?:string)=>void,onBusyChange?:(busy:boolean)=>void,allowTemporaryComparison=false, marketReadPreview=false,words?:UnsavedWords) {
+// An earlier question the page answered itself: a check takes it along into its chat (useMobileAgent).
+export type Said={id:string;text:string};
+export default function useConversationCommerce(thread:Conversation|null,onConversation:(value:Conversation)=>void,onUnavailable:(made?:string)=>void,onBusyChange?:(busy:boolean)=>void,allowTemporaryComparison=false, marketReadPreview=false,unsaved:()=>Said[]=()=>[]) {
   const latest=useRef(thread),renderedId=useRef(thread?.id),generation=useRef(0);
   const queue=useRef<Promise<void>>(Promise.resolve()),needsSync=useRef<string|null>(null);
   const busyCount=useRef(0),temporaryComparison=useRef(false);
   // The id of the chat the first seller check is making right now, so Stop can name it.
   const making=useRef<string|null>(null);
   const temporaryAllowed=useRef(allowTemporaryComparison);temporaryAllowed.current=allowTemporaryComparison;
-  const callbacks=useRef({onConversation,onUnavailable,onBusyChange,words});callbacks.current={onConversation,onUnavailable,onBusyChange,words};
+  const callbacks=useRef({onConversation,onUnavailable,onBusyChange,unsaved});callbacks.current={onConversation,onUnavailable,onBusyChange,unsaved};
   if(renderedId.current!==thread?.id){
     renderedId.current=thread?.id;temporaryComparison.current=false;
     if(latest.current?.id!==thread?.id){generation.current++;latest.current=thread;}
@@ -39,7 +39,7 @@ export default function useConversationCommerce(thread:Conversation|null,onConve
     busyCount.current++;callbacks.current.onBusyChange?.(true);
     let release!:()=>void;queue.current=new Promise<void>(resolve=>{release=resolve;});
     await previous;
-    let id:string|undefined,fresh="",said:string[]=[],temporaryDispatched=false,dispatched=false,reconciled=false,returned=false,value!:T;
+    let id:string|undefined,fresh="",said:Said[]=[],temporaryDispatched=false,dispatched=false,reconciled=false,returned=false,value!:T;
     const current=()=>generation.current===mine&&(latest.current?latest.current.id===id:!!fresh);
     // The chat this check was to make isn't there: the check never reached it, and nothing was asked of a marketplace.
     const neverMade=(error:unknown)=>!!fresh&&!latest.current&&(error as {code?:string})?.code==="chat_not_found";
@@ -84,10 +84,10 @@ export default function useConversationCommerce(thread:Conversation|null,onConve
       if(active&&(active.busy||needsSync.current===id)){await reconcile();active=latest.current!;}
       if(signal?.aborted||!current())throw Error("The check was stopped.");
       const version=active?.version??0;
-      const requestId=crypto.randomUUID();said=operation==="commerce/research"?callbacks.current.words?.unsaved()||[]:[];
+      const requestId=crypto.randomUUID();said=operation==="commerce/research"?callbacks.current.unsaved():[];
       for(let tries=0;;tries++){
         dispatched=true;reconciled=false;needsSync.current=id;
-        try{value=await api<T>(operation,{...(payload as Record<string,unknown>),conversation:{id,version,request_id:requestId,...(fresh?{create:true}:{}),...(said.length?{lookups:said}:{})}},signal);returned=true;callbacks.current.words?.kept(said);break;}
+        try{value=await api<T>(operation,{...(payload as Record<string,unknown>),conversation:{id,version,request_id:requestId,...(fresh?{create:true}:{}),...(said.length?{lookups:said}:{})}},signal);returned=true;break;}
         catch(error){
           if(fresh&&temporaryAllowed.current&&(error as {code?:string})?.code==="workspace_retention_limit"&&!latest.current){
             if(!current()||signal?.aborted)throw Error("The check was stopped.");

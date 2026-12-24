@@ -22,6 +22,7 @@ const turns = async (page, n = 40) => { for (let i = 0; i < n; i++) { await paus
 const chatOf = page => new URL(page.browser.url).searchParams.get("conversation");
 const chatNow = at => at.backend.chats.get(at.backend.owner, {id: chatOf(at.page)});
 const lost = () => Promise.reject(Object.assign(Error("The connection dropped"), {name: "TypeError"}));
+const said = payload => payload.lookups?.map(row => row.text);
 const checkOf = at => at.sent.find(r => r.route === "commerce/research" && r.payload.conversation);
 
 test("cards show as soon as the search answers, with nothing saved for them; the check that follows takes the question along", async () => {
@@ -30,7 +31,7 @@ test("cards show as soon as the search answers, with nothing saved for them; the
     await page.settle(); await page.say(QUESTION); await page.settle(20);
     assert.match(page.text, /215\/203/); assert.deepEqual(chats(at), [], "no chat, and no counted call, for a question the page answers itself"); assert.doesNotMatch(page.browser.url, /conversation=/);
     await page.tapIn(CARD, "Compare buying options"); assert.match(page.hub, /\$1,500\.00/, "its price limit counts at once"); await page.settle(40);
-    const {conversation} = checkOf(at).payload; assert.equal(conversation.create, true); assert.deepEqual(conversation.lookups, [QUESTION]); assert.match(checkOf(at).payload.query, /PSA 9$/);
+    const {conversation} = checkOf(at).payload; assert.equal(conversation.create, true); assert.deepEqual(said(conversation), [QUESTION]); assert.match(checkOf(at).payload.query, /PSA 9$/);
     assert.deepEqual(chats(at), ["commerce/research"]); assert.equal(chatOf(page), conversation.id);
     const chat = await chatNow(at); assert.equal(chat.shopper_request.grade, "9"); assert.equal(chat.shopper_request.budget.minor, 150000); assert.match(page.hub, /\$1,500\.00/);
     // Said once: the next check of this chat has nothing left to take along.
@@ -51,7 +52,7 @@ test("Stop, then the same check again: the question's grade and price limit are 
     await page.settle(); await page.say(QUESTION); await page.settle(20); page.tapIn(CARD, "Compare buying options").catch(() => {}); await turns(page);
     page.tap(/^Stop/, {index: 0}).catch(() => {}); await turns(page); held = false; at.sent.length = 0;
     page.tap(/Refresh offers|Check offers/, {index: 0}).catch(() => {}); await turns(page, 80); await page.settle(40);
-    assert.deepEqual(checkOf(at).payload.conversation.lookups, [QUESTION]); assert.match(checkOf(at).payload.query, /PSA 9$/); assert.match(page.hub, /\$1,500\.00/);
+    assert.deepEqual(said(checkOf(at).payload.conversation), [QUESTION]); assert.match(checkOf(at).payload.query, /PSA 9$/); assert.match(page.hub, /\$1,500\.00/);
     const chat = await chatNow({backend, page}); assert.equal(chat.shopper_request.grade, "9"); assert.equal(chat.shopper_request.budget.minor, 150000);
   } finally { slow.open(); page.close(); }
 });
@@ -70,7 +71,7 @@ test("in a chat the agent has answered before, it is told that a question is a n
   try {
     await page.settle(); await page.say("Japanese Umbreon alt art cards, PSA 9 under $1500"); await page.settle(40); at.sent.length = 0;
     await page.say(next); await page.settle(40);
-    assert.deepEqual(chats(at), ["chat-send"]); assert.deepEqual(at.sent.find(r => r.route === "chat-send").payload.lookups, [next]); assert.equal(at.sent.some(r => r.payload.create), false);
+    assert.deepEqual(chats(at), ["chat-send"]); assert.deepEqual(said(at.sent.find(r => r.route === "chat-send").payload), [next]); assert.equal(at.sent.some(r => r.payload.create), false);
     const chat = await chatNow(at); assert.equal(chat.shopper_request.language, null, "the first question's language is not carried into the new one"); assert.equal(chat.shopper_request.grade, "10"); assert.equal(chat.shopper_request.budget.minor, 90000);
   } finally { page.close(); }
 });
@@ -80,7 +81,7 @@ test("two questions before anything is saved: the check takes both along, in the
   try {
     await page.settle(); await page.say(QUESTION); await page.settle(20); await page.say(second); await page.settle(20); assert.deepEqual(chats(at), []);
     await page.tap("Compare buying options", {index: 0}); await page.settle(40); const {payload} = checkOf(at);
-    assert.deepEqual(payload.conversation.lookups, [QUESTION, second]); assert.match(payload.query, /189\/203 PSA 10$/); assert.match(page.hub, /\$900\.00/);
+    assert.deepEqual(said(payload.conversation), [QUESTION, second]); assert.match(payload.query, /189\/203 PSA 10$/); assert.match(page.hub, /\$900\.00/);
     const chat = await chatNow(at); assert.equal(chat.shopper_request.grade, "10"); assert.equal(chat.shopper_request.budget.minor, 90000);
   } finally { page.close(); }
 });
@@ -90,7 +91,7 @@ test("a question for the agent, a grade change and a Watch each take earlier que
     const at = shop(), {page} = at;
     try {
       await page.settle(); await page.say(QUESTION); await page.settle(20); await act(page); await page.settle(40);
-      const sent = at.sent.filter(r => /^chat-(send|action)$/.test(r.route)); assert.equal(sent[0].route, route); assert.deepEqual(sent[0].payload.lookups, [QUESTION]); assert.equal(sent[0].payload.create, true);
+      const sent = at.sent.filter(r => /^chat-(send|action)$/.test(r.route)); assert.equal(sent[0].route, route); assert.deepEqual(said(sent[0].payload), [QUESTION]); assert.equal(sent[0].payload.create, true);
       assert.equal(sent.slice(1).some(r => r.payload.lookups), false, "once"); const chat = await at.backend.chats.get(at.backend.owner, {id: sent[0].payload.id}); assert.equal(chat.shopper_request.budget.minor, 150000); assert.equal(chat.shopper_request.grade, act.toString().includes("instead") ? "10" : "9");
       if (act.toString().includes("Watch")) continue; // this catalog doesn't know that request, so its words stay for the next try
       at.sent.length = 0; await page.say("Which Umbreon cards are popular?"); await page.settle(40); assert.equal(at.sent.some(r => r.payload.lookups), false, "and never again");
@@ -131,11 +132,37 @@ test("the chat read again after Stop does not bring back the limit of an earlier
   } finally { page.close(); }
 });
 
+// The server saves the answer; the page never sees it.
+function deaf(at) {
+  const answer = at.backend.fetch; at.deaf = () => false;
+  at.backend.fetch = (url, init) => { const route = String(url).split("/pokemon-collector/")[1], never = at.deaf(route);
+    return Promise.race([never === "refuse" ? lost() : answer(url, init).then(reply => never ? new Promise(() => {}) : reply), new Promise((_, reject) => init?.signal?.addEventListener("abort", () => reject(init.signal.reason), {once: true}))]); };
+  return at;
+}
+test("a question already read is never read again over what was said since: after Stop, and after a lost reply", async () => {
+  for (const [name, newer, leave, check] of [
+    ["Stop on a question", "Which Umbreon cards are popular under $900?", "stop", chat => assert.equal(chat.shopper_request.budget.minor, 90000)],
+    ["Stop on a grade change", "actually PSA 10 instead", "stop", chat => assert.equal(chat.shopper_request.grade, "10")],
+    ["a lost reply, then Refresh", "Which Umbreon cards are popular under $900?", "refresh", chat => assert.equal(chat.shopper_request.budget.minor, 90000)]]) {
+    const at = deaf(shop()), {page} = at;
+    try {
+      await page.settle(); await page.say("Which Umbreon cards are popular?"); await page.settle(40); await page.say(QUESTION); await page.settle(20);
+      at.deaf = route => /^chat-(send|action)$/.test(route); page.say(newer).catch(() => {}); await turns(page, 60);
+      if (leave === "stop") { at.deaf = () => false; page.tap(/^Stop/, {index: 0}).catch(() => {}); await turns(page, 80); await page.settle(40); }
+      else { // the reply fails, and so does the read that follows it
+        at.deaf = route => /^chat-(send|get)$/.test(route) ? "refuse" : false; page.tap(/^Stop/, {index: 0}).catch(() => {}); await turns(page, 80); at.deaf = () => false;
+        await page.tap(/Refresh conversation|Try again|Refresh$/, {index: 0}); await page.settle(40);
+      }
+      check(await chatNow(at)); await page.say("Which Umbreon cards are popular?"); await page.settle(40); check(await chatNow(at));
+    } catch (error) { error.message = name + ": " + error.message; throw error; } finally { page.close(); }
+  }
+});
+
 test("words that could not be saved stay for the next try", async () => {
   let fail = true; const at = shop(route => route === "chat-send" && fail ? lost() : null), {page} = at;
   try {
     await page.settle(); await page.say(QUESTION); await page.settle(20); await page.say("Which Umbreon cards are popular?"); await page.settle(40); fail = false;
-    await page.say("Which Umbreon cards are popular?"); await page.settle(40); assert.deepEqual(at.sent.filter(r => r.route === "chat-send").map(r => r.payload.lookups), [[QUESTION], [QUESTION]]);
+    await page.say("Which Umbreon cards are popular?"); await page.settle(40); assert.deepEqual(at.sent.filter(r => r.route === "chat-send").map(r => said(r.payload)), [[QUESTION], [QUESTION]]);
     assert.equal((await chatNow(at)).shopper_request.budget.minor, 150000);
   } finally { page.close(); }
 });

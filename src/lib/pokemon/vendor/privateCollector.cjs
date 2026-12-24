@@ -211,6 +211,8 @@ function createPrivateCollectorWorkspace({client, authenticate, store=createMemo
       if(lock?.id===id&&lock.cancellable&&lock.phase!=='committed'){lock.controller.abort();return {cancellation_requested:true};}
       await read(user,id,false);return {cancellation_requested:false};
     },
+    // The shopper's saved preferences alone: no cards, so nothing for the catalog to admit.
+    async preferences(context,id) {return copy((await read(await owner(context),id,false)).result?.preferences??null);},
     async delete(context,id) {
       const user=await owner(context);if(!validId(id))fail('workspace_not_found');
       const activeLock=locks.get(user);

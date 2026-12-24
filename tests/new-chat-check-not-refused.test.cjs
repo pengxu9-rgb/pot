@@ -113,9 +113,9 @@ test("a first check with no room for its chat says so, so the page can compare w
   const answer = await a.research({id: randomUUID(), version: 0, create: true}); assert.equal(answer.status, 409); assert.equal(answer.body.error, "workspace_retention_limit"); assert.equal(a.calls.sidecar, 0);
 });
 test("an earlier question's words reach the chat through the check that carries them", async () => {
-  const a = await app(), chat = {id: randomUUID(), version: 0, create: true, lookups: ["Pikachu 173/165 PSA 9 under $50"]};
+  const a = await app(), chat = {id: randomUUID(), version: 0, create: true, lookups: [{id: randomUUID(), text: "Pikachu 173/165 PSA 9 under $50"}]};
   assert.equal((await a.research(chat)).status, 200); const {shopper_request: request} = await a.read(chat.id); assert.equal(request.grade, "9"); assert.equal(request.budget.minor, 5000);
-  const now = await a.read(chat.id); assert.equal((await a.research({id: chat.id, version: now.version, lookups: ["Pikachu 173/165 PSA 10"]})).status, 200); assert.equal((await a.read(chat.id)).shopper_request.grade, "10");
+  const now = await a.read(chat.id); assert.equal((await a.research({id: chat.id, version: now.version, lookups: [{id: randomUUID(), text: "Pikachu 173/165 PSA 10"}]})).status, 200); assert.equal((await a.read(chat.id)).shopper_request.grade, "10");
   assert.equal((await a.research({id: chat.id, version: now.version + 2, lookups: [7]})).status, 400);
 });
 test("only a new chat's first check may name a chat that doesn't exist", async () => {

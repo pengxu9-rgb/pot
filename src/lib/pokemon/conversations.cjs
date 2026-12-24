@@ -229,7 +229,7 @@ function createConversationService({workspace,authenticate,store,now=Date.now,re
     else if(current&&doc.requiresReconfirmation){current.saved_decision=null;current.needs_reconfirmation=true;}
     applyDeclinedSpecies(current,previousCatalogAnswer(doc.messages)?.declinedSpecies||[]);
     const researchResume=!busy?commerceHistory.resumeContext(doc):null;
-    return {...(researchResume?{research_resume:researchResume}:{}),shopper_request:copy(chatShopperRequest(doc)),id:doc.id,version:doc.version,title:doc.title,createdAt:doc.createdAt,updatedAt:doc.updatedAt,expiresAt:doc.expiresAt,
+    return {...(researchResume?{research_resume:researchResume}:{}),shopper_request:copy(chatShopperRequest(doc)),...(doc.lookupsRead?{lookups_read:[...doc.lookupsRead]}:{}),id:doc.id,version:doc.version,title:doc.title,createdAt:doc.createdAt,updatedAt:doc.updatedAt,expiresAt:doc.expiresAt,
       messages:commerceHistory.publicMessages(copy(doc.messages)),busy,workspace:current,requiresRestart:!busy&&!current?.result&&!!doc.workspaceId,
       target:!busy&&!doc.pending&&!doc.requiresReconfirmation?copy(current?.saved_decision||null):null};
   }
@@ -267,20 +267,22 @@ function createConversationService({workspace,authenticate,store,now=Date.now,re
   // The first question, note or seller check of a chat makes the chat itself, under the id the page chose and in the
   // same save. An empty chat made first cost the shopper 2.6 to 5 seconds before any work began (live 2026-12-24).
   const newChat=payload=>Object.hasOwn(payload||{},'create');
-  // lookups: earlier questions the page answered itself from the catalog search. What they asked for (grade, price limit,
-  // language, printing) is read into the chat's request by whatever save comes next, in the order asked. The same words
-  // read again change nothing. Sent on their own, they kept the next step waiting (reviews of pot#147).
+  // lookups: earlier questions the page answered itself from the catalog search, each with an id. What they asked for
+  // (grade, price limit, language, printing) is read into the chat's request by whatever save comes next, in the order
+  // asked. Sent on their own, they kept the next step waiting (reviews of pot#147). The chat keeps the ids it has read, so
+  // a question sent again after a lost reply or Stop is never read over what was said since.
   const saidBefore=payload=>Object.hasOwn(payload||{},'lookups');
   const extras=payload=>[...(newChat(payload)?['create']:[]),...(saidBefore(payload)?['lookups']:[])];
   const validExtras=payload=>(!newChat(payload)||payload.create===true&&payload.version===0&&uuid(payload.id))&&
     (!saidBefore(payload)||Array.isArray(payload.lookups)&&payload.lookups.length>0&&payload.lookups.length<=10&&
-      payload.lookups.every(text=>typeof text==='string'&&!!text.trim()&&text.length<=2000));
+      payload.lookups.every(said=>exact(said,['id','text'])&&uuid(said.id)&&typeof said.text==='string'&&!!said.text.trim()&&said.text.length<=2000));
   function hearLookups(doc,payload,prefs){
-    if(!saidBefore(payload))return doc;
+    const read=doc.lookupsRead||[],fresh=saidBefore(payload)?payload.lookups.filter(said=>!read.includes(said.id)):[];
+    if(!fresh.length)return doc;
     let request=chatShopperRequest(doc);
-    for(const text of payload.lookups)request=localTurn.record('lookup',text.trim(),undefined,{request,savedGrade:savedPsaGrade(prefs)}).request;
+    for(const said of fresh)request=localTurn.record('lookup',said.text.trim(),undefined,{request,savedGrade:savedPsaGrade(prefs)}).request;
     if(!validShopperRequest(request))fail('invalid_chat_request');
-    return {...doc,shopperRequest:request};
+    return {...doc,shopperRequest:request,lookupsRead:[...read,...fresh.map(said=>said.id)].slice(-20)};
   }
   async function openChat(context,user,payload,admit=true){
     if(!newChat(payload))return read(user,payload.id,admit);
@@ -416,9 +418,10 @@ function createConversationService({workspace,authenticate,store,now=Date.now,re
       try{
         let doc=await openChat(context,user,payload,false);
         if(saidBefore(payload)){
-          // Saved preferences only matter to words that withdraw a saved grade; a workspace that can't be read has none.
-          const current=doc.workspaceId?await workspace.get(context,doc.workspaceId).catch(()=>null):null;
-          doc=hearLookups(doc,payload,current?.result?.preferences);
+          // The saved grade counts only where the chat has none of its own. Read without the catalog's check of the
+          // workspace's cards: that can take longer than a check has to be saved.
+          const saved=doc.workspaceId&&chatShopperRequest(doc).grade===null?await workspace.preferences(context,doc.workspaceId).catch(()=>null):null;
+          doc=hearLookups(doc,payload,saved);
         }
         const next=commerceHistory.begin(doc,payload,now());
         const reservation={event_id:next.commercePending.id,version:next.version,started_at:next.messages.find(m=>m.id===next.commercePending.id).createdAt};
