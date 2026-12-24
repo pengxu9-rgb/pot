@@ -37,6 +37,15 @@ test('D1 research context survives the guarded durable service and navigation; a
  const next=await chats.send(h.ctx,{id:r.id,version:restored.version,text:'Find a different catalog printing'});
  assert.equal(next.research_resume,undefined);assert.equal((await h.state.read(stateKey('chats',h.who,r.id))).value.researchResume,null);
 });
+test('a chat made by its first check, question or note passes the deletion guard and is kept as one made on its own',async()=>{
+ const h=await harness(),chats=h.make(),request={card_id:CARD,query:'Pikachu SV2A 173/165 PSA 9',platforms:['mercari']},make=()=>({id:randomUUID(),version:0,create:true});
+ const check=make(),begun=await chats.beginCommerce(h.ctx,{...check,request_id:randomUUID(),operation:'research',request});
+ await chats.finishCommerce(h.ctx,{id:check.id,event_id:begun.event_id,operation:'research',request,response:samples.research()});
+ assert.deepEqual((await chats.get(h.ctx,{id:check.id})).research_resume,{event_id:begun.event_id,card_id:CARD,grade_filter:'9'});
+ const asked=make();await chats.send(h.ctx,{...asked,text:'Find a different catalog printing'}).catch(()=>{});assert.equal((await chats.get(h.ctx,{id:asked.id})).messages[0].text,'Find a different catalog printing');
+ const noted=make(),kept=await chats.action(h.ctx,{...noted,action:{type:'note',kind:'lookup',text:'Pikachu under $50'}});assert.equal(kept.id,noted.id);assert.equal(kept.shopper_request.budget.minor,5000);
+ assert.deepEqual((await chats.list(h.ctx,{})).map(row=>row.id).sort(),[check.id,asked.id].sort(),'an empty chat stays off the list, as before');
+});
 test('D1 private resume intent cannot escape through navigation or full get when its chat is quarantined',async()=>{
  const h=await harness(),r=await research(h),key=stateKey('chats',h.who,r.id),row=await h.state.read(key);
  await h.state.write(key,{...row.value,ebayDeletionReviewRequired:true},row.generation);
@@ -51,8 +60,8 @@ test('D3 complete read/CAS quota reservations do not depend on an unreadable del
  const q=createBetaQuota({config:{scope:'beta',bucket:'synthetic-state',namespace:'beta-v1'},backend,now:()=>600000});
  const principal='a'.repeat(64),results=await Promise.allSettled(Array.from({length:8},()=>q.admit(principal)));
  assert.ok(results.every(r=>r.status==='fulfilled'));assert.equal(queueReads,0);
- assert.equal((await state.read('beta-v1/rate/account-'+principal+'.json')).value.minuteCount,8);
- assert.equal((await state.read('beta-v1/rate/global.json')).value.minuteCount,8);
+ assert.equal((await state.read('beta-v1/rate/account-'+principal+'.json')).value.dayCount,8);
+ assert.equal((await state.read('beta-v1/rate/global.json')).value.dayCount,8);
 });
 test('proven non-eBay D1 commerce survives unrelated tombstones; unsigned legacy intent remains gated',async()=>{
  const h=await harness(),r=await research(h),key=stateKey('chats',h.who,r.id),before=await h.state.read(key);

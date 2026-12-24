@@ -11,7 +11,7 @@ const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 function shop({slowChat = 0} = {}) {
   const backend = createBackend({catalog: scenes.catalog(), offers: scenes.offers()}), answer = backend.fetch;
   // A new chat takes a moment to make, as live (4.7 s on 2026-12-24): the sheet is open before it exists.
-  backend.fetch = async (url, init) => { if (slowChat && /chat-create$/.test(url)) await pause(slowChat); return answer(url, init); };
+  backend.fetch = async (url, init) => { if (slowChat && /"create":true/.test(init?.body || "")) await pause(slowChat); return answer(url, init); };
   return {backend, page: openShopper(backend), loads: () => backend.requests.filter(r => r.route === "bootstrap").length};
 }
 async function atOffers(options) {

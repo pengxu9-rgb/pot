@@ -34,8 +34,8 @@ function load(file, stubs, globals = {}) {
     }});
   return mod.exports;
 }
-async function app({sidecar = async () => {}} = {}) {
-  const rows = bucket();
+async function app({sidecar = async () => {}, slow = 3} = {}) {
+  const rows = bucket(slow);
   const runtime = load("src/lib/pokemon/demoRuntime.ts", {
     "./googleState.cjs": {stateConfiguration: () => ({namespace: "collision-tests", expiresAt: Infinity}), createDurableState: options => createDurableState({...options, backend: rows})},
     "./liveCatalog.cjs": {configuration: () => ({baseUrl: "http://127.0.0.1:1", audience: "synthetic"}), identityToken: () => async () => "synthetic", liveCatalog: () => ({validateFamilyPresentation: async v => v})},
@@ -51,7 +51,7 @@ async function app({sidecar = async () => {}} = {}) {
     "@/lib/pokemon/betaScope.cjs": {betaScope: () => null, principalSession: () => ""},
     "@/lib/pokemon/syntheticDemo.cjs": {syntheticEnabled: () => false, manualResearchEnabled: () => false},
     "@/lib/pokemon/commerceContract.cjs": {...contract, publicReadOperationAllowed: () => true, validateCommerceMode: () => {}, commerceConfiguration: () => ({url: "http://synthetic-backend.invalid", token: "synthetic"})},
-  }, {fetch: async () => { calls.sidecar++; await sidecar(); return new Response(JSON.stringify(samples.research()), {status: 200, headers: {"Content-Type": "application/json"}}); }});
+  }, {fetch: async (_url, init) => { calls.sidecar++; await sidecar(init.signal); return new Response(JSON.stringify(samples.research()), {status: 200, headers: {"Content-Type": "application/json"}}); }});
   const choice = load("src/app/api/creator-agent/pokemon-collector/shopify-choice/route.ts", {"next/server": next, "@/lib/pokemon/demoRuntime": real, "@/lib/pokemon/shopifyBuyingServer.cjs": {enabled: () => true}});
   const calls = {sidecar: 0};
   const post = async (route, payload, params) => {
@@ -62,7 +62,7 @@ async function app({sidecar = async () => {}} = {}) {
   const ctx = {demoSession: session};
   return {calls, service, rows, ctx,
     chat: () => service.chats.create(ctx, {}), read: id => service.chats.get(ctx, {id}),
-    research: (chat, request_id = randomUUID()) => post(commerce, {card_id: samples.research().card_id, query: "Pikachu SV2A 173/165", platforms: ["mercari"], conversation: {id: chat.id, version: chat.version, request_id}}, {operation: "research"}),
+    research: (chat, request_id = randomUUID()) => post(commerce, {card_id: samples.research().card_id, query: "Pikachu SV2A 173/165", platforms: ["mercari"], conversation: {id: chat.id, version: chat.version, request_id, ...(chat.create ? {create: true} : {})}}, {operation: "research"}),
     savedChoice: chat => post(choice, {action: "current", conversation_id: chat.id})};
 }
 
@@ -82,12 +82,36 @@ test("a new chat's first check is answered although its saved-choice read arrive
   }
 });
 
+const saves = a => [...a.rows.rows.keys()].filter(k => /\/chats\//.test(k)).length;
+test("a first check makes its chat in the same save, and the marketplaces are asked while it is saved", async () => {
+  let asked; const a = await app({slow: 15, sidecar: async () => { asked = saves(a); }}), chat = {id: randomUUID(), version: 0, create: true};
+  const answer = await a.research(chat); assert.equal(answer.status, 200, JSON.stringify(answer.body).slice(0, 120));
+  assert.equal(asked, 0, "asked before the chat was saved"); assert.equal(a.calls.sidecar, 1);
+  const saved = await a.read(chat.id); assert.equal(saved.busy, false); assert.equal(saved.messages.length, 1); assert.equal(saved.messages[0].status, "accepted"); assert.notEqual(saved.title, "New chat");
+  // The same request again, or another check under that id: the chat stays as it is and nothing more is asked.
+  const twice = await a.research(chat); assert.equal(twice.status, 409); assert.equal(twice.body.error, "chat_version_conflict"); assert.equal(a.calls.sidecar, 1);
+  assert.equal((await a.read(chat.id)).version, saved.version);
+});
+test("a check that can't be saved stops the marketplaces it had already asked", async () => {
+  let stopped = false;
+  const a = await app({sidecar: signal => new Promise((_, reject) => signal.addEventListener("abort", () => { stopped = true; reject(signal.reason); }))});
+  const write = a.rows.write; a.rows.write = (key, ...rest) => /\/chats\//.test(key) ? Promise.reject(Object.assign(Error("state_unavailable"), {code: "state_unavailable"})) : write(key, ...rest);
+  const chat = {id: randomUUID(), version: 0, create: true}, answer = await a.research(chat);
+  assert.equal(answer.status, 503); assert.equal(stopped, true); await assert.rejects(a.read(chat.id), {code: "chat_not_found"});
+});
+test("only a new chat's first check may name a chat that doesn't exist", async () => {
+  const a = await app();
+  for (const bad of [{id: randomUUID(), version: 1, create: true}, {id: "x", version: 0, create: true}]) assert.equal((await a.research(bad)).status, 400);
+  assert.notEqual((await a.research({id: randomUUID(), version: 0})).status, 200, "without create it is still an unknown chat");
+  assert.equal(a.calls.sidecar, 0);
+});
+
 test("a slow listing read holds no turn: the saved choice is answered while it runs", async () => {
   let open; const held = new Promise(resolve => { open = resolve; });
-  const a = await app({sidecar: () => held}), chat = await a.chat();
+  const a = await app({sidecar: () => held}), chat = await a.chat(), other = await a.chat();
   const research = a.research(chat);
   while (!a.calls.sidecar) await wait(2);
-  const began = Date.now(), other = await a.chat(), choice = await a.savedChoice(other);
+  const began = Date.now(), choice = await a.savedChoice(other);
   assert.equal(choice.status, 200); assert.ok(Date.now() - began < 2000);
   open(); assert.equal((await research).status, 200);
 });

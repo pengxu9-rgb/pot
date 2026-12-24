@@ -779,11 +779,13 @@ function createDurableState({
           return (READS.has(name) ? runRead : run)(
             ownerFor(ctx.demoSession),
             payload?.id || payload?.conversation_id,
-            (signal) => fn(ctx, payload, { signal }),
+            (signal) => fn(ctx, payload, { signal, ...(options.onAccepted ? { onAccepted: options.onAccepted } : {}) }),
             options.signal,
             options.deadline,
             // Saving or removing a card is not part of a chat turn: stopping a turn in that chat must not undo a Watch.
-            !['beginCommerce','finishCommerce','get','checkOrderBudget','bookmarkAdd','bookmarkRemove'].includes(name),
+            // Nor is a new chat, which nobody can name to stop it before it is made, or a note, which is one short write.
+            !['beginCommerce','finishCommerce','get','checkOrderBudget','bookmarkAdd','bookmarkRemove','create'].includes(name) &&
+              !(name === 'action' && payload?.action?.type === 'note'),
           );
         },
       ]),

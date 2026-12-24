@@ -7,7 +7,7 @@ import useShopifyCatalog from "./useShopifyCatalog";
 const {requestedGrade:requestedGradeFor}=require("@/lib/pokemon/shopperOfferFilters.cjs");
 import useSoldReference from "./useSoldReference";
 import useConversationCommerce from "../live/useConversationCommerce";
-import type {Offer} from "@/lib/pokemon/commerceTypes";
+import type {CommerceTransport,Offer} from "@/lib/pokemon/commerceTypes";
 import type {Card,Conversation,ConversationSummary,Bookmark,CollectorAction} from "@/lib/pokemon/types";
 const shared=require("@/lib/pokemon/mobileAgent.cjs");
 const requestRecord=require("@/lib/pokemon/shopperRequest.cjs");
@@ -53,7 +53,11 @@ export default function useMobileAgent({selectedMarketSources,customGradeFilter,
   // What the answers may point at: Recent sales and Buying options show only where they are enabled.
   const answerFlags={listings,sold:soldReferenceEnabled,buyingOptions:shopifyBuyingEnabled&&shopifyEnabled,
     testQuotes:bnsSandboxPreview&&readOnlyOffers&&primaryMarkets.some(id=>id==="snkrdunk"||id==="mercari")};
-  const flow=useCommerceFlow({transport:ebayBrowseOnly?api:transport,canStart:()=>canAct(),manualMercariHandoff,bnsSandboxPreview});
+  // A question the page looked up itself is read into the chat once its cards show (findCatalog). Turns and seller checks
+  // wait for it: it may be making the chat they belong to. epoch: another chat was opened meanwhile, so it isn't adopted.
+  const noting=useRef<Promise<void>|null>(null),chatEpoch=useRef(0);
+  const afterNote:CommerceTransport=async<T,>(operation:string,payload:unknown,signal?:AbortSignal)=>{if(noting.current)await noting.current;return transport<T>(operation,payload,signal);};
+  const flow=useCommerceFlow({transport:ebayBrowseOnly?api:afterNote,canStart:()=>canAct(),manualMercariHandoff,bnsSandboxPreview});
   const shopify=useShopifyCatalog({enabled:shopifyEnabled});
   const soldReference=useSoldReference({enabled:soldReferenceEnabled});
   useEffect(()=>{if(sheet!=="compare")shopify.release("closed");},[sheet,shopify.release]);
@@ -70,7 +74,7 @@ export default function useMobileAgent({selectedMarketSources,customGradeFilter,
     const old=threadRef.current;
     if(lastLanguage.current!=="unknown")
       lastLanguage.current=languageAfterRefresh(lastLanguage.current,old?.messages,value.messages);
-    threadRef.current=value;setThread(value);
+    threadRef.current=value;setThread(value);transport.sync?.(value);
     if(syncGrade||old?.id!==value.id||old?.workspace?.version!==value.workspace?.version)hydrate(value,syncGrade);
     // The chat's own price limit is the one the server read from the shopper's words and keeps with the chat
     // (shopperRequest.cjs): after every turn, on another chat and after a reload alike.
@@ -110,13 +114,17 @@ export default function useMobileAgent({selectedMarketSources,customGradeFilter,
     if(!kept&&shown)setLocalTurn(said(text,answer));
     return kept;
   }
-  // Sends a note to the chat (made first when there is none). Another tab's newer write is read and the note sent once
+  // A chat the server doesn't have yet. Its first question or note makes it, under this id and in the same save: an empty
+  // chat made first cost 2.6 to 5 seconds before any work began (live 2026-12-24).
+  function emptyThread():Conversation{const time=Date.now();return {id:crypto.randomUUID(),version:0,title:"New chat",createdAt:time,updatedAt:time,expiresAt:time+86400000,messages:[],busy:false,workspace:null,requiresRestart:false,target:null} as Conversation;}
+  const neverMade=(value:Conversation|null,e:unknown)=>value?.version===0&&!value.messages.length&&(e as {code?:string})?.code==="chat_not_found";
+  // Sends a note to the chat (which it makes when there is none). Another tab's newer write is read and the note sent once
   // more; any other failure re-reads the chat so the next turn starts from its real version.
   async function keepNote(action:CollectorAction,signal:AbortSignal,current:()=>boolean):Promise<boolean>{
     for(let attempt=0;attempt<2;attempt++){
       try{
-        const active=threadRef.current??await shared.boundedTurn({send:(s:AbortSignal)=>api<Conversation>("chat-create",{},s),signal});
-        const value=await shared.boundedTurn({send:(s:AbortSignal)=>api<Conversation>("chat-action",{id:active.id,version:active.version,action},s),signal});
+        const active=threadRef.current??emptyThread(),made=active!==threadRef.current;
+        const value=await shared.boundedTurn({send:(s:AbortSignal)=>api<Conversation>("chat-action",{id:active.id,version:active.version,action,...(made?{create:true}:{})},s),signal});
         if(!current())return false;
         adopt(value);return true;
       }catch(e){
@@ -136,8 +144,12 @@ export default function useMobileAgent({selectedMarketSources,customGradeFilter,
     const savedGrade=requestRecord.savedPsaGrade(preferences);
     const before=requestRecord.currentShopperRequest(active?.shopper_request);
     if(JSON.stringify(requestRecord.foldShopperRequest(before,text,{savedGrade,fresh:true}))===JSON.stringify(before))return;
-    // The lookup goes on whatever happens here.
     await keepNote({type:"note",kind:"lookup",text},signal,current);
+  }
+  function noteLater(text:string){
+    const mine=chatEpoch.current;
+    const work=noteLookup(text,new AbortController().signal,()=>mine===chatEpoch.current).catch(()=>{}).then(()=>{if(noting.current===work)noting.current=null;});
+    noting.current=work;
   }
   // A price limit typed in a card question ("… PSA 9 under $1500", "under ¥50,000") is kept for this chat and is newer
   // than the saved budget (walkthroughs 7 and 10). The server reads it and keeps it with the chat (shopper_request);
@@ -148,7 +160,7 @@ export default function useMobileAgent({selectedMarketSources,customGradeFilter,
     // Native address updates may be batched. An older echo must not open a chat we already left.
     if(typeof window!=="undefined"&&window.location&&new URLSearchParams(window.location.search).get("conversation")!==desired)return;
     if(desired?threadRef.current?.id===desired:ready&&!threadRef.current)return;
-    const c=new AbortController(),mine=++generation.current;flight.current?.abort();flight.current=c;running.current=true;
+    const c=new AbortController(),mine=++generation.current;flight.current?.abort();flight.current=c;running.current=true;chatEpoch.current++;noting.current=null;
     setReady(false);setPending("");setError("");setThread(null);threadRef.current=null;clearCurrent();savedGradeSeen.current="";lastLanguage.current="unknown";setTypedBudget(null);flow.setGrade("");
     void(async()=>{
       try{for(let attempt=0;;attempt++){
@@ -188,7 +200,7 @@ export default function useMobileAgent({selectedMarketSources,customGradeFilter,
   // Adopting an already-loaded conversation keeps the current check mounted.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   },[desired,boot]);
-  useEffect(()=>()=>{generation.current++;flight.current?.abort();},[]);
+  useEffect(()=>()=>{generation.current++;chatEpoch.current++;flight.current?.abort();},[]);
   useEffect(()=>{setCertificate("");setCertificateOfferId("");if(sheet==="psa"||sheet==="certificate-evidence")setSheet(null);setCertificateEvidenceOffer(null);},[flow.bindingKey]); // eslint-disable-line react-hooks/exhaustive-deps
   // A busy conversation with nothing running here is a check still finishing on the server (after Stop, or after
   // the page reloaded mid-check). Wait for it in the background and clear the stale "settling" state when it lands.
@@ -209,7 +221,10 @@ export default function useMobileAgent({selectedMarketSources,customGradeFilter,
     if(!canAct())return;
     running.current=true;const c=new AbortController(),mine=++generation.current;flight.current=c;setPending(kind);setError("");
     const current=()=>mine===generation.current&&!c.signal.aborted;
-    try{await work(c.signal,current);}catch(e){if(current())setError(e instanceof Error?e.message:"This request could not finish.");}
+    try{
+      if(noting.current&&kind!=="catalog"){await noting.current;if(!current())return;}
+      await work(c.signal,current);
+    }catch(e){if(current())setError(e instanceof Error?e.message:"This request could not finish.");}
     finally{if(mine===generation.current){running.current=false;setPending("");}}
   }
   async function refreshConversation(){
@@ -221,19 +236,31 @@ export default function useMobileAgent({selectedMarketSources,customGradeFilter,
     const read=++refreshRead.current,current=()=>mine===generation.current&&threadRef.current?.id===active.id&&read===refreshRead.current;
     setPending("history");setError("");
     try{const value=await api<Conversation>("chat-get",{id:active.id});if(current()){adopt(value);setReady(!value.busy);if(value.busy)setError("The previous check is still settling on the server. This chat updates when it finishes, or refresh it.");else flow.clearStoppedError();}}
-    catch(e){if(current()){setReady(false);setError(e instanceof Error?e.message:"Reload the private session.");}}
+    catch(e){
+      // The message that was to make this chat never reached the server: the page is as before it.
+      if(current()&&neverMade(active,e)){leaveUnmade();setReady(true);setError(shared.TURN_NOT_RECORDED_TEXT);setPending("");return;}
+      if(current()){setReady(false);setError(e instanceof Error?e.message:"Reload the private session.");}
+    }
     finally{if(current())setPending("");}
+  }
+  function leaveUnmade(){
+    const id=threadRef.current?.id;threadRef.current=null;setThread(null);setHistory(prev=>prev.filter(h=>h.id!==id));
+    if(typeof window!=="undefined")window.history.replaceState(null,"",ROOT);
   }
   async function stop(){
     if(ebayBrowseOnly&&flow.pending==="research"){flow.stop();return;}
     shopify.release("stopped");
+    // A first seller check is making its chat: Stop reaches it by that id.
+    const made=threadRef.current?null:transport.making?.()||null;
     transport.invalidate?.();
     if(sheet==='certificate-evidence'){setSheet(null);setCertificateEvidenceOffer(null);setPsaPending(false);}
     const active=threadRef.current,mine=++generation.current;flight.current?.abort();running.current=true;setPending("stopping");flow.stop();setReady(false);
-    const current=()=>mine===generation.current&&threadRef.current?.id===active?.id;
+    const stopped=active?.id??made,current=()=>mine===generation.current&&(threadRef.current?.id===active?.id||!!made&&threadRef.current?.id===made);
     try{
-      if(active){try{await api("chat-cancel",{id:active.id});}catch{/* A current read settles the result; provider work is never repeated. */}
-        const value=await api<Conversation>("chat-get",{id:active.id});if(current()){adopt(value);if(value.busy)throw Error("The previous check is still settling on the server. This chat updates when it finishes, or refresh it.");flow.clearStoppedError();setError("");setReady(true);}
+      if(stopped){try{await api("chat-cancel",{id:stopped});}catch{/* A current read settles the result; provider work is never repeated. */}
+        const value=await api<Conversation>("chat-get",{id:stopped}).catch(e=>{if(made&&(e as {code?:string})?.code==="chat_not_found")return null;throw e;});
+        if(!value){if(current()){flow.clearStoppedError();setError("");setReady(true);}}
+        else if(current()){adopt(value);if(value.busy)throw Error("The previous check is still settling on the server. This chat updates when it finishes, or refresh it.");flow.clearStoppedError();setError("");setReady(true);}
       }else if(current()){flow.clearStoppedError();setError("");setReady(true);}
     }catch(e){if(current())setError(e instanceof Error?e.message:"Refresh this conversation before continuing.");}
     finally{if(current()){running.current=false;setPending("");}}
@@ -242,13 +269,10 @@ export default function useMobileAgent({selectedMarketSources,customGradeFilter,
     clearCurrent();let answered=false;
     if(canAct())setSending({text,after:threadRef.current?.messages.length??0});
     try{await task("agent",async(signal,current)=>{
-      let active=threadRef.current;
-      try{const sent:Conversation=active??await shared.boundedTurn({send:(s:AbortSignal)=>api<Conversation>("chat-create",{},s),signal});
-        active=sent;
-        const reply=await shared.boundedTurn({send:(s:AbortSignal)=>api<Conversation>("chat-send",{id:sent.id,version:sent.version,text,...(gradeKept?{grade_kept:true}:{})},s),read:(s:AbortSignal)=>api<Conversation>("chat-get",{id:sent.id},s),sinceVersion:sent.version,accept:shared.recordsOwnTurn(sent,text),signal});if(current()){adopt(reply,true);answered=shared.recordsOwnTurn(sent,text,{acceptedOnly:true})(reply);}}
-      catch(e){if(active&&current()){const id=active.id,before=active;
-        // A new chat that has not been shown yet becomes the page's now, so Refresh after a stalled reply opens it.
-        if(!threadRef.current)adopt(active);
+      const active=threadRef.current??emptyThread(),sent=active,made=active!==threadRef.current;
+      try{
+        const reply=await shared.boundedTurn({send:(s:AbortSignal)=>api<Conversation>("chat-send",{id:sent.id,version:sent.version,text,...(gradeKept?{grade_kept:true}:{}),...(made?{create:true}:{})},s),read:(s:AbortSignal)=>api<Conversation>("chat-get",{id:sent.id},s),sinceVersion:sent.version,accept:shared.recordsOwnTurn(sent,text),signal});if(current()){adopt(reply,true);answered=shared.recordsOwnTurn(sent,text,{acceptedOnly:true})(reply);}}
+      catch(e){if(current()){const id=active.id,before=active;
         // After the reply's own limit, one short read says what happened; any other failure keeps the usual wait.
         const code=(e as {code?:string})?.code,stalled=code==="catalog_timeout";
         const ambiguous=!code||stalled||code==="client_timeout";
@@ -259,7 +283,10 @@ export default function useMobileAgent({selectedMarketSources,customGradeFilter,
             // A dropped acknowledgement can hide a completed write. A server rejection still belongs to this request.
             if(ambiguous&&!latest.busy&&shared.recordsOwnTurn(before,text,{acceptedOnly:true})(latest)){answered=true;return;}
             if(stalled&&!latest.busy&&!shared.recordsOwnTurn(before,text)(latest))throw Object.assign(new Error(shared.TURN_NOT_RECORDED_TEXT),{code:"turn_not_recorded"});}
-        }catch(f){if((f as {code?:string})?.code==="turn_not_recorded")throw f;if(current())setReady(false);}}throw e;}
+        }catch(f){if((f as {code?:string})?.code==="turn_not_recorded")throw f;
+          // The question never made its chat: the page stays as it was. Any other failed read leaves the chat unknown:
+          // it becomes the page's, so Refresh opens it.
+          if(current()&&!(made&&neverMade(active,f))){if(made&&!threadRef.current)adopt(active);setReady(false);}}}throw e;}
     });}finally{setSending(null);}
     return answered;
   }
@@ -271,7 +298,8 @@ export default function useMobileAgent({selectedMarketSources,customGradeFilter,
     // chat, but cannot prove which tab submitted the action.
     await task("agent",async(signal,current)=>{
       try{
-        const value=await shared.boundedTurn({send:(s:AbortSignal)=>api<Conversation>("chat-action",{id:active.id,version:active.version,action},s),signal});
+        const now=threadRef.current??active;
+        const value=await shared.boundedTurn({send:(s:AbortSignal)=>api<Conversation>("chat-action",{id:now.id,version:now.version,action},s),signal});
         if(current()){
           adopt(value,true);accepted=true;
         }
@@ -299,15 +327,21 @@ export default function useMobileAgent({selectedMarketSources,customGradeFilter,
     // before a question goes on to the catalog agent (live walkthrough 2026-12-09).
     if(canAct())setSending({text,after:threadRef.current?.messages.length??0});
     try{await task("catalog",async(signal,current)=>{
-      await noteLookup(text,signal,current);if(!current())return;
       let result=await api<{cards:Card[]}>("catalog/search",{q,offset:0,printing_lookup:true},signal),relaxed="";
       // Nothing matched every word: try once more without the question's own words, and say so beside the choices.
       // Without a URL, that second try is used only when it still names a printing by its number.
       if(!result.cards.length&&current()){const q2=shared.questionlessQuery(text.normalize("NFKC"));
         if(q2&&q2!==q&&(!toAgent||shared.relaxedNamesPrinting(q2))){const second=await api<{cards:Card[]}>("catalog/search",{q:q2,offset:0,printing_lookup:true},signal);if(second.cards.length){result=second;relaxed=q2;}}}
       if(!current())return;
-      if(!result.cards.length&&toAgent){agent=true;return;}
+      // The agent's turn reads the question into the chat itself; in a chat it has answered before, the note says first
+      // that this is a new question.
+      if(!result.cards.length&&toAgent){if(threadRef.current?.workspace){await noteLookup(text,signal,current);if(!current())return;}agent=true;return;}
       setDraft({text,cards:result.cards.slice(0,12),product_urls:urls,grade,...(relaxed?{relaxed}:{})});
+      // The cards show now. What the question said (grade, price limit, language) is kept in the chat behind them, which
+      // held them back 5 to 6 seconds (live 2026-12-24); its price limit applies on the page at once.
+      const limit=requestRecord.foldShopperRequest(requestRecord.currentShopperRequest(threadRef.current?.shopper_request),text,{fresh:true}).budget;
+      if(limit)setTypedBudget(limit);
+      noteLater(text);
     });}finally{if(!agent)setSending(null);}
     return agent;
   }
@@ -458,7 +492,7 @@ export default function useMobileAgent({selectedMarketSources,customGradeFilter,
       // bookmark accepts as its source; asking the catalog again first took ~8 s (live walkthrough 2026-12-08).
       if(!existing&&!sourceMessage&&active)sourceMessage=[...active.messages].reverse().find(m=>m.role==="assistant"&&m.status==="accepted"&&
         (m.cards||[]).some(c=>c.card_id===value.card_id))?.id;
-      if(!existing&&!sourceMessage){if(!active)active=await api<Conversation>("chat-create",{},signal);active=await api<Conversation>("chat-send",{id:active.id,version:active.version,text:"Inspect catalog record "+value.card_id},signal);sent=true;sourceMessage=[...active.messages].reverse().find(m=>m.status==="accepted"&&m.cards?.some(c=>c.card_id===value.card_id))?.id;}
+      if(!existing&&!sourceMessage){const made=!active;active??=emptyThread();active=await api<Conversation>("chat-send",{id:active.id,version:active.version,text:"Inspect catalog record "+value.card_id,...(made?{create:true}:{})},signal);sent=true;sourceMessage=[...active.messages].reverse().find(m=>m.status==="accepted"&&m.cards?.some(c=>c.card_id===value.card_id))?.id;}
       if(!existing&&(!active||!sourceMessage))throw Error("The catalog agent could not confirm this record for saving.");
       const result=await changeBookmark({api,cardId:value.card_id,existingId:existing?.id,signal,payload:existing?{id:existing.id}:{conversation_id:active!.id,message_id:sourceMessage,card_id:value.card_id}});
       if(!current())return;if(result.bookmarks){setBookmarks(result.bookmarks);setBookmarksLoaded(true);}setBookmarkUnverified(result.unverified);
@@ -481,7 +515,7 @@ export default function useMobileAgent({selectedMarketSources,customGradeFilter,
     if(running.current||flow.running.current||shopify.running.current||psaPending||transportRunning.current)return false;
     const previous=threadRef.current;
     if(desired){running.current=true;setReady(false);}
-    generation.current++;flight.current?.abort();transport.invalidate?.();setThread(null);threadRef.current=null;
+    generation.current++;chatEpoch.current++;noting.current=null;flight.current?.abort();transport.invalidate?.();setThread(null);threadRef.current=null;
     clearCurrent();savedGradeSeen.current="";lastLanguage.current="unknown";setTypedBudget(null);flow.setGrade("");
     setBudget(null);setBudgetCurrency(null);setGradePreference("");flow.setCountry("HK");flow.setRegion("");setError("");setPending("");
     if(desired)router.replace(ROOT,{scroll:false});

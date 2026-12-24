@@ -1,11 +1,16 @@
 "use strict";
 // Provider work runs outside the short conversation-store lease. Never replay it after a lost acknowledgement.
-async function runCommerce({begin,invoke,finish,signal}){
+// early: the provider work starts once the chat has accepted the check, while that is still being saved (about a second,
+// live 2026-12-24). A check that could not be saved stops it.
+async function runCommerce({begin,invoke,finish,signal,early=false}){
   if(typeof begin!=='function'||typeof finish!=='function')throw Error('invalid_commerce_request');
-  const reservation=await begin();
+  const unsaved=new AbortController();let started=null;
+  const start=early?reservation=>{if(started)return;started=(async()=>invoke(reservation,unsaved.signal))();started.catch(()=>{});}:undefined;
+  let reservation;
+  try{reservation=await begin(start);}catch(error){unsaved.abort();throw error;}
   let finishing=false;
   try{
-    const value=await invoke(reservation);
+    const value=await (started||invoke(reservation));
     if(signal?.aborted)throw Error('cancelled');
     if(reservation){finishing=true;const ack=await finish(reservation,{response:value});if(ack?.accepted===false)throw Error('commerce_reservation_expired');}
     return value;

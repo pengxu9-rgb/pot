@@ -79,3 +79,16 @@ test('dropping one chat at the limit leaves the stored list at 50, never above',
   // New chats are empty, so the next create drops one of them rather than another saved conversation.
   assert.ok(h.ids().includes(id(1)));assert.ok(h.ids().includes(id(2)));assert.ok(!h.ids().includes(id(0)));
 });
+
+test('a first question makes its own chat, with the same room made for it, and never over another chat',async()=>{
+  const h=harness();await seed(h,Array.from({length:50},(_,i)=>chat(i,{updatedAt:NOW-DAY*(i===7?15:1)+i})));
+  const note={type:'note',kind:'lookup',text:'Pikachu under $50'},fresh=id(900);
+  const made=await h.chats.action(h.ctx,{id:fresh,version:0,create:true,action:note});
+  assert.equal(made.id,fresh);assert.equal(made.version,1);assert.equal(h.records.size,50);assert.deepEqual(h.deletedWorkspaces,['ws-7']);
+  await assert.rejects(h.chats.action(h.ctx,{id:fresh,version:0,create:true,action:note}),{code:'chat_version_conflict'});
+  await assert.rejects(h.chats.action(h.ctx,{id:id(3),version:0,create:true,action:note}),{code:'chat_version_conflict'},'a chat already there stays as it is');
+  assert.equal(h.records.size,50);
+  for(const bad of [{version:1,create:true},{version:0,create:false},{version:0,create:'yes'},{id:'x',version:0,create:true}])
+    for(const [call,payload] of [['action',{action:note}],['send',{text:'Pikachu'}]])await assert.rejects(h.chats[call](h.ctx,{id:id(901),...bad,...payload}),{code:'invalid_chat_request'},JSON.stringify(bad));
+  await assert.rejects(h.chats.beginCommerce(h.ctx,{id:id(902),version:0,create:true,request_id:id(903),operation:'select',request:{}}),{code:'invalid_commerce_request'},'only a check makes a chat');
+});

@@ -42,7 +42,7 @@ function runtime(relative,dependencies={}){
 function shortcutHarness(cards=[charizard],{reconfirm=false}={}){
  const requests=[],research=[],grades=[],c=context(cards),thread={id:'current-chat',version:1,busy:false,messages:[{id:'catalog-message',...c.message}],workspace:{...c.workspace,needs_reconfirmation:reconfirm}};
  const flow={running:{current:false},pending:'',error:'',grade:'9',research:null,country:'HK',region:'',bindingKey:'',reset(){flow.research=null;},setGrade(value){grades.push(value);},setCountry(){},setRegion(){},async researchOffers(payload){research.push(structuredClone(payload));flow.research={card_id:payload.card_id};}};
- const api=async(operation,payload)=>{requests.push({operation,payload});if(operation==='bootstrap')return{};if(['bookmark-list','chat-list'].includes(operation))return[];if(operation==='chat-create')return thread;if(operation==='chat-send')return thread;throw Error('Unexpected API '+operation);};
+ const api=async(operation,payload)=>{requests.push({operation,payload});if(operation==='bootstrap')return{};if(['bookmark-list','chat-list'].includes(operation))return[];if(operation==='chat-send')return thread;throw Error('Unexpected API '+operation);};
  const h=runtime('shopper/useMobileAgent.ts',{'../../pokemonClient':{pokemonApi:api},'../live/useCommerceFlow':{__esModule:true,default:()=>flow},'../live/useConversationCommerce':{__esModule:true,default:()=>()=>{}},props:{browsingBeta:true,readOnlyOffers:true,readOnlySources:['snkrdunk']}});
  return {...h,get value(){return h.value;},requests,research,grades,async open(){await h.settle();await h.value.send('Recommend Japanese Charizard cards');await h.settle();}};
 }

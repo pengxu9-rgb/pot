@@ -1,0 +1,93 @@
+"use strict";
+// Live 2026-12-24: a price check took 15 s and a card question 14 s, 5 to 6 of them before any work began: an empty chat was
+// made first, then a note, then the search. What the shopper sees now, and that nothing is lost by it.
+const test = require("node:test"), assert = require("node:assert/strict");
+const {createBackend} = require("./helpers/journey/backend.cjs"), {openShopper} = require("./helpers/journey/shopper.cjs"), scenes = require("./helpers/journey/scenes.cjs");
+const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+const QUESTION = "Umbreon VMAX 215/203 PSA 9 under $1500", CARD = "215/203 Secret Rare · Alternate art";
+// hold(route, payload): a promise to wait for before the server answers that request, or nothing.
+function shop(hold = () => null) {
+  const base = scenes.offers(), backend = createBackend({catalog: scenes.catalog(), offers: base}), answer = backend.fetch, at = {hold, sent: []};
+  backend.fetch = async (url, init) => {
+    const route = String(url).split("/pokemon-collector/")[1], payload = init?.body ? JSON.parse(init.body) : {};
+    at.sent.push({route, payload}); const wait = at.hold(route, payload); if (wait) await wait;
+    if (init?.signal?.aborted) throw init.signal.reason; return answer(url, init);
+  };
+  return Object.assign(at, {backend, page: openShopper(backend)});
+}
+const gate = () => { let open; const wait = new Promise(resolve => { open = resolve; }); return {wait, open}; };
+const chats = at => at.sent.filter(r => /^chat-(create|send|action)$/.test(r.route) || r.payload.conversation).map(r => r.route);
+// A held request keeps the page from ever settling: give it turns of the event loop instead.
+const turns = async (page, n = 40) => { for (let i = 0; i < n; i++) { await pause(1); page.renderer.flush(); } };
+const checkOf = at => at.sent.find(r => r.route === "commerce/research" && r.payload.conversation);
+
+test("cards show as soon as the search answers; what the question said is kept behind them", async () => {
+  const note = gate(), at = shop(route => route === "chat-action" ? note.wait : null), {page} = at;
+  try {
+    await page.settle(); page.say(QUESTION).catch(() => {}); await turns(page);
+    assert.match(page.text, /215\/203/, "the cards are there while the note is still being saved"); assert.equal(page.buttons("Compare buying options").some(b => !b.props.disabled), true);
+    assert.doesNotMatch(page.browser.url, /conversation=/); note.open(); await page.settle(30);
+    assert.match(page.browser.url, /conversation=/); assert.deepEqual(chats(at), ["chat-action"], "one save, no empty chat first");
+    const chat = (await at.backend.chats.get(at.backend.owner, {id: new URL(page.browser.url).searchParams.get("conversation")}));
+    assert.equal(chat.shopper_request.grade, "9"); assert.equal(chat.shopper_request.budget.minor, 150000);
+  } finally { note.open(); page.close(); }
+});
+
+test("a check asked for while the note is still being saved goes into that chat, and its price limit already counts", async () => {
+  const note = gate(), at = shop(route => route === "chat-action" ? note.wait : null), {page} = at;
+  try {
+    await page.settle(); page.say(QUESTION).catch(() => {}); await turns(page);
+    page.tapIn(CARD, "Compare buying options").catch(() => {}); await turns(page);
+    assert.match(page.hub, /\$1,500\.00/, "the limit from the question"); assert.equal(checkOf(at), undefined, "the marketplaces wait for the chat"); assert.match(page.hub, /Shopify/, "Shopify doesn't");
+    note.open(); await page.settle(40);
+    const check = checkOf(at).payload.conversation; assert.equal(check.create, undefined); assert.equal(check.version, 1);
+    assert.equal(new URL(page.browser.url).searchParams.get("conversation"), check.id); assert.equal(at.sent.filter(r => r.payload.create || r.payload.conversation?.create).length, 1, "one chat");
+  } finally { note.open(); page.close(); }
+});
+
+test("a new chat started while the note is being saved stays empty", async () => {
+  const note = gate(), at = shop(route => route === "chat-action" ? note.wait : null), {page} = at;
+  try {
+    await page.settle(); page.say(QUESTION).catch(() => {}); await turns(page);
+    page.tap("New chat", {index: 0}).catch(() => {}); await turns(page); note.open(); await page.settle(40);
+    assert.doesNotMatch(page.browser.url, /conversation=/); assert.doesNotMatch(page.text, /215\/203/);
+  } finally { note.open(); page.close(); }
+});
+
+test("a question for the agent goes out once, making its chat itself", async () => {
+  const at = shop(), {page} = at;
+  try {
+    await page.settle(); await page.say("Which Umbreon cards are popular?"); await page.settle(40);
+    const sends = at.sent.filter(r => r.route === "chat-send"); assert.equal(sends.length, 1); assert.equal(sends[0].payload.create, true); assert.equal(sends[0].payload.version, 0);
+    assert.deepEqual(chats(at), ["chat-send"]); assert.equal(new URL(page.browser.url).searchParams.get("conversation"), sends[0].payload.id);
+  } finally { page.close(); }
+});
+
+test("a first question the server never got leaves the page as it was, ready to send again", async () => {
+  let refuse = true; const at = shop(route => route === "chat-send" && refuse ? Promise.reject(Object.assign(Error("offline"), {name: "TypeError"})) : null), {page} = at;
+  try {
+    await page.settle(); await page.say("Which Umbreon cards are popular?"); await page.settle(40);
+    assert.doesNotMatch(page.browser.url, /conversation=/); refuse = false;
+    await page.say("Which Umbreon cards are popular?"); await page.settle(40); assert.match(page.browser.url, /conversation=/);
+  } finally { page.close(); }
+});
+
+test("Stop on a first check ends it in the chat it was making, and the page is ready again", async () => {
+  // From the Watchlist there is no chat yet. The check is recorded; the marketplaces don't answer.
+  const slow = gate(); let held = false; const base = scenes.offers(), backend = createBackend({catalog: scenes.catalog(), offers: {...base, sidecar: (...a) => held ? slow.wait.then(() => base.sidecar(...a)) : base.sidecar(...a)}});
+  const answer = backend.fetch, sent = [];
+  backend.fetch = (url, init) => { sent.push({route: String(url).split("/pokemon-collector/")[1], payload: init?.body ? JSON.parse(init.body) : {}});
+    return Promise.race([answer(url, init), new Promise((_, reject) => init?.signal?.addEventListener("abort", () => reject(init.signal.reason), {once: true}))]); };
+  const page = openShopper(backend);
+  try {
+    await page.settle(); await page.say("Umbreon VMAX alt art Evolving Skies PSA 9 under $1500"); await page.settle(20); await page.tapIn(CARD, "Compare buying options"); await page.settle(20);
+    await page.tap("Watch"); await page.settle(20); await page.tap("Close panel"); await page.settle(20); await page.tap("New chat", {index: 0}); await page.settle(20); await page.tap("Watchlist", {index: 0}); await page.settle(20);
+    held = true; sent.length = 0; page.tap("Check now").catch(() => {}); await turns(page);
+    const made = sent.find(r => r.payload.conversation?.create)?.payload.conversation.id; assert.ok(made); assert.ok(page.buttons(/^Stop/).length, "Stop is offered");
+    page.tap(/^Stop/, {index: 0}).catch(() => {}); await turns(page); await page.settle(40);
+    assert.deepEqual(sent.filter(r => /^chat-(cancel|get)$/.test(r.route)).map(r => [r.route, r.payload.id]).slice(0, 2), [["chat-cancel", made], ["chat-get", made]]);
+    assert.equal((await backend.chats.get(backend.owner, {id: made})).busy, false); assert.match(page.browser.url, new RegExp(made));
+    held = false; await page.tap("Close panel"); await page.settle(20); await page.tap("Find", {index: 0}); await page.settle(20);
+    await page.say("Which Umbreon cards are popular?"); await page.settle(40); assert.equal(sent.filter(r => r.route === "chat-send").length, 1, "the next question goes out"); assert.doesNotMatch(page.text, /still settling/);
+  } finally { slow.open(); page.close(); }
+});

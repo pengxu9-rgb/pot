@@ -18,6 +18,8 @@ export default function useConversationCommerce(thread:Conversation|null,onConve
   const latest=useRef(thread),renderedId=useRef(thread?.id),generation=useRef(0);
   const queue=useRef<Promise<void>>(Promise.resolve()),needsSync=useRef<string|null>(null);
   const busyCount=useRef(0),temporaryComparison=useRef(false);
+  // The id of the chat the first seller check is making right now, so Stop can name it.
+  const making=useRef<string|null>(null);
   const temporaryAllowed=useRef(allowTemporaryComparison);temporaryAllowed.current=allowTemporaryComparison;
   const callbacks=useRef({onConversation,onUnavailable,onBusyChange});callbacks.current={onConversation,onUnavailable,onBusyChange};
   if(renderedId.current!==thread?.id){
@@ -34,8 +36,10 @@ export default function useConversationCommerce(thread:Conversation|null,onConve
     busyCount.current++;callbacks.current.onBusyChange?.(true);
     let release!:()=>void;queue.current=new Promise<void>(resolve=>{release=resolve;});
     await previous;
-    let id:string|undefined,temporaryDispatched=false,dispatched=false,reconciled=false,returned=false,value!:T;
-    const current=()=>generation.current===mine&&latest.current?.id===id;
+    let id:string|undefined,fresh="",temporaryDispatched=false,dispatched=false,reconciled=false,returned=false,value!:T;
+    const current=()=>generation.current===mine&&(latest.current?latest.current.id===id:!!fresh);
+    // The chat this check was to make isn't there: the check never reached it, and nothing was asked of a marketplace.
+    const neverMade=(error:unknown)=>!!fresh&&!latest.current&&(error as {code?:string})?.code==="chat_not_found";
     // Recovery outlives a closed panel's signal. Reading state never cancels
     // another turn; subsequent admissions wait for this bounded recovery.
     const reconcile=async()=>{
@@ -53,42 +57,46 @@ export default function useConversationCommerce(thread:Conversation|null,onConve
       if(signal?.aborted)throw Error("The check was stopped.");
       if(generation.current!==mine||latest.current?.id!==requestedId)throw Error("The conversation changed. Refresh its current check.");
       let active=latest.current;
+      // The chat list is full: a single independent comparison action. A provider failure cannot trigger a second
+      // dispatch or a saved order.
+      const alone=async()=>{
+        temporaryDispatched=true;
+        const result=await api<T>(operation,{...(payload as Record<string,unknown>),comparison_action:crypto.randomUUID()},signal);
+        if(generation.current!==mine||latest.current!==null||signal?.aborted)throw Error("The check was stopped.");
+        return result;
+      };
       if(!active){
         const comparison=temporaryAllowed.current && ["commerce/research","commerce/select","commerce/handoff"].includes(operation);
-        if (!temporaryComparison.current || !comparison) {
-          try { active=await api<Conversation>("chat-create",{},signal); }
-          catch (cause) {
-            if (!comparison || operation!=="commerce/research" || (cause as {code?:string})?.code!=="workspace_retention_limit") throw cause;
-            if (generation.current!==mine || latest.current?.id!==requestedId || signal?.aborted) throw Error("The check was stopped.");
-            temporaryComparison.current=true;
-          }
+        if(comparison && temporaryComparison.current)return await alone();
+        // A first seller check makes its chat itself, in the save that records it: an empty chat made first kept
+        // SNKRDUNK and Mercari waiting 5 seconds (live 2026-12-24). Any other step follows a check, so it has a chat.
+        if(operation==="commerce/research"){fresh=crypto.randomUUID();making.current=fresh;}
+        else{
+          active=await api<Conversation>("chat-create",{},signal);
           if(generation.current!==mine||latest.current?.id!==requestedId)throw Error("The conversation changed. Refresh its current check.");
-          if(active){temporaryComparison.current=false;latest.current=active;callbacks.current.onConversation(active);}
+          temporaryComparison.current=false;latest.current=active;callbacks.current.onConversation(active);
         }
-        if(!active && comparison && temporaryComparison.current){
-          // The chat was never created. Make a single independent comparison action.
-          // A provider failure cannot trigger a second dispatch or a saved order.
-          temporaryDispatched=true;
-          const result=await api<T>(operation,{...(payload as Record<string,unknown>),comparison_action:crypto.randomUUID()},signal);
-          if(generation.current!==mine||latest.current!==null||signal?.aborted)throw Error("The check was stopped.");
-          return result;
-        }
-        if(!active)throw Error("Reopen the comparison before continuing.");
       }
-      id=active.id;
-      if(active.busy||needsSync.current===id){await reconcile();active=latest.current!;}
+      id=active?.id??fresh;
+      if(active&&(active.busy||needsSync.current===id)){await reconcile();active=latest.current!;}
       if(signal?.aborted||!current())throw Error("The check was stopped.");
+      const version=active?.version??0;
       const requestId=crypto.randomUUID();
       for(let tries=0;;tries++){
         dispatched=true;reconciled=false;needsSync.current=id;
-        try{value=await api<T>(operation,{...(payload as Record<string,unknown>),conversation:{id,version:active.version,request_id:requestId}},signal);returned=true;break;}
+        try{value=await api<T>(operation,{...(payload as Record<string,unknown>),conversation:{id,version,request_id:requestId,...(fresh?{create:true}:{})}},signal);returned=true;break;}
         catch(error){
+          if(fresh&&temporaryAllowed.current&&(error as {code?:string})?.code==="workspace_retention_limit"&&!latest.current){
+            if(!current()||signal?.aborted)throw Error("The check was stopped.");
+            id=undefined;dispatched=false;needsSync.current=null;making.current=null;temporaryComparison.current=true;
+            return await alone();
+          }
           if(!turnBusy(error)||tries>=TURN_BUSY_RETRIES||signal?.aborted||!current())throw error;
           await pause(signal);
           if(signal?.aborted||!current())throw Error("The check was stopped.");
           // A chat that moved on, or still holds a pending check, may already have this one: never send it twice.
-          try{await reconcile();}catch{throw error;}
-          if(latest.current!.version!==active.version)throw error;
+          try{await reconcile();}catch(unread){if(!neverMade(unread))throw error;}
+          if(latest.current&&latest.current.version!==version||fresh&&latest.current)throw error;
         }
       }
       if(!current())throw Error("The conversation changed. Refresh its current check.");
@@ -99,7 +107,10 @@ export default function useConversationCommerce(thread:Conversation|null,onConve
       if(operation==="commerce/research" && !dispatched && !temporaryDispatched && error && typeof error==="object")
         Object.assign(error,{sellerResearchNotStarted:true});
       if(dispatched&&!reconciled&&current()){
-        try{await reconcile();}catch{if(current())callbacks.current.onUnavailable();}
+        try{await reconcile();}catch(unread){
+          if(neverMade(unread)){needsSync.current=null;if(error&&typeof error==="object")Object.assign(error,{sellerResearchNotStarted:true});}
+          else if(current())callbacks.current.onUnavailable();
+        }
         // The server recorded this check and only its first read-back failed. When the retry above read the chat,
         // the page is in sync: keep the result instead of discarding a recorded check. If the retry failed too, the
         // page is unavailable and nothing may continue from this result, so it still fails as before.
@@ -110,9 +121,10 @@ export default function useConversationCommerce(thread:Conversation|null,onConve
       if((error as {name?:string})?.name==="AbortError"&&!signal?.aborted)throw Error("This check could not finish. Refresh before continuing.");
       if(turnBusy(error))throw Object.assign(Error(TURN_BUSY_TEXT),{code:"logical_turn_in_progress"});
       throw error;
-    }finally{release();if(--busyCount.current===0)callbacks.current.onBusyChange?.(false);}
+    }finally{if(fresh&&making.current===fresh)making.current=null;release();if(--busyCount.current===0)callbacks.current.onBusyChange?.(false);}
   },[marketReadPreview]);
-  return Object.assign(transport,{isTemporaryComparison:()=>temporaryAllowed.current && temporaryComparison.current,invalidate:()=>{
+  // making: the chat a first check is making, for Stop. sync: a chat the page has just read, before it draws again.
+  return Object.assign(transport,{making:()=>making.current,sync:(value:Conversation)=>{latest.current=value;},isTemporaryComparison:()=>temporaryAllowed.current && temporaryComparison.current,invalidate:()=>{
     generation.current++;temporaryComparison.current=false;needsSync.current=latest.current?.id??null;
   },cancel:()=>{
     const active=latest.current;if(!active)return Promise.resolve();

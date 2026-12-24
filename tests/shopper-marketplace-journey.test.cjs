@@ -96,15 +96,16 @@ function conversationTransport(api,allow=true) {
 }
 test("a full chat opens one temporary research chain, with separate action IDs and no saved transaction",async()=>{
   const calls=[],capacity=Object.assign(Error("Saved chats are full"),{code:"workspace_retention_limit"});
-  const render=conversationTransport(async(op,body)=>{calls.push([op,body]);if(op==="chat-create")throw capacity;return {operation:op};});
+  const render=conversationTransport(async(op,body)=>{calls.push([op,body]);if(op==="chat-create"||body.conversation?.create)throw capacity;return {operation:op};});
   const transport=render(),offer="snkrdunk:1234";
   await transport("commerce/research",{card_id:card.card_id,platforms:["snkrdunk","mercari"]});
   await transport("commerce/select",{card_id:card.card_id,offer_id:offer});
   await transport("commerce/handoff",{selection_id:"chosen-listing",destination:{country:"HK"}});
-  assert.deepEqual(calls.map(([op])=>op),["chat-create","commerce/research","commerce/select","commerce/handoff"]);
+  assert.deepEqual(calls.map(([op])=>op),["commerce/research","commerce/research","commerce/select","commerce/handoff"],"the full list is found by the check itself");
+  assert.equal(calls[0][1].conversation.create,true);
   const actions=calls.slice(1).map(([,body])=>body.comparison_action);
   assert.ok(actions.every(id=>/^[a-f0-9-]{36}$/.test(id)));assert.equal(new Set(actions).size,3);
-  assert.ok(calls.every(([,body])=>!("conversation" in body)));assert.equal(transport.isTemporaryComparison(),true);
+  assert.ok(calls.slice(1).every(([,body])=>!("conversation" in body)));assert.equal(transport.isTemporaryComparison(),true);
   await assert.rejects(transport("commerce/read-certificate",{}),{code:"workspace_retention_limit"});
   transport.invalidate();assert.equal(transport.isTemporaryComparison(),false);
   await assert.rejects(transport("commerce/select",{offer_id:offer}),{code:"workspace_retention_limit"});
@@ -112,7 +113,9 @@ test("a full chat opens one temporary research chain, with separate action IDs a
 test("another chat failure, a disabled workspace or a provider error cannot replay the research request",async()=>{
   for (const [allow,code,expected] of [[false,"workspace_retention_limit",0],[true,"state_unavailable",0],[true,"workspace_retention_limit",1]]) {
     const calls=[];
-    const transport=conversationTransport(async op=>{calls.push(op);if(op==="chat-create")throw Object.assign(Error(code),{code});throw Error("market unavailable");},allow)();
+    // The chat was never made (its read says so), so nothing was asked of a marketplace.
+    const transport=conversationTransport(async(op,body)=>{if(op==="chat-get")throw Object.assign(Error("missing"),{code:"chat_not_found"});
+      if(body.conversation?.create)throw Object.assign(Error(code),{code});calls.push(op);throw Error("market unavailable");},allow)();
     await assert.rejects(transport("commerce/research",{card_id:card.card_id}),failure=>{
       assert.equal(failure.sellerResearchNotStarted===true,expected===0);return true;});
     assert.equal(calls.filter(op=>op==="commerce/research").length,expected);

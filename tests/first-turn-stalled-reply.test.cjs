@@ -15,7 +15,8 @@ function harness({getDelays=[],researchDelay=30,busyAfter=false,researchError=nu
     useEffect(fn,deps){const i=cursor++,old=cells[i];if(!old||deps.some((v,j)=>!Object.is(v,old.deps[j]))){cells[i]={deps,cleanup:old?.cleanup};effects.push(()=>{cells[i].cleanup?.();cells[i].cleanup=fn();});}},
     useCallback(fn,deps){const i=cursor++,old=cells[i];if(!old||deps.some((v,j)=>!Object.is(v,old.deps[j])))cells[i]={deps,value:fn};return cells[i].value;}
   };
-  const conv=()=>({id:'new-chat',version,title:'PSA 10',createdAt:1,updatedAt:2,expiresAt:Date.now()+60000,busy:false,messages:[],workspace});
+  let id='new-chat';
+  const conv=()=>({id,version,title:'PSA 10',createdAt:1,updatedAt:2,expiresAt:Date.now()+60000,busy:false,messages:[],workspace});
   const wait=(ms,signal)=>new Promise((resolve,reject)=>{const t=setTimeout(resolve,ms);signal?.addEventListener('abort',()=>{clearTimeout(t);reject(signal.reason||Error('aborted'));},{once:true});});
   async function api(operation,payload,signal){
     requests.push({operation,at:Date.now(),version:payload?.conversation?.version,payload});
@@ -23,7 +24,9 @@ function harness({getDelays=[],researchDelay=30,busyAfter=false,researchError=nu
     if(operation==='bootstrap')return{synthetic_demo:false};
     if(['bookmark-list','chat-list'].includes(operation))return[];
     if(operation==='bookmark-add')return{};
-    if(operation==='chat-create')return conv();
+    // The first question or seller check makes the chat, under the id the page chose.
+    const made=payload?.create?payload:payload?.conversation?.create?payload.conversation:null;
+    if(made){id=made.id;version=made.version;}
     if(operation==='chat-cancel')return{cancellation_requested:true};
     if(operation==='chat-send'&&sendError)throw sendError;
     if(operation==='chat-action'&&stallAction)return new Promise((_,rej)=>signal.addEventListener('abort',()=>rej(signal.reason),{once:true}));
@@ -71,7 +74,7 @@ test('a first message whose reply never arrives shows the recorded answer after 
   assert.ok(Date.now()-began<14500);
   assert.equal(h.value.thread.messages.at(-1).text,'Catalog answer','the answer the server recorded');
   assert.equal(h.value.error,'');assert.equal(h.value.ready,true);
-  assert.deepEqual(ops(h),['chat-create','chat-send','chat-get'],'one recovery read');
+  assert.deepEqual(ops(h),['chat-send','chat-get'],'one recovery read');
   await p;
   await h.value.send('What makes this card rare?');await h.settle(300);
   assert.equal(h.requests.filter(r=>r.operation==='chat-send').length,2,'the page is usable again');

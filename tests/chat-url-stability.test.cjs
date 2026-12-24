@@ -27,9 +27,6 @@ function harness(initialId=null,{browsingBeta=true,readOnlyOffers=false,onSend}=
     const request={operation,payload:clone(payload),signal};requests.push(request);
     if(operation==='bootstrap')return{synthetic_demo:false};
     if(operation==='bookmark-list'||operation==='chat-list')return[];
-    if(operation==='chat-create'){
-      const c=conversation('new-'+(++nextId));stored.set(c.id,c);return clone(c);
-    }
     if(operation==='chat-get'){
       if(readHold){const hold=readHold;readHold=null;await hold.promise;}
       if(signal?.aborted)throw Error('read aborted');
@@ -38,6 +35,8 @@ function harness(initialId=null,{browsingBeta=true,readOnlyOffers=false,onSend}=
     if(operation==='chat-send'){
       if(sendHold){const hold=sendHold;sendHold=null;await hold.promise;}
       if(signal?.aborted)throw Error('send aborted');
+      // A first question makes its chat, under the id the page chose.
+      if(payload.create){assert.equal(stored.has(payload.id),false);stored.set(payload.id,conversation(payload.id));}
       const previous=stored.get(payload.id);assert.equal(previous.version,payload.version);
       const current={...previous,version:previous.version+1,updatedAt:previous.updatedAt+1,
         messages:[...previous.messages,{id:'user-'+previous.version,role:'user',status:'submitted',text:payload.text,createdAt:1},assistant('reply-'+previous.version,'Recorded result for '+payload.text)]};
@@ -68,7 +67,7 @@ function harness(initialId=null,{browsingBeta=true,readOnlyOffers=false,onSend}=
     if(id==='../live/useConversationCommerce')return{__esModule:true,default:()=>()=>{throw Error('commerce must not run');}};
     if(id.startsWith('@/lib/'))return localRequire(path.resolve(__dirname,'../src/lib',id.slice('@/lib/'.length)));
     throw Error('unexpected import '+id);
-  },AbortController,Date,Set,Map,Error,URLSearchParams});
+  },AbortController,Date,Set,Map,Error,URLSearchParams,crypto:{randomUUID:()=>'new-'+(++nextId)}});
   function render(){cursor=0;dirty=false;value=moduleValue.exports.default({browsingBeta,readOnlyOffers});states.push({threadId:value.thread?.id||null,messages:clone(value.messages),ready:value.ready,restoring:value.restoringConversation});while(effects.length)effects.shift()();return value;}
   async function settle(){for(let i=0;i<20;i++){if(dirty)render();await Promise.resolve();}if(dirty)render();return value;}
   return{requests,routerNavigations,historyWrites,states,selections,render,settle,get value(){return value;},
@@ -87,7 +86,7 @@ test('first reply updates only its client address; no router request, reset or d
   h.echoHistory();await h.settle();
   assert.ok(h.states.slice(firstResult).every(s=>s.threadId==='new-1'&&s.messages.length===2&&s.ready),'self URL echo must never render welcome/empty state');
   assert.equal(h.requests.filter(r=>r.operation==='bootstrap').length,1);assert.equal(h.requests.filter(r=>r.operation==='chat-get').length,0);
-  assert.equal(h.requests.filter(r=>r.operation==='chat-create').length,1);assert.equal(h.requests.filter(r=>r.operation==='chat-send').length,1);
+  assert.equal(h.requests.filter(r=>r.operation==='chat-create').length,0,'no empty chat is made first');assert.deepEqual(h.requests.filter(r=>r.operation==='chat-send').map(r=>r.payload),[{id:'new-1',version:0,text:'pikacu card',create:true}]);
   h.dispose();
 });
 

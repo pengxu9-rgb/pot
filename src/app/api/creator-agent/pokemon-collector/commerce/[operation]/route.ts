@@ -136,7 +136,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ ope
     }
     if(transientEbay&&!history.catalogAnchor(payload.card_id))return json(400,{error:"invalid_commerce_request"});
     let checkoutBlocked = "";
-    const invoke=async(reservation?:{event_id:string;started_at?:number})=>{
+    const invoke=async(reservation?:{event_id:string;started_at?:number},unsaved?:AbortSignal)=>{
     const config = commerceConfiguration();
     let outgoing = payload;
     if(isOrder && !independentOrder){
@@ -165,7 +165,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ ope
       headers: { "Content-Type": "application/json", Authorization: "Bearer " + config.token,
         "X-Commerce-Owner": createHash("sha256").update((comparison || independentOrder ? "pokemon-shopper-comparison:" : "pokemon-commerce:") + session).digest("hex"),
         ...(reservation?{"X-Commerce-Action":reservation.event_id,"X-Commerce-Action-Started":String(reservation.started_at)}:{}) },
-      body: JSON.stringify(outgoing), signal: AbortSignal.any([req.signal, AbortSignal.timeout(operation === "research" ? 60000 : isOrder ? 41000 : 25000)]) });
+      body: JSON.stringify(outgoing), signal: AbortSignal.any([req.signal, ...(unsaved?[unsaved]:[]), AbortSignal.timeout(operation === "research" ? 60000 : isOrder ? 41000 : 25000)]) });
     const bodyReader = response.body?.getReader(); if (!bodyReader) throw Error("commerce_unavailable");
     const parts: Uint8Array[] = []; let length = 0;
     try { for (;;) { const r = await bodyReader.read(); if (r.done) break; length += r.value.length;
@@ -243,7 +243,9 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ ope
       withOwnerTurn(createHash("sha256").update("owner-local-demo:"+session).digest("hex"),work,{signal});
     const value=displayPreview?await invoke():comparison?await invoke({event_id:comparisonAction,started_at:Date.now()}):
       isOrder||localReadOnly||transientEbay?await invoke():await runCommerce({signal:req.signal,
-      begin:()=>ownerTurn(deadline=>service.chats.beginCommerce({demoSession:session},{id:conversation.id,version:conversation.version,request_id:conversation.request_id,operation,request:payload},{signal:req.signal,deadline}),req.signal),
+      // Reading listings changes nothing, so it need not wait for the save. A choice or a handoff does.
+      early:operation==="research",
+      begin:(onAccepted?:(reservation:{event_id:string;started_at?:number})=>void)=>ownerTurn(deadline=>service.chats.beginCommerce({demoSession:session},{id:conversation.id,version:conversation.version,request_id:conversation.request_id,operation,request:payload,...(conversation.create?{create:true}:{})},{signal:req.signal,deadline,...(onAccepted?{onAccepted}:{})}),req.signal),
       finish:(reservation:{event_id:string},result:{response?:Record<string,unknown>;error?:string})=>{
         let budgetBinding:unknown;
         if (result.response && Object.hasOwn(result.response,"sandbox_order_review")) {
