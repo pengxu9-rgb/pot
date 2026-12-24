@@ -12,6 +12,7 @@ export default function useShopifyCatalog({enabled,transport=pokemonApi}:{enable
  const [readState,setReadState]=useState<ReadState>("never"),[hidden,setHidden]=useState(isHidden);
  const displayed=useRef<Research|null>(null),flight=useRef<AbortController|null>(null),generation=useRef(0),running=useRef(false),anchor=useRef<{card_id:string;query:string}|null>(null);
  const active=useRef(enabled);active.current=enabled;
+ const checks=useRef(0);
  // Only scalar feedback, a row count and measured height survive a release.
  const blockHeight=useRef(0);
  const shown=useRef(0),inflight=useRef(0),releasedRef=useRef<ShopifyRelease|null>(null);
@@ -43,6 +44,7 @@ export default function useShopifyCatalog({enabled,transport=pokemonApi}:{enable
   // "Find other stores" replaces the whole list, so it still needs a current row. A re-read of one exact variant may start from a stale row.
   if(offer&&productRead&&!(Date.parse(offer.fresh_until||"")>Date.now()))return;
   const merge=!!offer&&!productRead,prior=merge?displayed.current:null;
+  checks.current++;
   const mine=++generation.current,c=new AbortController();flight.current=c;running.current=true;setPending(true);setReadState("reading");setError("");setNotice("");
   // Refreshing the same search keeps its prices visible until the replacement arrives.
   const sameList=!productRead&&displayed.current?.card_id===card_id&&anchor.current?.query===query;
@@ -76,6 +78,14 @@ export default function useShopifyCatalog({enabled,transport=pokemonApi}:{enable
    }
   }finally{if(mine===generation.current){flight.current=null;inflight.current=0;running.current=false;setPending(false);}}
  }
+ // Pot's exact read of a listing on screen (a choice, a recheck, a confirmed change) is the newest it knows: the row
+ // shows it. Before, a confirmed new price sat beside a price box and a checkout button with the old one
+ // (review 2026-12-24).
+ const adopt=useCallback((offer:Offer)=>{
+  const list=displayed.current,e=offer.shopify_catalog,at=Date.parse(offer.observed_at);if(!list||!e||list.card_id!==offer.card_id)return;
+  const same=(o:Offer)=>o.offer_id===offer.offer_id&&o.shopify_catalog?.product_id===e.product_id&&o.shopify_catalog?.merchant_id===e.merchant_id&&o.shopify_catalog?.variant_id===e.variant_id;
+  if(list.offers.some(o=>o!==offer&&same(o)&&!(Date.parse(o.observed_at)>at)))show({...list,offers:list.offers.map(o=>same(o)?offer:o)});
+ },[]); // eslint-disable-line react-hooks/exhaustive-deps
  function product(offer:Offer){const a=anchor.current;if(a&&!running.current&&offer.card_id===a.card_id)void check(a.card_id,a.query,offer,true);}
  function detail(offer:Offer){const a=anchor.current;if(a&&!running.current&&offer.card_id===a.card_id)void check(a.card_id,a.query,offer);}
  useEffect(()=>{active.current=enabled;return()=>{active.current=false;generation.current++;flight.current?.abort();displayed.current=null;anchor.current=null;shown.current=0;inflight.current=0;releasedRef.current=null;blockHeight.current=0;running.current=false;};},[enabled]);
@@ -110,5 +120,7 @@ export default function useShopifyCatalog({enabled,transport=pokemonApi}:{enable
    window.removeEventListener("pageshow",resumePage);
   };
  },[reset]);
- return {research,released,pending,error,notice,readState,hidden,running,blockHeight,reset,release,check,detail,product,tick};
+ // The card the last check was for, also after its rows were released, and how many checks were started.
+ const readFor=useCallback(()=>anchor.current?.card_id??null,[]),started=useCallback(()=>checks.current,[]);
+ return {research,released,pending,error,notice,readState,hidden,running,blockHeight,reset,release,check,adopt,readFor,started,detail,product,tick};
 }

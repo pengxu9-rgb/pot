@@ -94,7 +94,8 @@ export const BETA_LIMIT_UNAVAILABLE_TEXT = "Pot couldn’t check its usage limit
 function waitText(seconds: number) {
   return seconds < 90 ? `in about ${seconds} seconds` : seconds < 5400 ? `in about ${Math.ceil(seconds / 60)} minutes` : `in about ${Math.round(seconds / 3600)} hours`;
 }
-export function choiceError(failure: unknown) {
+// saved: whether the listing asked about is the saved one. A first ask Shopify refused saved nothing.
+export function choiceError(failure: unknown, saved = true) {
   const {code, retryAfter} = (failure || {}) as {code?: unknown; retryAfter?: unknown};
   if (typeof code === "string" && Object.hasOwn(CHOICE_ERROR_TEXT, code)) return CHOICE_ERROR_TEXT[code];
   if (code === "beta_limit_unavailable") return BETA_LIMIT_UNAVAILABLE_TEXT;
@@ -111,7 +112,8 @@ export function choiceError(failure: unknown) {
   if (code !== "shopify_rate_limited") return UNKNOWN_CHOICE_ERROR;
   const wait = Number.isSafeInteger(retryAfter) && (retryAfter as number) > 0 && (retryAfter as number) <= 3600 ? retryAfter as number : 0;
   const when = !wait ? "in a minute" : waitText(wait);
-  return `Shopify is limiting listing checks right now. Your choice is saved; reopen it and check again ${when}.`;
+  return saved ? `Shopify is limiting listing checks right now. Your choice is saved; reopen it and check again ${when}.` :
+    `Shopify is limiting listing checks right now. Ask for this listing again ${when}.`;
 }
 
 // Opening a card's offers starts a price check, and the server refuses to read the saved choice while a check runs
@@ -246,7 +248,7 @@ export default function useShopifyChoice({enabled, conversationId, cardId, offer
         if (!readLater(ctx.conversationId!)) showError(STILL_BUSY_TEXT);
         return;
       }
-      showError(choiceError(failure), (failure as {code?: unknown})?.code);
+      showError(choiceError(failure, action !== "select"), (failure as {code?: unknown})?.code);
     } finally {
       if (mine === generation.current) {running.current = ""; selecting.current = ""; setPending(""); flight.current = null;}
     }

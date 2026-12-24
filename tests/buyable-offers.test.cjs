@@ -162,7 +162,7 @@ function actions(h) {
 
 test("an offer with a link opens the checkout itself; Orders keeps the listing's page", () => {
   const left = [], offer = offerWith(`${SELLER}/cart/1:1?_gsid=x`), h = opened(offer, {onOutside: (o, platform, url) => left.push([o.offer_id, platform, url])}), page = text(h.html);
-  assert.match(page, /Check out on the store ↗ Opens the store’s own checkout with one of this item\. Check there that it ships to you\./);
+  assert.match(page, /Check out on the store ↗ Opens the store’s own checkout with one of this item\. Check there that it ships to Hong Kong: Pot only looks for stores that ship to the United States\./);
   assert.ok(h.html.includes(`href="${offer.shopify_catalog.checkout_url}"`)); assert.doesNotMatch(page, /Continue to store checkout|Buying options/);
   assert.equal((page.match(/See listing/g) || []).length, 1); assert.doesNotMatch(page, /View on the store/, "one way to buy, and the listing under its title");
   const [link, ...more] = actions(h); assert.equal(more.length, 0);
@@ -183,7 +183,7 @@ test("the saved listing's panel shows once: folded above the list, and never on 
   const list = component("CardHub.tsx", {...HUB, offers: [offer], savedChoice: saved});
   assert.equal(list.html.split(saved).length - 1, 1); assert.match(list.html, /<details[^>]*><summary>Your saved Shopify listing<\/summary>SAVED-PANEL/); assert.doesNotMatch(list.html, /<details[^>]*open[^>]*><summary>Your saved/);
   assert.doesNotMatch(opened(offer, {savedChoice: saved}).html, /SAVED-PANEL/);
-  assert.match(component("CardHub.tsx", {...HUB, offers: [], savedChoice: saved}).html, /<details[^>]*open=""[^>]*><summary>Your saved/, "with no offers it is what there is to see");
+  assert.match(component("CardHub.tsx", {...HUB, offers: [], savedChoice: saved, savedOpen: true}).html, /<details[^>]*open=""[^>]*><summary>Your saved/, "open for a shopper who came to review it");
 });
 
 const CHAT = "11111111-1111-4111-8111-111111111111";

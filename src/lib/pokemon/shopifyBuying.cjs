@@ -134,9 +134,12 @@ function validateResponse(value){
 // itself discloses. The other facts are in the listing's details. Live 2026-12-16: six warnings, most of them true of
 // every Shopify listing, hid the ones that weren't.
 function cautions(offer){
- const own=offer?.shopify_catalog?.stock_photo_disclosed?'The store says its photos are stock photos, not this card.':
-  offer?.shopify_catalog?.certificate_varies?'The store says the certificate number may differ.':
-  offer?.grade?.review_required?'The seller’s grade wording is unclear.':null;
+ const own=disclosures(offer)[0]||(offer?.grade?.review_required?'The seller’s grade wording is unclear.':null);
  return ['Pot hasn’t verified this card. Check its version, grade and photos on the listing.',...(own?[own]:[])];
 }
-module.exports={cautions,BUYING_ACTIONS,SCHEMA,AUTHORITY_MS,BNS_ENTRIES,uuid,digest,integer,timestamp,cardId,exact,validateRequest,semanticOffer,fingerprint,eligibleOffer,validateReference,validateResponse,validateBns,warnings};
+// What the store itself says about this listing that a shopper would want to know before paying.
+function disclosures(offer){
+ const e=offer?.shopify_catalog;
+ return [e?.stock_photo_disclosed&&'The store says its photos are stock photos, not this card.',e?.certificate_varies&&'The store says the certificate number may differ.'].filter(Boolean);
+}
+module.exports={cautions,disclosures,BUYING_ACTIONS,SCHEMA,AUTHORITY_MS,BNS_ENTRIES,uuid,digest,integer,timestamp,cardId,exact,validateRequest,semanticOffer,fingerprint,eligibleOffer,validateReference,validateResponse,validateBns,warnings};

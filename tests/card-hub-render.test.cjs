@@ -182,13 +182,9 @@ test("the pin icon stays inside its sentence", () => {
   assert.match(css, /\.fine>svg\{display:inline-block;/);
 });
 
-test("reopening the hub for the same card reads Shopify again when closing cleared it; Stop sits with the composer", () => {
+// That the hub opened again reads Shopify again is a shopper's journey in offer-screen.test.cjs.
+test("Stop sits with the composer", () => {
   const fs = require("node:fs"), path = require("node:path");
-  const agent = fs.readFileSync(path.resolve(__dirname, "../src/components/creator/pokemon/shopper/MobileAgent.tsx"), "utf8");
-  const reopen = /function reopenCompare\(\)\{[\s\S]*?\n  \}/.exec(agent)?.[0] || "";
-  assert.match(reopen, /a\.setSheet\("compare"\)/);
-  assert.match(reopen, /a\.shopify\.released\?\.reason==="closed"[^;]*readShopifyAgain\(\)/);
-  assert.ok(agent.includes('onClick={()=>sameAnchor?reopenCompare():void researchSellerListings(card)}'));
   const dock = fs.readFileSync(path.resolve(__dirname, "../src/components/creator/pokemon/shopper/PrivateWorkspace.module.css"), "utf8");
   assert.match(dock, /\.dock>\.tool \{ display: flex; width: min\(100%, 710px\); margin-inline: auto; \}/);
 });
