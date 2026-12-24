@@ -126,9 +126,11 @@ export const STILL_BUSY_TEXT = "Your saved Shopify choice can be reopened once t
 export const CHOOSE_UNAVAILABLE_TEXT = "Shopify doesn’t report this listing as available, so Pot won’t choose it. Refresh offers to check again.";
 export const CHOOSE_BUSY_TEXT = "Your saved choice is still being checked. Try again in a moment.";
 
-export default function useShopifyChoice({enabled, conversationId, cardId, offers = [], requestedGrade = "", certificateResults = {}, transport = pokemonApi}: {
+export default function useShopifyChoice({enabled, conversationId, madeHere, cardId, offers = [], requestedGrade = "", certificateResults = {}, transport = pokemonApi}: {
   enabled: boolean;
   conversationId?: string;
+  // The chat this page made last: nothing can be saved in it yet.
+  madeHere?: string | null;
   cardId?: string;
   offers?: Offer[];
   requestedGrade?: string;
@@ -158,8 +160,9 @@ export default function useShopifyChoice({enabled, conversationId, cardId, offer
   // have moved the saved choice's version on: the server reserves, then finishes or withdraws, whatever the page does.
   // The next action reads the saved choice first, so it carries the server's version (review 2026-12-11: after a
   // stopped check the next action said "Your choice changed in another tab", and a quick second choose could save the
-  // first listing).
-  const outOfStep = useRef(false);
+  // first listing). The same until the saved choice of a chat has been read: the page doesn't wait for that read, so a
+  // listing can be chosen before it is in.
+  const outOfStep = useRef(false), skipped = useRef<string | null>(null);
   function abortFlight() {
     // Only a request on the wire can have reached the server; choose() holds "select" while it fingerprints.
     if (running.current && running.current !== "current" && flight.current && !flight.current.signal.aborted) outOfStep.current = true;
@@ -346,7 +349,9 @@ export default function useShopifyChoice({enabled, conversationId, cardId, offer
   useEffect(() => {
     release(); show(EMPTY); setHidden(document.visibilityState === "hidden");
     stopBusyRetry(); busyTries.current = 0; outOfStep.current = false;
-    if (enabled && conversationId) void request("current");
+    // Once per chat: a choice made in it since must come back when the page is ready again after Stop.
+    if (enabled && conversationId && conversationId === madeHere && skipped.current !== conversationId) skipped.current = conversationId;
+    else if (enabled && conversationId) {outOfStep.current = true; void request("current");}
     return () => {generation.current++; stopBusyRetry(); flight.current?.abort(); running.current = ""; current.current = EMPTY;};
   }, [enabled, conversationId]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {if (seenCard.current !== cardId) {seenCard.current = cardId; release();}}, [cardId, release]);
@@ -362,7 +367,8 @@ export default function useShopifyChoice({enabled, conversationId, cardId, offer
     return () => clearTimeout(timer);
   }, [result, release]);
 
-  return {result, pending, error, errorSettled: !!error && settled, errorAction: about.current.action, errorListing: about.current.variant, notice, hidden, choose, release, guard, setAside: setAsideFor(result, requestedGrade, seen.current, offers, certificateResults),
+  // working: a choice is being made or checked. Reading what was saved earlier is not that: nobody has to wait for it.
+  return {result, pending, working: !!pending && pending !== "current", error, errorSettled: !!error && settled, errorAction: about.current.action, errorListing: about.current.variant, notice, hidden, choose, release, guard, setAside: setAsideFor(result, requestedGrade, seen.current, offers, certificateResults),
     offerKnown: !!offerFor(result, seen.current, offers),
     // The listing as Pot knows it now (offerFor): what the filters judge, by the same rule as the buying checks; and
     // where it comes from. Only a remembered read is worth reading again from the panel: a search row isn't Pot's

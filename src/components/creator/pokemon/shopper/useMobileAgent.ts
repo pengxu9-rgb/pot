@@ -38,7 +38,7 @@ export default function useMobileAgent({selectedMarketSources,customGradeFilter,
     [sending,setSending]=useState<{text:string;after:number}|null>(null),
     [watchIntent,setWatchIntent]=useState<{cardId:string;add:boolean}|null>(null);
   const generation=useRef(0),refreshRead=useRef(0),flight=useRef<AbortController|null>(null),running=useRef(false),savedGradeSeen=useRef(""),lastLanguage=useRef("unknown"),researchUrlContext=useRef<{cardId:string;urls:string[]}|null>(null),threadRef=useRef(thread);threadRef.current=thread;
-  const transportRunning=useRef(false);
+  const transportRunning=useRef(false),madeHere=useRef<string|null>(null); // the chat this page made last (useShopifyChoice)
   // Questions the page answered itself from the catalog search. What they asked for (grade, price limit, card language,
   // printing words) holds on the page, and the next question, note, action or seller check carries them into the chat
   // (`lookups`, conversations.cjs). A chat is made by the first of those, never for this alone. The chat says which it has
@@ -82,7 +82,7 @@ export default function useMobileAgent({selectedMarketSources,customGradeFilter,
     if(p.destination)flow.setCountry(p.destination);
   }
   function adopt(value:Conversation,syncGrade=false){
-    const old=threadRef.current;
+    const old=threadRef.current;if(!old)madeHere.current=value.id;
     if(lastLanguage.current!=="unknown")
       lastLanguage.current=languageAfterRefresh(lastLanguage.current,old?.messages,value.messages);
     threadRef.current=value;setThread(value);transport.sync?.(value);
@@ -557,6 +557,6 @@ export default function useMobileAgent({selectedMarketSources,customGradeFilter,
   const gradeBrief=typedGradeShown===null?(thread?.workspace?gradePreference||"Any grade":"Your brief")
     : typedGradeShown?`PSA ${typedGradeShown} · this chat`:"Any grade · this chat";
   // personalApi: the owner-state API, for panels that read and save the shopper's own records (Watchlist targets).
-  return {bookmarksLoaded,personalApi:api,readQuotePreview,notice,localTurn,sending,watchIntent,selectedSources,requestedMarkets,temporaryComparison:transport.isTemporaryComparison?.()===true,gradedOfferSearch,gradeBrief,typedGrade:typedGradeShown??"",typedBudget,ready,restoringConversation,error:error||flow.error,pending:pending||flow.pending||(shopify.pending?"shopify":"")||(transportPending?"commerce":"")||(psaPending?"psa":""),thread,history,bookmarks,bookmarkUnverified,messages,cards,draft,card,sheet,restoredResearchAnchor,certificate,certificateOfferId,openCertificate,certificateEvidenceOffer,openCertificateEvidence,useCertificateNumber,budget,budgetCurrency,gradePreference,compareIds,feedback,latestCatalogMessage,flow,shopify,soldReference,
+  return {madeHere:madeHere.current,bookmarksLoaded,personalApi:api,readQuotePreview,notice,localTurn,sending,watchIntent,selectedSources,requestedMarkets,temporaryComparison:transport.isTemporaryComparison?.()===true,gradedOfferSearch,gradeBrief,typedGrade:typedGradeShown??"",typedBudget,ready,restoringConversation,error:error||flow.error,pending:pending||flow.pending||(shopify.pending?"shopify":"")||(transportPending?"commerce":"")||(psaPending?"psa":""),thread,history,bookmarks,bookmarkUnverified,messages,cards,draft,card,sheet,restoredResearchAnchor,certificate,certificateOfferId,openCertificate,certificateEvidenceOffer,openCertificateEvidence,useCertificateNumber,budget,budgetCurrency,gradePreference,compareIds,feedback,latestCatalogMessage,flow,shopify,soldReference,
     transport,setPsaPending,setSheet,setError,setCertificate,send,searchCatalog,researchCard,researchPsa10,historicalResearch,prepareHandoff,saveCard,updatePreferences,newChat,resume,toggleCompare,catalogAction,refreshConversation,stop};
 }
