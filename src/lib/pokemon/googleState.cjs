@@ -645,8 +645,8 @@ function createDurableState({
     // List reads can run together (stateRequestAdmission), so several may fall back at once: one read's locked run
     // makes the others' snapshots fail. Their locked runs on this instance go one after another, so none fails
     // "logical_turn_in_progress" on another, and a read whose attempt a locked run overlapped tries lease-free once
-    // more before taking the lease (that run was often the only reason it fell back). Locked operations that skip admission (cancel, Shopify
-    // choices, commerce begin/finish) still fail "logical_turn_in_progress" while one of these runs, as before.
+    // more before taking the lease (that run was often the only reason it fell back). Shopify choice steps and commerce
+    // begin/finish wait in the same admission line (withOwnerTurn); only cancel skips it.
     const previous = lockedReads.get(owner);
     const mine = (async () => {
       if (previous) await waitTurn(previous, signal, deadline);

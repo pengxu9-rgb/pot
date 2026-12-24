@@ -12,10 +12,13 @@ test('checkout accepts only the source exact-variant single-unit merchant cart l
  for(const u of [root+'/cart/90071992547409931235:1',root+'/cart/90071992547409931234:2',root+'/cart/90071992547409931234:1,2:1',root+'/products/card',root+'/cart/90071992547409931234:1?return_to=https://other.example.org',root+'/cart/90071992547409931234:1?checkout&checkout','https://other.example.org/cart/90071992547409931234:1',root+'/admin',root+'/cart/90071992547409931234%3A1',url+'#other',url+'?discount=changed'])assert.equal(merchantCheckoutUrl(u,root,id),null,u);
 });
 function current(){const p=product({id:'90071992547409931234'}),v=p.variants[0];Object.assign(v,{checkout_url:root+'/cart/90071992547409931234:1',eligible:{native_checkout:true},requires:{selling_plan:false,components:false}});return normalizeCatalog({products:[p]},card,{now}).offers[0];}
-test('normalizer preserves a qualified source checkout but no subscription/bundle/unknown checkout fallback',()=>{
+test('normalizer preserves a source checkout, and none for a subscription, a bundle or a missing link',()=>{
  const offer=current();assert.equal(offer.shopify_catalog.checkout_url,root+'/cart/90071992547409931234:1');validateShopifyEvidence(offer);
- const p=product();p.variants[0].checkout_url=root+'/cart/1:1';assert.equal(normalizeCatalog({products:[p]},card,{now}).offers[0].shopify_catalog.checkout_url,null);
- for(const requires of [{selling_plan:true,components:false},{selling_plan:false,components:true},{}]){Object.assign(p.variants[0],{eligible:{native_checkout:true},requires});assert.equal(normalizeCatalog({products:[p]},card,{now}).offers[0].shopify_catalog.checkout_url,null);}
+ const p=product(),link=()=>normalizeCatalog({products:[p]},card,{now}).offers[0].shopify_catalog.checkout_url;
+ // native_checkout is about checkout without a redirect, and an absent requirement is no requirement.
+ for(const changes of [{eligible:{native_checkout:false}},{eligible:undefined},{requires:{}},{requires:undefined}]){Object.assign(p.variants[0],{checkout_url:root+'/cart/1:1'},changes);assert.equal(link(),root+'/cart/1:1',JSON.stringify(changes));}
+ for(const requires of [{selling_plan:true,components:false},{selling_plan:false,components:true}]){p.variants[0].requires=requires;assert.equal(link(),null);}
+ p.variants[0].requires={};for(const missing of [undefined,null,''])  {p.variants[0].checkout_url=missing;assert.equal(link(),null);}
  const bad=structuredClone(offer);bad.shopify_catalog.checkout_url=root+'/cart/2:1';assert.throws(()=>validateShopifyEvidence(bad));
  const legacy=structuredClone(offer);delete legacy.shopify_catalog.checkout_url;validateShopifyEvidence(legacy);
 });

@@ -105,4 +105,21 @@ function withStateRequestAdmission(owner, operation, signal, deadline, options) 
     globalThis[key] || (globalThis[key] = createStateRequestAdmission());
   return admission.run(owner, operation, signal, deadline, options);
 }
-module.exports = { createStateRequestAdmission, withStateRequestAdmission, SHARED_OPERATIONS };
+// The short owner-state writes that run outside the chat route: a price check's begin and finish, and each step of a
+// saved Shopify choice. They wait in the same line as the chat's own requests. Live 2026-12-16: a new chat's price
+// check and its saved-choice read arrived together, and the check was refused ("A turn is still running") although
+// the read ahead of it took a fraction of a second. A write that never got its turn says so with the same code as
+// before; the work itself runs at most once.
+async function withOwnerTurn(owner, operation, signal, deadline) {
+  let started = false;
+  try {
+    return await withStateRequestAdmission(owner, () => {
+      started = true;
+      return operation();
+    }, signal, deadline);
+  } catch (error) {
+    if (!started && error?.code === "state_timeout") throw fail("logical_turn_in_progress");
+    throw error;
+  }
+}
+module.exports = { createStateRequestAdmission, withStateRequestAdmission, withOwnerTurn, SHARED_OPERATIONS };

@@ -14,7 +14,7 @@ const internalNames=['beginCommerce','finishCommerce','withLocalFixture','putCat
 // Execute the actual TS handlers. Only session/IO/framework dependencies are
 // substituted; route dispatch, body parsing and contract validation stay real.
 function routeHarness(commerce=false){
- const calls={runtime:0,body:0,begin:[],finish:[],fetch:[],events:[]};
+ const calls={runtime:0,body:0,begin:[],finish:[],fetch:[],events:[],turns:[]};
  const service={directory:'/synthetic-unused-directory',chats:{
   async beginCommerce(ctx,payload){calls.begin.push({ctx,payload});return {event_id:REQUEST_ID,version:1,started_at:1};},
   async finishCommerce(ctx,payload){calls.finish.push({ctx,payload});return {event_id:REQUEST_ID,version:2,accepted:true};},
@@ -27,7 +27,7 @@ function routeHarness(commerce=false){
   '@/lib/pokemon/demoRuntime':{demoCookieName:()=> 'synthetic-cookie',requestAllowed:()=>true,validDemoSession:async()=>true,
    demoRuntime:()=>{calls.runtime++;return service;},recordDemoEvent:async event=>{calls.events.push(event);},
    createDemoSession:async()=>{throw Error('unexpected session creation');}},
-  '@/lib/pokemon/stateRequestAdmission.cjs':{withStateRequestAdmission:()=>{throw Error('unexpected public dispatch');}},
+  '@/lib/pokemon/stateRequestAdmission.cjs':{withStateRequestAdmission:()=>{throw Error('unexpected public dispatch');},withOwnerTurn:async(owner,work)=>{calls.turns.push(owner);return work();}},
   '@/lib/pokemon/sourceFamilyAdvisory.cjs':{withFamilyOperation:()=>{throw Error('unexpected public dispatch');}},
   '@/lib/pokemon/liveCatalog.cjs':{liveCatalog:()=>{throw Error('unexpected catalog call');}},
   '@/lib/pokemon/requestBudgets.cjs':require('../src/lib/pokemon/requestBudgets.cjs'),

@@ -94,6 +94,9 @@
 .shipTo strong{font-size:14px;font-weight:500}
 .shipTo button{min-height:44px;border:0;background:transparent;color:var(--pot-accent);font-family:inherit;font-weight:600;font-size:13px;line-height:1;cursor:pointer;padding:0 0 0 12px}
 .priceBox{border-radius:var(--pot-radius);border:1px solid var(--pot-line);background:var(--pot-panel);padding:14px;display:flex;flex-direction:column;gap:10px}
+/* What can be bought from here, under the headline: plain text, a little stronger than the notes around it. */
+.buyLine{margin:-6px 0 0;font-size:13px;line-height:1.45;color:var(--pot-text)}
+.ask{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding-top:12px;border-top:1px solid var(--pot-line-soft)}
 .priceLabel{font-size:12px;color:var(--pot-muted)}
 .priceBig{font:600 28px/1.1 var(--pot-mono);letter-spacing:-.02em}
 /* Other checks' summaries (eBay US title matches) under the headline; empty until they report. */

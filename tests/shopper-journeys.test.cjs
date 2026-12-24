@@ -36,7 +36,7 @@ test("walkthroughs 7–9: a budget typed in chat, the alt art first, and a hub t
     assert.match(hub, /Other printings and grades · 2/);
     assert.doesNotMatch(hub, /\$329\.99|\$450\.00/, "other printings stay folded");
     // Walkthrough 9: an over-budget copy that names no grade says both.
-    assert.match(hub, /\$1,899\.00Check the language, set, finish and edition · the seller’s text names no gradeStore checkoutOver budget/);
+    assert.match(hub, /\$1,899\.00Check the language, set, finish and edition · the seller’s text names no gradeStore checkout ↗Over budget/);
     // Journey harness, 2026-12-09: the platform list counts the Shopify rows the hub shows.
     assert.match(page.text, /Shopify stores5 listings(?! ·)/);
     assert.doesNotMatch(page.text, /0 shown/);

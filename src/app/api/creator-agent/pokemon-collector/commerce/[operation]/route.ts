@@ -4,6 +4,7 @@ import { demoRuntime, demoCookieName, validDemoSession, requestAllowed } from "@
 const { commerceConfiguration, validateCommerceRequest, validateCommerceResponse, validateCommerceMode,publicReadOperationAllowed } = require("@/lib/pokemon/commerceContract.cjs");
 const history=require("@/lib/pokemon/commerceHistory.cjs");
 const {runCommerce}=require("@/lib/pokemon/commerceRun.cjs");
+const {withOwnerTurn}=require("@/lib/pokemon/stateRequestAdmission.cjs");
 const {manualResearchEnabled,syntheticEnabled}=require("@/lib/pokemon/syntheticDemo.cjs");
 const {betaScope,principalSession}=require("@/lib/pokemon/betaScope.cjs");
 const {orderOperation, reviewToken, validRecipient, validOrderRequest, validOrderResult}=require("@/lib/pokemon/sandboxOrderContract.cjs");
@@ -236,18 +237,24 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ ope
     // without a durable pending marker or an offer in conversation history.
     // The sidecar admits this action to its shared ledger and owns the short-lived
     // offer/selection. No conversation, reusable order authorization or new chat slot is needed.
+    // Begin and finish wait their turn behind this owner's other state requests; the provider work between them holds
+    // nothing up.
+    const ownerTurn=(work:(deadline:number)=>Promise<unknown>,signal?:AbortSignal)=>{
+      const deadline=Date.now()+8000;
+      return withOwnerTurn(createHash("sha256").update("owner-local-demo:"+session).digest("hex"),()=>work(deadline),signal,deadline);
+    };
     const value=displayPreview?await invoke():comparison?await invoke({event_id:comparisonAction,started_at:Date.now()}):
       isOrder||localReadOnly||transientEbay?await invoke():await runCommerce({signal:req.signal,
-      begin:()=>service.chats.beginCommerce({demoSession:session},{id:conversation.id,version:conversation.version,request_id:conversation.request_id,operation,request:payload},{signal:req.signal,deadline:Date.now()+8000}),
+      begin:()=>ownerTurn(deadline=>service.chats.beginCommerce({demoSession:session},{id:conversation.id,version:conversation.version,request_id:conversation.request_id,operation,request:payload},{signal:req.signal,deadline}),req.signal),
       finish:(reservation:{event_id:string},result:{response?:Record<string,unknown>;error?:string})=>{
-        let budgetBinding;
+        let budgetBinding:unknown;
         if (result.response && Object.hasOwn(result.response,"sandbox_order_review")) {
           budgetBinding=require("@/lib/pokemon/shopperOrderBudget.cjs").reviewBinding(result.response);
           result={...result,response:{...result.response}};
           delete result.response!.sandbox_order_review;
           delete result.response!.sandbox_order_recipient;
         }
-        return service.chats.finishCommerce({demoSession:session},{id:conversation.id,event_id:reservation.event_id,operation,request:payload,...result,...(budgetBinding?{budgetBinding}:{})},{signal:AbortSignal.timeout(8000),deadline:Date.now()+8000});},invoke});
+        return ownerTurn(deadline=>service.chats.finishCommerce({demoSession:session},{id:conversation.id,event_id:reservation.event_id,operation,request:payload,...result,...(budgetBinding?{budgetBinding}:{})},{signal:AbortSignal.timeout(Math.max(1,deadline-Date.now())),deadline}));},invoke});
     const result = json(200,value);
     if (checkoutBlocked) result.headers.set("X-Pot-Checkout-Blocked",checkoutBlocked);
     return result;

@@ -73,7 +73,7 @@ test("when the user's filters hide every offer the hub says so and offers to sho
   let shown = 0;
   const h = harness("CardHub.tsx", {identity: null, offers: [], cardId, clock, requestedPsaGrade: "", gradeLabel: "Your filter",
     shipToLabel: "Hong Kong", budget: null, budgetLabel: "Not set", watching: false, onWatch() {}, onEditTerms() {},
-    quotable: () => false, storeCheckout: true, onQuote() {}, onStoreCheckout() {}, busy: false, onRefresh() {},
+    quotable: () => false, storeCheckout: true, onQuote() {}, onAskForwarder() {}, busy: false, onRefresh() {},
     filterHidden: 21, onShowAll: () => shown++});
   const page = h.html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
   assert.match(page, /Your filters hide all 21 offers\./);
@@ -83,7 +83,7 @@ test("when the user's filters hide every offer the hub says so and offers to sho
   assert.equal(shown, 1);
   const empty = harness("CardHub.tsx", {identity: null, offers: [], cardId, clock, requestedPsaGrade: "10", gradeLabel: "PSA 10",
     shipToLabel: "Hong Kong", budget: null, budgetLabel: "Not set", watching: false, onWatch() {}, onEditTerms() {},
-    quotable: () => false, storeCheckout: true, onQuote() {}, onStoreCheckout() {}, busy: false, onRefresh() {}});
+    quotable: () => false, storeCheckout: true, onQuote() {}, onAskForwarder() {}, busy: false, onRefresh() {}});
   assert.match(empty.html, /No offers yet for this card/, "an empty check still says so");
   // That the page passes the hidden count and Show all through is walked in tests/shopper-journeys.test.cjs (walkthrough 6).
   void listing;

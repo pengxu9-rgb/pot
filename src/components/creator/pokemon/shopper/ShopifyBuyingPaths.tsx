@@ -6,6 +6,7 @@ import s from "./ShopifyBuyingPaths.module.css";
 const {money} = require("@/lib/pokemon/mobileAgent.cjs");
 const {absoluteTime: time} = require("@/lib/pokemon/displayTime.cjs");
 const {rowLine} = require("@/lib/pokemon/offerRowText.cjs");
+const {cautions} = require("@/lib/pokemon/shopifyBuying.cjs");
 
 // Why a saved listing doesn't continue here (see choicePanelView), and what the shopper can do about it.
 const SET_ASIDE_TEXT = {
@@ -27,7 +28,7 @@ function setAsideText(reason: keyof typeof SET_ASIDE_TEXT, expired: boolean, sav
   return (expired ? EXPIRED_SET_ASIDE_TEXT : SET_ASIDE_TEXT)[reason];
 }
 
-export default function ShopifyBuyingPaths({controller, disabled = false, filteredOut = null, savedCard = null, refreshable = false, justRead = false}: {
+export default function ShopifyBuyingPaths({controller, disabled = false, filteredOut = null, savedCard = null, refreshable = false, justRead = false, listing = null, onAskAgain}: {
   controller: ShopifyChoiceController;
   disabled?: boolean;
   // Why the saved listing doesn't fit what the shopper is looking at (see choicePanelView): no buying path shows.
@@ -38,6 +39,11 @@ export default function ShopifyBuyingPaths({controller, disabled = false, filter
   refreshable?: boolean;
   // With refreshable: Pot read it just now and it is still outside them, so Refresh waits until that read is released.
   justRead?: boolean;
+  // Inside an open offer (its Shopify variant id): only the Buy&Ship request for that listing shows. The offer already
+  // shows the title, photos, price and store link. Live 2026-12-16: the whole panel sat on top of the open offer.
+  listing?: string | null;
+  // With listing: ask for this listing again after Pot declined or couldn't read it.
+  onAskAgain?: () => void;
 }) {
   const {result, pending, error, hidden} = controller;
   // Hand-made controllers in older callers carry no assessment: treat that as not set aside.
@@ -88,35 +94,19 @@ export default function ShopifyBuyingPaths({controller, disabled = false, filter
     catch {setCopyStatus("Couldn’t copy. You can find the listing references above.");}
   }
 
+  // The store's checkout is offered only where Shopify gave a link for this listing, as Pot last knew it.
+  const storeLink = !!(offer || controller.lastRead)?.shopify_catalog?.checkout_url;
   if (!choice && !pending && !error && !result.busy) return null;
-  return <section ref={panel} className={s.panel} aria-label="Selected Shopify buying paths" aria-busy={!!pending}>
-    <header className={s.header}><div><span className={s.eyebrow}>SHOPIFY</span><h3 ref={heading} tabIndex={-1}>Buying options</h3></div>
-      {choice && <button type="button" className={s.textButton} disabled={busy} onClick={controller.clear}>Clear choice</button>}
-    </header>
-    {/* A set-aside listing doesn't continue: only why, its progress, messages and Clear choice show. */}
-    {filteredOut && choice && <p role="status">{setAsideText(filteredOut, expired, savedCard)}</p>}
-    {/* Its price or title may have changed back since Pot read it: offer to read it again (review 2026-12-11, verlog1). */}
-    {filteredOut === "filters" && refreshable && choice && !expired && <div className={s.recheck}><p>{justRead ? "Pot read this listing just now, and it’s still outside your filters. You can read it again in a minute." : "The listing may have changed since Pot last read it."}</p>
-      <button type="button" disabled={busy || justRead} onClick={controller.recheck}>Refresh this listing</button></div>}
-    <p className={s.warning}>Card version, grade, certificate and authenticity still need checking.</p>
-    {!!result.warnings?.length && <ul className={s.warning}>{result.warnings.map(warning => <li key={warning}>{warning}</li>)}</ul>}
-    {pending && <p role="status">{pending === "current" ? "Opening your saved listing…" : pending === "select" ? "Checking the listing you chose…" : "Checking your listing…"}</p>}
-    {result.busy && !pending && <p role="status">Your last check is still finishing. <button type="button" className={s.textButton} disabled={disabled} onClick={() => void controller.restore()}>Reopen saved listing</button></p>}
-    {choice && !filteredOut && <>
-      <div className={s.identity}>
-        <strong>{offer?.title || "Saved Shopify listing"}</strong>
-        {offer?.seller?.display_name && <p>{offer.seller.display_name}</p>}
-        <details>
-          <summary>Listing references</summary>
-          <dl className={s.references}>
-            <div><dt>Card</dt><dd>{choice.card_id}</dd></div>
-            <div><dt>Merchant</dt><dd>{choice.merchant_id}</dd></div>
-            <div><dt>Product</dt><dd>{choice.product_id}</dd></div>
-            <div><dt>Variant</dt><dd>{choice.variant_id}</dd></div>
-          </dl>
-        </details>
-      </div>
-      {offer && <details className={s.evidence} aria-label="Current merchant evidence" open={confirmation || undefined}>
+  const progress = pending && <p role="status">{pending === "current" ? "Opening your saved listing…" : pending === "select" ? "Checking the listing you chose…" : "Checking your listing…"}</p>;
+  const waiting = result.busy && !pending && <p role="status">Your last check is still finishing. <button type="button" className={s.textButton} disabled={disabled} onClick={() => void controller.restore()}>Reopen saved listing</button></p>;
+  const recheckNote = needsRecheck && !confirmation && <div className={s.recheck} role="status"><p>{expired ? setAside ? "This choice expired." : "This choice expired. Refresh Shopify and choose the listing again." : unread ? "Refresh this listing to check it still fits your search, and for its current price and photos." : "Refresh this listing for its current price and photos."}</p>{!expired && <button type="button" disabled={busy} onClick={controller.recheck}>Refresh this listing</button>}</div>;
+  const changedNote = confirmation && !setAside && <div className={s.changed} role="alert"><strong>The offer changed</strong><p>Review the updated price, availability and listing details before you continue.</p>
+        <button type="button" disabled={busy || !offer} onClick={() => void controller.confirm()}>Confirm changes</button></div>;
+  const asideNote = setAside && <div className={s.changed} role="status"><strong>Set aside for this search</strong>
+        <p>{rowLine(setAside).text}. Pot won’t check out or prepare Buy&amp;Ship details for it.</p>
+        {offer && <a href={offer.url} target="_blank" rel="noopener noreferrer" onClick={event => follow(event)}>See the listing ↗</a>}
+      </div>;
+  const evidence = offer && <details className={s.evidence} aria-label="Current merchant evidence" open={confirmation || undefined}>
         <summary>Listing details and photos</summary>
         <dl>
           <div><dt>Seller grade claim</dt><dd>{gradeLabel}{offer.grade.special_label ? ` · ${offer.grade.special_label.replaceAll("_", " ")}` : ""} · unverified{offer.grade.review_required ? " · needs review" : ""}{offer.seller_condition ? ` · condition: ${offer.seller_condition}` : ""}</dd></div>
@@ -132,30 +122,8 @@ export default function ShopifyBuyingPaths({controller, disabled = false, filter
           {offer.listing_photos?.length ? <ul>{offer.listing_photos.map((photo, index) => <li key={photo.url}><a href={photo.url} target="_blank" rel="noopener noreferrer" onClick={event => follow(event)}><img src={photo.url} alt={`Store photo ${index + 1}`} loading="lazy" referrerPolicy="no-referrer"/>Open store photo {index + 1} ↗</a></li>)}</ul> : <p>No listing photos supplied.</p>}
           {!!offer.shopify_catalog?.product_images.length && <><strong>Shared catalog images</strong><ul>{offer.shopify_catalog.product_images.map((url, index) => <li key={url}><a href={url} target="_blank" rel="noopener noreferrer" onClick={event => follow(event)}><img src={url} alt={`Shared catalog reference ${index + 1}`} loading="lazy" referrerPolicy="no-referrer"/>Open shared catalog image {index + 1} ↗</a></li>)}</ul></>}
         </div>
-      </details>}
-      {needsRecheck && !confirmation && <div className={s.recheck} role="status"><p>{expired ? setAside ? "This choice expired." : "This choice expired. Refresh Shopify and choose the listing again." : unread ? "Refresh this listing to check it still fits your search, and for its current price and photos." : "Refresh this listing for its current price and photos."}</p>{!expired && <button type="button" disabled={busy} onClick={controller.recheck}>Refresh this listing</button>}</div>}
-      <dl className={s.costs} aria-label="Separate buying costs">
-        <div><dt>Item price</dt><dd>{offer ? money(offer.price_minor, offer.currency) : "Refresh needed"}</dd><small>{offer?.currency ? `${offer.currency} · ` : ""}Before shipping and fees</small></div>
-        {!setAside && !unread && <><div><dt>Buy&amp;Ship quote</dt><dd>Not quoted</dd><small>Ask Buy&amp;Ship for a quote.</small></div>
-        <div><dt>International shipping</dt><dd>Not quoted</dd><small>Check delivery, taxes and duties for your destination.</small></div></>}
-      </dl>
-      {confirmation && !setAside && <div className={s.changed} role="alert"><strong>The offer changed</strong><p>Review the updated price, availability and listing details before you continue.</p>
-        <button type="button" disabled={busy || !offer} onClick={() => void controller.confirm()}>Confirm changes</button></div>}
-      {setAside ? <div className={s.changed} role="status"><strong>Set aside for this search</strong>
-        <p>{rowLine(setAside).text}. Pot won’t check out or prepare Buy&amp;Ship details for it.</p>
-        {offer && <a href={offer.url} target="_blank" rel="noopener noreferrer" onClick={event => follow(event)}>See the listing ↗</a>}
-      </div> : !unread && <>
-      <div className={s.paths} role="group" aria-label="Choose a Shopify buying path">
-        <button type="button" aria-pressed={path === "direct"} disabled={busy} onClick={() => setPath("direct")}><strong>Buy from the store</strong><span>Check for a store checkout link.</span></button>
-        <button type="button" aria-pressed={path === "bns"} disabled={busy} onClick={() => setPath("bns")}><strong>Use Buy&amp;Ship</strong><span>Prepare details for a Buy&amp;Ship request.</span></button>
-      </div>
-      {path === "direct" && <section className={s.pathDetail} aria-label="Direct merchant checkout review"><h4>Buy from the store</h4><p>The store handles availability, shipping and payment.</p>
-        <button type="button" disabled={busy || confirmation || expired} onClick={controller.direct}>Check store checkout</button>
-        {!confirmation && !expired && result.status === "direct_ready" && result.direct?.status === "ready" && result.direct.checkout_url && <a className={s.continue} href={result.direct.checkout_url} target="_blank" rel="noopener noreferrer" onClick={event => follow(event, "direct")}>Open merchant checkout ↗</a>}
-        {result.status === "direct_unavailable" && <p role="status">Checkout link unavailable. You can still view the store’s listing.</p>}
-        {offer && <a href={offer.url} target="_blank" rel="noopener noreferrer" onClick={event => follow(event)}>View merchant product page ↗</a>}
-      </section>}
-      {path === "bns" && <section className={s.pathDetail} aria-label="BNS proxy buying review"><h4>Use Buy&amp;Ship</h4><p>Confirm availability, price and delivery with Buy&amp;Ship.</p>
+      </details>;
+  const request = <section className={s.pathDetail} aria-label="BNS proxy buying review"><h4>Use Buy&amp;Ship</h4><p>Confirm availability, price and delivery with Buy&amp;Ship.</p>
         <div className={s.destination}><label>Deliver to<select aria-label="Shopify BNS destination" disabled={busy} value={country} onChange={event => {controller.release(); setCountry(event.target.value); setState("");}}>{[["HK", "Hong Kong"], ["US", "United States"]].map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
           {country === "US" && <label>US state<input aria-label="Shopify BNS US state" disabled={busy} maxLength={2} value={state} onChange={event => {controller.release(); setState(event.target.value.toUpperCase());}}/></label>}</div>
         <button type="button" disabled={busy || confirmation || expired || country === "US" && !/^[A-Z]{2}$/.test(state)} onClick={() => controller.bns({country, ...(country === "US" ? {state} : {})})}>Prepare Buy&amp;Ship details</button>
@@ -164,7 +132,71 @@ export default function ShopifyBuyingPaths({controller, disabled = false, filter
           {result.bns.handoff?.mode === "synthetic_fixture" ? <p>Simulation only. Outbound buying actions are unavailable.</p> : <><button type="button" disabled={busy || !offer} onClick={() => void copyPacket()}>Copy buying details</button>{result.bns.entry_url && <a className={s.continue} href={result.bns.entry_url} target="_blank" rel="noopener noreferrer" onClick={event => follow(event, "bns")}>{country === "US" ? "Open Buy&Ship Global website ↗" : "Open Buy&Ship request form ↗"}</a>}</>}
           <p>{country === "US" ? "For US delivery, open Buy&Ship Global and ask about this listing. Enter the details yourself." : "Paste the listing URL and option details into the form, then request a quote from Buy&Ship."}</p>{copyStatus && <p role="status">{copyStatus}</p>}
         </div>}
+      </section>;
+
+  if (listing) {
+    // The one saved choice may still be another listing's (this one was declined, or its read failed): then nothing here
+    // may act on it.
+    const mine = !!choice && choice.variant_id === listing;
+    return <section ref={panel} className={s.embedded} aria-label="Buy&amp;Ship request" aria-busy={!!pending}>
+      <header className={s.header}><h4 ref={heading} tabIndex={-1}>Ask Buy&amp;Ship to buy it</h4>
+        {mine && <button type="button" className={s.textButton} disabled={busy} onClick={controller.clear}>Cancel</button>}</header>
+      {progress}{waiting}
+      {/* Preparing the details reads the listing again, so only an expired or never-read choice needs a step first. */}
+      {mine && !filteredOut && (expired ? <div className={s.recheck} role="status"><p>This request expired.</p>{onAskAgain && <button type="button" disabled={!!pending || disabled} onClick={onAskAgain}>Start again</button>}</div> : <>
+        {unread && recheckNote}{changedNote}
+        {confirmation && offer && <p>Item price now: {money(offer.price_minor, offer.currency)}</p>}{confirmation && evidence}
+        {asideNote || !unread && request}</>)}
+      {mine && filteredOut && <p role="status">{setAsideText(filteredOut, expired, savedCard)}</p>}
+      {error && <p className={s.changed} role="alert">{error} {mine && !controller.errorSettled ? <button type="button" disabled={!!pending || disabled} onClick={() => void controller.restore()}>Reopen saved listing</button> :
+        !mine && onAskAgain && <button type="button" disabled={!!pending || disabled} onClick={onAskAgain}>Try again</button>}</p>}
+    </section>;
+  }
+  return <section ref={panel} className={s.panel} aria-label="Selected Shopify buying paths" aria-busy={!!pending}>
+    <header className={s.header}><div><span className={s.eyebrow}>SHOPIFY</span><h3 ref={heading} tabIndex={-1}>Buying options</h3></div>
+      {choice && <button type="button" className={s.textButton} disabled={busy} onClick={controller.clear}>Clear choice</button>}
+    </header>
+    {/* A set-aside listing doesn't continue: only why, its progress, messages and Clear choice show. */}
+    {filteredOut && choice && <p role="status">{setAsideText(filteredOut, expired, savedCard)}</p>}
+    {/* Its price or title may have changed back since Pot read it: offer to read it again (review 2026-12-11, verlog1). */}
+    {filteredOut === "filters" && refreshable && choice && !expired && <div className={s.recheck}><p>{justRead ? "Pot read this listing just now, and it’s still outside your filters. You can read it again in a minute." : "The listing may have changed since Pot last read it."}</p>
+      <button type="button" disabled={busy || justRead} onClick={controller.recheck}>Refresh this listing</button></div>}
+    {choice && !filteredOut && <ul className={s.warning}>{cautions(offer).map((text: string) => <li key={text}>{text}</li>)}</ul>}
+    {progress}
+    {waiting}
+    {choice && !filteredOut && <>
+      <div className={s.identity}>
+        <strong>{offer?.title || "Saved Shopify listing"}</strong>
+        {offer?.seller?.display_name && <p>{offer.seller.display_name}</p>}
+        <details>
+          <summary>Listing references</summary>
+          <dl className={s.references}>
+            <div><dt>Card</dt><dd>{choice.card_id}</dd></div>
+            <div><dt>Merchant</dt><dd>{choice.merchant_id}</dd></div>
+            <div><dt>Product</dt><dd>{choice.product_id}</dd></div>
+            <div><dt>Variant</dt><dd>{choice.variant_id}</dd></div>
+          </dl>
+        </details>
+      </div>
+      {evidence}
+      {recheckNote}
+      <dl className={s.costs} aria-label="Item price">
+        <div><dt>Item price</dt><dd>{offer ? money(offer.price_minor, offer.currency) : "Refresh needed"}</dd><small>{offer?.currency ? `${offer.currency} · ` : ""}Before shipping and fees</small></div>
+      </dl>
+      {changedNote}
+      {asideNote || !unread && <>
+      <div className={s.paths} role="group" aria-label="Choose a Shopify buying path">
+        {storeLink ? <button type="button" aria-pressed={path === "direct"} disabled={busy} onClick={() => setPath("direct")}><strong>Buy from the store</strong><span>Open the store’s own checkout.</span></button> :
+          offer && <a className={s.continue} href={offer.url} target="_blank" rel="noopener noreferrer" onClick={event => follow(event)}>View on the store ↗</a>}
+        <button type="button" aria-pressed={path === "bns"} disabled={busy} onClick={() => setPath("bns")}><strong>Use Buy&amp;Ship</strong><span>Prepare details for a Buy&amp;Ship request.</span></button>
+      </div>
+      {path === "direct" && storeLink && <section className={s.pathDetail} aria-label="Direct merchant checkout review"><h4>Buy from the store</h4><p>The store handles availability, shipping and payment.</p>
+        <button type="button" disabled={busy || confirmation || expired} onClick={controller.direct}>Check store checkout</button>
+        {!confirmation && !expired && result.status === "direct_ready" && result.direct?.status === "ready" && result.direct.checkout_url && <a className={s.continue} href={result.direct.checkout_url} target="_blank" rel="noopener noreferrer" onClick={event => follow(event, "direct")}>Open merchant checkout ↗</a>}
+        {result.status === "direct_unavailable" && <p role="status">Checkout link unavailable. You can still view the store’s listing.</p>}
+        {offer && <a href={offer.url} target="_blank" rel="noopener noreferrer" onClick={event => follow(event)}>View merchant product page ↗</a>}
       </section>}
+      {path === "bns" && request}
       </>}
     </>}
     {error && <p className={s.changed} role="alert">{error} <button type="button" disabled={!!pending || disabled} onClick={() => void controller.restore()}>Reopen saved listing</button></p>}

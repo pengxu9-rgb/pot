@@ -247,7 +247,7 @@ const BUY_ASK = /\b(?:buy|purchase)\s+(?:it|this|that|these|them|this\s+one|that
 // Advice and comparison questions about buying ("should I buy this?", "买这张划算吗") are questions, not purchases.
 const BUY_QUESTION = /\b(?:should|worth|would\s+you\s+buy|is\s+it\s+(?:a\s+)?good)\b|划算|值得|值不值|吗|嗎|哪张|哪張|哪个|哪個|哪家|比较好|比較好|建议|建議|べき|お得/iu;
 const PASTED_URL = /https?:\/\/|www\./iu;
-// The full answers, where seller listings, Recent sales and Buying options all show.
+// The full answers, where seller listings, Recent sales and Store checkout all show.
 const UNSUPPORTED_TEXT = Object.freeze({alerts: unsupportedAnswer("alerts"), buying: unsupportedAnswer("buying"), buying_and_alerts: unsupportedAnswer("buying_and_alerts")});
 // Where seller listings are off (catalog browsing only), the answers cannot point at them.
 const UNSUPPORTED_TEXT_NO_LISTINGS = Object.freeze({
@@ -310,7 +310,7 @@ function unsupportedAsk(text) {
   return buying ? "buying" : null;
 }
 // The answer to such a request. The page shows it beside the shopper's message; neither is sent or saved. It names
-// only what this page shows: Recent sales needs the sold-price reference, Buying options needs Shopify buying.
+// only what this page shows: Recent sales needs the sold-price reference, Store checkout needs Shopify buying.
 function unsupportedAnswer(kind, {listings = true, sold = true, buyingOptions = true, testQuotes = false} = {}) {
   if (listings && testQuotes && (kind === "buying" || kind === "buying_and_alerts")) {
     const quote = "Select an eligible SNKRDUNK or Mercari offer in seller listings to review a Buy&Ship test quote in Pot.";
@@ -322,7 +322,7 @@ function unsupportedAnswer(kind, {listings = true, sold = true, buyingOptions = 
   if (!listings) return UNSUPPORTED_TEXT_NO_LISTINGS[kind];
   if (kind === "alerts") return "Pot can't track prices or send alerts yet. To see where a card stands today, choose it and then Compare buying options: you'll see current seller asks" + (sold ? " and, where available, recent sold prices." : ".");
   return "Pot can't buy a card for you or take payment yet. To buy, open the listing on the seller's own page: in Compare buying options it's under Listing details & photos, Open original listing." +
-    (buyingOptions ? " For a Shopify store, Buying options helps you review its checkout first." : "");
+    (buyingOptions ? " For a Shopify store, an offer marked Store checkout opens the store’s own checkout." : "");
 }
 function priceHistoryNote({listings = true, sold = true} = {}) {
   if (listings && sold) return "Open Recent sales in the seller listings. Choose the edition if prompted, then a grade to see its historical sale prices from PokeInvest where available.";

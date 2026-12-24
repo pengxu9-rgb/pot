@@ -40,7 +40,7 @@ test("each row names its platform, its buy route and its freshness", () => {
   const by = id => [...r.exact, ...r.check, ...r.other].find(x => x.id === id);
   assert.equal(by("snkr-152k").platform, "SNKRDUNK");
   assert.deepEqual(by("snkr-152k").route, {kind: "forwarder", label: "Buy&Ship buys it"});
-  assert.deepEqual(by("shop-1049").route, {kind: "store", label: "Store checkout"});
+  assert.deepEqual(by("shop-1049").route, {kind: "link", label: "View on store ↗"}, "no checkout link, so no checkout is promised");
   assert.deepEqual(by("ebay-1035").route, {kind: "link", label: "Buy on eBay ↗"});
   assert.equal(by("snkr-152k").fresh.label, "Checked just now");
   assert.equal(by("snkr-152k").price.label, "¥152,000");
@@ -54,7 +54,10 @@ test("each row names its platform, its buy route and its freshness", () => {
 
 test("a listing that cannot be quoted now is a plain link, never a forwarder button", () => {
   assert.deepEqual(buyRoute(snkr, {quotable: false}), {kind: "link", label: "See listing ↗"});
-  assert.deepEqual(buyRoute(shopify, {storeCheckout: false}), {kind: "link", label: "Buy on the store ↗"});
+  assert.deepEqual(buyRoute(shopify, {storeCheckout: true}), {kind: "link", label: "View on store ↗"});
+  const linked = {...shopify, shopify_catalog: {checkout_url: "https://kanto-breaks.example/cart/1:1"}};
+  assert.deepEqual(buyRoute(linked, {storeCheckout: true}), {kind: "store", label: "Store checkout ↗"});
+  assert.deepEqual(buyRoute(linked, {storeCheckout: false}), {kind: "link", label: "View on store ↗"}, "buying from Shopify is off");
 });
 
 test("the headline says when nothing exact fits the budget, and names the cheapest", () => {

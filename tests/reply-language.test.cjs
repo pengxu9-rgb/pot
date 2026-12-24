@@ -42,7 +42,7 @@ test('each row is complete, in the right script, and keeps button names and the 
     assert.ok(hans&&hant&&ja,en);
     assert.doesNotMatch(hans,TRADITIONAL,'Traditional character in Simplified: '+hans);
     assert.doesNotMatch(hant,SIMPLIFIED,'Simplified character in Traditional: '+hant);
-    for(const kept of ['Compare buying options','Recent sales','Open original listing','Listing details & photos','Buying options','New question:','Details'])
+    for(const kept of ['Compare buying options','Recent sales','Open original listing','Listing details & photos','Store checkout','New question:','Details'])
       if(en.includes(kept))for(const t of [hans,hant,ja])assert.ok(t.includes(kept),kept+' kept in: '+t);
   }
 });

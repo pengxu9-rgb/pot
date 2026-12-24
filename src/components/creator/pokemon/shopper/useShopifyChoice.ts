@@ -121,7 +121,6 @@ export const BUSY_RETRY_MS = 3000, BUSY_RETRIES = 15;
 export const STILL_BUSY_TEXT = "Your saved Shopify choice can be reopened once the current check finishes.";
 // The hub's store button shows for every Shopify row that fits; when Pot won't choose it, say why rather than do
 // nothing (review 2026-12-11: after a minute on the page the button silently did nothing).
-export const CHOOSE_STALE_TEXT = "This listing’s check is over a minute old. Refresh offers, then choose it again.";
 export const CHOOSE_UNAVAILABLE_TEXT = "Shopify doesn’t report this listing as available, so Pot won’t choose it. Refresh offers to check again.";
 export const CHOOSE_BUSY_TEXT = "Your saved choice is still being checked. Try again in a moment.";
 
@@ -316,7 +315,8 @@ export default function useShopifyChoice({enabled, conversationId, cardId, offer
     if (current.current.busy) {showNotice(CHOOSE_BUSY_TEXT); return;}
     const live = ctx.offers.find(row => row.offer_id === offer.offer_id && row.shopify_catalog?.merchant_id === evidence.merchant_id && row.shopify_catalog?.product_id === evidence.product_id && row.shopify_catalog?.variant_id === evidence.variant_id);
     if (!live || live !== offer) return;
-    if (!Number.isFinite(Date.parse(offer.fresh_until || "")) || Date.parse(offer.fresh_until!) <= now) {showNotice(CHOOSE_STALE_TEXT); return;}
+    // However old the row is, choosing reads the exact listing again on the server and asks the shopper to confirm if
+    // anything they saw has changed. Live 2026-12-16: a minute after a search, no listing could be chosen any more.
     const section = comparisonAssessment(offer, ctx.cardId, now, ctx.certificateResults[offer.offer_id], ctx.requestedGrade).section;
     if (section === "excluded" || section === "sold") {showNotice(SET_ASIDE_TEXT); return;}
     if (offer.availability !== "available") {showNotice(CHOOSE_UNAVAILABLE_TEXT); return;}
