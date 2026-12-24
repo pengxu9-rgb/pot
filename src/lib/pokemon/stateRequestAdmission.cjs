@@ -105,4 +105,28 @@ function withStateRequestAdmission(owner, operation, signal, deadline, options) 
     globalThis[key] || (globalThis[key] = createStateRequestAdmission());
   return admission.run(owner, operation, signal, deadline, options);
 }
-module.exports = { createStateRequestAdmission, withStateRequestAdmission, SHARED_OPERATIONS };
+// The short owner-state writes that run outside the chat route: a price check's begin and finish, and each step of a
+// saved Shopify choice. They wait in the same line as the chat's own requests. Live 2026-12-16: a new chat's price
+// check and its saved-choice read arrived together, and the check was refused ("A turn is still running") although
+// the read ahead of it took a fraction of a second.
+// Waiting and working have their own time: the work's clock starts at its turn. A write that waited out most of its
+// time was cut off part way, which withdraws the shopper's saved choices in every chat (review 2026-12-24). For the
+// same reason one that has too little of the request left (until) doesn't start. A write that never got its turn says
+// so with the code it always had; the work itself runs at most once.
+const TURN_WAIT_MS = 8000, TURN_RUN_MS = 8000, TURN_MIN_MS = 5000;
+async function withOwnerTurn(owner, work, { signal, until = Infinity } = {}) {
+  let started = false;
+  const clock = Date.now();
+  try {
+    return await withStateRequestAdmission(owner, () => {
+      const at = Date.now();
+      if (until - at < TURN_MIN_MS) throw fail("state_timeout");
+      started = true;
+      return work(Math.min(at + TURN_RUN_MS, until));
+    }, signal, Math.min(clock + TURN_WAIT_MS, until));
+  } catch (error) {
+    if (!started && error?.code === "state_timeout") throw fail("logical_turn_in_progress");
+    throw error;
+  }
+}
+module.exports = { createStateRequestAdmission, withStateRequestAdmission, withOwnerTurn, TURN_WAIT_MS, TURN_RUN_MS, TURN_MIN_MS, SHARED_OPERATIONS };

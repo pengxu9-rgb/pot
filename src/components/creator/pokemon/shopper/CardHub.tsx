@@ -4,7 +4,7 @@ import {ArrowLeft,ArrowUpRight,Bookmark,BookmarkCheck,ChevronDown,ChevronUp,MapP
 import type {Offer,Research} from "@/lib/pokemon/commerceTypes";
 import type {PsaVerification} from "../live/PsaCertificate";
 import s from "./CardHub.module.css";
-const {cardHubOffers,hubHeadline,unquotedReason}=require("@/lib/pokemon/cardHubOffers.cjs");
+const {cardHubOffers,hubHeadline,hubBuyLine,unquotedReason}=require("@/lib/pokemon/cardHubOffers.cjs");
 const {purchaseDestination}=require("@/lib/pokemon/purchaseLink.cjs");
 const {photosAllowed}=require("@/lib/pokemon/sourceReadiness.cjs");
 const {offerEvidence}=require("@/lib/pokemon/offerEvidence.cjs");
@@ -33,7 +33,13 @@ export type CardHubProps={
   // rows. Live walkthrough (2026-12-09): eBay sat in its own panel under the list, out of sight of the offer count.
   summarySlot?:(element:HTMLDivElement|null)=>void;
   quotable:(offer:Offer)=>boolean;storeCheckout:boolean;
-  onQuote?:(offerId:string)=>void;onStoreCheckout?:(offer:Offer)=>void;
+  onQuote?:(offerId:string)=>void;
+  // For a Shopify listing the store may not ship to the shopper: asks Pot to prepare a Buy&Ship request for it. The
+  // panel is that request, shown in the open offer and nowhere else; null while there is nothing to show for this
+  // listing, so the button to ask is there again (after Cancel, or a read the page let go).
+  onAskForwarder?:(offer:Offer)=>void;forwarderPanel?:(offer:Offer,asked:boolean)=>ReactNode;
+  // The saved Shopify listing, folded above the list. An open offer never shows it.
+  savedChoice?:ReactNode;
   deliveryPreview?:(offer:Offer)=>ReactNode;
   busy:boolean;recheckRequired?:boolean;onRefresh?:()=>void;
   // Called with the list once a check settles, so the Watchlist can keep the last price seen.
@@ -46,7 +52,7 @@ export type CardHubProps={
 
 const ROUTE_TEXT:Record<RouteKind,{title:string;note:(row:Row)=>string}>={
   forwarder:{title:"Buy&Ship buys it for you",note:row=>`Buy&Ship buys from ${row.platform} and ships to you.`},
-  store:{title:"Store checkout",note:()=>"You check out with the store, which ships to you."},
+  store:{title:"Check out on the store ↗",note:()=>"Opens the store’s own checkout with one of this item. Check there that it ships to you."},
   link:{title:"Buy on the listing’s site ↗",note:row=>`You finish on ${row.platform}. Pot can’t see orders placed there.`},
 };
 
@@ -56,6 +62,12 @@ function listingLink(offer:Offer){
   return /^https:\/\//.test(offer.url||"")?{url:offer.url,disclosure:null}:null;
 }
 
+// The store's checkout link for this listing. Shopify gave it with the listing and Pot checked it is for this variant,
+// one unit (shopifyCatalog.cjs merchantCheckoutUrl). Like the listing's own link it opens at any time: the store shows
+// its current price and stock before the shopper pays.
+const storeLink=(offer:Offer)=>offer.source==="shopify"&&offer.shopify_catalog?.checkout_url||null;
+const isShopify=(row:Row)=>row.offer.source==="shopify";
+
 // A set-aside or sold listing is never offered to buy through Pot (cardHubOffers.cjs buyRoute); its listing stays one tap away.
 const setAside=(row:Row)=>row.section==="excluded"||row.section==="sold";
 // A sold row is the asked card; any other set-aside row doesn't fit the search, for the reason shown above.
@@ -64,8 +76,9 @@ const asideNote=(row:Row)=>row.section==="sold"?`It’s sold or unavailable. It 
 function routesFor(row:Row,{quotable,storeCheckout}:{quotable:boolean;storeCheckout:boolean}):RouteKind[]{
   const list:RouteKind[]=[];
   if(quotable&&!setAside(row))list.push("forwarder");
-  if(storeCheckout&&row.offer.source==="shopify"&&!setAside(row))list.push("store");
-  if(listingLink(row.offer))list.push("link");
+  if(row.route.kind==="store"&&storeCheckout&&storeLink(row.offer))list.push("store");
+  // The listing itself is always linked under the title, so beside a store checkout it is no second way to buy.
+  if(listingLink(row.offer)&&!list.includes("store"))list.push("link");
   return list;
 }
 
@@ -91,9 +104,9 @@ function OfferRow({row,onOpen,accent}:{row:Row;onOpen:()=>void;accent?:boolean})
   </button></li>;
 }
 
-function OfferDetail({row,research,clock,quotable,storeCheckout,onBack,onQuote,onStoreCheckout,onOutside,quotePanel,deliveryPreview,busy,shipToLabel,onEditTerms}:{
+function OfferDetail({row,research,clock,quotable,storeCheckout,onBack,onQuote,onAskForwarder,forwarderPanel,onOutside,quotePanel,deliveryPreview,busy,shipToLabel,onEditTerms}:{
   row:Row;research?:Research|null;clock:number;quotable:boolean;storeCheckout:boolean;onBack:()=>void;
-  onQuote?:(id:string)=>void;onStoreCheckout?:(offer:Offer)=>void;onOutside?:(offer:Offer,platform:string,url:string)=>void;quotePanel?:CardHubProps["quotePanel"];deliveryPreview?:(offer:Offer)=>ReactNode;busy:boolean;
+  onQuote?:(id:string)=>void;onAskForwarder?:(offer:Offer)=>void;forwarderPanel?:(offer:Offer,asked:boolean)=>ReactNode;onOutside?:(offer:Offer,platform:string,url:string)=>void;quotePanel?:CardHubProps["quotePanel"];deliveryPreview?:(offer:Offer)=>ReactNode;busy:boolean;
   shipToLabel:string;onEditTerms?:()=>void;
 }){
   const routes=routesFor(row,{quotable,storeCheckout});
@@ -102,6 +115,10 @@ function OfferDetail({row,research,clock,quotable,storeCheckout,onBack,onQuote,o
   // A set-aside row's link note already says why there is no price through Pot.
   const unquoted:string|null=quotable||setAside(row)?null:unquotedReason(row);
   const link=listingLink(row.offer);
+  const checkout=storeLink(row.offer);
+  const [asked,setAsked]=useState(false);
+  const mayAsk=isShopify(row)&&!setAside(row);
+  const request=mayAsk?forwarderPanel?.(row.offer,asked)??null:null;
   const panel=route==="forwarder"?quotePanel?.(row.offer,onBack)??null:null;
   const e=offerEvidence(row.offer,clock);
   const photos:{url:string}[]=row.offer.synthetic||!photosAllowed(research,row.offer.source)?[]:(e.listingPhotos||[]).slice(0,2);
@@ -138,7 +155,7 @@ function OfferDetail({row,research,clock,quotable,storeCheckout,onBack,onQuote,o
       <legend>How you buy</legend>
       {routes.length?routes.map(kind=><label key={kind} className={s.routeOption} data-on={kind===route}>
         <input type="radio" name={`route-${row.id}`} checked={kind===route} onChange={()=>setPicked(kind)}/>
-        <span><strong>{kind==="link"&&setAside(row)?"See the listing ↗":kind==="link"&&row.offer.source.startsWith("ebay")?"Buy on eBay ↗":ROUTE_TEXT[kind].title}</strong><small>{kind==="link"&&setAside(row)?asideNote(row):ROUTE_TEXT[kind].note(row)}</small></span>
+        <span><strong>{kind==="link"&&setAside(row)?"See the listing ↗":kind==="link"&&row.offer.source.startsWith("ebay")?"Buy on eBay ↗":kind==="link"&&isShopify(row)?"View on the store ↗":ROUTE_TEXT[kind].title}</strong><small>{kind==="link"&&setAside(row)?asideNote(row):kind==="link"&&isShopify(row)?(checkout?"Opens the listing’s own page.":"Opens the listing’s own page. Pot has no checkout link for this one."):ROUTE_TEXT[kind].note(row)}</small></span>
       </label>):<p className={s.fine}>This offer can’t be bought through Pot right now.</p>}
       {unquoted&&<p className={s.fine} role="note">{unquoted}</p>}
     </fieldset>
@@ -161,11 +178,19 @@ function OfferDetail({row,research,clock,quotable,storeCheckout,onBack,onQuote,o
         <button type="button" className={s.primary} disabled={busy||!onQuote} onClick={()=>onQuote?.(row.id)}>Get exact price</button>
         <p className={s.fine}>Buy&amp;Ship answers in about 20 to 45 seconds. The exact price holds about 15 minutes and includes every fee you pay.</p>
       </>}
-      {route==="store"&&<button type="button" className={s.primary} disabled={busy||!onStoreCheckout} onClick={()=>onStoreCheckout?.(row.offer)}>Continue to store checkout</button>}
+      {route==="store"&&checkout&&<>
+        {/* Orders keeps the listing's page, not the one-use checkout link. */}
+        <a className={s.primary} href={checkout} target="_blank" rel="noopener noreferrer" onClick={()=>onOutside?.(row.offer,row.platform,row.offer.url)}>Check out on the store<ArrowUpRight size={15} aria-hidden="true"/></a>
+        <p className={s.fine}>{row.fresh.stale?`Pot read this price a while ago (${row.fresh.label.toLowerCase()}). `:""}The store shows the final price and delivery before you pay. Pot can’t see orders placed there.</p>
+      </>}
       {route==="link"&&link&&<>
-        <a className={s.primary} href={link.url} target="_blank" rel="noopener noreferrer" onClick={()=>{if(!setAside(row))onOutside?.(row.offer,row.platform,link.url);}}>{setAside(row)?`See listing on ${row.platform}`:row.offer.source.startsWith("ebay")?"Buy on eBay":`Buy on ${row.platform}`}<ArrowUpRight size={15} aria-hidden="true"/></a>
+        <a className={s.primary} href={link.url} target="_blank" rel="noopener noreferrer" onClick={()=>{if(!setAside(row))onOutside?.(row.offer,row.platform,link.url);}}>{setAside(row)?`See listing on ${row.platform}`:row.offer.source.startsWith("ebay")?"Buy on eBay":isShopify(row)?"View on the store":`Buy on ${row.platform}`}<ArrowUpRight size={15} aria-hidden="true"/></a>
         <p className={s.fine}>{link.disclosure?link.disclosure+" ":""}The site shows the final price, including delivery.</p>
       </>}
+      {request||mayAsk&&onAskForwarder&&<div className={s.ask}>
+        <p className={s.fine}>Store doesn’t ship to you?</p>
+        <button type="button" className={s.secondary} disabled={busy} onClick={()=>{setAsked(true);onAskForwarder(row.offer);}}>Ask Buy&amp;Ship to buy it</button>
+      </div>}
     </div>
     </div></div>
   </section>;
@@ -187,8 +212,10 @@ export default function CardHub(p:CardHubProps){
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(()=>{if(listedKey&&p.offers.length)p.onListed?.(list);},[listedKey]);
 
-  if(open)return <div className={s.frame}><div className={s.hub+" "+s.solo}><OfferDetail row={open} research={p.research} clock={p.clock} quotable={p.quotable(open.offer)} storeCheckout={p.storeCheckout}
-    onBack={()=>setOpenId(null)} onQuote={p.onQuote} onStoreCheckout={p.onStoreCheckout} onOutside={p.onOutside} quotePanel={p.quotePanel} deliveryPreview={p.deliveryPreview} busy={p.busy}
+  const buyLine:string|null=p.busy?null:hubBuyLine(list);
+
+  if(open)return <div className={s.frame}><div className={s.hub+" "+s.solo}><OfferDetail key={open.id} row={open} research={p.research} clock={p.clock} quotable={p.quotable(open.offer)} storeCheckout={p.storeCheckout}
+    onBack={()=>setOpenId(null)} onQuote={p.onQuote} onAskForwarder={p.onAskForwarder} forwarderPanel={p.forwarderPanel} onOutside={p.onOutside} quotePanel={p.quotePanel} deliveryPreview={p.deliveryPreview} busy={p.busy}
     shipToLabel={p.shipToLabel} onEditTerms={p.onEditTerms}/></div></div>;
 
   return <div className={s.frame}><div className={s.hub}>
@@ -214,6 +241,8 @@ export default function CardHub(p:CardHubProps){
       {p.filters&&<details className={s.disclosure}><summary>Filter platforms and grades</summary>{p.filters}</details>}
       <h3 id="card-hub-offers">{list.total} {list.total===1?"offer":"offers"}</h3>
       <p className={s.headline}>{!list.total&&p.filterHidden?`Your filters hide all ${p.filterHidden} offers.`:hubHeadline(list,p.budget)}</p>
+      {buyLine&&<p className={s.buyLine}>{buyLine}</p>}
+      {p.savedChoice&&<details className={s.disclosure} open={!list.total||undefined}><summary>Your saved Shopify listing</summary>{p.savedChoice}</details>}
       {p.summarySlot&&<div ref={p.summarySlot} className={s.summary}/>}
       {list.currencies.length>1&&<p className={s.fine}>Prices are shown in each seller’s currency and ranked within it. <MapPin size={12} aria-hidden="true"/> Delivered totals come with the exact price.</p>}
       {/* Pot reads a few SNKRDUNK copies per check, in the order the product page lists them, not the cheapest first.

@@ -88,6 +88,10 @@ export default function MobileAgent({Workspace,listingFilters,marketReadPreview=
   const choicePanel:{show:boolean;filteredOut:"other_card"|"filters"|"not_listed"|null;refreshable:boolean;justRead:boolean}=require("@/lib/pokemon/shopifyChoicePanel.cjs").choicePanelView({choice:shopChoice,cardId:a.card?.card_id,filtered:!!scope || !!listingFilters?.customized,
     showShopify:listingFilters?.showShopify!==false,offers:combined?.offers||[],matchingOffers,freshOffer:shopifyChoice?.lastRead||shopifyChoice?.result?.offer||null,freshIsRead:shopifyChoice?.lastReadSource==="read",freshJustRead:shopifyChoice?.lastReadSource==="server",inFilters,
     pending:shopifyChoice?.pending,error:shopifyChoice?.error,busy:shopifyChoice?.result?.busy});
+  // One saved Shopify choice, one place at a time: the whole panel above a list, or its Buy&Ship request inside the open
+  // offer it is for.
+  const choiceView=(offer?:import("@/lib/pokemon/commerceTypes").Offer)=>shopifyBuyingEnabled&&choicePanel.show?<ShopifyBuyingPaths controller={shopifyChoice} filteredOut={choicePanel.filteredOut} refreshable={choicePanel.refreshable} justRead={choicePanel.justRead} savedCard={savedCard} disabled={!!a.pending||!a.ready}
+    {...(offer?{listing:offer.shopify_catalog?.variant_id,onAskAgain:()=>void shopifyChoice.choose(offer)}:{})}/>:null;
   const savedCard:string|null=choicePanel.filteredOut==="other_card"?require("@/lib/pokemon/shopifyChoicePanel.cjs").savedCardLabel(shopChoice,[...a.cards,...a.bookmarks.map(b=>b.card)],a.card):null;
   const filteredSelection=!!a.flow.chosen && ((!!listingFilters && !listingFilters.matches(a.flow.chosen)) || (!!scope && !matchingOffers.some(o=>o.offer_id===a.flow.chosen!.offer_id)));
   const allCurrencies:string[]=[...new Set<string>(combined?.offers.map((o:import("@/lib/pokemon/commerceTypes").Offer)=>o.currency||"unreported")||[])];
@@ -302,7 +306,7 @@ export default function MobileAgent({Workspace,listingFilters,marketReadPreview=
           {!selectedSources.length&&!manualEbay&&<p role="status">Select a marketplace to check seller listings.</p>}{changedMarkets&&selectedSources.length>0&&<p role="status">Refresh to check the current marketplace selection.</p>}{f.research&&matchingOffers.length!==f.research.offers.length&&<p role="status">{matchingOffers.length} of {f.research.offers.length} listings match your filters.</p>}
         </div>}
         {(a.sheet==="compare"||a.sheet==="handoff")&&filteredSelection&&<p className={s.evidenceNotice} role="status">The selected seller is outside your current filters. <button onClick={()=>a.setSheet("compare")}>Review seller listings</button></p>}
-        {a.sheet==="compare"&&shopifyBuyingEnabled&&choicePanel.show&&<ShopifyBuyingPaths controller={shopifyChoice} filteredOut={choicePanel.filteredOut} refreshable={choicePanel.refreshable} justRead={choicePanel.justRead} savedCard={savedCard} disabled={!!a.pending||!a.ready}/>}
+        {a.sheet==="compare"&&!hub&&choiceView()}
         {(a.sheet==="compare"||a.sheet==="handoff")&&a.card&&<>{!(listingFilters&&a.sheet==="compare")&&cardIdentity}
           {a.sheet==="compare"&&listingFilters&&!hub&&<div className={s.offerTools}>
             {channelStrip&&<button type="button" onClick={showSourceChecks}>Market checks{sourcesNeedingReview.length>0&&` · ${sourcesNeedingReview.length} to review`}</button>}
@@ -334,8 +338,15 @@ export default function MobileAgent({Workspace,listingFilters,marketReadPreview=
             history={saleRead?(saleRead.reference||saleRead.pending||saleRead.error?saleHistory:<button type="button" className={s.secondary} onClick={()=>saleRead.onRead?.({history_grade:"Ungraded"})}>Check sold prices</button>):undefined}
             filters={listingFilters?.controls} marketChecks={channelStrip||undefined} summarySlot={manualEbay?setEbayComparisonSlot:undefined}
             notices={<>{busy&&<p role="status">Checking seller listings…</p>}{hasSandboxOffer&&!quoteReady&&<div><p role="status">Choose where to ship before getting an exact price.</p>{quoteDestination}</div>}</>}
-            quotable={hubQuotable} storeCheckout={!!(shopifyBuyingEnabled&&canMutate&&a.thread?.id&&!a.shopify.hidden)}
-            onQuote={id=>{if(quoteReady)void a.prepareHandoff(id,true);}} onStoreCheckout={offer=>shopifyChoice.choose(offer)}
+            quotable={hubQuotable} storeCheckout={shopifyBuyingEnabled}
+            savedChoice={shopChoice||shopifyChoice?.error&&shopifyChoice.errorAction!=="select"?choiceView():undefined}
+            onAskForwarder={shopifyBuyingEnabled&&canMutate&&a.thread?.id&&!a.shopify.hidden?offer=>void shopifyChoice.choose(offer):undefined}
+            forwarderPanel={(offer,asked)=>{
+              const variant=offer.shopify_catalog?.variant_id;
+              return !!variant&&(shopChoice?.variant_id===variant||!!shopifyChoice?.error&&shopifyChoice.errorListing===variant||
+                asked&&(shopifyChoice?.pending==="select"||!!shopifyChoice?.result?.busy))?choiceView(offer):null;
+            }}
+            onQuote={id=>{if(quoteReady)void a.prepareHandoff(id,true);}}
             deliveryPreview={invitedCheckout && checkoutEnabled && previewDestination && (a.thread?.id || a.temporaryComparison) ?
               offer=><DeliveredPricePreview readPreview={a.readQuotePreview} offer={offer} cardId={a.card!.card_id} destination={previewDestination} conversationId={a.temporaryComparison?null:a.thread!.id}/> : undefined}
             busy={busy} recheckRequired={f.recheckRequired} onRefresh={selectedSources.length?()=>void researchSellerListings(a.card!):undefined}

@@ -120,6 +120,7 @@ test('actual signed Next route reaches transient eBay research with prior deleti
   if(id==='@/lib/pokemon/sandboxOrderContract.cjs')return require('../src/lib/pokemon/sandboxOrderContract.cjs');
   if(id==='@/lib/pokemon/commerceHistory.cjs')return history;
   if(id==='@/lib/pokemon/commerceRun.cjs')return require('../src/lib/pokemon/commerceRun.cjs');
+  if(id==='@/lib/pokemon/stateRequestAdmission.cjs')return {withOwnerTurn(){durableCalls++;throw Error('transient route waited for the chat');}};
   if(id==='@/lib/pokemon/syntheticDemo.cjs')return {manualResearchEnabled:()=>false,syntheticEnabled:()=>false};
   throw Error('unexpected route dependency '+id);
  }});

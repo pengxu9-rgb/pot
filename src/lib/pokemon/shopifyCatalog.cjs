@@ -24,20 +24,38 @@ function publicUrl(value,{image=false,root=false}={}){
   return value;
  }catch{return null;}
 }
-// A merchant product URL is not a checkout. Only a source-returned, single-unit
-// Shopify cart permalink for this exact variant is supported in this first lane.
-// GIDs are decimal strings, never JS Numbers (Shopify IDs can exceed 2^53).
-function merchantCheckoutUrl(value,sellerUrl,id){
- if(!publicUrl(value)||!publicUrl(sellerUrl,{root:true})||!variantId(id))return null;
+// A merchant product URL is not a checkout. Only a link Shopify returned for this exact variant, one unit, counts:
+// a cart link (/cart/<id>:1) or a buy link (/buy/<id>:1), on the seller's own host or the store's myshopify.com host
+// (Shopify's own; a variant id belongs to one store). GIDs are decimal strings, never JS Numbers (Shopify IDs can
+// exceed 2^53).
+// Shopify adds its own tracking to every link and asks that the link be used exactly as returned, so those parameters
+// are kept. Any other parameter (a discount, a return address, a prefilled buyer) could change the order: refused.
+// Before 2026-12-24 tracking was refused too, and a link also needed eligible.native_checkout, which is about
+// checkout without a redirect and was false on every listing sampled: no listing ever had a checkout link.
+const LINK_REFUSALS=['link_shape','link_host','link_item','link_parameter','subscription_only','bundle_only'];
+const LINK_TRACKING=/^(?:_gsid|shclid|shcgid|utm_[a-z_]{1,24}|ucp\/version|attribution\/[a-z_]{1,40})$/;
+function checkoutLinkRefusal(value,sellerUrl,id){
+ if(!publicUrl(value)||!publicUrl(sellerUrl,{root:true})||!variantId(id))return 'link_shape';
  const checkout=new URL(value),seller=new URL(sellerUrl),numeric=id.split('/').at(-1);
- if(checkout.hostname.replace(/^www\./,'')!==seller.hostname.replace(/^www\./,''))return null;
- if(checkout.pathname!==`/cart/${numeric}:1`)return null;
- const params=[...checkout.searchParams],seen=new Set();
- for(const [key,value]of params){
-  if(seen.has(key)||!(key==='checkout'&&['','true'].includes(value)||key==='payment'&&value==='shop_pay'))return null;
+ if(checkout.hostname.replace(/^www\./,'')!==seller.hostname.replace(/^www\./,'')&&!/^[a-z0-9][a-z0-9-]*\.myshopify\.com$/.test(checkout.hostname))return 'link_host';
+ if(![`/cart/${numeric}:1`,`/buy/${numeric}:1`].includes(checkout.pathname))return 'link_item';
+ // Some servers read ";" as "&": a second parameter could ride in on a tracking value.
+ if(checkout.search.includes(';'))return 'link_parameter';
+ const seen=new Set();
+ for(const [key,value]of checkout.searchParams){
+  if(seen.has(key)||!(LINK_TRACKING.test(key)||key==='checkout'&&['','true'].includes(value)||key==='payment'&&value==='shop_pay'))return 'link_parameter';
   seen.add(key);
  }
- return value;
+ return null;
+}
+function merchantCheckoutUrl(value,sellerUrl,id){return checkoutLinkRefusal(value,sellerUrl,id)===null?value:null;}
+// A listing sold only as a subscription or inside a bundle can't be bought through a one-item link.
+function variantCheckout(v,sellerUrl){
+ if(v.checkout_url===undefined||v.checkout_url===null)return {url:null,refused:null};
+ // Where Shopify names the store's own myshopify.com host, a link to another store's is not this seller's.
+ const store=typeof v.seller?.domain==='string'&&v.seller.domain.toLowerCase(),host=publicUrl(v.checkout_url)&&new URL(v.checkout_url).hostname,elsewhere=!!store&&/\.myshopify\.com$/.test(store)&&/\.myshopify\.com$/.test(host||'')&&host!==store;
+ const refused=elsewhere?'link_host':v.requires?.selling_plan===true?'subscription_only':v.requires?.components===true?'bundle_only':checkoutLinkRefusal(v.checkout_url,sellerUrl,v.id);
+ return {url:refused?null:v.checkout_url,refused};
 }
 function shopifyRequest(p){
  if(!p||typeof p!=="object"||Array.isArray(p)||Object.keys(p).some(k=>!["card_id","query","platforms","shopify_request","shopify_product_request"].includes(k))||
@@ -134,7 +152,7 @@ function identity(card,title,url,stamp,reference){
 // broken catalog never reads as "no results". The product read ("other stores for this product") lists many stores'
 // variants too, so it skips the same way. Only the exact variant re-read stays strict: its one row is what the shopper
 // chose (review 2026-12-11).
-function normalizeCatalog(sc,card,{now=Date.now(),detail=null,product=null,cardNames=[],onSkip=null}={}){
+function normalizeCatalog(sc,card,{now=Date.now(),detail=null,product=null,cardNames=[],onSkip=null,onLinkRefused=null}={}){
  const ps=Array.isArray(sc?.products)?sc.products:sc?.product?[sc.product]:null;
  if(!text(card?.card_id,240)||detail&&product)fail();
  // get_product answers an identifier it can't resolve with ucp.status "error", a not_found message and no product
@@ -148,7 +166,7 @@ function normalizeCatalog(sc,card,{now=Date.now(),detail=null,product=null,cardN
  if(product&&(ps.length!==1||ps[0]?.id!==product.product_id))fail("shopify_product_changed");
  const names=[...new Set([card.name,...cardNames].map(relevanceText).filter(Boolean))];
  const stamp=new Date(now).toISOString(),until=new Date(now+TTL).toISOString(),offers=[],seen=new Set();
- const lookup=!!detail,skipped={},duplicates=new Set();
+ const lookup=!!detail,skipped={},duplicates=new Set(),links={};
  // A malformed row decides the response only when nothing else could be read, or when a row for this card (by its
  // titles) was the malformed one. A bad unrelated row beside off-topic rows is still "no results" (review 2026-12-11).
  let readable=0,relevantBad=0,relevant=false;
@@ -198,8 +216,9 @@ function normalizeCatalog(sc,card,{now=Date.now(),detail=null,product=null,cardN
    // Product/UPID media can be shared across merchants. It is never attached to
    // a variant as seller evidence; preserve it separately as a catalog reference.
    const productImages=[...new Set((Array.isArray(p.media)?p.media:[]).filter(m=>m?.type==='image'&&publicUrl(m.url,{image:true})&&!photos.some(a=>a.url===m.url)).map(m=>m.url))].slice(0,8);
+   const checkout=variantCheckout(v,sellerUrl);if(checkout.refused)links[checkout.refused]=(links[checkout.refused]||0)+1;
    const evidence={schema:SCHEMA,product_id:p.id,variant_id:v.id,merchant_id:v.seller.id,stock_photo_disclosed:stock,certificate_varies:varies,physical_copy_verified:false,certificate_record_verified:false,product_images:productImages,
-    checkout_url:v.eligible?.native_checkout===true&&v.requires?.selling_plan===false&&v.requires?.components===false?merchantCheckoutUrl(v.checkout_url,sellerUrl,v.id):null};
+    checkout_url:checkout.url};
    offers.push({offer_id:"shopify:"+v.id.split("/").at(-1),source:SOURCE,native_id:v.id.split("/").at(-1),title,url:v.url,price_minor:price?.amount??null,currency:price?.currency??null,availability:v.availability?.available===true?"available":v.availability?.available===false?"unavailable":"unknown",observed_at:stamp,fresh_until:until,scope:"listing",identity_status:proof.status==="conflict"?"identity_conflict":"unverified_candidate",card_id:card.card_id,identity_evidence:proof,listing_photos:photos,listing_quantity:null,seller:{id:v.seller.id,display_name:clean(v.seller.name,160),url:sellerUrl,evidence_ref:ref,observed_at:stamp,reputation:null},grade,certificate_number_claim:cert,certificate:{number_claim:cert,status:cert?"not_checked":"number_missing",physical_authenticity:"not_verified"},evidence_ref:ref,shopify_catalog:evidence});
   }
  }
@@ -208,6 +227,7 @@ function normalizeCatalog(sc,card,{now=Date.now(),detail=null,product=null,cardN
  // Nothing usable and something malformed: the response is broken, not empty.
  if(reasons.length&&!offers.length&&(relevantBad||!readable))fail(undefined,reasons[0]);
  if(reasons.length&&typeof onSkip==="function")onSkip({...skipped});
+ if(Object.keys(links).length&&typeof onLinkRefused==="function")onLinkRefused({...links});
  if(detail&&offers.length!==1)fail("shopify_listing_unavailable");
  if(offers.length>MAX_OFFERS)fail("shopify_result_limit");
  const off=s=>({source:s,status:"not_configured",method:"none",listing_read_enabled:false,photo_display:"not_approved",blocker:"source_access_required",message:"This channel was not requested by this Shopify-only read."});
@@ -228,4 +248,4 @@ function mergeResearch(base,shopify,cardId,{requestedSources=[],primaryPending=f
  return result;
 }
 const currencyForView=(value,currencies)=>value==='all'||currencies.includes(value)?value:'all';
-module.exports={REFUSALS,SOURCE,TTL,MAX_OFFERS,publicUrl,merchantCheckoutUrl,variantId,productId,merchantId,shopifyRequest,normalizeCatalog,validateShopifyEvidence,mergeResearch,claimsFromTitle,gradeClaim,currencyForView,nonCardMerchandise};
+module.exports={REFUSALS,LINK_REFUSALS,SOURCE,TTL,MAX_OFFERS,publicUrl,merchantCheckoutUrl,variantId,productId,merchantId,shopifyRequest,normalizeCatalog,validateShopifyEvidence,mergeResearch,claimsFromTitle,gradeClaim,currencyForView,nonCardMerchandise};

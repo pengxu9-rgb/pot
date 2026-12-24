@@ -98,7 +98,7 @@ test('actual buying panel has two explicit entries and never calls a path just b
  const offers=fresh().offers,response=await selected(offers[0]),calls=[];
  const h=harness('shopper/useShopifyChoice.ts',{props:options(offers,async(_op,p)=>{calls.push(p);return p.action==='current'?empty():response;})});t.after(()=>h.dispose());await h.settle();await h.value.choose(offers[0]);await h.settle();
  const ui=component('ShopifyBuyingPaths.tsx',{controller:h.value});t.after(()=>ui.dispose());
- assert.match(ui.html,/Buy from the store/);assert.match(ui.html,/Use Buy&amp;Ship/);assert.match(ui.html,/Card version, grade, certificate and authenticity still need checking/);assert.match(ui.html,/International shipping/);assert.match(ui.html,/Not quoted/);
+ assert.match(ui.html,/Buy from the store/);assert.match(ui.html,/Use Buy&amp;Ship/);assert.match(ui.html,/Pot hasn’t verified this card\. Check its version, grade and photos on the listing\./);assert.equal((ui.html.match(/<li>/g)||[]).filter(Boolean).length-(ui.html.match(/<li><a/g)||[]).length,1,"one caution, not a list of everything unknown");assert.doesNotMatch(ui.html,/Not quoted/);
  ui.click('Buy from the store');assert.equal(calls.length,2);assert.match(ui.html,/Check store checkout/);assert.doesNotMatch(ui.html,/>Open merchant checkout/);
  ui.click('Use Buy&Ship');assert.equal(calls.length,2);assert.match(ui.html,/Prepare Buy&amp;Ship details/);assert.doesNotMatch(ui.html,/Place order|Pay now|Lowest in this sample/);
  h.hide();await h.settle();ui.update({controller:h.value});assert.doesNotMatch(ui.html,/Synthetic Japanese|\$100/);assertReferenceOnly(h.value.result);

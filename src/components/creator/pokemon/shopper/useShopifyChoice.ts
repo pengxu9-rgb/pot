@@ -121,7 +121,6 @@ export const BUSY_RETRY_MS = 3000, BUSY_RETRIES = 15;
 export const STILL_BUSY_TEXT = "Your saved Shopify choice can be reopened once the current check finishes.";
 // The hub's store button shows for every Shopify row that fits; when Pot won't choose it, say why rather than do
 // nothing (review 2026-12-11: after a minute on the page the button silently did nothing).
-export const CHOOSE_STALE_TEXT = "This listing’s check is over a minute old. Refresh offers, then choose it again.";
 export const CHOOSE_UNAVAILABLE_TEXT = "Shopify doesn’t report this listing as available, so Pot won’t choose it. Refresh offers to check again.";
 export const CHOOSE_BUSY_TEXT = "Your saved choice is still being checked. Try again in a moment.";
 
@@ -145,6 +144,9 @@ export default function useShopifyChoice({enabled, conversationId, cardId, offer
   // Counts the choose notices, so the panel can bring itself into view for one.
   const [notice, setNotice] = useState(0);
   const lastCode = useRef<unknown>(null);
+  // What the message on screen is about: the action, and the listing it was for. The page shows it with that listing,
+  // also when the choice itself is gone (cleared in another tab), and never as a saved listing when a choose was declined.
+  const about = useRef<{action: string; variant: string | null}>({action: "", variant: null});
   function showError(text: string, code: unknown = null) {lastCode.current = code; setSettled(false); setError(text);}
   function showNotice(text: string) {setSettled(true); setError(text); setNotice(n => n + 1);}
   const [hidden, setHidden] = useState(false);
@@ -197,6 +199,7 @@ export default function useShopifyChoice({enabled, conversationId, cardId, offer
     }
     if (action !== "current") stopBusyRetry();
     const mine = ++generation.current, controller = new AbortController();
+    about.current = {action, variant: action === "select" ? String(payload.variant_id) : current.current.choice?.variant_id || null};
     let resyncAfter = false;
     abortFlight(); flight.current = controller; running.current = action;
     setPending(action); setError("");
@@ -312,11 +315,13 @@ export default function useShopifyChoice({enabled, conversationId, cardId, offer
     const ctx = context.current, now = Date.now(), evidence = offer.shopify_catalog;
     if (document.visibilityState === "hidden") {setHidden(true); release(); return;}
     if (!ctx.enabled || !ctx.conversationId || !ctx.cardId || offer.source !== "shopify" || offer.card_id !== ctx.cardId || !evidence) return;
+    about.current = {action: "select", variant: evidence.variant_id};
     // A busy choice is already being read again until it's free (see request): say so.
     if (current.current.busy) {showNotice(CHOOSE_BUSY_TEXT); return;}
     const live = ctx.offers.find(row => row.offer_id === offer.offer_id && row.shopify_catalog?.merchant_id === evidence.merchant_id && row.shopify_catalog?.product_id === evidence.product_id && row.shopify_catalog?.variant_id === evidence.variant_id);
     if (!live || live !== offer) return;
-    if (!Number.isFinite(Date.parse(offer.fresh_until || "")) || Date.parse(offer.fresh_until!) <= now) {showNotice(CHOOSE_STALE_TEXT); return;}
+    // However old the row is, choosing reads the exact listing again on the server and asks the shopper to confirm if
+    // anything they saw has changed. Live 2026-12-16: a minute after a search, no listing could be chosen any more.
     const section = comparisonAssessment(offer, ctx.cardId, now, ctx.certificateResults[offer.offer_id], ctx.requestedGrade).section;
     if (section === "excluded" || section === "sold") {showNotice(SET_ASIDE_TEXT); return;}
     if (offer.availability !== "available") {showNotice(CHOOSE_UNAVAILABLE_TEXT); return;}
@@ -355,7 +360,7 @@ export default function useShopifyChoice({enabled, conversationId, cardId, offer
     return () => clearTimeout(timer);
   }, [result, release]);
 
-  return {result, pending, error, errorSettled: !!error && settled, notice, hidden, choose, release, guard, setAside: setAsideFor(result, requestedGrade, seen.current, offers, certificateResults),
+  return {result, pending, error, errorSettled: !!error && settled, errorAction: about.current.action, errorListing: about.current.variant, notice, hidden, choose, release, guard, setAside: setAsideFor(result, requestedGrade, seen.current, offers, certificateResults),
     offerKnown: !!offerFor(result, seen.current, offers),
     // The listing as Pot knows it now (offerFor): what the filters judge, by the same rule as the buying checks; and
     // where it comes from. Only a remembered read is worth reading again from the panel: a search row isn't Pot's

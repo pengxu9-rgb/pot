@@ -1,6 +1,6 @@
 "use strict";
 // Pot's server side for an offline shopper journey: the real conversation service, the real catalog workspace, the
-// real commerce contract checks, chat history and Shopify reader, behind the same paths the page fetches. Only what
+// real commerce contract checks, chat history, Shopify reader and saved Shopify choice, behind the same paths the page fetches. Only what
 // lies past Pot is scripted: the catalog journey service, the catalog's card records, the commerce sidecar's listings
 // and Shopify's catalog. A request nothing scripted answers is recorded and refused, so a journey notices a new call.
 const {randomUUID} = require("node:crypto");
@@ -10,6 +10,7 @@ const {validateCommerceRequest, validateCommerceResponse, validateCommerceMode} 
 const history = require("../../../src/lib/pokemon/commerceHistory.cjs");
 const {runCommerce} = require("../../../src/lib/pokemon/commerceRun.cjs");
 const shopifyServer = require("../../../src/lib/pokemon/shopifyCatalogServer.cjs");
+const choiceServer = require("../../../src/lib/pokemon/shopifyBuyingServer.cjs"), {prepareBnsHandoff} = require("../../../src/lib/pokemon/shopifyBnsBridge.cjs");
 const {cardResearchQuery, researchGradeFilter} = require("../../../src/lib/pokemon/commerceChat.cjs");
 
 const CHAT_OPERATIONS = {"chat-create": "create", "chat-send": "send", "chat-action": "action", "chat-get": "get", "chat-list": "list", "chat-cancel": "cancel",
@@ -40,7 +41,13 @@ function createBackend({catalog, offers = {}, now = Date.now}) {
     return {...call, session: {turns}};
   }};
   const workspace = createPrivateCollectorWorkspace({client, authenticate, store: createMemoryStore(), now});
-  const chats = createConversationService({workspace, authenticate, store: memoryStore(), now});
+  const store = memoryStore(), chats = createConversationService({workspace, authenticate, store, now});
+  // The stores' listings as the last search returned them: the exact read of a chosen one answers from the same rows.
+  const listed = new Map();
+  const readShopify = (payload, record, products, signal) => shopifyServer.query(payload, {card: record, signal, now: now(), clock: now,
+    fetchImpl: async () => new Response(JSON.stringify({jsonrpc: "2.0", id: 1, result: {structuredContent: {products, messages: []}}}), {status: 200, headers: {"content-type": "application/json"}})});
+  const choices = choiceServer.createService({authenticate, store, now, isEnabled: () => true, getCard: async id => ({card: catalog.record(id)?.card}),
+    readOffer: (payload, {card: record, signal}) => readShopify(payload, record, listed.get(payload.card_id) || [], signal), quoteBns: prepareBnsHandoff});
   const refuse = (code, status = STATUS[code] || 503) => ({status, body: {error: code}});
   const card = id => catalog.record(id);
 
@@ -56,8 +63,8 @@ function createBackend({catalog, offers = {}, now = Date.now}) {
       validateCommerceRequest("research", payload);
       const products = offers.shopify?.(record.card, payload);
       if (!products) { unscripted.push("shopify " + payload.card_id); return refuse("shopify_unavailable"); }
-      const fetchImpl = async () => new Response(JSON.stringify({jsonrpc: "2.0", id: 1, result: {structuredContent: {products, messages: []}}}), {status: 200, headers: {"content-type": "application/json"}});
-      return {status: 200, body: await shopifyServer.query(payload, {card: record.card, fetchImpl, now: now(), clock: now})};
+      listed.set(payload.card_id, products);
+      return {status: 200, body: await readShopify(payload, record.card, products)};
     }
     const conversation = payload?.conversation;
     if (!comparison) { history.context(conversation); payload = {...payload}; delete payload.conversation; }
@@ -91,7 +98,7 @@ function createBackend({catalog, offers = {}, now = Date.now}) {
     if (route === "alert-list") return {status: 200, body: []};
     if (route === "catalog/card" && Array.isArray(payload?.artwork_card_ids)) // no reference artwork in journeys: every row reads as unavailable
       return {status: 200, body: {schema: "pokemon.artwork-details.v1", rows: payload.artwork_card_ids.map(id => ({card_id: id, detail: null}))}};
-    if (route === "shopify-choice" && payload?.action === "current") return {status: 200, body: {schema: "pokemon.shopify-choice.v1", status: "empty", version: 0, busy: false, choice: null}};
+    if (route === "shopify-choice") return {status: 200, body: await choices.invoke(owner, payload)};
     if (route === "catalog/card") {
       if (typeof payload?.card_id !== "string") { unscripted.push("catalog/card " + JSON.stringify(payload).slice(0, 80)); return refuse("invalid_catalog_request"); }
       const record = card(payload.card_id);

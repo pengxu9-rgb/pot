@@ -316,9 +316,9 @@ test('the next message clears an earlier answer pair, and New Chat clears the ty
   h.value.newChat();await h.settle();assert.equal(answered(h),null);assert.equal(h.value.typedGrade,'');
 });
 
-test('the answers name only what the page shows: Recent sales and Buying options when enabled',()=>{
-  assert.doesNotMatch(shared.unsupportedAnswer('buying',{sold:false,buyingOptions:false}),/Buying options/);
-  assert.match(shared.unsupportedAnswer('buying'),/Buying options/);assert.match(shared.unsupportedAnswer('buying'),/Listing details & photos/);
+test('the answers name only what the page shows: Recent sales and Store checkout when enabled',()=>{
+  assert.doesNotMatch(shared.unsupportedAnswer('buying',{sold:false,buyingOptions:false}),/Store checkout/);
+  assert.match(shared.unsupportedAnswer('buying'),/Store checkout/);assert.match(shared.unsupportedAnswer('buying'),/Listing details & photos/);
   assert.doesNotMatch(shared.unsupportedAnswer('alerts',{sold:false}),/sold prices/);assert.match(shared.unsupportedAnswer('alerts'),/recent sold prices/);
   assert.doesNotMatch(shared.priceHistoryNote({sold:false}),/Recent sales/);assert.match(shared.priceHistoryNote(),/Recent sales/);
   assert.doesNotMatch(shared.priceHistoryNote({listings:false}),/Compare buying options/);

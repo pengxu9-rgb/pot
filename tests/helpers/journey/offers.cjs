@@ -3,11 +3,12 @@
 // sellers are synthetic, so no merchant's listing is kept.
 let next = 0;
 // A product as Shopify's catalog search returns it (shape of tests/shopifyCatalogSamples.cjs).
-function shopifyProduct({title, amount, currency = "USD", available = true, shop = "1", id = String(++next), description = "", options = []}) {
+function shopifyProduct({title, amount, currency = "USD", available = true, shop = "1", id = String(++next), description = "", options = [], checkout = true}) {
   const image = `https://cdn.shopify.com/s/files/1/0001/files/journey-${id}.png?v=1`;
   return {id: "gid://shopify/p/journey" + id, title, description: {plain: description}, media: [{type: "image", url: image}],
     variants: [{id: "gid://shopify/ProductVariant/" + id, title, url: `https://journey-cards-${shop}.example.org/products/card-${id}?variant=${id}`,
-      price: {amount, currency}, availability: {available}, options,
+      price: {amount, currency}, availability: {available}, options, eligible: {native_checkout: false},
+      ...(checkout ? {checkout_url: `https://journey-cards-${shop}.example.org/cart/${id}:1?_gsid=journey&utm_source=shopify&utm_medium=catalog`} : {}),
       seller: {id: "gid://shopify/Shop/" + shop, name: "Journey seller " + shop, url: `https://journey-cards-${shop}.example.org`, domain: `journey-${shop}.myshopify.com`},
       media: [{type: "image", url: image}]}]};
 }

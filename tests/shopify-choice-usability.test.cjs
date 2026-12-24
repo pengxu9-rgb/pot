@@ -149,24 +149,22 @@ test("an error the read-again could not move past still blocks the panel until R
 });
 
 // D
-test("the hub's store button says why Pot won't choose a row: a minute old, not available, or a busy choice", async t => {
+test("the hub's Buy&Ship button says why Pot won't choose a row: not available, or a busy choice", async t => {
   const state = {version: 2};
   const {h, offer, calls} = mount(t, state, async (p, o) => {state.version += 2; return selected(o, state.version);});
   await h.settle();
-  const fresh = offer.fresh_until;
-  offer.fresh_until = new Date(Date.now() - 1000).toISOString();
+  offer.availability = "unknown";
   await h.value.choose(offer); await h.settle();
-  assert.equal(h.value.error, "This listing’s check is over a minute old. Refresh offers, then choose it again.");
-  assert.equal(h.value.errorSettled, true); assert.equal(h.value.notice, 1);
-  offer.fresh_until = fresh; offer.availability = "unknown";
-  await h.value.choose(offer); await h.settle();
-  assert.match(h.value.error, /doesn’t report this listing as available/); assert.equal(h.value.notice, 2);
+  assert.match(h.value.error, /doesn’t report this listing as available/); assert.equal(h.value.notice, 1);
+  assert.equal(h.value.errorSettled, true);
   assert.deepEqual(calls.map(c => c.action), ["current"], "nothing was asked of the server");
   // The panel shows the reason with no saved choice, and its next choose clears it.
   const ui = component("ShopifyBuyingPaths.tsx", {controller: h.value}); t.after(() => ui.dispose());
   assert.match(ui.html, /doesn’t report this listing as available/);
-  offer.availability = "available";
+  // A row over a minute old is chosen like any other: the server reads the listing again before it says yes.
+  offer.availability = "available"; offer.fresh_until = new Date(Date.now() - 1000).toISOString();
   await h.value.choose(offer); await h.settle();
+  assert.deepEqual(calls.map(c => c.action), ["current", "select"]);
   assert.equal(h.value.result.status, "selected"); assert.equal(h.value.error, "");
 });
 

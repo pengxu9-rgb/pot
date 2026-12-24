@@ -67,6 +67,10 @@ async function fingerprint(offer){
  // search and the exact read disagree on them: search_catalog often returns none where get_product returns the
  // product's media. Bound, every choice of such a listing reported "The offer changed" (live 2026-12-11).
  if(value.shopify_catalog)delete value.shopify_catalog.product_images;
+ // The checkout link carries tracking that changes on every read, and the search and the exact read may word it
+ // differently. It is checked against this variant and seller wherever it is used, so it says nothing the shopper
+ // must confirm. Null, not removed: choices saved before links were read were all bound with null.
+ if(value.shopify_catalog&&Object.hasOwn(value.shopify_catalog,'checkout_url'))value.shopify_catalog.checkout_url=null;
  value.url=fingerprintListingUrl(value.url);
  if(value.identity_evidence)value.identity_evidence.listing_url=fingerprintListingUrl(value.identity_evidence.listing_url);
  if(value.listing_photos)for(const photo of value.listing_photos)photo.listing_url=fingerprintListingUrl(photo.listing_url);
@@ -126,4 +130,13 @@ function validateResponse(value){
  if(value.status==='bns_manual'&&value.bns?.status!=='manual'||value.status==='bns_unavailable'&&value.bns?.status!=='unavailable')fail('invalid_shopify_choice_response');
  return value;
 }
-module.exports={BUYING_ACTIONS,SCHEMA,AUTHORITY_MS,BNS_ENTRIES,uuid,digest,integer,timestamp,cardId,exact,validateRequest,semanticOffer,fingerprint,eligibleOffer,validateReference,validateResponse,validateBns,warnings};
+// What the buying panel says about the card itself: one line that always holds, and at most one thing this listing
+// itself discloses. The other facts are in the listing's details. Live 2026-12-16: six warnings, most of them true of
+// every Shopify listing, hid the ones that weren't.
+function cautions(offer){
+ const own=offer?.shopify_catalog?.stock_photo_disclosed?'The store says its photos are stock photos, not this card.':
+  offer?.shopify_catalog?.certificate_varies?'The store says the certificate number may differ.':
+  offer?.grade?.review_required?'The seller’s grade wording is unclear.':null;
+ return ['Pot hasn’t verified this card. Check its version, grade and photos on the listing.',...(own?[own]:[])];
+}
+module.exports={cautions,BUYING_ACTIONS,SCHEMA,AUTHORITY_MS,BNS_ENTRIES,uuid,digest,integer,timestamp,cardId,exact,validateRequest,semanticOffer,fingerprint,eligibleOffer,validateReference,validateResponse,validateBns,warnings};

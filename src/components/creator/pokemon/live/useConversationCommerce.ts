@@ -3,6 +3,17 @@ import {useCallback,useRef} from "react";
 import {pokemonApi as api} from "../../pokemonClient";
 import type {Conversation} from "@/lib/pokemon/types";
 import type {CommerceTransport} from "@/lib/pokemon/commerceTypes";
+// Another request of this shopper held their saved state when the check arrived (409 logical_turn_in_progress). When
+// the chat shows the check was never recorded, it is sent again under the same request id, which the server records at
+// most once. Live 2026-12-16: the check was dropped, the chat stayed empty, and its link opened a blank page.
+export const TURN_BUSY_PAUSE_MS=1500,TURN_BUSY_RETRIES=3;
+export const TURN_BUSY_TEXT="Pot is still finishing another check in this chat. Wait a few seconds, then try again.";
+const turnBusy=(error:unknown)=>(error as {code?:string})?.code==="logical_turn_in_progress";
+const pause=(signal?:AbortSignal)=>new Promise<void>(resolve=>{
+  const done=()=>{clearTimeout(timer);signal?.removeEventListener("abort",done);resolve();};
+  const timer=setTimeout(done,TURN_BUSY_PAUSE_MS);
+  if(signal?.aborted)done();else signal?.addEventListener("abort",done,{once:true});
+});
 export default function useConversationCommerce(thread:Conversation|null,onConversation:(value:Conversation)=>void,onUnavailable:()=>void,onBusyChange?:(busy:boolean)=>void,allowTemporaryComparison=false, marketReadPreview=false) {
   const latest=useRef(thread),renderedId=useRef(thread?.id),generation=useRef(0);
   const queue=useRef<Promise<void>>(Promise.resolve()),needsSync=useRef<string|null>(null);
@@ -67,8 +78,19 @@ export default function useConversationCommerce(thread:Conversation|null,onConve
       id=active.id;
       if(active.busy||needsSync.current===id){await reconcile();active=latest.current!;}
       if(signal?.aborted||!current())throw Error("The check was stopped.");
-      dispatched=true;reconciled=false;needsSync.current=id;
-      value=await api<T>(operation,{...(payload as Record<string,unknown>),conversation:{id,version:active.version,request_id:crypto.randomUUID()}},signal);returned=true;
+      const requestId=crypto.randomUUID();
+      for(let tries=0;;tries++){
+        dispatched=true;reconciled=false;needsSync.current=id;
+        try{value=await api<T>(operation,{...(payload as Record<string,unknown>),conversation:{id,version:active.version,request_id:requestId}},signal);returned=true;break;}
+        catch(error){
+          if(!turnBusy(error)||tries>=TURN_BUSY_RETRIES||signal?.aborted||!current())throw error;
+          await pause(signal);
+          if(signal?.aborted||!current())throw Error("The check was stopped.");
+          // A chat that moved on, or still holds a pending check, may already have this one: never send it twice.
+          try{await reconcile();}catch{throw error;}
+          if(latest.current!.version!==active.version)throw error;
+        }
+      }
       if(!current())throw Error("The conversation changed. Refresh its current check.");
       await reconcile();
       if(signal?.aborted)throw new Error("The check was stopped.");
@@ -86,6 +108,7 @@ export default function useConversationCommerce(thread:Conversation|null,onConve
       // A read that ran out of time is not the caller's Stop: never show the browser's abort text (every caller of
       // this transport displays error messages). The same text as useCommerceFlow, which clears it on Refresh.
       if((error as {name?:string})?.name==="AbortError"&&!signal?.aborted)throw Error("This check could not finish. Refresh before continuing.");
+      if(turnBusy(error))throw Object.assign(Error(TURN_BUSY_TEXT),{code:"logical_turn_in_progress"});
       throw error;
     }finally{release();if(--busyCount.current===0)callbacks.current.onBusyChange?.(false);}
   },[marketReadPreview]);

@@ -34,8 +34,10 @@ function buyRoute(offer, {quotable, storeCheckout, section}) {
   if (FORWARDED.includes(source)) {
     return quotable ? {kind: "forwarder", label: "Buy&Ship buys it"} : {kind: "link", label: "See listing ↗"};
   }
+  // "Store checkout" opens a checkout, so only a listing with a checkout link says it. Live 2026-12-16: every Shopify
+  // row said it, and each one ended at "Checkout link unavailable".
   if (source === "shopify") {
-    return storeCheckout ? {kind: "store", label: "Store checkout"} : {kind: "link", label: "Buy on the store ↗"};
+    return storeCheckout && offer.shopify_catalog?.checkout_url ? {kind: "store", label: "Store checkout ↗"} : {kind: "link", label: "View on store ↗"};
   }
   if (source === "ebay" || source === "ebay_us") return {kind: "link", label: "Buy on eBay ↗"};
   return {kind: "link", label: "See listing ↗"};
@@ -173,4 +175,21 @@ function hubHeadline(result, budget) {
   return lead;
 }
 
-module.exports = {cardHubOffers, hubHeadline, platformLabel, buyRoute, hubQuotable, unquotedReason, hubHasQuotableOffer};
+// What the shopper can buy from here, in one line under the headline, so nobody opens every row to find out. It counts
+// every offer in the heading, by how its row says it is bought; a set-aside one opens on its seller's site. A forwarder
+// listing checked too long ago can't say yet: refreshing decides, so the line asks for that and claims nothing.
+function hubBuyLine(result) {
+  const rows = [...(result?.exact || []), ...(result?.check || [])], total = rows.length + (result?.other || []).length;
+  if (!rows.length) return null;
+  const count = is => rows.filter(is).length;
+  const store = count(r => r.route.kind === "store"), forwarder = count(r => r.route.kind === "forwarder");
+  const old = count(r => r.route.kind === "link" && FORWARDED.includes(r.offer?.source) && !!r.fresh?.stale);
+  const rest = total - store - forwarder - old;
+  const some = n => n === total ? (n === 1 ? "this one" : "all of these") : `${n} of these`;
+  if (rest === total) return "Pot can’t check out for any of these. Each opens on the seller’s own site, where you buy it yourself.";
+  return [store && `You can go straight to the store’s checkout for ${some(store)}.`, forwarder && `Buy&Ship can buy ${some(forwarder)} for you.`,
+    old && `Refresh offers to see how you can buy ${some(old)}: ${old === 1 ? "it was" : "they were"} checked too long ago.`,
+    rest && `${rest === 1 ? "The other one opens" : `The other ${rest} open`} on the seller’s own site.`].filter(Boolean).join(" ");
+}
+
+module.exports = {cardHubOffers, hubHeadline, hubBuyLine, platformLabel, buyRoute, hubQuotable, unquotedReason, hubHasQuotableOffer};

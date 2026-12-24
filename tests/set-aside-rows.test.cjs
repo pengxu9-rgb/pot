@@ -32,7 +32,7 @@ function hub() {
   const h = harness("CardHub.tsx", {identity: null, offers: [other, gold, own], cardId: MEW.card_id, clock: NOW, requestedPsaGrade: "10",
     gradeLabel: "PSA 10", shipToLabel: "Hong Kong", budget: null, budgetLabel: "Not set", watching: false,
     onWatch: () => {}, onEditTerms: () => {}, quotable: () => true, storeCheckout: true,
-    onQuote: () => {}, onStoreCheckout: o => calls.store.push(o.offer_id), onOutside: o => calls.outside.push(o.offer_id), busy: false});
+    onQuote: () => {}, onAskForwarder: o => calls.store.push(o.offer_id), onOutside: o => calls.outside.push(o.offer_id), busy: false});
   return {h, calls};
 }
 const rowFor = (h, id) => h.find(n => typeof n.props?.onOpen === "function" && n.props.row?.id === id)[0];
@@ -45,8 +45,9 @@ test("a set-aside row names what the seller's title says differently and offers 
   assert.match(page, /Other printings and grades · 2/);
   assert.match(page, /\$155\.00 The seller’s title names another number and rarity See listing ↗/);
   assert.match(page, /\$173\.00 The seller’s title names another rarity See listing ↗/);
-  assert.match(page, /\$277\.00 Check the finish and edition Store checkout/, "the asked card keeps its checkout");
+  assert.match(page, /\$277\.00 Check the finish and edition Store checkout ↗/, "the asked card keeps its checkout");
   assert.equal((page.match(/Store checkout/g) || []).length, 1);
+  assert.match(page, /3 offers .*You can go straight to the store’s checkout for 1 of these\. The other 2 open on the seller’s own site\./);
   assert.doesNotMatch(page, /Printing or language evidence conflicts/);
 });
 
@@ -54,12 +55,12 @@ test("a sold Shopify listing of the asked card offers no checkout either", () =>
   const sold = {...own, offer_id: "shopify:4", availability: "sold_out"};
   const h = harness("CardHub.tsx", {identity: null, offers: [sold], cardId: MEW.card_id, clock: NOW, requestedPsaGrade: "10",
     gradeLabel: "PSA 10", shipToLabel: "Hong Kong", budget: null, budgetLabel: "Not set", watching: false,
-    onWatch: () => {}, onEditTerms: () => {}, quotable: () => true, storeCheckout: true, onQuote: () => {}, onStoreCheckout: () => {}, busy: false});
+    onWatch: () => {}, onEditTerms: () => {}, quotable: () => true, storeCheckout: true, onQuote: () => {}, onAskForwarder: () => {}, busy: false});
   h.find(n => n.type === "button" && n.props["aria-expanded"] === false)[0].props.onClick();
   h.update({});
   const page = text(h.html);
   assert.match(page, /\$277\.00 .*See listing ↗/);
-  assert.doesNotMatch(page, /Store checkout|Buy&amp;Ship buys it/);
+  assert.doesNotMatch(page, /Store checkout|Check out on the store|Buy&amp;Ship buys it/);
   h.find(n => typeof n.props?.onOpen === "function" && n.props.row?.id === "shopify:4")[0].props.onOpen();
   h.update({});
   const detail = text(h.html);
@@ -88,7 +89,7 @@ test("its details say why it is set aside and open the listing, never the store 
   h.update({});
   const page = text(h.html);
   assert.match(page, /Why it’s set aside The seller’s title names another number and rarity/);
-  assert.doesNotMatch(page, /Why this is your card|Store checkout|Continue to store checkout|Get exact price|Buy&amp;Ship/);
+  assert.doesNotMatch(page, /Why this is your card|Store checkout|Check out on the store|Get exact price|Buy&amp;Ship/);
   assert.match(page, /See the listing ↗ It doesn’t fit your search, for the reason above\. It opens on Shopify\./);
   assert.match(page, /See listing on Shopify/);
   // Looking at a listing that isn't the card is no purchase to ask about in Orders.
@@ -104,7 +105,7 @@ test("its details say why it is set aside and open the listing, never the store 
   h.update({});
   rowFor(h, "shopify:3").props.onOpen();
   h.update({});
-  assert.match(text(h.html), /Why this is your card .*Store checkout You check out with the store/);
+  assert.match(text(h.html), /Why this is your card .*Check out on the store ↗ Opens the store’s own checkout with one of this item/);
 });
 
 test("a structured listing's conflict is the listing's, and a conflict with no field keeps the reason's label", () => {

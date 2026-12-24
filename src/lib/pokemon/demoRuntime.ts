@@ -240,8 +240,10 @@ export function demoRuntime(): Runtime {
   const shopifyBuying = buying.createService({
     authenticate: async (ctx: Context) => (await validDemoSession(directory,ctx?.demoSession)) ? {id:"owner-local-demo:"+ctx.demoSession} : null,
     store:choiceStore,
+    // Each step waits its turn behind the owner's other state requests (stateRequestAdmission), never the whole choice:
+    // the store read between the steps holds nothing up.
     ...(durable?{transaction:(owner:string,conversation:string,work:()=>Promise<unknown>,options:{signal?:AbortSignal;deadline?:number}={})=>
-      durable.run(owner,conversation,work,options.signal,Math.min(Date.now()+8000,options.deadline||Infinity),false)}:{}),
+      require("./stateRequestAdmission.cjs").withOwnerTurn(owner,(deadline:number)=>durable.run(owner,conversation,work,options.signal,deadline,false),{signal:options.signal,until:options.deadline})}:{}),
     getCard:(id:string,signal:AbortSignal)=>liveCatalog().card(id,signal),
     readOffer:require("./shopifyCatalogServer.cjs").query,
     quoteBns:(args:unknown)=>require("./shopifyBnsBridge.cjs").prepareBnsHandoff(args),

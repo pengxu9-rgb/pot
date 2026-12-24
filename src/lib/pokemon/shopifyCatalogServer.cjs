@@ -38,6 +38,7 @@ function logRefusal(tool,response,started,now){
 // that names no listing (not_found; not_in_response when Shopify returned the product without the chosen listing),
 // a listing or product that changed, too many results, or an error Pot didn't expect (failed, internal). Before,
 // only the first two were logged (review 2026-12-11, lastread1). Never ids, titles or bodies.
+const {LINK_REFUSALS}=require('./shopifyCatalog.cjs');
 const READ_REFUSALS=[...require('./shopifyCatalog.cjs').REFUSALS,'body_over_limit','body_not_json','body_shape','content_shape','response_contract'];
 const READ_OUTCOMES={shopify_listing_changed:'listing_changed',shopify_product_changed:'product_changed',shopify_result_limit:'result_limit'};
 function logRefused(tool,error,started,now){
@@ -66,6 +67,13 @@ function logSkipped(tool,counts,started,now){
  const skipped={};
  for(const [reason,count]of Object.entries(counts))if(READ_REFUSALS.includes(reason)&&Number.isSafeInteger(count)&&count>0)skipped[reason]=count;
  try{console.warn(JSON.stringify({kind:'shopify_catalog_read',tool,outcome:'rows_skipped',skipped,duration_ms:Math.max(0,now()-started)}));}catch{}
+}
+// Checkout links Shopify returned and Pot refused: how many, by check, as fixed words. Never a link, id or title. A
+// refused link leaves its listing without a store checkout, which nothing said before (2026-12-24).
+function logLinksRefused(tool,counts,started,now){
+ const refused={};
+ for(const [reason,count]of Object.entries(counts))if(LINK_REFUSALS.includes(reason)&&Number.isSafeInteger(count)&&count>0)refused[reason]=count;
+ try{console.warn(JSON.stringify({kind:'shopify_catalog_read',tool,outcome:'checkout_links_refused',refused,duration_ms:Math.max(0,now()-started)}));}catch{}
 }
 function enabled(env=process.env){
  if(env.POKEMON_SHOPIFY_CATALOG_ENABLED===undefined||env.POKEMON_SHOPIFY_CATALOG_ENABLED==="false")return false;
@@ -123,11 +131,12 @@ async function query(p,{card,signal,fetchImpl=fetch,now=Date.now(),clock=Date.no
  const started=clock(),tool=catalog.id?'get_product':'search_catalog';
  try{
   const sc=await readCatalog(catalog,{signal,fetchImpl,clock});
-  let skipped=null;
-  const value=normalizeCatalog(sc,card,{now,detail,product,cardNames:shopifyCardNames(card.name),onSkip:counts=>{skipped=counts;}});
+  let skipped=null,linksRefused=null;
+  const value=normalizeCatalog(sc,card,{now,detail,product,cardNames:shopifyCardNames(card.name),onSkip:counts=>{skipped=counts;},onLinkRefused:counts=>{linksRefused=counts;}});
   try{require('./commerceContract.cjs').validateCommerceResponse('research',value);}
   catch(error){if(error&&typeof error==='object'&&!error.reason)error.reason='response_contract';throw error;}
   if(skipped)logSkipped(tool,skipped,started,clock);
+  if(linksRefused)logLinksRefused(tool,linksRefused,started,clock);
   return value;
  }catch(error){logRefused(tool,error,started,clock);throw error;}
 }
