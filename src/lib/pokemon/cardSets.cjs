@@ -10,6 +10,8 @@ const ROWS = [
   ["en", "SV07", "Stellar Crown", "SCR"], ["en", "SV08", "Surging Sparks", "SSP"], ["en", "SV08.5", "Prismatic Evolutions|Prismatic Evolution", "PRE"],
   ["en", "SV09", "Journey Together", "JTG"], ["en", "SV10", "Destined Rivals", "DRI"], ["en", "SV10.5B", "Black Bolt", "BLK"], ["en", "SV10.5W", "White Flare", "WHT"],
   ["en", "ME01", "Mega Evolution", "MEG"], ["en", "ME02", "Phantasmal Flames", "PFL"], ["en", "ME02.5", "Ascended Heroes", "ASC"],
+  // Promos whose cards carry a plain number beside the set's letters.
+  ["en", "SVP", "Scarlet & Violet Black Star Promos|Scarlet & Violet Black Star Promo|SVP Black Star Promos|SVP Black Star Promo"], ["en", "MEP", "Mega Evolution Black Star Promos|Mega Evolution Black Star Promo|MEP Black Star Promos|MEP Black Star Promo"],
   ["en", "SWSH2", "Rebel Clash", "RCL"], ["en", "SWSH3", "Darkness Ablaze", "DAA"], ["en", "SWSH3.5", "Champion's Path", "CPA"],
   ["en", "SWSH4", "Vivid Voltage", "VIV"], ["en", "SWSH4.5 SWSH4.5SV", "Shining Fates", "SHF"], ["en", "SWSH5", "Battle Styles", "BST"],
   ["en", "SWSH6", "Chilling Reign", "CRE"], ["en", "SWSH7", "Evolving Skies", "EVS"], ["en", "SWSH8", "Fusion Strike", "FST"],

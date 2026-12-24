@@ -71,3 +71,12 @@ test("the chat's last question to the catalog leaves out seller checks, page ans
   assert.equal(lastCatalogTurn([]), null); assert.equal(lastCatalogTurn(null), null);
   assert.deepEqual(lastCatalogTurn([user("first"), pot([1]), user("Mew ex 205/165"), pot([]), user("PSA 9", {local: "grade"}), pot([], {local: "grade"}), {role: "assistant", status: "accepted", commerce: {}}, user("later"), {role: "assistant", status: "failed"}]), {text: "Mew ex 205/165", cards: []});
 });
+test("a number right behind its set's code is the card's, as printed, also beside a grade or a price", () => {
+  const read = text => { const {number, dropped, sets, names} = readWords(text); return [number?.n ?? null, sets.map(s => s.words), dropped, names]; };
+  assert.deepEqual(read("Charizard UPC SVP 056"), ["056", ["SVP"], [], ["Charizard", "UPC"]]); assert.deepEqual(read("Pikachu SVP085 PSA 10"), ["085", ["SVP"], [], ["Pikachu"]]);
+  assert.deepEqual(read("Pikachu van gogh svp-085 psa 10 $700"), ["085", ["svp"], [], ["Pikachu", "van", "gogh"]]); assert.deepEqual(read("Mew ex SV2a 205 psa 10"), ["205", ["SV2a"], [], ["Mew"]]);
+  assert.deepEqual(read("Mega Lucario ex MEP 012"), ["012", ["MEP"], [], ["Mega", "Lucario"]]); assert.deepEqual(read("Charizard SWSH262 psa 10")[0], "SWSH262", "this set prints its letters in the number");
+  // Not a price, a grade, nor a number further off.
+  for (const text of ["Umbreon VMAX SWSH7 $215", "Umbreon VMAX SWSH7 max 215", "Umbreon ex SV8a PSA 10", "Umbreon VMAX SWSH7 95 PSA 10", "SWSH7 Umbreon VMAX 215 PSA 10"]) assert.equal(read(text)[0], null, text);
+  assert.deepEqual(read("Umbreon ex SV8a 10")[1], ["SV8a"], "not SV8 and \"a 10\"");
+});

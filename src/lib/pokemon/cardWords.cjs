@@ -11,7 +11,7 @@ const {ja: JA_NAMES, dex: DEX_NAMES} = require("./pokeinvestNames.cjs");
 // "PSA 10", "BGS 9.5", "PSA 9 or 10", "at least PSA 9", "PSA 9+", "graded 10", "near mint", "no PSA".
 const GRADES = /(?:(?<![a-z])(?:at\s+least|at\s+most|above|below|over|under|between|minimum|maximum|no|not|without)\s+(?:an?\s+)?)?(?<![a-z])(?:psa|bgs|cgc|ars|pgc|sgc|tag|ace|beckett)\s*(?:(?:gem|pristine|black\s*label)\s*(?:mint|mt)?\s*)?\d{1,2}(?:\.\d)?(?!\d|\/(?!(?:10|[1-9])(?!\d)))(?:\s*(?:\+|(?:or|and|&)\s+(?:better|higher|above|up|lower|below|worse)(?![a-z])|(?:or|and|to|&|[-–~\/])\s*(?:psa\s*)?(?:10|[1-9](?:\.5)?)(?![\d./])|(?:or|and|&|\/)\s*(?=(?:psa|bgs|cgc|ars|sgc|beckett)\s*\d)))?|(?<![a-z])(?:(?:no|not|without(?:\s+an?y?)?|non-?|any|(?:forget|ignore|drop|skip|never\s?mind)(?:\s+about)?(?:\s+the)?)\s*)?(?:graded?|grading|gem\s*(?:mint|mt)|near\s*mint|mint|slab(?:s|bed)?|un-?graded|raw(?!\s+fury)|pristine|psa|bgs|cgc|sgc|beckett)(?![a-z])(?:\s+(?:at\s+|an?\s+)?(?:10|[1-9](?:\.5)?)(?![\d/]))?|鑑定(?:済み?|品)?|鉴定|评级|評級/giu;
 // "a 10", "9.5": a grade with no word for it, once prices are out of the way.
-const BARE_GRADE = /(?<![a-z])an?\s(?:10|[1-9])(?:\.5)?(?![\d./])|(?<![\d./])(?:10|[1-9])\.5(?![\d/])/giu;
+const BARE_GRADE = /(?<![a-z\d])an?\s(?:10|[1-9])(?:\.5)?(?![\d./])|(?<![\d./])(?:10|[1-9])\.5(?![\d/])/giu;
 // Prices as shoppers write them, ranges and either side of the number: "$100-150", "95$", "around 100", "300 max".
 const SIGN = String.raw`(?:(?<![a-z])(?:us|hk|ca?|au?|nz|sg?|nt|rm|s)\s?)?[$¥￥€£₩₹฿]`;
 const UNIT = String.raw`(?:[$¥￥€£₩₹฿]|(?:usd|hkd|jpy|sgd|cad|aud|nzd|gbp|eur|krw|twd|cny|rmb|thb|php|myr|idr|inr|mxn|brl|chf|sek|(?:us|hk|hong\s+kong|canadian|australian|aussie|singapore|new\s+zealand|american)?\s*(?:dollars?|bucks?)|quid|pounds?|euros?|yen|yuan|won|pesos?|ringgit|baht|francs?|rupees?|grand)(?![a-z])|円|元|ドル|ユーロ|ウォン|日元|美元|美金|[港人][币幣民](?:[币幣])?|块钱?|塊錢?|刀|蚊|원)`;
@@ -90,11 +90,17 @@ function readWords(value) {
   let type = null;
   take(TYPE, (all, name) => { type = name.toLowerCase().replace(/[\s-]/gu, "").replace(/x+$/u, "x"); });
   take(CJK_NOISE, word => { sentence ||= !/^(?:カード|ポケカ|卡牌?|宝可梦|寶可夢|[のをはが的])$/u.test(word); });
+  // "SVP085", as promos are written on other sites; the card itself says SVP and 085.
+  text = text.replace(/(?<![a-z\d])(svp|mep)-?(?=\d{3}(?![\d/]))/giu, "$1 ");
   const bare = [], names = [];
+  let afterCode = false;
   for (const token of text.split(/\s+/u)) {
     const word = token.replace(/^[^\p{L}\p{N}#]+|[^\p{L}\p{N}♀♂'.]+$/gu, "").replace(/(?<=\p{L}{3})\.$/u, "");
     if (!word || NOISE.has(plain(word))) { chat ||= /\p{L}/u.test(word) && !CARD_WORDS.has(plain(word)); continue; }
-    const at = /^#?(\d{1,3})$/u.exec(word)?.[1] || (PROMO_NUMBER.test(word) ? word : null), code = codeSets(word), marked = word.startsWith("#") || PROMO_NUMBER.test(word);
+    const at = /^#?(\d{1,3})$/u.exec(word)?.[1] || (PROMO_NUMBER.test(word) ? word : null), code = codeSets(word),
+      // "SVP 056", "SV2a 173": a number right behind its set's code is the card's, as printed.
+      marked = word.startsWith("#") || PROMO_NUMBER.test(word) || afterCode && /^(?:0\d\d?|\d{3})$/u.test(word);
+    afterCode = !!code;
     if (code) named.push({words: word, sets: code});
     else if (at) { bare.push({n: at, total: null, marked}); chat ||= !marked && /[^\d.]/u.test(token); } // "150+", "@150"
     else {
