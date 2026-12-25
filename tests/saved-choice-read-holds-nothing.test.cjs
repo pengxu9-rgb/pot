@@ -41,6 +41,8 @@ test("a chat this page has just made has nothing saved, and isn't asked: its fir
 });
 
 const chat = "11111111-1111-4111-8111-111111111111", old = "44444444-4444-4444-8444-444444444444", savedId = "22222222-2222-4222-8222-222222222222";
+// Waits for what the test is about, not for a number of milliseconds: a busy machine needs longer for the same replies.
+async function until(h, ready) { for (const end = Date.now() + 5000; ; await pause(1)) { await h.settle(); if (ready()) return; if (Date.now() > end) return; } }
 const empty = version => ({schema: "pokemon.shopify-choice.v1", status: "empty", version, busy: false, choice: null});
 async function chosen(offer, version) {
   const at = Date.now(), c = offer.shopify_catalog;
@@ -60,7 +62,7 @@ test("choosing a listing before the saved one is known reads it first, and carri
     await store; return chosen(o, 9);
   });
   await h.settle(); assert.equal(h.value.pending, "current"); assert.equal(h.value.working, false, "nobody waits for the read");
-  const choosing = h.value.choose(offer); await pause(20); await h.settle(); assert.equal(h.value.working, true, "a choice being made is waited for");
+  const choosing = h.value.choose(offer); await until(h, () => actions().length === 3); assert.equal(h.value.working, true, "a choice being made is waited for");
   assert.deepEqual(actions(), ["current", "current", "select"]); assert.equal(calls[2].version, 7); assert.equal(calls[2].choice_id, savedId);
   pick(); await choosing; late(); await h.settle(); assert.equal(h.value.result.status, "selected"); assert.equal(h.value.result.version, 9, "the slow first read changes nothing"); assert.equal(h.value.error, "");
 });
@@ -78,12 +80,13 @@ for (const [leave, act] of [["the sheet is closed", h => h.value.release()], ["t
     const never = new Promise(() => {}), reads = stage.includes("saved one") ? 2 : 1, {h, props, offer, actions} = hook(t, {}, async (p, o) => {
       if (p.action !== "current" || actions().filter(a => a === "current").length <= reads) await (p.action === "current" && reads === 1 && actions().length > 1 ? null : never); return reference(await chosen(o, 7));
     });
-    await h.settle(); h.value.choose(offer); await pause(20); await h.settle(); assert.deepEqual(actions(), reads === 2 ? ["current", "current"] : ["current", "current", "select"]);
-    await act(h, props); await pause(5); await h.settle(); assert.equal(h.value.result.choice?.choice_id, savedId); assert.equal(h.value.working, false);
+    const asked = reads === 2 ? ["current", "current"] : ["current", "current", "select"];
+    await h.settle(); h.value.choose(offer); await until(h, () => actions().length >= asked.length); assert.deepEqual(actions(), asked);
+    await act(h, props); await until(h, () => h.value.result?.choice); assert.equal(h.value.result.choice?.choice_id, savedId); assert.equal(h.value.working, false);
   });
 test("leaving a choice in a chat whose saved listing is known, or that has none, asks nothing more", async t => {
   const never = new Promise(() => {}), {h, offer, actions} = hook(t, {madeHere: chat}, () => never);
-  await h.settle(); h.value.choose(offer); await pause(20); await h.settle(); h.value.release(); await pause(5); await h.settle(); assert.deepEqual(actions(), ["select"]);
+  await h.settle(); h.value.choose(offer); await until(h, () => actions().length === 1); h.value.release(); await pause(20); await h.settle(); assert.deepEqual(actions(), ["select"]);
 });
 test("closing the sheet or hiding the tab after a read that failed, with no choice under way, asks nothing more", async t => {
   const {h, actions} = hook(t, {}, async () => { throw Object.assign(Error("The connection dropped"), {name: "TypeError"}); });
