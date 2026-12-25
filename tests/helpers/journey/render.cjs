@@ -50,12 +50,12 @@ function createRenderer() {
     }
     return Lazy;
   }
-  const domNodes = new Map();
+  const domNodes = new Map(), focused = []; // which elements were given the focus, in order
   function dom(path, type, props) {
     let node = domNodes.get(path);
     if (!node) {
       node = {nodeName: String(type).toUpperCase(), tagName: String(type).toUpperCase(), open: false, style: {}, dataset: {}, classList: {add() {}, remove() {}, contains: () => false, toggle() {}},
-        showModal() { this.open = true; }, show() { this.open = true; }, close() { this.open = false; }, focus() {}, blur() {}, select() {}, click() {}, scrollIntoView() {}, scrollTo() {}, scrollBy() {},
+        showModal() { this.open = true; }, show() { this.open = true; }, close() { this.open = false; }, focus() { focused.push(this.tagName); }, blur() {}, select() {}, click() {}, scrollIntoView() {}, scrollTo() {}, scrollBy() {},
         addEventListener() {}, removeEventListener() {}, contains: () => false, closest: () => null, querySelector: () => null, querySelectorAll: () => [], setAttribute() {}, removeAttribute() {}, getAttribute: () => null,
         getBoundingClientRect: () => ({top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 0, x: 0, y: 0}), scrollHeight: 0, scrollTop: 0, clientHeight: 0, offsetHeight: 0, offsetWidth: 0};
       domNodes.set(path, node);
@@ -129,7 +129,7 @@ function createRenderer() {
     for (let i = 0; dirty && i < limit; i++) pass();
     if (error) { const e = error; error = null; throw e; }
   }
-  return {
+  return {focused, 
     hooks, lazy,
     mount(element) { root = element; dirty = true; flush(); },
     unmount() { for (const inst of instances.values()) unmount(inst); instances.clear(); domNodes.clear(); root = null; tree = null; },

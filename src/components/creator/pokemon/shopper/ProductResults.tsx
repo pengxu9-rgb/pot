@@ -64,7 +64,13 @@ export default function ProductResults({turn,storesEnabled,ready,waiting,needsCo
   // The listing itself stays with the results: when its price runs out, it leaves this page with them.
   const [opened,setOpened] = useState(""), region = useRef<HTMLElement>(null), head = useRef<HTMLHeadingElement>(null), place = useRef(0), tiles = useRef(new Map<string,HTMLButtonElement>());
   const shown = opened ? products.find(product => product.key === opened && !product.card) : undefined, viewing = !!shown;
-  useEffect(() => { if (opened && !viewing) { setOpened(""); head.current?.focus({preventScroll:true}); } },[opened,viewing]);
+  useEffect(() => {
+    if (!opened || viewing) return;
+    setOpened("");
+    // The listing took the focus with it. Someone writing a message keeps theirs.
+    const on = document.activeElement;
+    if (!on || on === document.body || region.current?.contains(on)) head.current?.focus({preventScroll:true});
+  },[opened,viewing]);
   const cards = products.filter(product => product.card).length, limit = price(intent.priceMinor);
   const count = `${products.length} ${products.length === 1 ? "result" : "results"}`;
   const old = dropped || turn.status === "expired", retry = turn.status === "error" && turn.retry;

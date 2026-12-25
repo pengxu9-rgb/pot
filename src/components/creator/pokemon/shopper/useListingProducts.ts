@@ -95,8 +95,8 @@ export default function useListingProducts(turn:ListingTurn, storesEnabled:boole
   const ending = (page:{observedAt:string}) => Date.parse(page.observedAt) + FRESH_MS, held = pages.scope === scope ? [...pages.results] : [];
   const fresh = new Map(held.filter(([,page]) => ending(page) > clock)), dropped = held.length > fresh.size;
   const ebay = [...fresh.values()].flatMap(page => page.offers);
-  // A shop's price stays, with the time it was read; after five minutes the shopper can have it read again.
-  const shopsEnd = stores.result?.offers.length ? ending(stores.result) : Infinity, shopsOld = shopsEnd <= clock;
+  // A shop's price stays, with the time it was read; after five minutes the shopper can have it read again. "None" is as old.
+  const shopsEnd = stores.result ? ending(stores.result) : Infinity, shopsOld = shopsEnd <= clock;
   const ends = Math.min(...[...fresh.values()].map(ending),shopsOld ? Infinity : shopsEnd);
   // The first page not on screen: the one after the last, or one whose prices ran out.
   let next:number|null = 0;

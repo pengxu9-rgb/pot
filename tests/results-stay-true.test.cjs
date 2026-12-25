@@ -158,6 +158,24 @@ test("what ran out isn't kept behind the page: its titles are looked up afresh w
     await page.tap("Check the prices again"); await page.settle(200); assert.match(tidy(area(page)), /CHARMANDER/); assert.equal(asked(), 2);
   } finally { clock.done(); page.close(); }
 });
+test("a message being written keeps the focus when an open listing runs out", async () => {
+  const clock = later(0), {page} = shop({observedAt: () => new Date(Date.now()).toISOString()}), {document} = page.browser;
+  try {
+    for (const [on, moved] of [[{typing: true}, false], [document.body, true]]) {
+      await ask(page); await page.tapIn("CHARMANDER", /CHARMANDER/); document.activeElement = on; const before = page.renderer.focused.length;
+      clock.more(5 * MINUTES + 1000); await wake(page); assert.doesNotMatch(tidy(area(page)), /CHARMANDER/);
+      assert.deepEqual(page.renderer.focused.slice(before), moved ? ["H2"] : []);
+    }
+  } finally { clock.done(); page.close(); }
+});
+test("no cards for sale is a reading too: an hour later the shops are asked again", async () => {
+  const clock = later(0); let stock = []; const {page, backend} = shop({ebay: null, stores: () => stock}), read = backend.fetch;
+  backend.fetch = async (url, init) => { const reply = await read(url, init); if (!/shopify_graded_search/.test(init?.body || "")) return reply; return Response.json({...await reply.json(), observedAt: new Date(Date.now()).toISOString()}); };
+  try {
+    await ask(page); assert.match(tidy(area(page)), /No cards for sale right now/); stock = SHOP(); clock.more(60 * MINUTES);
+    await page.say("Japanese PSA 10s under $300"); await page.settle(200); assert.match(tiles(page).join("|"), /056\/076 \$172\.00/);
+  } finally { clock.done(); page.close(); }
+});
 test("the number of results is said aloud once the shops have answered", async () => {
   const {page} = shop();
   try { await ask(page); assert.ok(page.find(n => n.props?.role === "status").some(n => tidy(n) === "3 results")); } finally { page.close(); }

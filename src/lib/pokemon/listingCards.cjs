@@ -54,10 +54,11 @@ function namesCard(card, text, records) {
 // Not the plain card: a stamped or tournament copy has a price of its own, a case or a pair is no single card, and Base
 // Set 2 or an Italian copy has the same picture and its own number.
 const NOT_THIS_CARD = /(?<![a-z])(?:staff|pre-?release|championships?|metal|case(?!\s+hit)|pair|duo|trio|sequential|base\s+set\s+(?:ii|2)|italian[ao]|fran[cç]ais|deutsch|espa[nñ]ol|portugu[eê]s)(?![\p{L}\d])/iu;
-// "1st Ed." is 1st Edition, and the "MEW" of "MEW EN-151" is the set's code, not the Pokémon (whose own number is 151/165).
-const asRead = title => title.normalize("NFKC").replace(/(?<![a-z])rev[\s-]+(?=holo)/giu, "Reverse ").replace(/(?<![a-z\d])(?:1st|first)[\s-]+ed(?:\.|(?![a-z]))/giu, "1st Edition")
+// "1st Ed.", "1st Editon" and "Edition 1" are 1st Edition, "RH" is a reverse holo, and the "MEW" of "MEW EN-151" is the set's code, not the Pokémon (whose own number is 151/165).
+const asRead = title => title.normalize("NFKC").replace(/(?<![a-z])(?:rev(?:[\s-]+holo)?|r\/?h)(?![a-z])/giu, "Reverse Holo")
+  .replace(/(?<![a-z\d])(?:1\s*st\.?|first|frist)[\s-]*ed[a-z]{0,8}(?![a-z])\.?|(?<![\d.\/])1\.?\s+edition(?![a-z])|(?<![a-z])edition\s+1(?![\d\/])/giu, "1st Edition").replace(/shadow[\s-]*les+(?![a-z])/giu, "Shadowless")
   // A mirror or a parallel is the reverse; a Monster Ball is the Poké Ball.
-  .replace(/(?<![a-z])(?:mirror|parallel)(?![a-z])|パラレル/giu, "Reverse Holo").replace(/monster\s*ball|pok[eé]mon\s+ball|モンボ/giu, "Poke Ball").replace(/マスボ/gu, "Master Ball").replace(/(?<![a-z])mew(?=[\s-]*(?:en[\s-]*)?151(?![\/\d]))|(?<=(?<![\d\/#])151[\s-]{0,3})mew(?![a-z])(?!\s*ex(?![a-z]))/giu, " ");
+  .replace(/(?<![a-z])(?:(?<!silver\s+)mirror|parallel(?!\s+city))(?![a-z])|パラレル(?!シティ)/giu, "Reverse Holo").replace(/monster\s*ball|pok[eé]mon\s+ball|モンボ/giu, "Poke Ball").replace(/マスボ/gu, "Master Ball").replace(/(?<![a-z])mew(?=[\s-]*(?:en[\s-]*)?151(?![\/\d]))|(?<=(?<![\d\/#])151[\s-]{0,3})mew(?![a-z])(?!\s*ex(?![a-z]))/giu, " ");
 // The printing of one numbered card a title means. A finish of its own (reverse, Master Ball, 1st Edition, Shadowless…)
 // counts only where the title names it, and one the title names must be the card's. Two left over: not known.
 const PLAIN_FINISH = new Set(["normal", "holo", "standard", "unlimited"]);
@@ -67,11 +68,11 @@ const unconfirmed = card => /^unverified/u.test(card.variant);
 function printingOf(cards, title, records) {
   const text = asRead(title), read = readTitle(text), known = cards.filter(card => !unconfirmed(card));
   const said = new Set(read.finishes.map(finish => ({"1st_edition": "1st", stamp: "logo"})[finish] || finish));
-  const tells = parts => new Set(parts.flatMap(part => [part, SAYS[part]])), rivals = known.length ? known : cards;
+  const rivals = known.length ? known : cards;
   // What every printing of the number has tells none of them apart.
   const shared = part => rivals.every(card => printingParts(card).includes(part));
   const rows = rivals.flatMap(card => {
-    const target = printingSearch(card), parts = unconfirmed(card) ? [] : printingParts(card), words = printingWords(text, card), told = tells([...said, ...words.map(word => word.part)]);
+    const target = printingSearch(card), parts = unconfirmed(card) ? [] : printingParts(card), words = printingWords(text, card), told = new Set([...said, ...words.filter(word => word.needed).map(word => word.part)].flatMap(part => [part, SAYS[part]]).concat(words.map(word => word.part)));
     if (!target || [...said].some(part => !PLAIN_FINISH.has(part) && !parts.includes(part)) || words.some(({part, needed}) => needed && !parts.includes(part))) return [];
     if (refusesPrinting({...target, pokemon: names(records).read(card.name).who.map(who => who.english)}, text, read)) return [];
     return [{card, extra: parts.filter(part => !PLAIN_FINISH.has(part) && !told.has(part) && !shared(part)).length}];
