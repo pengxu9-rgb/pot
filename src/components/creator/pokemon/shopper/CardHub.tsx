@@ -18,7 +18,7 @@ type Money={minor:number;currency:string;label:string};
 type Row={id:string;offer:Offer;section:string;platform:string;seller:string;price:Money|null;estimate:(Money&{note:string;siteNote:string})|null;
   usd:{minor:number;about:boolean;label:string}|null;grade:string;sure:boolean;
   match:{tone:"ok"|"check"|"other";text:string;said:string[]};reasons:string[];labels:string[];details:string[];quotable:boolean;
-  fresh:{label:string;stale:boolean};overBudget:boolean;farBelow?:{text:string};doubt?:string};
+  fresh:{label:string;stale:boolean};overBudget:boolean;farBelow?:{text:string};doubt?:string;unclearGrade?:boolean};
 type List={exact:Row[];check:Row[];other:Row[];list:Row[];aside:Row[];asked:string;best:{row:Row;named:boolean;unsure:number}|null;converted:boolean;total:number};
 type Route={kind:"forwarder"|"store"|"link";label:string;note:string};
 type Budget={minor:number;currency:string}|null;
@@ -27,7 +27,8 @@ export type GradePick=string;
 
 export type CardHubProps={
   title:string;facts:string;artwork?:ReactNode;
-  // known: every offer Pot has for the card, also those outside the filters, so an open one stays open.
+  // known: every offer Pot has for the card, also those outside the filters: an open one stays open, and what is too cheap
+  // is told from all of them.
   offers:Offer[];known?:Offer[];research?:Research|null;cardId:string;card?:Card;clock:number;
   certificateResults?:Record<string,PsaVerification>;requestedPsaGrade:string;ungraded?:boolean;
   onGrade?:(pick:GradePick)=>void;
@@ -60,7 +61,8 @@ export type CardHubProps={
   // Shops asked whose check gave no answer, by name: an empty list says so.
   unchecked?:string[];
   deliveryPreview?:(offer:Offer)=>ReactNode;
-  busy:boolean;recheckRequired?:boolean;onRefresh?:()=>void;
+  // checking: a shop's answer is still to come. busy: Pot is doing anything at all.
+  busy:boolean;checking?:boolean;recheckRequired?:boolean;onRefresh?:()=>void;
   // Called with the list once a check settles, so the Watchlist can keep the last price seen.
   onListed?:(list:{exact:Row[];check:Row[]})=>void;
   // Called when the shopper leaves to buy on the listing's own site, so Orders can ask whether they bought it.
@@ -70,7 +72,7 @@ export type CardHubProps={
 };
 
 const COUNTRIES=[["HK","Hong Kong"],["US","United States"],["JP","Japan"],["KR","South Korea"],["SG","Singapore"],["GB","United Kingdom"]];
-const NO_GRADE="Grade not named";
+const unnamed=(row:Row)=>row.unclearGrade?"Grade unclear":"Grade not named";
 const dollars=(minor:number)=>"$"+(minor/100).toLocaleString("en-US",{minimumFractionDigits:minor%100?2:0,maximumFractionDigits:2});
 const day=(iso:string)=>new Intl.DateTimeFormat("en-GB",{day:"numeric",month:"short",timeZone:"UTC"}).format(new Date(iso+"T00:00:00Z"));
 
@@ -119,7 +121,7 @@ function OfferDetail({row,p,photos,onClose}:{row:Row;p:CardHubProps;photos:strin
       {row.farBelow&&<p className={s.match} data-tone="check">{row.farBelow.text}</p>}
       {row.doubt&&<p className={s.match} data-tone="check">{row.doubt}</p>}
       <dl className={s.facts}>
-        <div><dt>Grade</dt><dd>{slab?`${row.grade}, the seller says`:row.grade||`${NO_GRADE}. Look at the photo`}</dd></div>
+        <div><dt>Grade</dt><dd>{slab?`${row.grade}, the seller says`:row.grade||`${unnamed(row)}. Look at the photo`}</dd></div>
         <div><dt>{setAside(row)&&!row.farBelow?"Why it’s set aside":"Matches this card"}</dt><dd className={s.match} data-tone={row.match.tone}>{row.match.text}{row.details.map(text=><span key={text} className={s.also}>{text}</span>)}</dd></div>
         <div><dt>Seller</dt><dd>{seller(row)}</dd></div>
         {/* Pot reads the seller's text, not the photos (walkthrough 4, 2026-12-09); only a slab claim points at a slab. */}
@@ -154,12 +156,12 @@ function OfferDetail({row,p,photos,onClose}:{row:Row;p:CardHubProps;photos:strin
 function OfferRow({row,p,open,best,asked,onToggle,hold}:{row:Row;p:CardHubProps;open:boolean;best:boolean;asked:string;onToggle:()=>void;hold?:(node:HTMLButtonElement|null)=>void}){
   const id=useId(),photos=sellerPhotos(row,p.research,p.clock);
   // One line on what is unusual about it; the rest is a tap away. The row's grade already says when none is named.
-  const note=(row.farBelow?.text||(row.section==="excluded"||row.section==="sold"?row.match.text:row.doubt||(!row.sure?row.match.text:asked&&!p.ungraded&&!row.grade?"Look at the photo for the grade":""))||"").replace(row.grade?"":" · the seller’s text names no grade","");
+  const note=(row.farBelow?.text||(row.section==="excluded"||row.section==="sold"?row.match.text:row.doubt||(!row.usd?row.price?"Pot has no exchange rate for this price":"The listing gives no price":"")||(!row.sure?row.match.text:asked&&!p.ungraded&&!row.grade?"Look at the photo for the grade":""))||"").replace(row.grade?"":" · the seller’s text names no grade","");
   return <li className={s.item} data-open={open||undefined}>
     <button ref={hold} type="button" className={s.row} aria-expanded={open} aria-controls={open?id:undefined} onClick={onToggle}>
       <Photo url={photos[0]} alt="" className={s.thumb}/>
       <span className={s.rowWhat}>
-        <span className={s.rowGrade} data-unnamed={!row.grade||undefined}>{row.grade||NO_GRADE}{best&&<em>Best</em>}</span>{" "}
+        <span className={s.rowGrade} data-unnamed={!row.grade||undefined}>{row.grade||unnamed(row)}{best&&<em>Best</em>}</span>{" "}
         {note&&<><span className={s.rowNote}>{note}</span>{" "}</>}
         <span className={s.fine}>{seller(row)}{row.fresh.stale&&!setAside(row)?" · "+row.fresh.label.toLowerCase():""}</span>{" "}
       </span>
@@ -203,19 +205,19 @@ export default function CardHub(p:CardHubProps){
   const settling=!!p.watchPending&&(p.watchIntent?(adding?!p.watching:p.watching):true);
   // What it sells for by grade, whichever grade is asked for: each offer is held to its own.
   const sold=Object.fromEntries((p.sold?.values||[]).filter(v=>v.enough&&v.median_minor).map(v=>[v.kind==="raw"?"Ungraded":`${v.company} ${v.grade}`,v.median_minor]));
-  const terms={cardId:p.cardId,card:p.card,clock:p.clock,certificateResults:p.certificateResults||{},requestedPsaGrade:p.requestedPsaGrade,ungraded:p.ungraded,rates:p.rates,
+  const terms={known:p.known,cardId:p.cardId,card:p.card,clock:p.clock,certificateResults:p.certificateResults||{},requestedPsaGrade:p.requestedPsaGrade,ungraded:p.ungraded,rates:p.rates,
     sold,budget:p.budget,quotable:p.quotable};
   const list:List=cardHubOffers(p.offers,terms),{asked,best}=list;
   // An open offer stays open when Pot's newer read of it no longer fits the search: a price that rose past the budget
   // closed it under the shopper, without a word (review 2026-12-24).
-  const stray:Row|undefined=openId&&![...list.list,...list.aside].some(r=>r.id===openId)?(()=>{const known:List=cardHubOffers(p.known||[],terms);return [...known.list,...known.aside].find(r=>r.id===openId);})():undefined;
+  const stray:Row|undefined=openId&&![...list.list,...list.aside].some(r=>r.id===openId)?(()=>{const known:List=cardHubOffers(p.known||[],{...terms,known:undefined});return [...known.list,...known.aside].find(r=>r.id===openId);})():undefined;
   // The saved listing's request stands in its own offer while that one is open, not a second time under the list.
   const openRow=openId?[...list.list,...list.aside].find(r=>r.id===openId)||stray:undefined,requestOpen=!!openRow&&!!p.forwarderPanel?.(openRow.offer,false);
   const asideShown=showAside||list.aside.some(r=>r.id===openId);
   const snkrRead=p.offers.filter(o=>o.source==="snkrdunk"&&o.scope==="listing").length;
   // Runs when a check settles, with the sold prices that may set an offer aside: keyed on what they say, since the caller
   // builds a new array each render.
-  const listedKey=p.busy||p.sold?.pending?"":p.cardId+"|"+JSON.stringify(sold)+"|"+p.offers.map(o=>`${o.offer_id}:${o.price_minor}:${o.observed_at}`).join("|");
+  const listedKey=p.busy||p.sold?.pending?"":p.cardId+"|"+JSON.stringify(sold)+"|"+[p.offers,p.known||[]].map(all=>all.map(o=>`${o.offer_id}:${o.price_minor}:${o.observed_at}`).join("|")).join("||");
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(()=>{if(listedKey&&p.offers.length)p.onListed?.(list);},[listedKey]);
   // Another card's page starts from its top, with nothing open; the page that opens takes the focus.
@@ -229,6 +231,8 @@ export default function CardHub(p:CardHubProps){
   const watch=<button type="button" className={p.watching?s.watching:s.secondary} aria-pressed={p.watching} aria-busy={settling||undefined} disabled={!p.onWatch||p.watchPending} onClick={p.onWatch}>
     {p.watching?<BookmarkCheck size={16} aria-hidden="true"/>:<Bookmark size={16} aria-hidden="true"/>}
     {settling?(adding?"Adding to Watchlist…":"Removing…"):p.watching?"In your Watchlist":"Watch the price"}</button>;
+  // Until every shop has answered and the sold prices are in, a fake may still look like the best one there is.
+  const soFar=!!p.checking||!!p.sold?.pending;
   const inWords=p.ungraded?"ungraded":asked;
   const why=!best?"":!best.named?"The cheapest one that doesn’t name a grade. Look at its photo first.":!asked?`The cheapest one Pot found: ${best.row.grade||"its grade isn’t named"}.`:p.ungraded?best.row.grade?"The cheapest ungraded copy.":"The cheapest whose seller names no grade.":`The cheapest whose seller says ${asked}.`;
 
@@ -247,9 +251,10 @@ export default function CardHub(p:CardHubProps){
         <p className={s.identity}>{p.facts}</p>
         <Grades p={p} asked={asked}/>
         <section className={s.best} aria-label="Best offer">
-          <h3>{best?best.named?`Best ${asked?inWords+" ":""}offer`:`No ${inWords} offer ${list.list.some(r=>r.grade===asked)?"Pot is sure about":"right now"}`:p.busy?"Looking for offers…":list.list.length?`No ${asked?inWords+" ":""}offer Pot is sure about`:"No offers right now"}</h3>
+          <h3>{best?best.named?`Best ${asked?inWords+" ":""}offer${soFar?" so far":""}`:`No ${inWords} offer ${list.list.some(r=>r.grade===asked)?"Pot is sure about":"right now"}`:p.busy?"Looking for offers…":list.list.length?`No ${asked?inWords+" ":""}offer Pot is sure about`:"No offers right now"}</h3>
           {best&&<><p className={s.bestPrice}><strong>{best.row.usd!.label}</strong>{ownPrice(best.row)&&<small> {ownPrice(best.row)}</small>}</p>
             <p>{why} {seller(best.row)}.</p>
+            {soFar&&<p className={s.fine}>Pot is still checking {p.checking?"shops":"what it sells for"}, so this can change.</p>}
             {best.row.fresh.stale&&!p.recheckRequired&&<p className={s.match} data-tone="check">{best.row.fresh.label}. Check prices again before you buy.</p>}
             {best.unsure>0&&<p className={s.fine}>{best.unsure===1?"A cheaper one is in the list, with something to check first: its row says what.":`${best.unsure} cheaper ones are in the list, with something to check first: their rows say what.`}</p>}
             {best.row.overBudget&&<p className={s.match} data-tone="check">That’s above your limit of {p.budgetLabel}.</p>}</>}

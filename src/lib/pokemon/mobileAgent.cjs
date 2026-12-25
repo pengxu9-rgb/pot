@@ -370,7 +370,7 @@ function refersToCard(query, card) {
 }
 // When the conversation settles, only the "still settling" message goes; any other error stays for the shopper.
 function clearSettling(message) {
-  return typeof message === "string" && /still settling/.test(message) ? "" : message;
+  return typeof message === "string" && /still settling|whether your last check has finished/.test(message) ? "" : message;
 }
 // What a short answer about the cards on the page means ("alt art", "which one is the SAR?", "the second one", "第一张"):
 // the cards to leave there, best match first (null: all of them, as they are), and what Pot says beside them. Null when

@@ -101,6 +101,19 @@ test("eBay's listings leave after their five minutes, also while its next page i
   } finally { page.close(); }
 });
 
+test("eBay's next page adds to the list, and one that fails takes nothing away", async () => {
+  // Re-check 2026-12-25: page two took the cheaper listings of page one off the list.
+  const {ebay} = scenes.offers({ebay: true}), asked = []; let broken = true;
+  const {page} = await atMew({ebay: payload => { asked.push(payload.offset || 0); const read = ebay(payload), coverage = {source: "ebay_us", maxListings: 3, offset: payload.offset || 0};
+    if (!payload.offset) return {...read, coverage: {...coverage, nextOffset: 3, pageStatus: "more"}};
+    return broken ? null : {...read, coverage: {...coverage, nextOffset: null, pageStatus: "end"}, offers: [{title: "Mew ex SAR 205/165 SV2a Japanese PSA 10", priceMinor: 60000, url: "https://www.ebay.com/itm/100000000099"}]}; }});
+  try {
+    const ebayPrices = () => page.rows.filter(row => /eBay/.test(row)).map(row => /\$[\d.]+/.exec(row)[0]); assert.deepEqual(ebayPrices(), ["$325.00", "$359.00"]);
+    await page.tap("Check more eBay listings"); await page.settle(20); assert.deepEqual(ebayPrices(), ["$325.00", "$359.00"], "a page that fails takes nothing away");
+    broken = false; await page.tap("Retry eBay listings"); await page.settle(20); assert.deepEqual(ebayPrices(), ["$325.00", "$359.00", "$600.00"]); assert.deepEqual(asked, [0, 3, 3], "the page that failed is the one read again");
+  } finally { page.close(); }
+});
+
 test("a question about other cards, asked on a card opened from the Watchlist, is answered on Find", async () => {
   const {page} = await atMew();
   try {

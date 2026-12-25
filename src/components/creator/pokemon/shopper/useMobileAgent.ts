@@ -19,6 +19,8 @@ const {preferencePatch}=require("@/lib/pokemon/bnsChatState.cjs");
 const {cardFromHash}=require("@/lib/pokemon/backSteps.cjs") as {cardFromHash:(hash?:string)=>string};
 const ROOT="/creator/pokemon-collector/shopper";
 const SETTLING="The previous check is still settling on the server. This chat updates when it finishes, or refresh it.";
+// Nobody is waiting for it any more: the page offers to look again.
+const UNKNOWN_END="Pot couldn’t find out whether your last check has finished.";
 // The usage-limit check can lose a race with this page's own parallel reads.
 // One delayed retry of the same reads; nothing is substituted and no write is
 // replayed. Each attempt costs quota, so state_* codes stay with readRetry and
@@ -100,8 +102,9 @@ export default function useMobileAgent({selectedMarketSources,customGradeFilter,
     // The reply is already loaded. Updating its address must not request a new
     // server-rendered page (private proxies do not relay Next's Flight headers).
     // Next's native-history wrapper keeps useSearchParams in sync without a fetch.
-    // The page on screen stays the same: a chat made from the Watchlist keeps #watchlist.
-    if(desired!==value.id&&typeof window!=="undefined")window.history.replaceState(null,"",ROOT+"?conversation="+encodeURIComponent(value.id)+(window.location?.hash||""));
+    // The page on screen stays the same: a chat made from the Watchlist keeps #watchlist. A card's #part is written by
+    // the page itself (backSteps.cjs): the router writes this address a moment later, when the card may have been left.
+    if(desired!==value.id&&typeof window!=="undefined")window.history.replaceState(null,"",ROOT+"?conversation="+encodeURIComponent(value.id)+(cardFromHash(window.location?.hash)?"":window.location?.hash||""));
   }
   // The shopper's line and Pot's answer, written in the shopper's language (replyLanguage.cjs); a message with no sign
   // of a language ("好", "PSA 9") keeps the chat's.
@@ -242,7 +245,7 @@ export default function useMobileAgent({selectedMarketSources,customGradeFilter,
       sleep:(ms:number)=>new Promise(resolve=>setTimeout(resolve,ms))}).then((value:Conversation|null)=>{
       if(!isCurrent())return;
       // Not known to be over: the page says so, and can be asked to look again.
-      if(!value){setError(SETTLING);return;}
+      if(!value){setError(UNKNOWN_END);return;}
       adopt(value);setReady(true);setError(shared.clearSettling);flow.clearStoppedError();
     });
     return()=>{stopped=true;};
@@ -261,7 +264,8 @@ export default function useMobileAgent({selectedMarketSources,customGradeFilter,
     finally{if(mine===generation.current){running.current=false;setPending("");}}
   }
   async function refreshConversation(){
-    if(running.current)return;
+    // A first load that takes too long is begun again.
+    if(running.current){if(!ready&&!pending){threadRef.current=null;setBoot(n=>n+1);}return;}
     if(listsMissing.current||bookmarkUnverified)void loadLists();
     const active=threadRef.current,mine=generation.current;
     // Without a conversation there is nothing to re-read: load the session again.

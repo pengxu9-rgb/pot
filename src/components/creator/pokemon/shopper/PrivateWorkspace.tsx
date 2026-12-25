@@ -32,7 +32,8 @@ export type WorkspaceProps={
   agent:Agent;
   // The open card's own page, shown in place of the page under it, which keeps its place. onCloseCard: back to that page.
   // onLeaveCard: on to another one, with the card's page left in the browser's history.
-  cardPage?:ReactNode;onCloseCard?:()=>void;onLeaveCard?:()=>void;onPreferences?:()=>void;
+  // cardWaiting: the card's page is only its waiting page. onBackFromCard: the page's own Back (else onCloseCard).
+  cardPage?:ReactNode;cardWaiting?:boolean;onBackFromCard?:()=>void;onCloseCard?:()=>void;onLeaveCard?:()=>void;onPreferences?:()=>void;
   // Conversation history over a card's page; without it, it opens over Find. chosenChats: goes up when one is chosen there.
   onHistory?:()=>void; chosenChats?:number; cardHub?:boolean; watchlist?:ReactNode; conversation:ReactNode; dialog:ReactNode; resume:ReactNode;
   input:string; onInput:(text:string)=>void; onSubmit:(text:string)=>void; onStop:()=>void;
@@ -42,7 +43,7 @@ export type WorkspaceProps={
 const { viewFromHash } = require("@/lib/pokemon/shopperSections.cjs") as {viewFromHash:(hash:string,cardHub:boolean)=>ShopperView};
 
 const useCommitEffect=typeof window==="undefined"?useEffect:useLayoutEffect;
-export default function PrivateWorkspace({ownBack,onListing,onMarketResearch,listingFilters,offerCount,agent:a,cardHub=false,watchlist,conversation,dialog,resume,input,onInput,onSubmit,onStop,busy,canAct,soldEnabled,canFindSellers,orderPartition,ebaySearch,ebayStandalonePage=true,cardPage=null,onCloseCard,onLeaveCard,onPreferences,onHistory,chosenChats=0}:WorkspaceProps) {
+export default function PrivateWorkspace({ownBack,onListing,onMarketResearch,listingFilters,offerCount,agent:a,cardHub=false,watchlist,conversation,dialog,resume,input,onInput,onSubmit,onStop,busy,canAct,soldEnabled,canFindSellers,orderPartition,ebaySearch,ebayStandalonePage=true,cardPage=null,cardWaiting=false,onBackFromCard,onCloseCard,onLeaveCard,onPreferences,onHistory,chosenChats=0}:WorkspaceProps) {
   const [view,setView]=useState<ShopperView>("chat"), [visitedResearch,setVisitedResearch]=useState(false);
   const labels:Record<string,string>={snkrdunk:"SNKRDUNK",mercari:"Mercari",shopify:"Shopify stores",ebay:"eBay US",ebay_us:"eBay US"};
   const markets=listingFilters?.marketSources?.map(id=>labels[id]||id) || [];
@@ -142,18 +143,21 @@ export default function PrivateWorkspace({ownBack,onListing,onMarketResearch,lis
       navigate("orders");
       return;
     }
-    if (submitGraded(question,!!cardPage)) {
+    if (submitGraded(question,!!cardPage&&!cardWaiting)) {
       if(cardPage&&view==="chat")onCloseCard?.();
       else if(cardPage){searchedHere.current=true;navigate("chat");}
       onInput("");
       return;
     }
-    if(cardPage&&a.card)setAskedHere({text:question,after:a.messages.length,card:a.card.card_id});
+    // A card still on its way can't be asked about: Find has the answer (re-check 2026-12-25: it was given under the
+    // waiting page, or there about the chat's last card).
+    if(cardWaiting){clearGraded();navigate("chat");}
+    else if(cardPage&&a.card)setAskedHere({text:question,after:a.messages.length,card:a.card.card_id});
     onSubmit(question);
   }
   const replyHere=askedHere&&askedHere.card===a.card?.card_id?a.localTurn?.answer||[...a.messages.slice(askedHere.after)].reverse().find(m=>m.role==="assistant"&&!m.commerce)?.text||(busy?"One moment…":""):"";
   const composer = <form className={s.composer} onSubmit={event => { event.preventDefault(); sendMessage(input); }}>
-    <textarea aria-label="Message Pot" ref={textarea} rows={1} placeholder={cardPage ? "Ask about this card…" : welcome ? "Search cards, grades, or sellers…" : "Message Pot…"} value={input} maxLength={2000} disabled={!canAct}
+    <textarea aria-label="Message Pot" ref={textarea} rows={1} placeholder={cardPage&&!cardWaiting ? "Ask about this card…" : welcome ? "Search cards, grades, or sellers…" : "Message Pot…"} value={input} maxLength={2000} disabled={!canAct}
       onChange={event => onInput(event.target.value)} onKeyDown={event => {
         if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
           event.preventDefault();
@@ -166,7 +170,7 @@ export default function PrivateWorkspace({ownBack,onListing,onMarketResearch,lis
     onShortlist={()=>cardHub?navigate("watchlist"):a.setSheet("saved")} shortlistLabel={cardHub?"Watchlist":"Shortlist"} onHistory={()=>{if(onHistory){onHistory();return;}navigate("chat");a.setSheet("history");}} onPreferences={()=>onPreferences?onPreferences():a.setSheet("preferences")}>
     {cardPage&&<section className={s.cardPage} aria-label="Card">
       <div className={s.cardScroll} key={a.card?.card_id||"opening"}><div className={s.cardInner}>
-        <button type="button" className={s.cardBack} onClick={()=>onCloseCard?.()}><ArrowLeft size={16} aria-hidden="true"/><span>{turn?turn.question:view==="watchlist"?"Watchlist":view==="orders"?"Orders":"Back"}</span></button>
+        <button type="button" className={s.cardBack} onClick={()=>(onBackFromCard||onCloseCard)?.()}><ArrowLeft size={16} aria-hidden="true"/><span>{turn?turn.question:view==="watchlist"?"Watchlist":view==="orders"?"Orders":"Back"}</span></button>
         {cardPage}
       </div></div>
       <footer className={s.dock}>

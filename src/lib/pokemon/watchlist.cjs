@@ -55,11 +55,14 @@ function lastCheckFrom(list, cardId, clock) {
   const recent = row => {const seen = Date.parse(row.offer?.observed_at || ""); return Number.isFinite(seen) && (!row.fresh?.stale || clock - seen <= SAME_CHECK_MS);};
   // An ask the hub marks far below the rest is never the card's price, nor a target reached (walkthrough 4: $40).
   // eBay listings the hub read live by title are shown, never kept as the card's last price (ebayHubOffers.cjs).
-  const priced = rows => (rows || []).filter(row => row.price && !row.farBelow && recent(row) && row.offer?.ebay_title_match !== true);
+  // Nor is one the page itself won't call the best (re-check 2026-12-25): a doubtful one is kept only where there is no
+  // other, as one to check, and one much cheaper than the others never.
+  const priced = rows => (rows || []).filter(row => row.price && !row.farBelow && !row.low && recent(row) && row.offer?.ebay_title_match !== true);
   // An exact match whose only gap is that its buying window closed is still the exact match this check found.
   const onlyStale = row => Array.isArray(row.reasons) && row.reasons.length === 1 && row.reasons[0] === "stale";
-  const exact = priced([...(list?.exact || []), ...(list?.check || []).filter(onlyStale)]);
-  const check = exact.length ? [] : priced(list?.check);
+  const exact = priced([...(list?.exact || []), ...(list?.check || []).filter(onlyStale)]).filter(row => !row.doubt);
+  const toCheck = exact.length ? [] : priced([...(list?.exact || []), ...(list?.check || [])]), sound = toCheck.filter(row => !row.doubt);
+  const check = sound.length ? sound : toCheck;
   const best = new Map();
   for (const row of exact.length ? exact : check) {
     const seen = Date.parse(row.offer?.observed_at || "");

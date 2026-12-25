@@ -11,6 +11,7 @@ const {createDurableState} = require("../src/lib/pokemon/googleState.cjs");
 const {createPersonalService} = require("../src/lib/pokemon/personalRecords.cjs");
 const {changePersonal, recordMatches} = require("../src/lib/pokemon/personalChange.cjs");
 const {cardHubOffers} = require("../src/lib/pokemon/cardHubOffers.cjs");
+const {FALLBACK_RATES} = require("../src/lib/pokemon/usdRates.cjs");
 const W = require("../src/lib/pokemon/watchlist.cjs");
 const {cardId, clock, listing, candidate} = require("./comparisonQualitySamples.cjs");
 
@@ -158,6 +159,16 @@ test("a check with no exact match keeps the cheapest listing that needs checking
   // A stored mark other than true is tampering and reads as no check.
   store.set(W.KEY, JSON.stringify([{...last, prices: [{...last.prices[0], check: "yes"}]}]));
   assert.deepEqual(W.readChecks(storage, clock), {});
+});
+
+test("a price the page itself won’t call the best is not the card’s last price", () => {
+  // Re-check 2026-12-25: $600 beside two of $1,720 was kept, and a target of $1,000 read as reached.
+  const at = (id, price_minor, extra = {}) => listing(id, {source: "shopify", url: `https://${id}.example/p`, price_minor, currency: "USD", ...extra}), last = offers => W.lastCheckFrom(cardHubOffers(offers, {cardId, clock, requestedPsaGrade: "10", rates: FALLBACK_RATES}), cardId, clock)?.prices.map(p => [p.minor, !!p.check]);
+  assert.deepEqual(last([at("low", 60000), at("a", 172000), at("b", 175000)]), [[172000, false]]);
+  const lot = at("lot", 90000, {title: "Synthetic mystery pack Charizard ex SV4a 349/190"}); assert.deepEqual(last([lot, at("a", 172000)]), [[172000, false]]);
+  assert.deepEqual(last([lot]), [[90000, true]], "the only one there is, as one to check");
+  const doubtful = Object.assign(candidate("lot-check"), {price_minor: 90000, currency: "USD", title: "Synthetic mystery pack Charizard ex SV4a 349/190"}); assert.deepEqual(last([doubtful, Object.assign(candidate("fair-check"), {price_minor: 99000, currency: "USD"})]), [[99000, true]]);
+  const list = cardHubOffers([at("low", 4700), at("a", 172000)], {cardId, clock, requestedPsaGrade: "10", rates: FALLBACK_RATES}); assert.equal(W.lastCheckFrom({...list, exact: list.exact.filter(r => r.id === "low")}, cardId, clock), null, "one much cheaper than the rest is never kept");
 });
 
 // Live walkthrough (2026-12-09): the hub row read ~¥103,397 (SNKRDUNK's price with its 3.5% fee), the Watchlist ¥99,900.

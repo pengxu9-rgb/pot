@@ -34,7 +34,7 @@ import OfferJourney from "./OfferJourney";
 import useShopifyChoice from "./useShopifyChoice";
 import ShopifyBuyingPaths from "./ShopifyBuyingPaths";
 import s from "./MobileAgent.module.css";
-const {money,mutationReady,hasBudget,budgetFormDraft,budgetMinorFromDraft,visibleOffers,WELCOME_RESEARCH,previewScope,localize,clearSettling}=require("@/lib/pokemon/mobileAgent.cjs");
+const {money,mutationReady,hasBudget,budgetFormDraft,budgetMinorFromDraft,visibleOffers,WELCOME_RESEARCH,previewScope,localize}=require("@/lib/pokemon/mobileAgent.cjs");
 const {comparisonChannels}=require("@/lib/pokemon/comparisonChannels.cjs");
 const {handoffView,mercariManualHandoffAvailable,bnsSandboxAvailable,bnsSandboxListingAllowed,bnsSandboxDestination}=require("@/lib/pokemon/bnsChatState.cjs");
 const {sellerView}=require("@/lib/pokemon/sellerEvidence.cjs");
@@ -102,7 +102,8 @@ export default function MobileAgent({Workspace,listingFilters,marketReadPreview=
   if(ebayRows.current.from!==ebayListings||ebayRows.current.card!==a.card||ebayRows.current.seen!==seenHere)ebayRows.current={from:ebayListings,seen:seenHere,card:a.card,
     offers:withSeen(ebayListings&&ebayListings.cardId===a.card?.card_id?ebayHubOffers(ebayListings.results,a.card):[],seenHubOffers(seenHere,a.card))};
   const ebayOffers=ebayRows.current.offers;
-  const filteredOffers=((hubListsOffers&&ebayOffers.length?withSeen(combined?.offers||[],ebayOffers):combined?.offers||[]) as Research["offers"]).filter(offer=>!listingFilters || listingFilters.matches(offer));
+  const everyOffer=(hubListsOffers&&ebayOffers.length?withSeen(combined?.offers||[],ebayOffers):combined?.offers||[]) as Research["offers"];
+  const filteredOffers=everyOffer.filter(offer=>!listingFilters || listingFilters.matches(offer));
   // Offers the user's own filters hide: the hub says so instead of "no offers yet" (walkthrough 6, 2026-12-09).
   const filterHidden=listingFilters?.customized&&!filteredOffers.length?(combined?.offers.length||0)+(hubListsOffers?ebayOffers.length:0):0;
   // The search's shop offers this card's own check didn't find again.
@@ -228,8 +229,11 @@ export default function MobileAgent({Workspace,listingFilters,marketReadPreview=
   const [opening,setOpening]=useState<{id:string;card?:Card;intent?:GradedIntent;offers?:Listing[];failed?:boolean}|null>(null),openingNow=useRef(opening);openingNow.current=opening;
   const layers=!a.sheet&&!opening?listingOpen?1:0:hub&&over?2:1;
   const stepTo=useRef<(layer:number)=>void>(()=>{});stepTo.current=layer=>{setOver(null);if(layer)return;if(opening||a.sheet){setOpening(null);a.setSheet(null);}else closeListing.current?.();};
-  const backSteps=useRef<{update:(layers:number,card?:string)=>void;listen:()=>()=>void;owns:(event:Event)=>boolean;release:()=>void;toFind:()=>void}|null>(null);
-  const openAt=useRef<(id:string)=>void>(()=>{});openAt.current=id=>{if(cardHub&&!!Workspace&&!(hub&&a.card!.card_id===id))setOpening({id});};
+  const backSteps=useRef<{update:(layers:number,card?:string)=>void;listen:()=>()=>void;owns:(event:Event)=>boolean;release:()=>void;toFind:()=>void;back:()=>void}|null>(null);
+  const openAt=useRef<(id:string)=>void>(()=>{});openAt.current=id=>{
+    if(!cardHub||!Workspace||hub&&a.card!.card_id===id)return;
+    if(checking&&a.card?.card_id===id){setOpening(null);a.setSheet("compare");}else setOpening({id}); // one whose own check still runs is there already
+  };
   const ownBack=useRef((event:Event)=>!!backSteps.current?.owns(event)).current;
   // In the commit itself: the address is read before a Back can land.
   useCommitEffect(()=>{backSteps.current=createBackSteps(typeof window==="undefined"?null:window,(layer:number)=>stepTo.current(layer),(id:string)=>openAt.current(id));return backSteps.current!.listen();},[]);
@@ -244,12 +248,13 @@ export default function MobileAgent({Workspace,listingFilters,marketReadPreview=
   },[opening,canMutate]);// eslint-disable-line react-hooks/exhaustive-deps
   function tryOpeningAgain(){if(!opening)return;setOpening({...opening,failed:false});if(!canMutate)void a.refreshConversation();}
   const openingPage=()=>{
-    const settling=!!a.error&&!clearSettling(a.error),problem=a.pending||settling||canMutate&&!opening!.failed?"":
+    const settling=/still settling/.test(a.error),problem=a.pending||settling||canMutate&&!opening!.failed?"":
       a.error||(opening!.failed?"Pot couldn’t read this card.":a.bookmarkUnverified?"Pot couldn’t confirm your saved cards.":"");
     return <OpeningCard key={opening!.id} name={opening!.card&&(englishName(opening!.card)||opening!.card.name)} problem={problem}
       waiting={settling||a.thread?.busy?"Your last check is still finishing.":undefined} onRetry={a.pending?undefined:tryOpeningAgain}/>;
   };
   function closeCard(){setOpening(null);a.setSheet(null);}
+  function stepBack(){backSteps.current?.back();closeCard();}
   // On to another page of Pot from a card's: its place in the history stays, to come back to.
   function leaveCard(){backSteps.current?.release();setOver(null);closeCard();}
   // The page a card was opened from gets the focus back, where it was.
@@ -486,11 +491,12 @@ export default function MobileAgent({Workspace,listingFilters,marketReadPreview=
   const cardPage=!hub||opening&&opening.id!==a.card!.card_id?opening?openingPage():null:<>
     <CardHub title={englishName(a.card)||a.card!.name} facts={[englishName(a.card)&&a.card!.name,a.card!.set_name?`${a.card!.set_name} (${a.card!.set_code})`:a.card!.set_code,a.card!.collector_number,rarityLabel(a.card)==="Rarity unreported"?"":rarityLabel(a.card),a.card!.language==="ja"?"Japanese":a.card!.language==="en"?"English":a.card!.language,variantLabel(a.card!.card_id.split(":")[3])].filter(Boolean).join(" · ")}
       artwork={syntheticResearch?<div>No artwork</div>:<CatalogArtwork card={a.card!} compactCaption/>} rates={rates}
-      offers={matchingOffers} known={combined?.offers} filterHidden={filterHidden} onShowAll={listingFilters?.showAll} research={f.research} cardId={a.card!.card_id} card={a.card!} clock={listingClock} certificateResults={f.certificateResults}
+      offers={matchingOffers} known={everyOffer} filterHidden={filterHidden} onShowAll={listingFilters?.showAll} research={f.research} cardId={a.card!.card_id} card={a.card!} clock={listingClock} certificateResults={f.certificateResults}
       requestedPsaGrade={hubGrade} ungraded={ungraded} onGrade={canMutate?pickGrade:undefined} sold={saleRead?{values:soldValues,pending:!!saleRead.pending}:undefined}
       shipTo={{country:f.country,region:f.region,label:shipToLabel,onCountry:f.setCountry,onRegion:f.setRegion,askState:f.country==="US"&&hasSandboxOffer}}
       budget={hubBudget} budgetLabel={searchLimit?money(hubBudget!.minor,"USD")+(savedTighter?" · saved, lower than this search’s":" · this search"):hubBudget?money(hubBudget.minor,hubBudget.currency)+(chatLimitShown?" · this chat"+(savedLimit&&savedLimit.currency!==a.typedBudget!.currency?" · saved "+money(savedLimit.minor,savedLimit.currency)+" also applies":""):a.typedBudget?" · saved, lower than this chat’s":""):"Not set"}
-      details={<Link href={"/creator/pokemon-collector/card/"+encodeURIComponent(a.card!.card_id)+(a.thread?"?conversation="+encodeURIComponent(a.thread.id):"")}>Card details and picture credits</Link>}
+      // A page load of its own, as live: the router ignores the card's entry on the way back (backSteps.cjs).
+      details={<a href={"/creator/pokemon-collector/card/"+encodeURIComponent(a.card!.card_id)+(a.thread?"?conversation="+encodeURIComponent(a.thread.id):"")}>Card details and picture credits</a>}
       versions={{find:()=>a.otherVersions(a.card!),open:card=>{setUngradedFor(ungraded?card.card_id:"");checkGrade(hubGrade,card);},line:versionLine}}
       watching={a.bookmarks.some(b=>b.card.card_id===a.card!.card_id)} watchPending={a.pending==="save"} watchIntent={a.watchIntent?.cardId===a.card!.card_id?(a.watchIntent.add?"add":"remove"):undefined} onWatch={canMutate?()=>void a.saveCard(a.card!):undefined}
       history={saleRead?(saleRead.reference||saleRead.pending||saleRead.error?saleHistory:<button type="button" className={s.secondary} onClick={()=>saleRead.onRead?.({history_grade:"Ungraded"})}>Check sold prices</button>):undefined}
@@ -510,7 +516,7 @@ export default function MobileAgent({Workspace,listingFilters,marketReadPreview=
       onQuote={quoteReady?id=>{setQuoteAsked({offer:id,card:a.card!.card_id});void a.prepareHandoff(id,true);}:undefined}
       deliveryPreview={invitedCheckout && checkoutEnabled && previewDestination && (a.thread?.id || a.temporaryComparison) ?
         offer=><DeliveredPricePreview readPreview={a.readQuotePreview} offer={offer} cardId={a.card!.card_id} destination={previewDestination} conversationId={a.temporaryComparison?null:a.thread!.id}/> : undefined}
-      busy={busy} recheckRequired={f.recheckRequired} onRefresh={selectedSources.length?()=>checkGrade(hubGrade):undefined}
+      busy={busy} checking={checking} recheckRequired={f.recheckRequired} onRefresh={selectedSources.length&&(canMutate||busy)?()=>checkGrade(hubGrade):undefined}
       quotePanel={(offer,back)=>{
         const state=quoteFailed(offer.offer_id)?{step:"failed",title:"No exact price this time",note:f.error,retry:true}:quoteState({offerId:offer.offer_id,chosenId:f.chosen?.offer_id,pending:f.pending,receipt:f.receipt,error:f.error,clock:f.clock,
           selectionExpiresAt:f.selection?.expires_at,productUrl:offer.url});
@@ -528,10 +534,10 @@ export default function MobileAgent({Workspace,listingFilters,marketReadPreview=
       {shopifyBuyingEnabled&&<button type="button" disabled={busy} onClick={openHistory}>Open an existing chat for saved buying options</button>}
     </div>}
     {filteredSelection&&<p className={s.evidenceNotice} role="status">The offer you chose is outside your current filters.</p>}
-    {a.error&&!((quoteFailed()||!!f.chosen&&!f.receipt)&&a.error===f.error)&&<div className={s.error} role="alert">{a.error}</div>}
+    {a.error&&!((quoteFailed()||!!f.chosen&&!f.receipt)&&a.error===f.error)&&<div className={s.error} role="alert">{a.error}{!a.ready&&!busy&&<button className={s.secondary} onClick={()=>void a.refreshConversation()}>Try again</button>}</div>}
   </>;
   if(Workspace)return <CurrentCards cards={a.cards}><Workspace ownBack={ownBack} onListing={onListing} onMarketResearch={researchMarketCard} listingFilters={listingFilters} offerCount={combined?.card_id===a.card?.card_id && combined ? matchingOffers.length : undefined} agent={a} cardHub={cardHub} watchlist={watchlist} conversation={conversation} dialog={sheet}
-    cardPage={cardPage} onCloseCard={closeCard} onLeaveCard={leaveCard} onPreferences={()=>hub?setOver("preferences"):a.setSheet("preferences")} onHistory={hub?()=>setOver("history"):undefined} chosenChats={chosenChats}
+    cardPage={cardPage} cardWaiting={!!opening&&!(hub&&opening.id===a.card!.card_id)} onBackFromCard={stepBack} onCloseCard={closeCard} onLeaveCard={leaveCard} onPreferences={()=>hub?setOver("preferences"):a.setSheet("preferences")} onHistory={hub?()=>setOver("history"):undefined} chosenChats={chosenChats}
     resume={bnsSandboxOrders && orderPartition && !a.sheet ? <BnsSandboxResume key={orderPartition} partition={orderPartition}/> : null}
     input={input} onInput={setInput} onSubmit={text=>void submit(text)} onStop={stopChecks} busy={busy} canAct={canMutate}
     soldEnabled={soldReferenceEnabled} canFindSellers={!browsingBeta||readOnlyOffers} orderPartition={bnsSandboxOrders?orderPartition:null}

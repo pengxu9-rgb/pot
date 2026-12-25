@@ -218,8 +218,20 @@ test("an offer outside the filters stays open, and says so, until the shopper cl
   page.toggle(); assert.match(page.text, /0 offers/); assert.doesNotMatch(page.text, /leave this one out|Buy for/);
   assert.equal(opened(offer, {known: [offer]}).update({offers: [], known: []}).open, null, "Pot no longer has it");
   // Kept open, it is still weighed against the others.
-  const many = [["1", 4000], ["2", 32000], ["3", 33000], ["4", 34000]].map(([id, amount]) => offerOf((v, p) => { p.id = "gid://shopify/p/far" + id; v.seller = {...v.seller, name: "Synthetic seller " + id, id: "gid://shopify/Shop/" + id}; v.id = "gid://shopify/ProductVariant/9" + id; v.price.amount = amount; }));
-  const low = opened(many[0], {known: many}).update({offers: many.slice(1)}); assert.match(low.text, /\$40\.00/); assert.match(low.open.text, /Far below the other 3 asks/);
+  const many = [["1", 4000], ["2", 32000], ["3", 33000], ["4", 34000]].map(([id, amount]) => offerOf((v, p) => { p.id = "gid://shopify/p/far" + id; v.seller = {...v.seller, name: "Synthetic seller " + id, id: "gid://shopify/Shop/" + id}; v.id = "gid://shopify/ProductVariant/9" + id; v.price.amount = amount; Object.assign(v, JSON.parse(JSON.stringify(v).replaceAll(new URL(v.url).hostname, `shop-${id}.example.org`))); }));
+  const low = opened(many[0]).update({offers: many.slice(1), known: many}); assert.match(low.text, /\$40\.00/); assert.match(low.open.text, /Far below the other 3 asks/);
+});
+
+test("leaving shops out never makes a suspiciously cheap copy the best offer, nor the Watchlist's price", async () => {
+  // Re-check 2026-12-25: with eBay and SNKRDUNK unticked, a $40 "PSA 10" was the best offer and its price was kept.
+  const cheap = [["1", 4000], ["2", 4500]].map(([seller, amount]) => shopifyProduct({title: "Mew ex SAR 205/165 SV2a Japanese PSA 10", amount, shop: seller}));
+  const offers = {...scenes.offers({ebay: true}), shopify: () => cheap}, backend = createBackend({catalog: scenes.catalog(), offers}), page = openShopper(backend);
+  try {
+    await page.settle(); await page.say("Mew ex SAR 151 Japanese PSA 10"); await page.tapIn("205/165", "Compare buying options"); await page.settle(40);
+    assert.match(page.hub, /Best PSA 10 offer \$325\.00/); await toggle(page, "Marketplaces", "eBay"); await toggle(page, "Marketplaces", "SNKRDUNK");
+    assert.doesNotMatch(page.hub, /Best PSA 10 offer|\$325\.00/); assert.equal(page.rows.filter(row => /Much cheaper than/.test(row)).length, 2);
+    assert.doesNotMatch(page.browser.window.localStorage.getItem("pot.watch.last-check.v1") || "", /"minor":4[05]00\b/);
+  } finally { page.close(); }
 });
 
 test("a platform the shopper left out is not called unchecked, and has no button to check it", async () => {

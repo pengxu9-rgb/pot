@@ -9,8 +9,8 @@ const UMBREON = "#card=en:SWSH7:215/203:holo", route = address => String(address
 const refuse = (error, status = 503) => Response.json({error}, {status});
 
 // `on(route, body, answer)` may answer a request in the back end's place, or hold it.
-function shop({url, on} = {}) {
-  const backend = createBackend({catalog: scenes.catalog(), offers: scenes.offers()}), answer = backend.fetch, at = {backend, on, asked: []};
+function shop({url, on, offers} = {}) {
+  const backend = createBackend({catalog: scenes.catalog(), offers: {...scenes.offers(), ...offers}}), answer = backend.fetch, at = {backend, on, asked: []};
   backend.fetch = async (address, init) => { at.asked.push(route(address)); return await at.on?.(route(address), init?.body ? JSON.parse(init.body) : {}, () => answer(address, init)) || answer(address, init); };
   return Object.assign(at, {page: openShopper(backend, url ? {url} : {})});
 }
@@ -123,6 +123,109 @@ test("after Back and Forward, and after a reload, the page's own Back returns to
     await page.tap("Watchlist", {index: 0}); await page.settle(20); const list = page.browser.at;
     await page.tap("Check now", {index: 0}); await page.settle(40); await page.back(); await page.forward(); await page.settle(20); assert.match(page.hub, /215\/203/);
     await page.tap("Back"); await page.settle(20); assert.equal(page.hub, ""); assert.equal(where(page), "Watchlist"); assert.equal(page.browser.at, list); assert.match(page.browser.url, /#watchlist$/);
+  } finally { page.close(); }
+});
+
+// A card opened from the Watchlist and come back to by its address: a reload, Back and Forward, or Orders and Back.
+async function cameBack(way, from) {
+  const at = await atUmbreon(from); let {page} = at;
+  await page.tap("Watch the price", {index: 0}); await page.settle(20); await page.back(); await page.tap("Watchlist", {index: 0}); await page.settle(20); await page.tap("Check now", {index: 0}); await page.settle(40);
+  if (way === "reload") page = await page.reload(); else if (way === "forward") { await page.back(); await page.forward(); } else { await page.tap("Orders", {index: 0}); await page.settle(20); await page.back(); }
+  await page.settle(40); assert.match(page.hub, /215\/203/, way); return page;
+}
+test("a card come back to by its address leads to Find when the shopper asks for Find, and only its own Back to the Watchlist", async () => {
+  // Re-check 2026-12-25: every one of these showed the Watchlist, and the new search was lost.
+  const ways = {"the Find tab": async page => { await page.tap("Find", {index: 0}); }, "a question about another card": async page => { await page.say("Pikachu ex SAR"); },
+    "the chat already open": async page => { await page.tap("Conversation history", {index: 0}); await page.settle(20); await page.tap(/^Umbreon VMAX alt art/); }};
+  for (const way of ["reload", "forward", "orders"]) for (const [name, leave] of Object.entries(ways)) {
+    const page = await cameBack(way), label = way + ", " + name;
+    try {
+      await leave(page); await page.settle(60); assert.equal(page.hub, "", label); assert.equal(where(page), "Find", label); assert.doesNotMatch(page.browser.url, /#(card|watchlist)/, label);
+      if (name.startsWith("a question")) assert.match(page.text, /Pikachu ex SAR .*132\/106/, label);
+    } finally { page.close(); }
+  }
+  const forward = await cameBack("forward"); try { assert.equal(forward.renderer.focused.slice(forward.renderer.focused.lastIndexOf("P")).join(), "P,H2", "the card's page takes the focus, not Find's heading"); } finally { forward.close(); }
+  const page = await cameBack("reload"); try { await page.tap("Back"); await page.settle(20); assert.equal(where(page), "Watchlist"); } finally { page.close(); }
+});
+
+test("a new search typed on a card come back to by its address shows its results on Find", async () => {
+  for (const way of ["reload", "forward", "orders"]) {
+    const page = await cameBack(way, shop({offers: {graded: () => []}}));
+    try { await page.say("English PSA 9 under $1400"); await page.settle(60); assert.equal(page.hub, "", way); assert.equal(where(page), "Find", way); assert.match(page.text, /English PSA 9 under \$1400 .*English · PSA 9, as the sellers say/, way); } finally { page.close(); }
+  }
+});
+
+test("a question typed on a card that couldn't open is answered on Find", async () => {
+  // Re-check 2026-12-25: the answer lay under the waiting page, or was given there about the chat's last card.
+  const {page} = shop({url: ROOT + UMBREON, on: name => name === "catalog/card" ? refuse("live_catalog_unavailable") : null});
+  try {
+    await page.settle(60); assert.match(page.text, /couldn’t open yet/); assert.equal(page.find(n => n.type === "textarea")[0].props.placeholder.startsWith("Ask about this card"), false);
+    await page.say("Pikachu ex SAR"); await page.settle(40); assert.equal(where(page), "Find"); assert.match(page.text, /Pikachu ex SAR .*132\/106/); assert.doesNotMatch(page.text, /couldn’t open yet/); assert.doesNotMatch(page.browser.url, /#card/);
+  } finally { page.close(); }
+  const at = await atUmbreon(); at.on = name => name === "catalog/card" ? refuse("live_catalog_unavailable") : null;
+  try {
+    at.page.browser.window.location.hash = "#card=en:SWSH7:095/203:holo"; await at.page.settle(60); assert.match(at.page.text, /couldn’t open yet/);
+    await at.page.say("Should I buy it?"); await at.page.settle(40); assert.equal(where(at.page), "Find"); assert.equal(at.page.hub, ""); assert.doesNotMatch(at.page.text, /couldn’t open yet/);
+  } finally { at.page.close(); }
+});
+
+test("a search refined on a card that couldn't open is refined, as on Find", async () => {
+  const at = shop({offers: {graded: () => []}}), {page} = at;
+  try {
+    await page.settle(); await page.say("English PSA 9 under $1400"); await page.settle(40); at.on = name => name === "catalog/card" ? refuse("live_catalog_unavailable") : null;
+    page.browser.window.location.hash = UMBREON; await page.settle(60); assert.match(page.text, /couldn’t open yet/);
+    await page.say("under $900"); await page.settle(40); assert.match(page.text, /English · PSA 9, as the sellers say · under \$900\.00/);
+  } finally { page.close(); }
+});
+
+test("a card left just as its check makes the chat is not what the address says", async () => {
+  // Re-check 2026-12-25: the router writes the chat's address a moment later, on the page the shopper is on by then.
+  const first = await atUmbreon(); await first.page.tap("Watch the price", {index: 0}); await first.page.settle(20); first.page.close(); first.on = null;
+  const page = openShopper(first.backend, {url: ROOT + "#watchlist"}), turn = async () => { await pause(2); page.renderer.flush(); };
+  try {
+    await page.settle(20); page.browser.slowRouter = 60; page.buttons("Check now")[0].props.onClick({preventDefault() {}, stopPropagation() {}}); page.renderer.flush();
+    for (let i = 0; i < 400 && !/conversation=/.test(page.browser.url); i++) await turn(); assert.match(page.browser.url, /conversation=/);
+    page.browser.window.history.back(); await pause(10); page.renderer.flush(); assert.equal(page.hub, ""); await page.settle(200); assert.equal(where(page), "Watchlist"); assert.doesNotMatch(page.browser.url, /#card/, "a reload doesn't open the card that was left");
+  } finally { page.close(); }
+});
+
+test("a first load that takes long can be begun again, more than once", async t => {
+  let held = true; const at = shop({url: ROOT + UMBREON, on: name => name === "bootstrap" && held ? new Promise(() => {}) : null}), {page} = at, boots = () => at.asked.filter(r => r === "bootstrap").length;
+  const turn = async ms => { await pause(ms); page.renderer.flush(); };
+  try {
+    await turn(8200); assert.match(page.text, /This is taking longer than usual\./); assert.equal(boots(), 1);
+    page.buttons("Try again")[0].props.onClick(); page.renderer.flush(); await turn(20); assert.equal(boots(), 2, "it asks again"); assert.equal(page.buttons("Try again").length, 0);
+    await turn(8200); assert.equal(page.buttons("Try again").length, 1, "and may be asked to once more");
+    held = false; await page.tap("Try again"); await page.settle(60); assert.match(page.hub, /215\/203/);
+  } finally { page.close(); }
+});
+
+test("when Pot loses sight of the last check, the waiting page and an open card both offer to look again", async () => {
+  // Re-check 2026-12-25: three failed reads left "Your last check is still finishing." with no button and nobody looking.
+  const at = await atUmbreon(), {page} = at; let down = false;
+  const busy = async answer => Response.json({...await (await answer()).json(), busy: true});
+  try {
+    await pressedMeanwhile(at, async (name, body, answer) => name === "commerce/research" && !at.pressed ? (await pause(150), answer()) : name === "chat-get" && at.pressed !== "done" ? down ? refuse("unavailable") : busy(answer) : null);
+    await page.settle(300); assert.match(page.text, /Your last check is still finishing\./); down = true; await page.settle(5200);
+    assert.match(page.text, /couldn’t open yet\. Pot couldn’t find out whether your last check has finished\./); assert.doesNotMatch(page.text, /still finishing/);
+    at.pressed = "done"; await page.tap("Try again"); await page.settle(60); assert.match(page.hub, /215\/203 .*3 offers/);
+    // Stopped on the card's own page.
+    at.on = async (name, body, answer) => name === "commerce/research" ? (await pause(400), answer()) : name === "chat-get" && at.pressed !== "over" ? down ? refuse("unavailable") : busy(answer) : null; down = false;
+    page.buttons("Check prices again")[0].props.onClick(); await pause(20); page.renderer.flush(); page.buttons("Stop this check")[0].props.onClick(); await page.settle(300); down = true; await page.settle(5200);
+    assert.match(page.hub, /Pot couldn’t find out whether your last check has finished\./); assert.equal(page.buttons("Check prices again").length, 0, "no button that does nothing");
+    at.pressed = "over"; at.on = null; await page.tapIn("whether your last check has finished", "Try again"); await page.settle(60); assert.doesNotMatch(page.hub, /find out whether/); assert.equal(page.buttons("Check prices again")[0].props.disabled, false);
+  } finally { page.close(); }
+});
+
+test("Forward to the card whose check still runs shows it at once", async () => {
+  const at = await atUmbreon(), {page} = at, turn = async () => { await pause(10); page.renderer.flush(); };
+  try {
+    await page.back(); at.on = async (name, body, answer) => name === "commerce/research" ? (await pause(300), answer()) : null;
+    page.buttons("Compare buying options")[1].props.onClick({preventDefault() {}, stopPropagation() {}}); page.renderer.flush(); await turn(); assert.match(page.hub, /095\/203/);
+    page.browser.window.history.back(); await turn(); await turn(); assert.equal(page.hub, ""); page.browser.window.history.forward(); await turn(); await turn();
+    assert.match(page.hub, /095\/203 .*Looking for offers…/); assert.doesNotMatch(page.text, /Opening /);
+    // The page that shows it takes the focus, not Find's own heading.
+    await page.settle(400); assert.match(page.hub, /095\/203/); assert.equal(page.renderer.focused.at(-1), "H2");
   } finally { page.close(); }
 });
 

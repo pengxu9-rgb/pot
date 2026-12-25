@@ -28,13 +28,14 @@ function cardFromHash(hash) {
 
 function createBackSteps(win, stepTo, openCard = () => {}) {
   const history = win?.history;
-  if (typeof history?.pushState !== "function" || typeof history.go !== "function") return {update() {}, listen: () => () => {}, owns: () => false, release() {}, toFind() {}};
+  if (typeof history?.pushState !== "function" || typeof history.go !== "function") return {update() {}, listen: () => () => {}, owns: () => false, release() {}, toFind() {}, back() {}};
   const write = (name, state, url) => (win.History?.prototype?.[name] || history[name]).call(history, state, "", url);
   // below: for each open layer with an entry of ours under it, that entry's state. floor: 1 when the lowest layer has none.
   // want: layers on screen. travelling: the place in `below` our own history.go is on its way to. handled: the last Back
   // these steps took. page: the address without its #part; base: the #part under the layers; top: the one on them.
   const below = [];
-  let floor = 0, want = 0, travelling = null, handled = null, page = "", base = "", top = "";
+  // returning: the page's own Back was pressed, not a way on to Find.
+  let floor = 0, want = 0, travelling = null, handled = null, page = "", base = "", top = "", returning = false;
 
   // Whether the entry under a card opened by its address (a reload, Forward) is a page of Pot in the same chat: then its
   // Back goes there and leaves no second one behind. Browsers without the Navigation API don't say.
@@ -50,7 +51,7 @@ function createBackSteps(win, stepTo, openCard = () => {}) {
     if (entries < below.length) { travelling = entries; history.go(entries - below.length); return; }
     if (want < floor) {
       floor = 0;
-      if (openedFrom()) history.go(-1); // the page follows the address, as for the browser's own Back
+      if (returning && openedFrom()) history.go(-1); // the page follows the address, as for the browser's own Back
       else write("replaceState", history.state, page + base);
       return;
     }
@@ -79,6 +80,8 @@ function createBackSteps(win, stepTo, openCard = () => {}) {
       else if (step >= 0) history.replaceState(null, "", win.location.href); // the router takes its address
       forgetSteps();
       if (open && !same) stepTo(0);
+      // The same card at an older entry: it stays, now opened by its address, and a sheet over it closes.
+      if (open && same) { floor = 1; want = 1; base = ""; stepTo(1); }
       if (card && !(open && same)) openCard(card);
       return;
     }
@@ -101,7 +104,7 @@ function createBackSteps(win, stepTo, openCard = () => {}) {
       }
       page = win.location.pathname + win.location.search;
       top = hash || base;
-      if (layers !== want) { want = layers; reconcile(); }
+      if (layers !== want) { want = layers; reconcile(); returning = false; }
       // A chat created meanwhile, or the router, wrote the address without the card.
       if (want && travelling === null && win.location.hash !== top) write("replaceState", history.state, page + top);
     },
@@ -117,6 +120,9 @@ function createBackSteps(win, stepTo, openCard = () => {}) {
     release: forgetSteps,
     // The layers about to close lead to Find, whichever page they were opened from.
     toFind() { base = ""; },
+    // The card about to close goes back to the page before it: its own Back. Any other way to close a card opened by its
+    // address leads to Find (re-check 2026-12-25: Find, and a new search, led to the Watchlist after a reload).
+    back() { returning = true; },
   };
 }
 

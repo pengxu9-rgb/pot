@@ -27,7 +27,7 @@ test("the bank's file is read; one that is broken, or far from what Pot knows, i
   const rates = parse(file("2026-12-28"), NOW); assert.equal(rates.date, "2026-12-28"); assert.ok(Math.abs(rates.usd.JPY - 1.0701 / 174.02) < 1e-9); assert.equal(rates.usd.SEK, undefined, "only the currencies Pot's shops use");
   for (const bad of ["", "<html>Maintenance</html>", file("2026-12-28", {USD: 0}), file("2026-12-28", {JPY: 1.7402}), file("2026-12-28", {HKD: 83.9}), file("28 December"),
     // Review 2026-12-25: a file with only the dollar in it, a day that doesn't exist and one far ahead were all taken.
-    file("2026-12-28", {JPY: ""}), file("2026-99-99"), file("2026-02-30"), file("2099-01-01")]) assert.equal(parse(bad, NOW), null, bad.slice(0, 160));
+    file("2026-12-28", {JPY: ""}), file("2026-99-99"), file("2026-02-30"), file("2099-01-01"), file(new Date(NOW + 86400_000).toISOString().slice(0, 10))]) assert.equal(parse(bad, NOW), null, bad.slice(0, 160));
   assert.equal(parse(file("2026-12-31"), Date.parse("2026-12-30T22:30:00Z")).date, "2026-12-31", "the bank's day begins before UTC's");
 });
 

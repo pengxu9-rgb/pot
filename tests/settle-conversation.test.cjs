@@ -27,6 +27,7 @@ test('by default the wait covers the 75 s a pending check may stay recorded',asy
  assert.equal(value,null);assert.ok(slept>=75000,'waited '+slept+' ms');assert.equal(reads,60);
 });
 test('settling clears only the settling message',()=>{
+ assert.equal(clearSettling('Pot couldn’t find out whether your last check has finished.'),'');
  assert.equal(clearSettling('The previous check is still settling on the server. This chat updates when it finishes, or refresh it.'),'');
  assert.equal(clearSettling('This request could not finish.'),'This request could not finish.');
  assert.equal(clearSettling(''),'');

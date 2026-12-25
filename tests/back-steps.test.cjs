@@ -183,6 +183,30 @@ test("a card's check running in the background never holds up another card, nor 
   } finally { page.close(); }
 });
 
+// A tab's history without a page or a router on it: what the steps themselves do.
+function tab(urls, at, {sameDocument = () => true, navigation = true} = {}) {
+  const entries = urls.map(url => ({url: "https://pot.journey" + url, state: null})), listeners = [], moves = [];
+  const write = add => (state, _t, url) => { const next = {url: url === undefined ? entries[at].url : new URL(url, entries[at].url).href, state}; if (add) entries.splice(++at, entries.length, next); else entries[at] = next; };
+  const win = {get location() { return new URL(entries[at].url); }, addEventListener: (_n, fn) => listeners.push(fn), removeEventListener() {}, history: {get state() { return entries[at].state; }, replaceState: write(false), pushState: write(true), go(by) { moves.push(by); }}};
+  if (navigation) win.navigation = {entries: () => entries.map((entry, index) => ({url: entry.url, sameDocument: sameDocument(index)})), get currentEntry() { return {index: at}; }};
+  const steps = [], cards = [], back = createBackSteps(win, step => steps.push(step), card => cards.push(card)); back.listen();
+  return {back, steps, cards, moves, get url() { return entries[at].url.replace("https://pot.journey", ""); }, step(by) { at += by; listeners.forEach(fn => fn({type: "popstate", state: entries[at].state})); }};
+}
+const PAGE = "/creator/pokemon-collector/shopper?conversation=a", OTHER = "/creator/pokemon-collector/shopper?conversation=b";
+test("a card's own Back steps back only to a page of Pot in the same chat that this tab still holds", () => {
+  const own = (before, options) => { const t = tab([before, PAGE + CARD], 1, options); t.back.update(1, UMBREON); t.back.back(); t.back.update(0); return [t.moves, t.url]; };
+  assert.deepEqual(own(PAGE + "#watchlist"), [[-1], PAGE + CARD]);
+  assert.deepEqual(own(OTHER + "#watchlist"), [[], PAGE], "another chat"); assert.deepEqual(own(PAGE + "#card=en:SWSH7:095/203:holo"), [[], PAGE], "another card");
+  assert.deepEqual(own(PAGE, {sameDocument: () => false}), [[], PAGE], "a page load away"); assert.deepEqual(own(PAGE, {navigation: false}), [[], PAGE], "a browser that doesn't say");
+  const other = tab([PAGE + "#watchlist", PAGE + CARD], 1); other.back.update(1, UMBREON); other.back.update(0); assert.deepEqual([other.moves, other.url], [[], PAGE], "any other way out leads to Find");
+});
+
+test("Back from a sheet over a reloaded card closes the sheet, and the next Back leaves the card, drawn again or not", () => {
+  // Re-check 2026-12-25: with nothing redrawn between the two, the second Back was swallowed and the card's address came again.
+  const t = tab([PAGE, PAGE + CARD, PAGE + CARD], 2); t.back.update(1, UMBREON); t.cards.length = 0;
+  t.step(-1); assert.deepEqual([t.steps, t.cards], [[1], []], "the card stays"); t.step(-1); assert.deepEqual([t.steps, t.cards, t.url], [[1, 0], [], PAGE]);
+});
+
 test("a page without a history (a preview, a test) is left alone", () => {
   for (const win of [undefined, {}, {history: {}}]) { const b = createBackSteps(win, () => assert.fail()); b.update(2); b.listen()(); assert.equal(b.owns({}), false); }
 });

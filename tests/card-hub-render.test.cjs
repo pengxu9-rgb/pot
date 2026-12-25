@@ -61,7 +61,7 @@ test("the best offer's button opens that offer in its row", () => {
 test("nothing sure enough is never called the best offer", () => {
   const check = hub({offers: [mercariCheck]}).page();
   assert.match(check, /No PSA 10 offer Pot is sure about Each offer below has something to check first: its row says what\./); assert.doesNotMatch(check, /See this offer/);
-  const unnamed = listing("unnamed", {source: "ebay_us", price_minor: 60000, currency: "USD", grade: {kind: "unknown", company: null, value: null}});
+  const unnamed = listing("unnamed", {source: "ebay_us", price_minor: 60000, currency: "USD", grade: {kind: "unknown", company: null, value: null}, title: "SYNTHETIC Japanese Charizard ex SV4a 349/190"});
   assert.match(hub({offers: [unnamed]}).page(), /No PSA 10 offer right now \$600\.00 The cheapest one that doesn’t name a grade\. Look at its photo first\./);
   assert.match(hub({offers: []}).page(), /No offers right now .*0 offers .*No offers for this card right now\./);
   assert.match(hub({offers: [], busy: true}).page(), /Looking for offers….*Offers Check prices again/, "nothing is counted before the answer");
@@ -82,7 +82,7 @@ test("grades are buttons with what each sells for; pressing the chosen one clear
 
 test("a PSA 10 in the list is never denied: the page says what is unsure", () => {
   // Review 2026-12-25: "No PSA 10 offer right now" stood over a PSA 10 row.
-  const unnamed = listing("unnamed", {source: "ebay_us", price_minor: 60000, currency: "USD", grade: {kind: "unknown", company: null, value: null}});
+  const unnamed = listing("unnamed", {source: "ebay_us", price_minor: 60000, currency: "USD", grade: {kind: "unknown", company: null, value: null}, title: "SYNTHETIC Japanese Charizard ex SV4a 349/190"});
   assert.match(hub({offers: [unnamed, mercariCheck]}).page(), /No PSA 10 offer Pot is sure about \$600\.00 The cheapest one that doesn’t name a grade/);
 });
 
@@ -91,6 +91,25 @@ test("a price read a while ago says so on its row and beside the best offer", ()
   const {page} = hub({offers: [old]}), p = page();
   assert.match(p, /Best PSA 10 offer about \$83 .*Checked 6 min ago\. Check prices again before you buy\./); assert.match(p, /PSA 10 Best SNKRDUNK · checked 6 min ago/);
   assert.doesNotMatch(hub().page(), /checked just now|Check prices again before you buy/i, "a fresh one needs no word");
+});
+
+test("while shops are still answering, the best offer is only the best so far", () => {
+  assert.match(hub({busy: true, checking: true}).page(), /Best PSA 10 offer so far \$1,035\.00 .*Pot is still checking shops, so this can change\./);
+  assert.match(hub({sold: {values: null, pending: true}}).page(), /Best PSA 10 offer so far .*Pot is still checking what it sells for, so this can change\./);
+  assert.doesNotMatch(hub({busy: true}).page(), /so far/, "an exact price being asked for changes nothing here"); assert.doesNotMatch(hub().page(), /so far/);
+});
+
+test("an offer Pot can’t compare says why on its row, and an unread grade is unclear", () => {
+  const odd = listing("odd", {source: "shopify", url: "https://odd.example/p", price_minor: 100000, currency: "NZD"}), none = {...ebay, offer_id: "none", price_minor: null};
+  const p = hub({offers: [odd, none]}).page(); assert.match(p, /Pot has no exchange rate for this price/); assert.match(p, /The listing gives no price .*No price/);
+  const {h, page} = hub({offers: [{...ebay, title: "Charizard ex SV4a 349/190 PSA-9", grade: {kind: "unknown", company: null, value: null}}]});
+  assert.match(page(), /Grade unclear The title speaks of grading · look at the photo for the grade/); open(h, "ebay-1035"); assert.match(detail(h), /Grade Grade unclear\. Look at the photo/); assert.doesNotMatch(page(), /Grade not named/);
+});
+
+test("the page’s own call to check again is not repeated on the best offer, and one set aside shows no age", () => {
+  const stale = {observed_at: "2026-11-02T23:54:00Z", fresh_until: "2026-11-02T23:59:00Z"}, old = listing("old", {source: "snkrdunk", url: "https://snkrdunk.com/apparels/8", price_minor: 152000, currency: "JPY", ...stale});
+  const p = hub({offers: [old], recheckRequired: true}).page(); assert.match(p, /Check prices again before choosing/); assert.doesNotMatch(p, /Check prices again before you buy/);
+  const {h, page} = hub({offers: [ebay, listing("snkr-psa9", {source: "snkrdunk", price_minor: 62000, grade: {...psa9.grade, value: "9"}, ...stale})]}); press(h, "set aside"); h.update({}); assert.match(page(), /PSA 9 copy; you’re looking at PSA 10/); assert.doesNotMatch(page(), /checked 6 min ago/);
 });
 
 test("half of what the card sells for sets an offer aside, and the page says what it sells for", () => {

@@ -143,4 +143,4 @@ function qualityOffers(quality, {section = "available", source = "all", sort = "
     {sort: status === "available" ? sort : "source"}).flatMap(g => g.offers));
 }
 
-module.exports = {titleNamesOtherMirror, SECTIONS, REASONS, comparisonAssessment, comparisonQuality, qualityOffers};
+module.exports = {titleNamesOtherMirror, BALL, SECTIONS, REASONS, comparisonAssessment, comparisonQuality, qualityOffers};
