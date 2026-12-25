@@ -198,7 +198,7 @@ function normalizeCatalog(sc,card,{now=Date.now(),detail=null,product=null,cardN
    readable++;
    if(!relevant)continue;
    // The product says "Proxy" and its variant only "Near Mint" or "PSA 10": the offer keeps the seller's word (review of pot#151).
-   if(!soldAsCopy({title})&&soldAsCopy({title:p.title}))title=(p.title.trim()+" · "+title).slice(0,2000);
+   if(isVariantOption(title)&&!soldAsCopy({title})&&soldAsCopy({title:p.title}))title=(p.title.trim()+" · "+title).slice(0,2000);
    if(!merchantId(v.seller?.id)){bad("seller_id");continue;}
    if(!publicUrl(v.url)){bad("listing_url");continue;}
    const sellerUrl=publicUrl(v.seller.url,{root:true}),listing=new URL(v.url),seller=sellerUrl?new URL(sellerUrl):null;

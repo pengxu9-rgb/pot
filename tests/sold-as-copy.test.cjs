@@ -110,3 +110,18 @@ test("a listing that only asks to look says so in the list and on its own screen
   h.find(n => typeof n.props?.onOpen === "function")[0].props.onOpen(); h.update({});
   assert.match(text(h.html), /Why this is your card .*The title has a word sellers use for copies · check it’s an original card .*Check out on the store ↗/);
 });
+
+// Second review of pot#151: "レプリカ", 28 spaces and a name took four seconds, and each space more doubled it. A title is a stranger's text.
+test("no title holds up the page or the server", () => {
+  for (const title of ["レプリカ" + " ".repeat(60) + "リザードン", "レプリカ" + "\u3000".repeat(500) + "リザードン", "オリカ・".repeat(200), "no fake, " + "fake, ".repeat(150), "custom " + "a ".repeat(480), "not a " + "copy or ".repeat(120), "no " + "custom card, ".repeat(75) + "x"]) {
+    const began = performance.now(); soldAsCopy({title}); assert.ok(performance.now() - began < 500, title.slice(0, 20));
+  }
+});
+test("the second review's titles, both ways", () => {
+  for (const title of ["Umbreon VMAX 215/203 Proxy Slab", "Fake Charizard VMAX Rainbow Slab", "Mew ex Proxy Orders Welcome", "ブラッキーVMAX オリカ 返品不可", "Not a reprint, Proxy - Charizard 4/102", "No PSA Proxy Umbreon VMAX", "Rayquaza VMAX Proxy Toploader Included", "ピカチュウ ファンメイドカード", "喷火龙 高仿 假卡包退"]) assert.ok(soldAsCopy({title}), title);
+  for (const title of ["Pikachu PR [XY-P 208]", "Charizard ex SAR 201/165 Approx PSA 9 grade", "Umbreon VMAX HR 095/069 S6a Japanese US Customs Paid", "Iono 269/193 - custom offers welcome", "ポケモンセンターオリジナル カード ピカチュウ プロモ", "ピカチュウ 複製原画展 記念プロモ カード", "Not a copy, replica or proxy: Umbreon", "リザードンex 偽物なら返金します", "ゲンガー 074/071 PSA10 偽物・レプリカなし", "Sylveon ex 156/131 with handmade thank you card"]) assert.equal(soldAsCopy({title}), null, title);
+});
+test("a variant with a title of its own is never given another's words", () => {
+  const product = shopifyProduct({title: "Umbreon VMAX 215/203 Evolving Skies Proxy", amount: 22900}), titled = variant => normalizeCatalog({products: [{...product, variants: [{...product.variants[0], title: variant}]}]}, UMBREON, {now: NOW, cardNames: ["Umbreon VMAX"]}).offers[0]?.title;
+  assert.match(titled("Near Mint"), /Proxy · Near Mint$/); assert.equal(titled("Umbreon VMAX 215/203 Evolving Skies English card"), "Umbreon VMAX 215/203 Evolving Skies English card");
+});
