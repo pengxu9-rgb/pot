@@ -4,12 +4,20 @@
 const React = require("react");
 const {createRenderer, walk, text, squash} = require("./render.cjs");
 const {createBrowser} = require("./browser.cjs");
+const {fromEuro} = require("../../../src/lib/pokemon/usdRates.cjs");
 
 // Read from the live page's PrivateShopper props on 2026-12-09 (the order partition is a stand-in).
 const LIVE_FLAGS = Object.freeze({cardHub: true, marketReadPreview: false, invitedCheckout: true, bnsSandboxOrders: true,
   orderPartition: "0".repeat(64), browsingBeta: true, readOnlyOffers: true, readOnlySources: ["snkrdunk", "mercari"], shopifyEnabled: true,
-  shopifyBuyingEnabled: true, soldReferenceEnabled: true, manualMercariHandoff: false, bnsSandboxPreview: true, ebayInviteOffersAvailable: true, ebayStandalonePage: true});
+  shopifyBuyingEnabled: true, soldReferenceEnabled: true, manualMercariHandoff: false, bnsSandboxPreview: true, ebayInviteOffersAvailable: true, ebayStandalonePage: true,
+  rates: fromEuro("2026-12-24", {EUR: 1, USD: 1, JPY: 150, HKD: 7.8, GBP: 0.8, SGD: 1.3, KRW: 1400, CAD: 1.4, AUD: 1.5})}); // one dollar is ¥150
 const PAGE = "https://pot.journey/creator/pokemon-collector/shopper";
+// What the shopper can reach: a page kept under another one (hidden) is not on screen.
+const onScreen = (n, fn, out = []) => {
+  if (Array.isArray(n)) n.forEach(x => onScreen(x, fn, out));
+  else if (n && typeof n === "object" && n.props?.hidden !== true) { if (fn(n)) out.push(n); onScreen(n.children, fn, out); }
+  return out;
+};
 const tick = () => new Promise(resolve => setImmediate(resolve));
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms)); // kept referenced: the journey itself is waiting
 
@@ -40,7 +48,7 @@ function openShopper(backend, {flags = LIVE_FLAGS, persisted, url = PAGE} = {}) 
       return page;
     },
     buttons(match) {
-      return walk(renderer.tree, n => n.type === "button" || n.props?.role === "button" || (n.type === "a" && typeof n.props?.onClick === "function"))
+      return onScreen(renderer.tree, n => n.type === "button" || n.props?.role === "button" || (n.type === "a" && typeof n.props?.onClick === "function"))
         .filter(n => match === undefined || (match instanceof RegExp ? match.test(text(n)) || match.test(n.props["aria-label"] || "") : text(n) === match || n.props["aria-label"] === match));
     },
     // Taps the one enabled button whose words (or label) match.
@@ -59,17 +67,17 @@ function openShopper(backend, {flags = LIVE_FLAGS, persisted, url = PAGE} = {}) 
     },
     // Types into the message box and sends, as a shopper pressing the send arrow.
     async say(words) {
-      const box = walk(renderer.tree, n => (n.type === "input" || n.type === "textarea") && walk(renderer.tree, f => f.type === "form" && walk(f.children, x => x === n).length).length);
+      const box = onScreen(renderer.tree, n => (n.type === "input" || n.type === "textarea") && walk(renderer.tree, f => f.type === "form" && walk(f.children, x => x === n).length).length);
       if (box.length !== 1) throw Error(`expected one message box, found ${box.length}`);
       box[0].props.onChange({target: {value: words}, currentTarget: {value: words}});
       renderer.flush();
-      const form = walk(renderer.tree, f => f.type === "form" && walk(f.children, x => (x.type === "input" || x.type === "textarea")).length)[0];
+      const form = onScreen(renderer.tree, f => f.type === "form" && walk(f.children, x => (x.type === "input" || x.type === "textarea")).length)[0];
       form.props.onSubmit({preventDefault() {}, stopPropagation() {}});
       return page.settle();
     },
     // Taps the button named `match` inside the smallest part of the page that shows `words` (one card, one row).
     async tapIn(words, match) {
-      const holders = walk(renderer.tree, n => typeof n === "object" && text(n).includes(words) && page.buttons(match).some(b => walk(n, x => x === b).length));
+      const holders = onScreen(renderer.tree, n => typeof n === "object" && text(n).includes(words) && page.buttons(match).some(b => walk(n, x => x === b).length));
       const smallest = holders.sort((a, b) => text(a).length - text(b).length)[0];
       if (!smallest) throw Error(`nothing showing ${JSON.stringify(words)} has a ${match} button`);
       const inside = page.buttons(match).filter(b => !b.props.disabled && walk(smallest, x => x === b).length);
@@ -77,14 +85,26 @@ function openShopper(backend, {flags = LIVE_FLAGS, persisted, url = PAGE} = {}) 
       inside[0].props.onClick({preventDefault() {}, stopPropagation() {}, currentTarget: inside[0].dom, target: inside[0].dom, type: "click"});
       return page.settle();
     },
-    // The open sheet holding the card hub (its card, terms and rows), or "" when no hub is open.
+    // The open card's own page (its card, best offer and rows), or "" when none is open.
     get hub() {
-      const sheet = walk(renderer.tree, n => n.type === "dialog" && n.dom?.open && walk(n, x => String(x.props?.className || "").split(" ").includes("hub")).length);
-      return sheet.length ? text(sheet.at(-1)) : "";
+      const open = onScreen(renderer.tree, n => n.type === "section" && walk(n.children, x => String(x.props?.className || "").split(" ").includes("hub")).length);
+      return open.length ? text(open[0]) : "";
     },
-    // The chat's messages as the shopper sees them, oldest first.
+    // The open card's offers, as a shopper reads each row, in the order they are listed.
+    get rows() { return onScreen(renderer.tree, n => n.type === "button" && n.props.className === "row").map(text); },
+    // The grade the open card is looked at in.
+    get grade() { return onScreen(renderer.tree, n => n.props?.className === "grades").flatMap(n => walk(n.children, x => x.type === "button" && x.props["aria-pressed"] === true)).map(n => text(n.children[0])).join(); },
+    // Opens (or closes) the row matching `match`: its offer unfolds in place.
+    async row(match) {
+      const found = onScreen(renderer.tree, n => n.type === "button" && n.props.className === "row" && match.test(text(n)));
+      if (found.length !== 1) throw Error(`${found.length} offers match ${match}: ${page.rows.join(" | ")}`);
+      found[0].props.onClick({preventDefault() {}, stopPropagation() {}, currentTarget: found[0].dom, target: found[0].dom, type: "click"});
+      return page.settle();
+    },
     // The browser's Back button.
     async back() { browser.window.history.back(); await page.settle(20); return page; },
+    async forward() { browser.window.history.forward(); await page.settle(20); return page; },
+    // The chat's messages as the shopper sees them, oldest first.
     get said() { return walk(renderer.tree, n => n.type === "article" || n.props?.role === "article").map(text); },
     close() { renderer.unmount(); browser.close(); },
     // The shopper reloads the tab: the page starts again from the same address and storage, against the same server.

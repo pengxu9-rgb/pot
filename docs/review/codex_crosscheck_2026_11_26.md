@@ -141,8 +141,8 @@ From the audit worktree, use local dependencies, Python 3.11 with Pillow, and an
 ```sh
 unset HTTP_PROXY HTTPS_PROXY ALL_PROXY http_proxy https_proxy all_proxy
 scratch=$(mktemp -d)
-export NODE_OPTIONS="--require /Users/pengchydan/dev/controller-tools/guard-review/lowguard.cjs"
-export PYTHONPATH=/Users/pengchydan/dev/controller-tools/pyguard
+export NODE_OPTIONS="--require $HOME/dev/controller-tools/guard-review/lowguard.cjs"
+export PYTHONPATH=$HOME/dev/controller-tools/pyguard
 export PYTHONDONTWRITEBYTECODE=1 NEXT_TELEMETRY_DISABLED=1
 export npm_config_offline=true npm_config_update_notifier=false NO_UPDATE_NOTIFIER=1
 export LOWGUARD_LOG="$scratch/node-lowguard.jsonl" NETGUARD_LOG="$scratch/python-refusals.log"

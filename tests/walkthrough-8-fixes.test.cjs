@@ -5,7 +5,6 @@
 const test = require("node:test"), assert = require("node:assert/strict");
 const s = require("../src/lib/pokemon/shopifyCatalog.cjs");
 const {validateCommerceResponse} = require("../src/lib/pokemon/commerceContract.cjs");
-const {hubHeadline} = require("../src/lib/pokemon/cardHubOffers.cjs");
 const {card, now, product} = require("./shopifyCatalogSamples.cjs");
 
 const titled = title => {
@@ -54,14 +53,4 @@ test("a Sword & Shield promo number claims the promo set", () => {
   assert.equal(s.claimsFromTitle("Charizard SWSH 2021 binder").set_code, null, "no promo number");
 });
 
-const usd = minor => ({currency: "USD", minor, label: "$" + minor / 100});
-test("the headline says when every listing to check in the budget's currency is over it", () => {
-  const budget = {minor: 150000, currency: "USD"};
-  const over = {total: 2, cheapest: null, check: [{price: usd(220000), overBudget: true}, {price: {currency: "CAD", minor: 350000}, overBudget: false}]};
-  assert.equal(hubHeadline(over, budget), "No exact match yet, and every USD listing to check is above your budget of $1,500.00. Check the listings below before buying.");
-  const within = {...over, check: [...over.check, {price: usd(35000), overBudget: false}]};
-  assert.equal(hubHeadline(within, budget), "No exact match yet. Check the listings below before buying.");
-  assert.equal(hubHeadline(over, null), "No exact match yet. Check the listings below before buying.");
-  assert.equal(hubHeadline({...over, check: [{price: {currency: "CAD", minor: 350000}, overBudget: false}]}, budget),
-    "No exact match yet. Check the listings below before buying.", "nothing in the budget's currency");
-});
+// Its headline for a limit every listing is over is walked in tests/shopper-journeys.test.cjs (walkthrough 8).

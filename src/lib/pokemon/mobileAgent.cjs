@@ -130,15 +130,16 @@ function previewScope({browsingBeta = false, readOnlyOffers = false, readOnlySou
 // A check stopped or interrupted on the page keeps running on the server and leaves the conversation busy until it
 // records its result. Re-read the conversation until it settles, a bounded number of times, instead of leaving the
 // shopper on "still settling" until a manual refresh (live persona test, 2026-11-13). Reads are quota-exempt and
-// never cancel anything. Returns the settled conversation, or null when it stayed busy, the page moved on, or a read
-// failed.
+// never cancel anything. Returns the settled conversation, or null when it stayed busy, the page moved on, or three
+// reads in a row failed (one failed read left the page waiting for good, review of 2026-12-25).
 // 60 reads 1.5 s apart cover the 75 s a pending check may stay recorded (commerceHistory).
 async function settleConversation({ read, isCurrent, sleep, intervalMs = 1500, attempts = 60 }) {
+  let failed = 0;
   for (let attempt = 0; attempt < attempts; attempt++) {
     await sleep(intervalMs);
     if (!isCurrent()) return null;
     let value;
-    try { value = await read(); } catch { return null; }
+    try { value = await read(); failed = 0; } catch { if (++failed >= 3) return null; }
     if (!isCurrent()) return null;
     if (value && !value.busy) return value;
   }
@@ -369,7 +370,7 @@ function refersToCard(query, card) {
 }
 // When the conversation settles, only the "still settling" message goes; any other error stays for the shopper.
 function clearSettling(message) {
-  return typeof message === "string" && /still settling/.test(message) ? "" : message;
+  return typeof message === "string" && /still settling|whether your last check has finished/.test(message) ? "" : message;
 }
 // What a short answer about the cards on the page means ("alt art", "which one is the SAR?", "the second one", "第一张"):
 // the cards to leave there, best match first (null: all of them, as they are), and what Pot says beside them. Null when

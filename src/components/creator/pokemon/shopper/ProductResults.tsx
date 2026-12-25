@@ -57,8 +57,8 @@ function ListingView({listing,unread,back,onBack}:{listing:Listing;unread:boolea
   </article>;
 }
 
-export default function ProductResults({turn,storesEnabled,ready,waiting,needsContext,onPage,onClose,onCard,onListing}:{
-  turn:ListingTurn;storesEnabled:boolean;ready:boolean;waiting?:boolean;needsContext:boolean;onPage:(offset:number)=>void;onClose:()=>void;onCard:(card:Card,intent:GradedIntent,offers:Listing[])=>void;onListing?:(close:(()=>void)|null)=>void;
+export default function ProductResults({turn,storesEnabled,ready,needsContext,onPage,onClose,onCard,onListing}:{
+  turn:ListingTurn;storesEnabled:boolean;ready:boolean;needsContext:boolean;onPage:(offset:number)=>void;onClose:()=>void;onCard:(card:Card,intent:GradedIntent,offers:Listing[])=>void;onListing?:(close:(()=>void)|null)=>void;
 }) {
   const {intent} = turn, {products,checkedAt,loading,next,dropped,shopsOld,forget,renew,unread,readAgain,storesFailed,refreshStores} = useListingProducts(turn,storesEnabled);
   // The listing itself stays with the results: when its price runs out, it leaves this page with them.
@@ -97,7 +97,6 @@ export default function ProductResults({turn,storesEnabled,ready,waiting,needsCo
       {old && turn.status !== "searching" && <p className={s.note} role="status">Some prices are more than five minutes old and are left out.</p>}
       {storesFailed && <p className={s.note} role="status">Some shops couldn’t be checked. <button type="button" onClick={()=>void refreshStores()}>Try them again</button></p>}
       {unread > 0 && <p className={s.note} role="status">Pot couldn’t look up the card for {unread === 1 ? "one listing" : `${unread} listings`} just now, so {unread === 1 ? "it stands" : "they stand"} alone. <button type="button" onClick={readAgain}>Look again</button></p>}
-      {waiting && products.length > 0 && <p className={s.note} role="status">Pot is finishing the last check. The cards open again when it’s done.</p>}
       {products.length > 0 && <CurrentCards cards={products.flatMap(product => product.card ? [product.card] : []).sort((a,b) => a.card_id < b.card_id ? -1 : 1)}><ul className={s.grid}>{products.map(product => <Tile key={product.key} product={product} ready={ready} onOpen={()=>open(product)} hold={button => { if (button) tiles.current.set(product.key,button); else tiles.current.delete(product.key); }}/>)}</ul></CurrentCards>}
       {!products.length && !loading && !old && !retry && <p>Try another grade, a higher price or a card’s name.</p>}
       <div className={s.actions}>

@@ -16,7 +16,11 @@ const {languageAfterRefresh}=require("@/lib/pokemon/replyLanguage.cjs");
 const {variantLabel}=require("@/lib/pokemon/variantLabel.cjs");
 const {changeBookmark}=require("@/lib/pokemon/bookmarkChange.cjs");
 const {preferencePatch}=require("@/lib/pokemon/bnsChatState.cjs");
+const {cardFromHash}=require("@/lib/pokemon/backSteps.cjs") as {cardFromHash:(hash?:string)=>string};
 const ROOT="/creator/pokemon-collector/shopper";
+const SETTLING="The previous check is still settling on the server. This chat updates when it finishes, or refresh it.";
+// Nobody is waiting for it any more: the page offers to look again.
+const UNKNOWN_END="Pot couldn’t find out whether your last check has finished.";
 // The usage-limit check can lose a race with this page's own parallel reads.
 // One delayed retry of the same reads; nothing is substituted and no write is
 // replayed. Each attempt costs quota, so state_* codes stay with readRetry and
@@ -98,7 +102,9 @@ export default function useMobileAgent({selectedMarketSources,customGradeFilter,
     // The reply is already loaded. Updating its address must not request a new
     // server-rendered page (private proxies do not relay Next's Flight headers).
     // Next's native-history wrapper keeps useSearchParams in sync without a fetch.
-    if(desired!==value.id&&typeof window!=="undefined")window.history.replaceState(null,"",ROOT+"?conversation="+encodeURIComponent(value.id));
+    // The page on screen stays the same: a chat made from the Watchlist keeps #watchlist. A card's #part is written by
+    // the page itself (backSteps.cjs): the router writes this address a moment later, when the card may have been left.
+    if(desired!==value.id&&typeof window!=="undefined")window.history.replaceState(null,"",ROOT+"?conversation="+encodeURIComponent(value.id)+(cardFromHash(window.location?.hash)?"":window.location?.hash||""));
   }
   // The shopper's line and Pot's answer, written in the shopper's language (replyLanguage.cjs); a message with no sign
   // of a language ("好", "PSA 9") keeps the chat's.
@@ -173,26 +179,29 @@ export default function useMobileAgent({selectedMarketSources,customGradeFilter,
           // The saved cards and the chat list never stand in front of the page: the message box waited a second for them,
           // and a chat that had arrived stayed hidden (live 2026-12-24). The chat is asked for first, as the server
           // answers it only after the reads ahead of it.
-          let current:Conversation|null=null;
+          let current:Conversation|null=null,chatless=false;
           try{if(desired)current=await api<Conversation>("chat-get",{id:desired},step.signal);}
+          // A shared link or an old bookmark to a card names a chat this account can't read: the card opens without it.
+          catch(e){if((e as {code?:string})?.code!=="chat_not_found"||typeof window==="undefined"||!cardFromHash(window.location?.hash))throw e;chatless=true;}
           finally{if(!listed&&!c.signal.aborted){listed=true;void loadLists();}}
           if(mine!==generation.current||c.signal.aborted)return;
           setThread(current);threadRef.current=current;if(current){hydrate(current,true);setTypedBudget(current.shopper_request?.budget??null);}else{setBudget(null);setBudgetCurrency(null);setGradePreference("");flow.setCountry("HK");flow.setRegion("");}if(current&&(!browsingBeta||readOnlyOffers)){
             const resume=shared.researchResumeContext(current);
             if(resume){
               try{
-                const fresh=await api<{card:Card}>("catalog/card",{card_id:resume.cardId},step.signal);
+                const fresh=await api<{card:Card;set?:{name?:string|null}|null}>("catalog/card",{card_id:resume.cardId},step.signal);
                 if(mine!==generation.current||c.signal.aborted)return;
                 if(fresh.card?.card_id!==resume.cardId)throw Error("printing_mismatch");
                 // The catalog's card record may leave out display fields the chat's own card had (the set name showed as
                 // "SWSH7" after a reload, walkthrough 9): the shown card fills only what the record leaves out.
                 const shown=current.messages.flatMap(m=>m.cards||[]).find(x=>x.card_id===resume.cardId);
-                setCard(shown?{...shown,...Object.fromEntries(Object.entries(fresh.card).filter(([,v])=>v!==undefined&&v!==null&&v!==""))} as Card:fresh.card);flow.setGrade(resume.grade);setRestoredResearchAnchor(true);
+                const read=!fresh.card.set_name&&fresh.set?.name?{...fresh.card,set_name:fresh.set.name}:fresh.card;
+                setCard(shown?{...shown,...Object.fromEntries(Object.entries(read).filter(([,v])=>v!==undefined&&v!==null&&v!==""))} as Card:read);flow.setGrade(resume.grade);setRestoredResearchAnchor(true);
               }catch{if(mine===generation.current&&!c.signal.aborted)setError("The previous printing could not be restored from the current catalog. Use Research again to retry; previous listings remain cleared.");}
             }
           }
           if(mine!==generation.current||c.signal.aborted)return;
-          setReady(true);return;
+          setReady(true);if(chatless)window.history.replaceState(null,"",ROOT+window.location.hash);return;
         }catch(e){
           step.abort();
           if(attempt+1>=BOOT_ATTEMPTS||(e as {code?:string})?.code!==BOOT_RETRY||mine!==generation.current||c.signal.aborted)throw e;
@@ -234,12 +243,15 @@ export default function useMobileAgent({selectedMarketSources,customGradeFilter,
     const isCurrent=()=>!stopped&&mine===generation.current&&threadRef.current?.id===active.id&&!running.current&&!transportRunning.current;
     void shared.settleConversation({read:()=>api<Conversation>("chat-get",{id:active.id}),isCurrent,
       sleep:(ms:number)=>new Promise(resolve=>setTimeout(resolve,ms))}).then((value:Conversation|null)=>{
-      if(!value||!isCurrent())return;
+      if(!isCurrent())return;
+      // Not known to be over: the page says so, and can be asked to look again.
+      if(!value){setError(UNKNOWN_END);return;}
       adopt(value);setReady(true);setError(shared.clearSettling);flow.clearStoppedError();
     });
     return()=>{stopped=true;};
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  },[thread?.id,thread?.busy,pending]);
+  // transportPending: a request that outlasts the stop would otherwise leave nobody waiting for the server.
+  },[thread?.id,thread?.busy,pending,transportPending]);
   function canAct(){return shared.mutationReady({ready,pending:running.current||flow.running.current||shopify.running.current||psaPending||transportRunning.current,conversationBusy:threadRef.current?.busy,bookmarkUnverified});}
   async function task(kind:string,work:(signal:AbortSignal,current:()=>boolean)=>Promise<void>){
     if(!canAct())return;
@@ -252,7 +264,8 @@ export default function useMobileAgent({selectedMarketSources,customGradeFilter,
     finally{if(mine===generation.current){running.current=false;setPending("");}}
   }
   async function refreshConversation(){
-    if(running.current)return;
+    // A first load that takes too long is begun again, also once its chat has come.
+    if(running.current){if(!ready&&!pending){threadRef.current=null;setThread(null);setBoot(n=>n+1);}return;}
     if(listsMissing.current||bookmarkUnverified)void loadLists();
     const active=threadRef.current,mine=generation.current;
     // Without a conversation there is nothing to re-read: load the session again.
@@ -260,7 +273,7 @@ export default function useMobileAgent({selectedMarketSources,customGradeFilter,
     // Recovery reads can finish out of order; only the latest may update readiness.
     const read=++refreshRead.current,current=()=>mine===generation.current&&threadRef.current?.id===active.id&&read===refreshRead.current;
     setPending("history");setError("");
-    try{const value=await api<Conversation>("chat-get",{id:active.id});if(current()){adopt(value);setReady(!value.busy);if(value.busy)setError("The previous check is still settling on the server. This chat updates when it finishes, or refresh it.");else flow.clearStoppedError();}}
+    try{const value=await api<Conversation>("chat-get",{id:active.id});if(current()){adopt(value);setReady(!value.busy);if(value.busy)setError(SETTLING);else flow.clearStoppedError();}}
     catch(e){
       // The message that was to make this chat never reached the server: the page is as before it.
       if(current()&&neverMade(active,e)){leaveUnmade();setReady(true);setError(shared.TURN_NOT_RECORDED_TEXT);setPending("");return;}
@@ -285,7 +298,7 @@ export default function useMobileAgent({selectedMarketSources,customGradeFilter,
       if(stopped){try{await api("chat-cancel",{id:stopped});}catch{/* A current read settles the result; provider work is never repeated. */}
         const value=await api<Conversation>("chat-get",{id:stopped}).catch(e=>{if(made&&(e as {code?:string})?.code==="chat_not_found")return null;throw e;});
         if(!value){if(current()){flow.clearStoppedError();setError("");setReady(true);}}
-        else if(current()){adopt(value);if(value.busy)throw Error("The previous check is still settling on the server. This chat updates when it finishes, or refresh it.");flow.clearStoppedError();setError("");setReady(true);}
+        else if(current()){adopt(value);if(value.busy)throw Error(SETTLING);flow.clearStoppedError();setError("");setReady(true);}
       }else if(current()){flow.clearStoppedError();setError("");setReady(true);}
     }catch(e){if(current())setError(e instanceof Error?e.message:"Refresh this conversation before continuing.");}
     finally{if(current()){running.current=false;setPending("");}}
@@ -511,6 +524,21 @@ export default function useMobileAgent({selectedMarketSources,customGradeFilter,
     await task("catalog",async(signal,current)=>{const d=await api<{card:Card}>("catalog/card",{card_id:id},signal);if(current())value=d.card;});
     if(value)await researchCard(value,[]);
   }
+  // A card's page opened by its address: "opened" once its card is known, "unknown" when the catalog has no such card, and
+  // "failed" when it could not be read this time.
+  async function openCard(id:string,still:()=>boolean):Promise<"opened"|"unknown"|"failed">{
+    let value:Card|undefined,unknown=false;
+    // The catalog keeps a card's set beside its record: without it the page says "SWSH7", not the set's name.
+    await task("catalog",async(signal,current)=>{const d=await api<{card:Card;set?:{name?:string|null}|null}>("catalog/card",{card_id:id},signal).catch(e=>{unknown=(e as {code?:string})?.code==="catalog_record_unavailable";throw e;});if(current())value=d.card&&!d.card.set_name&&d.set?.name?{...d.card,set_name:d.set.name}:d.card;});
+    if(value?.card_id!==id)return unknown||value?"unknown":"failed";
+    if(still())void researchCard(value,[]);
+    return "opened";
+  }
+  // The same card in its other sets and versions, in its language.
+  async function otherVersions(value:Card):Promise<Card[]>{
+    const found=await api<{cards:Card[]}>("catalog/search",{q:value.name,offset:0});
+    return found.cards.filter(other=>other.card_id!==value.card_id&&other.language===value.language&&other.name===value.name).slice(0,8);
+  }
   function openCertificateEvidence(offer:Offer){if(!canAct())return;setCertificateEvidenceOffer(offer);setSheet("certificate-evidence");}
   function useCertificateNumber(number:string){if(!certificateEvidenceOffer||readOnlyOffers)return;setCertificateOfferId(certificateEvidenceOffer.offer_id);setCertificate(number);setSheet("psa");}
   function openCertificate(offer:Offer){setCertificateOfferId(offer.offer_id);setCertificate(offer.certificate?.number_claim||offer.certificate_number_claim||"");setSheet("psa");}
@@ -595,7 +623,7 @@ export default function useMobileAgent({selectedMarketSources,customGradeFilter,
       else setSheet("offers");
       return;
     }
-    if(readOnlyOffers&&intent.kind!=="research"){setSheet("compare");setError(manualMercariHandoff&&(intent.kind==="handoff"||intent.kind==="select")?"Choose Check with Buy&Ship HK on the Mercari listing you want to review.":bnsSandboxPreview&&(intent.kind==="handoff"||intent.kind==="select"||intent.kind==="variant")?"Choose Get a Buy&Ship sandbox quote on the SNKRDUNK or Mercari listing you want to check.":"BNS quotes, certificate lookups, orders and payments are disabled here.");return;}
+    if(readOnlyOffers&&intent.kind!=="research"){setSheet("compare");setError(manualMercariHandoff&&(intent.kind==="handoff"||intent.kind==="select")?"Choose Check with Buy&Ship HK on the Mercari listing you want to review.":bnsSandboxPreview&&(intent.kind==="handoff"||intent.kind==="select"||intent.kind==="variant")?"Open a SNKRDUNK or Mercari offer to ask Buy&Ship for its exact price.":"BNS quotes, certificate lookups, orders and payments are disabled here.");return;}
     if(intent.kind==="research"){
       // A question that names only the card on screen by its number checks that card, as Check again does. A grade
       // request keeps its own path (PSA 10 rechecks the conversation first), and a URL is a new product to check.
@@ -669,5 +697,5 @@ export default function useMobileAgent({selectedMarketSources,customGradeFilter,
     : typedGradeShown?`PSA ${typedGradeShown} · this chat`:"Any grade · this chat";
   // personalApi: the owner-state API, for panels that read and save the shopper's own records (Watchlist targets).
   return {madeHere:madeHere.current,bookmarksLoaded,personalApi:api,readQuotePreview,notice,localTurn,sending,watchIntent,selectedSources,requestedMarkets,temporaryComparison:transport.isTemporaryComparison?.()===true,gradedOfferSearch,gradeBrief,typedGrade:typedGradeShown??"",typedBudget,ready,restoringConversation,error:error||flow.error,pending:pending||flow.pending||(shopify.pending?"shopify":"")||(transportPending?"commerce":"")||(psaPending?"psa":""),thread,history,bookmarks,bookmarkUnverified,messages,cards,draft,card,sheet,restoredResearchAnchor,certificate,certificateOfferId,openCertificate,certificateEvidenceOffer,openCertificateEvidence,useCertificateNumber,budget,budgetCurrency,gradePreference,compareIds,feedback,latestCatalogMessage,flow,shopify,soldReference,
-    transport,setPsaPending,setSheet,setError,setCertificate,send,searchCatalog,researchCard,researchPsa10,historicalResearch,prepareHandoff,saveCard,updatePreferences,newChat,resume,toggleCompare,catalogAction,refreshConversation,stop};
+    transport,setPsaPending,setSheet,setError,setCertificate,send,searchCatalog,researchCard,openCard,otherVersions,researchPsa10,historicalResearch,prepareHandoff,saveCard,updatePreferences,newChat,resume,toggleCompare,catalogAction,refreshConversation,stop};
 }

@@ -184,7 +184,7 @@ test("an answer keeps the grade as it is now, not as the question had it", async
     await page.settle(); for (const said of steps) await page.say(said);
     assert.deepEqual(choices(page), card);
     await page.tapIn(row, "Compare buying options");
-    assert.match(page.hub, /GradePSA 9(?!\.)/); const [{id}] = await backend.chats.list(backend.owner, {});
+    assert.equal(page.grade, "PSA 9"); const [{id}] = await backend.chats.list(backend.owner, {});
     assert.equal((await backend.chats.get(backend.owner, {id})).shopper_request.grade, "9", "and in the chat");
     page.close();
   }
@@ -370,13 +370,13 @@ test("a new price limit or grade alone keeps the cards and is used for them", as
     assert.deepEqual(choices(page), BOTH, said); assert.match(page.text, answer, said); assert.equal(count(backend, "chat-send"), 0, said);
   }
   await page.tapIn("SV2A · 205/165", "Compare buying options");
-  assert.match(page.hub, /GradePSA 9(?!\.)/); assert.match(page.hub, /Budget\$200\.00/);
+  assert.equal(page.grade, "PSA 9"); assert.match(page.hub, /Your limit: \$200\.00/);
   // The same once a card is being compared: the limit counts at once, a new grade checks the stores again.
   backend.requests.length = 0; await page.say("make it under $150");
-  assert.match(page.hub, /Budget\$150\.00/); assert.match(page.hub, /GradePSA 9(?!\.)/); assert.match(page.text, /uses that price limit/); assert.equal(count(backend, "commerce/research") + count(backend, "chat-send"), 0);
+  assert.match(page.hub, /Your limit: \$150\.00/); assert.equal(page.grade, "PSA 9"); assert.match(page.text, /uses that price limit/); assert.equal(count(backend, "commerce/research") + count(backend, "chat-send"), 0);
   await page.say("ungraded instead");
   const last = backend.requests.filter(r => r.route === "commerce/research").map(r => r.payload.query);
-  assert.ok(last.length && last.every(q => /SV2A 205\/165$/.test(q)), last.join()); assert.match(page.hub, /Budget\$150\.00/);
+  assert.ok(last.length && last.every(q => /SV2A 205\/165$/.test(q)), last.join()); assert.match(page.hub, /Your limit: \$150\.00/);
   page.close();
 });
 test("a name Pot can't read shows the number's cards and says so; a type written onto a name is read", async () => {
@@ -501,7 +501,7 @@ test("no limit: Pot says the limit in force still holds, and what changes it", a
   assert.match((await ask("Mew ex 205/165 under $400", "不限价格")).text, /这个聊天里的价格上限 \$400\.00 仍然有效/); assert.match((await ask("Mew ex 205/165 を探しています under $400", "予算は気にしない")).text, /このチャットの上限価格 \$400\.00 はまだ有効です/);
   const {page} = shop();
   await page.settle(); await page.say("Mew ex 205/165 under $400"); await page.say("no limit"); await page.say("under $500"); await page.tapIn("SV2A · 205/165", "Compare buying options");
-  assert.match(page.hub, /Budget\$500\.00/, "as Pot said"); page.close();
+  assert.match(page.hub, /Your limit: \$500\.00/, "as Pot said"); page.close();
 });
 test("a grade turned down in the next words is not asked for: the one before stays", async () => {
   for (const [steps, grade] of [[["Mew ex 205/165 PSA 9", "psa 10? no thanks"], "9"], [["Mew ex 205/165 PSA 9", "PSA 10? no, too expensive"], "9"], [["Mew ex 205/165 PSA 9", "PSA 10, nah"], "9"], [["Mew ex 205/165 PSA 9", "PSA 10 is way too much"], "9"], [["Mew ex 205/165 PSA 9", "PSA10？太贵"], "9"],

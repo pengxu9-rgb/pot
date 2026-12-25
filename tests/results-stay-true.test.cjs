@@ -8,7 +8,7 @@ const {productResults, finishLine} = require("../src/lib/pokemon/productResults.
 const MINUTES = 60_000, endingIn = ms => new Date(Date.now() - 5 * MINUTES + ms).toISOString();
 
 test("an eBay listing open in Pot leaves with its price, also when the timer fires a moment early", async () => {
-  const read = endingIn(2300), {page} = shop({observedAt: () => read});
+  let read; const {page} = shop({observedAt: () => (read ??= endingIn(2300))});
   // Browsers may fire a timer up to a millisecond or so early.
   const {window} = page.browser, real = window.setTimeout; window.setTimeout = (fn, ms, ...more) => real(fn, ms > 500 ? ms - 40 : ms, ...more);
   try {
@@ -20,7 +20,7 @@ test("an eBay listing open in Pot leaves with its price, also when the timer fir
 });
 
 test("a card opened from the results keeps the shop's offer when eBay's run out", async () => {
-  const read = endingIn(2600), {page, offers} = shop({observedAt: () => read});
+  let read; const {page, offers} = shop({observedAt: () => (read ??= endingIn(2600))});
   try {
     await ask(page); const {ebay} = offers; offers.ebay = payload => payload.filters ? ebay(payload) : {mode: "live", observedAt: new Date().toISOString(), offers: []};
     await page.tapIn("056/076", /Rayquaza/); assert.match(page.hub, /3 offers/);
@@ -64,7 +64,7 @@ test("a card stays tappable when the shopper's own grade filter hides its offers
     await ask(page); await page.tapIn("074/071", /Gengar/); await page.settle(100);
     await page.tap(/^Grades?\b.*|All grades/, {index: 0}); const ten = page.find(n => n.type === "label" && /^PSA 10$/.test(tidy(n)))[0]; assert.ok(ten, "a grade to filter by");
     ten.children.find(n => n?.type === "input").props.onChange({}); page.renderer.flush(); await page.settle(50);
-    await page.tap("Close panel"); assert.ok(tiles(page).length, "the results are still there");
+    await page.back(); assert.ok(tiles(page).length, "the results are still there");
     await page.tapIn("056/076", /Rayquaza/); await page.settle(100);
     assert.match(page.hub, /レックウザ|Rayquaza/); assert.match(page.hub, /Your filters hide all \d offers/);
   } finally { page.close(); }
@@ -98,7 +98,7 @@ test("a limit typed after the search is the card's from then on", async () => {
   const {page} = shop();
   try {
     await ask(page); await page.tapIn("056/076", /Rayquaza/); await page.settle(100); assert.match(page.hub, /\$300\.00 · this search/);
-    await page.tap("Close panel"); await page.tap("Back to conversation"); await page.say("under $150"); await page.settle(100);
+    await page.back(); await page.tap("Back to conversation"); await page.say("under $150"); await page.settle(100);
     if (!page.hub) { await page.tap(/Compare buying options/, {index: 0}); await page.settle(100); }
     assert.match(page.hub, /\$150\.00 · this chat/);
   } finally { page.close(); }
@@ -121,7 +121,7 @@ test("an eBay price is gone five minutes after it came, also where the shopper's
   try {
     await ask(page); await page.tapIn("056/076", /Rayquaza/); await page.settle(100); assert.match(page.hub, /\$174\.86/);
     clock.more(5 * MINUTES + 1000); await wake(page); assert.doesNotMatch(page.hub, /\$174\.86/);
-    await page.tap("Close panel"); assert.doesNotMatch(tidy(area(page)), /\$174\.86|\$128\.58|\$90\.00/); assert.match(tidy(area(page)), /more than five minutes old/);
+    await page.back(); assert.doesNotMatch(tidy(area(page)), /\$174\.86|\$128\.58|\$90\.00/); assert.match(tidy(area(page)), /more than five minutes old/);
   } finally { clock.done(); page.close(); }
 });
 test("leaving the page takes eBay's prices out of an opened card at once", async () => {
@@ -184,7 +184,7 @@ test("opening a listing on eBay leaves neither its title nor its price in the br
   const {page} = shop();
   try {
     await ask(page); await page.tapIn("056/076", /Rayquaza/); await page.settle(100);
-    await page.tap(/^eBay offer, \$174\.86/); const buy = page.find(n => n.type === "a" && n.props.href === link(0) && n.props.onClick)[0]; assert.ok(buy, "a way to eBay");
+    await page.row(/\$174\.86/); const buy = page.find(n => n.type === "a" && n.props.href === link(0) && n.props.onClick)[0]; assert.ok(buy, "a way to eBay");
     buy.props.onClick({}); page.renderer.flush();
     const kept = page.browser.window.sessionStorage.getItem("pot.orders.outside.v1"); assert.match(kept, /レックウザ 056\/076/); assert.match(kept, /itm\/100000000000/); assert.doesNotMatch(kept, /17486|174\.86|Legendary Heartbeat|#056/);
   } finally { page.close(); }

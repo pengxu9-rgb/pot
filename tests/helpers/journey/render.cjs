@@ -10,7 +10,7 @@ const MEMO = Symbol.for("react.memo"), FORWARD = Symbol.for("react.forward_ref")
 
 function createRenderer() {
   const instances = new Map(), contexts = [];
-  let current = null, cursor = 0, dirty = false, seen = new Set(), queue = [], root = null, tree = null, renders = 0, error = null;
+  let current = null, cursor = 0, dirty = false, seen = new Set(), queue = [], layoutQueue = [], root = null, tree = null, renders = 0, error = null;
   const changed = (a, b) => !a || !b || a.length !== b.length || a.some((v, i) => !Object.is(v, b[i]));
   function cell(init) {
     const i = cursor++;
@@ -23,6 +23,15 @@ function createRenderer() {
       if (!Object.is(value, c.value)) { c.value = value; dirty = true; }
     };
   }
+  // An effect whose dependencies changed: what the last run left is cleaned up first, for every component, then all run.
+  function effect(kind, fn, deps) {
+    const c = cell(() => ({})), owner = current;
+    if (!c.ran || !deps || changed(deps, c.deps)) {
+      c.deps = deps; c.ran = true;
+      owner[kind].push({clean() { const done = c.cleanup; c.cleanup = null; done?.(); }, run() { const r = fn(); c.cleanup = typeof r === "function" ? r : null; }});
+    }
+  }
+  function perform(effects) { for (const e of effects) e.clean(); for (const e of effects) e.run(); }
   let ids = 0;
   const hooks = {
     useState(initial) { const c = cell(() => ({value: typeof initial === "function" ? initial() : initial})); if (!c.set) c.set = setter(c); return [c.value, c.set]; },
@@ -30,10 +39,9 @@ function createRenderer() {
     useRef(initial) { return cell(() => ({current: initial})); },
     useMemo(fn, deps) { const c = cell(() => ({})); if (!c.deps || changed(deps, c.deps)) { c.value = fn(); c.deps = deps; } return c.value; },
     useCallback(fn, deps) { const c = cell(() => ({})); if (!c.deps || changed(deps, c.deps)) { c.value = fn; c.deps = deps; } return c.value; },
-    useEffect(fn, deps) {
-      const c = cell(() => ({})), owner = current;
-      if (!c.ran || !deps || changed(deps, c.deps)) { c.deps = deps; c.ran = true; owner.pending.push(() => { c.cleanup?.(); const r = fn(); c.cleanup = typeof r === "function" ? r : null; }); }
-    },
+    useEffect(fn, deps) { effect("pending", fn, deps); },
+    // With the commit, before any useEffect of the same render, as in React.
+    useLayoutEffect(fn, deps) { effect("layout", fn, deps); },
     useContext(context) { for (let i = contexts.length - 1; i >= 0; i--) if (contexts[i].context === context) return contexts[i].value; return context._currentValue; },
     useId() { const c = cell(() => ({value: ":j" + (++ids) + ":"})); return c.value; },
     useSyncExternalStore(subscribe, get) { return get(); },
@@ -41,7 +49,7 @@ function createRenderer() {
     useDeferredValue(v) { return v; },
     useImperativeHandle(ref, make) { if (ref && typeof ref === "object") ref.current = make(); else if (typeof ref === "function") ref(make()); },
   };
-  hooks.useLayoutEffect = hooks.useEffect; hooks.useInsertionEffect = hooks.useEffect;
+  hooks.useInsertionEffect = hooks.useLayoutEffect;
   function lazy(factory) {
     const state = {status: "idle", value: null};
     function Lazy(props) {
@@ -56,7 +64,11 @@ function createRenderer() {
     if (!node) {
       node = {nodeName: String(type).toUpperCase(), tagName: String(type).toUpperCase(), open: false, style: {}, dataset: {}, classList: {add() {}, remove() {}, contains: () => false, toggle() {}},
         showModal() { this.open = true; }, show() { this.open = true; }, close() { this.open = false; }, focus() { focused.push(this.tagName); }, blur() {}, select() {}, click() {}, scrollIntoView() {}, scrollTo() {}, scrollBy() {},
-        addEventListener() {}, removeEventListener() {}, contains: () => false, closest: () => null, querySelector: () => null, querySelectorAll: () => [], setAttribute() {}, removeAttribute() {}, getAttribute: () => null,
+        listeners: {}, addEventListener(type, fn) { (this.listeners[type] ||= new Set()).add(fn); }, removeEventListener(type, fn) { this.listeners[type]?.delete(fn); }, contains: () => false,
+        // By tag name only, which is all the page asks for.
+        closest(tag) { return [...domNodes].filter(([at, n]) => n.tagName === String(tag).toUpperCase() && (path + "/").startsWith(at + "/")).sort((a, b) => b[0].length - a[0].length)[0]?.[1] ?? null; },
+        // The shopper scrolls it to `top`, or the browser moves it there.
+        scrolled(top) { this.scrollTop = top; for (const fn of this.listeners.scroll || []) fn({type: "scroll", target: this}); }, querySelector: () => null, querySelectorAll: () => [], setAttribute() {}, removeAttribute() {}, getAttribute: () => null,
         getBoundingClientRect: () => ({top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 0, x: 0, y: 0}), scrollHeight: 0, scrollTop: 0, clientHeight: 0, offsetHeight: 0, offsetWidth: 0};
       domNodes.set(path, node);
     }
@@ -66,14 +78,15 @@ function createRenderer() {
   function attach(ref, node) { if (!ref) return; if (typeof ref === "function") ref(node); else ref.current = node; }
   function component(type, props, path, ref) {
     let inst = instances.get(path);
-    if (!inst || inst.type !== type) { if (inst) unmount(inst); inst = {type, cells: [], pending: []}; instances.set(path, inst); }
+    if (!inst || inst.type !== type) { if (inst) unmount(inst); inst = {type, cells: [], pending: [], layout: []}; instances.set(path, inst); }
     seen.add(path);
     const saved = [current, cursor]; current = inst; cursor = 0;
     let out;
     try { out = type.$$typeof === FORWARD ? type.render(props, ref) : type(props); }
     finally { [current, cursor] = saved; }
-    const rendered = node(out, path + "/0");
+    const rendered = node(out, path + "/" + (out && typeof out === "object" && out.key != null ? "k" + out.key : "0")); // another key is another one, as in React
     queue.push(...inst.pending); inst.pending = [];
+    layoutQueue.push(...inst.layout); inst.layout = [];
     return rendered;
   }
   function unmount(inst) { for (const c of inst.cells) if (c && c.cleanup) { try { c.cleanup(); } catch {} } }
@@ -123,7 +136,7 @@ function createRenderer() {
     for (const [path, inst] of instances) if (!seen.has(path)) { unmount(inst); instances.delete(path); }
     for (const path of domNodes.keys()) if (![...seen].some(p => path.startsWith(p))) domNodes.delete(path);
     tree = out;
-    while (queue.length) queue.shift()();
+    perform(layoutQueue.splice(0)); perform(queue.splice(0));
   }
   function flush(limit = 40) {
     for (let i = 0; dirty && i < limit; i++) pass();

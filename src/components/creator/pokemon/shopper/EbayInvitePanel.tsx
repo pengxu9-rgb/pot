@@ -13,6 +13,23 @@ import styles from "./EbayInvitePanel.module.css";
 const {ebayRetryNotice} = require("@/lib/pokemon/ebayRetryNotice.cjs");
 const endpoint = "/api/creator-agent/pokemon-collector/ebay-invite-offers";
 const freshnessMs = 5 * 60 * 1000;
+// When a page's prices end, by this device's clock as it was read: one that is behind would have kept them longer.
+const endOf = (page: Results) => Math.min(Date.now(), Date.parse(page.observedAt)) + freshnessMs;
+// Calls `over` once the clock has reached `end`. A sleeping phone or computer stops its timers, not the clock, and doesn't
+// always tell the page that it woke: so the clock is looked at every few seconds (last look 2026-12-25).
+const lookAgainMs = 10 * 1000;
+function atTime(end: number, over: () => void) {
+  let timer = 0;
+  const stop = () => { window.clearTimeout(timer); document.removeEventListener("visibilitychange", look); };
+  const wait = () => { timer = window.setTimeout(look, Math.max(0, Math.min(lookAgainMs, end - Date.now()))); };
+  function look() {
+    window.clearTimeout(timer);
+    if (Date.now() >= end) { stop(); over(); } else wait();
+  }
+  document.addEventListener("visibilitychange", look);
+  wait();
+  return stop;
+}
 const usd = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
 const checkedAt = new Intl.DateTimeFormat("en-US", {
   dateStyle: "medium",
@@ -75,18 +92,21 @@ function errorMessage(status: number) {
 // Live walkthrough (2026-12-08): eBay was the one platform the hub checked only on request.
 // othersShown: the hub already shows an eBay listing of this card, from the search it was opened from.
 // onListings: the card hub lists the listings as its own rows (ebayHubOffers.cjs); this panel then only searches, says
-// how the search went and pages. Peng, 2026-12-09: list them in Pot with their buying options, not as a summary line.
+// how the search went and pages. 2026-12-09: list them in Pot with their buying options, not as a summary line.
 export type EbayListings = Results;
-export function PrintingEbayOffers({card,grade="",standalonePage=false,referenceArtwork,comparisonSlot,autoSearch=false,onListings,othersShown=false}:{card:Card;grade?:string;standalonePage?:boolean;referenceArtwork?:ReactNode;comparisonSlot?:HTMLElement|null;autoSearch?:boolean;onListings?:(results:Results|null)=>void;othersShown?:boolean}) {
+// waiting: whether eBay's prices are still to come ("reading"), or some are too old and off the list ("old"); null once
+// this panel is gone.
+export type OnEbayListings = (results:Results|null,waiting:""|"reading"|"old"|null)=>void;
+export function PrintingEbayOffers({card,grade="",standalonePage=false,referenceArtwork,comparisonSlot,autoSearch=false,onListings,othersShown=false}:{card:Card;grade?:string;standalonePage?:boolean;referenceArtwork?:ReactNode;comparisonSlot?:HTMLElement|null;autoSearch?:boolean;onListings?:OnEbayListings;othersShown?:boolean}) {
   const target=printingSearch(card,grade);
   if(!target)return null;
   return <EbayInvitePanel key={card.card_id+"|"+target.query} mode="live" printing={target} standalonePage={standalonePage} referenceArtwork={referenceArtwork} comparisonSlot={comparisonSlot} autoSearch={autoSearch} onListings={onListings} othersShown={othersShown}/>;
 }
 
-export default function EbayInvitePanel({mode,printing,standalonePage=false,referenceArtwork,comparisonSlot,autoSearch=false,onListings,othersShown=false}:{mode:Results["mode"];printing?:ReturnType<typeof printingSearch>;standalonePage?:boolean;referenceArtwork?:ReactNode;comparisonSlot?:HTMLElement|null;autoSearch?:boolean;onListings?:(results:Results|null)=>void;othersShown?:boolean}) {
+export default function EbayInvitePanel({mode,printing,standalonePage=false,referenceArtwork,comparisonSlot,autoSearch=false,onListings,othersShown=false}:{mode:Results["mode"];printing?:ReturnType<typeof printingSearch>;standalonePage?:boolean;referenceArtwork?:ReactNode;comparisonSlot?:HTMLElement|null;autoSearch?:boolean;onListings?:OnEbayListings;othersShown?:boolean}) {
   const [query, setQuery] = useState("");
   const [state, setState] = useState<SearchState>({ status: "ready" });
-  const request = useRef<AbortController | null>(null);
+  const request = useRef<AbortController | null>(null), wanted = useRef(0);
   const panel = useRef<HTMLElement | null>(null);
   const searching = state.status === "searching";
   // In the card hub the summary under the headline carries the result; the full grid opens from it. Live check
@@ -117,26 +137,38 @@ export default function EbayInvitePanel({mode,printing,standalonePage=false,refe
 
   useEffect(() => {
     if (state.status !== "results") return;
-    const expiresAt = Math.min(Date.now(), Date.parse(state.results.observedAt)) + freshnessMs;
-    const expire = () => setState((current) => current === state ? { status: "expired" } : current);
-    const timer = window.setTimeout(expire, Math.max(0, expiresAt - Date.now()));
-    const checkFreshness = () => {
-      if (!document.hidden && Date.now() >= expiresAt) expire();
-    };
-    document.addEventListener("visibilitychange", checkFreshness);
-    return () => {
-      window.clearTimeout(timer);
-      document.removeEventListener("visibilitychange", checkFreshness);
-    };
+    return atTime(endOf(state.results), () => setState((current) => current === state ? { status: "expired" } : current));
   }, [state]);
 
-  // The hub's rows follow this search: current listings while they are current, none once they fail or expire.
+  // The hub's rows follow this search: every page read, each until its own five minutes are up, however long the next read
+  // takes or if it fails (reviews 2026-12-25: they outlived it, and the next page took the cheaper ones off the list).
+  // Kept in this panel only; the page being left empties it. ended: the pages whose time is up and that weren't read again.
+  const pages = useRef(new Map<number, { page: Results; end: number }>()), ended = useRef(new Set<number>()), stop = useRef<(() => void) | null>(null);
+  const status = useRef<SearchState["status"]>("ready"), asked = useRef(false), [someEnded, setSomeEnded] = useState(false);
+  const showPages = () => {
+    stop.current?.();
+    stop.current = null;
+    for (const [offset, { end }] of pages.current) if (end <= Date.now()) { pages.current.delete(offset); ended.current.add(offset); }
+    setSomeEnded(ended.current.size > 0);
+    const kept = [...pages.current.values()].sort((a, b) => a.end - b.end);
+    const reading = status.current === "searching" || status.current === "ready" && autoSearch && !asked.current;
+    // Together they are as old as the oldest of them.
+    onListings?.(kept.length ? { ...kept[0].page, offers: kept.flatMap(({ page }) => page.offers) } : null,
+      reading ? "reading" : status.current === "ready" || status.current === "expired" || ended.current.size ? "old" : "");
+    if (kept.length) stop.current = atTime(kept[0].end, showPages);
+  };
   useEffect(() => {
     if (!onListings) return;
-    if (state.status === "results") onListings(state.results);
-    else if (state.status !== "searching") onListings(null);
+    status.current = state.status;
+    if (state.status === "ready") { pages.current.clear(); ended.current.clear(); }
+    if (state.status === "results") {
+      const offset = state.results.page?.offset ?? 0;
+      if (offset) ended.current.delete(offset); else ended.current.clear(); // from the first page on again
+      pages.current.set(offset, { page: state.results, end: endOf(state.results) });
+    }
+    showPages();
   }, [state]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => () => onListings?.(null), []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => { stop.current?.(); onListings?.(null, null); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // One search per opened printing panel (it is keyed by card and query). A page coming back from the back/forward
   // cache is cleared above and waits for the shopper.
@@ -147,11 +179,14 @@ export default function EbayInvitePanel({mode,printing,standalonePage=false,refe
 
   async function search(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    await readPage(printing?.query ?? query.trim(), 0);
+    // The first page that ended is read again, or else the one that failed, not the first: the hub still shows the others.
+    await readPage(printing?.query ?? query.trim(), !onListings ? 0 : ended.current.size ? Math.min(...ended.current) : state.status === "failed" ? wanted.current : 0);
   }
 
   async function readPage(term:string, offset:number) {
     if (!term || request.current) return;
+    wanted.current = offset;
+    asked.current = true;
     const controller = new AbortController();
     request.current = controller;
     setState({ status: "searching" });
@@ -204,12 +239,12 @@ export default function EbayInvitePanel({mode,printing,standalonePage=false,refe
     {searching && <p className={styles.message} role="status">Checking eBay US…</p>}
     {state.status==="failed" && <p className={`${styles.message} ${styles.error}`} role="alert">{state.message}</p>}
     {state.status==="expired" && <p className={styles.message} role="status">eBay US prices are more than 5 minutes old. Check again for current listings.</p>}
+    {state.status==="results" && someEnded && <p className={styles.message} role="status">Some eBay US prices were more than 5 minutes old, so they left the list. Check again for current listings.</p>}
     {state.status==="results" && !state.results.offers.length && <p className={styles.message} role="status">eBay US: no {othersShown?"other ":""}listing title in this check names this card’s set, number{printing.grade?" and grade":""}.</p>}
-    {(state.status==="failed"||state.status==="expired"||state.status==="ready")&&<form className={styles.form} method="post" onSubmit={search}>
-      <div className={styles.formRow}><button type="submit" disabled={searching}>{state.status==="failed"?"Retry eBay listings":state.status==="expired"?"Check eBay again":"Check eBay listings"}</button></div>
+    {(state.status==="failed"||state.status==="expired"||state.status==="ready"||state.status==="results"&&someEnded)&&<form className={styles.form} method="post" onSubmit={search}>
+      <div className={styles.formRow}><button type="submit" disabled={searching}>{state.status==="failed"?"Retry eBay listings":state.status==="ready"?"Check eBay listings":"Check eBay again"}</button></div>
     </form>}
-    {state.status === "results" && state.results.page && (state.results.page.offset > 0 || state.results.page.next !== null) && <nav aria-label="eBay result pages">
-      {state.results.page.offset > 0 && <button type="button" onClick={() => void readPage(state.query, state.results.page!.offset - state.results.page!.size)}>Previous eBay listings</button>}
+    {state.status === "results" && state.results.page && state.results.page.next !== null && <nav aria-label="eBay result pages">
       {state.results.page.next !== null && <button type="button" onClick={() => void readPage(state.query, state.results.page!.next!)}>Check more eBay listings</button>}
     </nav>}
   </section>;

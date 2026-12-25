@@ -2,11 +2,11 @@
 // Live 2026-12-25: the first offer for Umbreon VMAX 215/203 was a slab its own seller calls a proxy, $229 against asks of
 // $1,950 and more, with "Store checkout" and no word about it. Titles as sellers write them; the shops are synthetic.
 const test = require("node:test"), assert = require("node:assert/strict");
-const harness = require("./helpers/shopifyBuyingUiHarness.cjs");
+const cardPage = require("./helpers/cardPage.cjs");
 const {normalizeCatalog, validateShopifyEvidence} = require("../src/lib/pokemon/shopifyCatalog.cjs");
 const {soldAsCopy, copyLine, wordingDoubt} = require("../src/lib/pokemon/originalCard.cjs");
 const {comparisonAssessment} = require("../src/lib/pokemon/comparisonQuality.cjs");
-const {cardHubOffers, hubHeadline, unquotedReason} = require("../src/lib/pokemon/cardHubOffers.cjs");
+const {cardHubOffers, buyRoutes, unquotedReason} = require("../src/lib/pokemon/cardHubOffers.cjs");
 const {bnsSandboxListingAllowed} = require("../src/lib/pokemon/bnsChatState.cjs");
 const {shopifyProduct} = require("./helpers/journey/offers.cjs");
 const samples = require("./comparisonQualitySamples.cjs");
@@ -19,7 +19,7 @@ const listing = (title, amount, n, shop) => {
   return {...offer, offer_id: "shopify:" + n, ...(shop ? {seller: {...offer.seller, display_name: shop}} : {})};
 };
 const fake = listing(PROXY, 22900, 1), real = listing("Umbreon VMAX 215/203 Evolving Skies English Pokemon TCG", 220000, 2), other = listing("Pokemon Umbreon VMAX 215/203 Evolving Skies Alt Art English", 235000, 3);
-const text = html => html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+const ways = row => buyRoutes(row, {storeCheckout: true, country: "HK"}).map(route => route.kind);
 const said = (title, shop) => soldAsCopy({title, seller: {display_name: shop}})?.word ?? null;
 
 test("the seller's own words decide, and the plainest one is quoted", () => {
@@ -55,7 +55,7 @@ test("a word also said of real cards, or a copy denied, only asks to look", () =
   for (const title of ["Charizard 4/102 NOT A PROXY", "Charizard Celebrations reprint 4/102", "Charizard Metal Card Celebrations", "Altered art Pikachu"]) assert.match(wordingDoubt({title}), /check it’s an original card/, title);
   for (const title of ["Umbreon VMAX 215/203 PSA 10", PROXY]) assert.equal(wordingDoubt({title}), "", title);
   const row = cardHubOffers([listing("Umbreon VMAX 215/203 Evolving Skies English not a proxy", 210000, 4), real], {cardId: UMBREON.card_id, clock: NOW, storeCheckout: true}).check.find(r => r.id === "shopify:4");
-  assert.match(row.doubt, /check it’s an original card/); assert.equal(row.route.kind, "store", "it can still be bought");
+  assert.match(row.doubt, /check it’s an original card/); assert.equal(ways(row)[0], "store", "it can still be bought");
 });
 
 test("the product's word holds for a variant named only by its condition or grade", () => {
@@ -78,7 +78,7 @@ test("a listing sold as a proxy is set aside for that reason, whatever else it i
   assert.equal(comparisonAssessment({...fake, availability: "sold_out"}, UMBREON.card_id, NOW).reasons[0], "not_original"); assert.equal(comparisonAssessment(real, UMBREON.card_id, NOW).section, "review");
   const list = cardHubOffers([fake, real, other], {cardId: UMBREON.card_id, clock: NOW, storeCheckout: true, quotable: () => true});
   assert.deepEqual([list.exact, list.check, list.other].map(rows => rows.map(r => r.id)), [[], ["shopify:2", "shopify:3"], ["shopify:1"]]);
-  assert.equal(list.other[0].route.label, "See listing ↗"); assert.ok(list.check.every(r => r.route.kind === "store" && !r.doubt));
+  assert.deepEqual(ways(list.other[0]), ["link"]); assert.equal(list.other[0].quotable, false); assert.ok(list.check.every(r => ways(r).includes("store") && !r.doubt));
   // A Mercari or SNKRDUNK listing gets no Buy&Ship price either, and says why.
   const mercari = {...samples.listing("m-psa10"), title: "ピカチュウ 173/165 SV2a PSA10 レプリカ"};
   assert.equal(bnsSandboxListingAllowed(samples.listing("m-psa10"), samples.cardId, samples.clock), true); assert.equal(bnsSandboxListingAllowed(mercari, samples.cardId, samples.clock), false);
@@ -87,28 +87,21 @@ test("a listing sold as a proxy is set aside for that reason, whatever else it i
   assert.match(unquotedReason(cardHubOffers([mercari], {cardId: samples.cardId, clock: samples.clock}).other[0]), /by the seller’s own words it isn’t an original card/);
 });
 
-test("the offer list shows it last and folded, with the seller's word, and no way to buy it through Pot", () => {
-  const asked = [], h = harness("CardHub.tsx", {identity: null, offers: [fake, real, other], cardId: UMBREON.card_id, clock: NOW, requestedPsaGrade: "", gradeLabel: "Any", shipToLabel: "Hong Kong", budget: null, budgetLabel: "Not set", watching: false,
-    onWatch: () => {}, onEditTerms: () => {}, quotable: () => true, storeCheckout: true, onQuote: () => {}, onAskForwarder: o => asked.push(o.offer_id), busy: false});
-  assert.doesNotMatch(text(h.html), /\$229/, "folded"); assert.match(text(h.html), /3 offers .*store’s checkout for 2 of these\. The other one opens on the seller’s own site\./);
-  h.find(n => n.type === "button" && n.props["aria-expanded"] === false)[0].props.onClick(); h.update({});
-  const page = text(h.html); assert.match(page, /Other printings, grades and proxies · 1/); assert.match(page, /\$229\.00 The seller’s title says “Proxy”: not an original card See listing ↗/); assert.equal((page.match(/Store checkout/g) || []).length, 2);
-  h.find(n => typeof n.props?.onOpen === "function" && n.props.row?.id === "shopify:1")[0].props.onOpen(); h.update({});
-  const detail = text(h.html); assert.match(detail, /Why it’s set aside The seller’s title says “Proxy”: not an original card/); assert.match(detail, /See the listing ↗ Pot won’t open its checkout or ask Buy&amp;Ship for it\. It opens on Shopify\./);
-  assert.doesNotMatch(detail, /Why this is your card|Check out on the store|Ask Buy&amp;Ship to buy it|Get exact price|doesn’t fit your search/);
+test("the card page sets it aside, with the seller's word, and gives no way to buy it", () => {
+  const page = cardPage({offers: [fake, real, other], cardId: UMBREON.card_id, clock: NOW, quotable: () => true});
+  assert.doesNotMatch(page.text, /\$229/, "folded"); assert.match(page.text, /2 offers .*1 set aside, and why/);
+  page.press("set aside").toggle("shopify:1");
+  assert.match(page.rows["shopify:1"], /The seller’s title says “Proxy”: not an original card .*\$229\.00/);
+  assert.match(page.open.text, /Why it’s set aside The seller’s title says “Proxy”: not an original card .*See it on Shopify/); assert.doesNotMatch(page.open.text, /Matches this card|Buy for|Buy&Ship/);
+  // With only a copy found, nothing is offered.
+  assert.match(cardPage({offers: [fake], cardId: UMBREON.card_id, clock: NOW}).text, /No offers right now .*0 offers .*1 set aside, and why/);
 });
 
-test("with only a copy found, the headline sends nobody to it", () => {
-  const hub = rows => hubHeadline(cardHubOffers(rows, {cardId: UMBREON.card_id, clock: NOW, storeCheckout: true}), null);
-  assert.equal(hub([fake]), "No offer for this card yet. The listings below are set aside, and each one says why."); assert.equal(hub([fake, real]), "No exact match yet. Check the listings below before buying.");
-});
-
-test("a listing that only asks to look says so in the list and on its own screen, and keeps its checkout", () => {
-  const h = harness("CardHub.tsx", {identity: null, offers: [listing("Umbreon VMAX 215/203 Evolving Skies English, not a proxy", 210000, 4)], cardId: UMBREON.card_id, clock: NOW, requestedPsaGrade: "", gradeLabel: "Any", shipToLabel: "Hong Kong", budget: null, budgetLabel: "Not set", watching: false,
-    onWatch: () => {}, onEditTerms: () => {}, quotable: () => false, storeCheckout: true, onQuote: () => {}, onAskForwarder: () => {}, busy: false});
-  assert.match(text(h.html), /The title has a word sellers use for copies · check it’s an original card Store checkout ↗/);
-  h.find(n => typeof n.props?.onOpen === "function")[0].props.onOpen(); h.update({});
-  assert.match(text(h.html), /Why this is your card .*The title has a word sellers use for copies · check it’s an original card .*Check out on the store ↗/);
+test("a listing that only asks to look says so on its row and in its offer, can be bought, and is never the best", () => {
+  const page = cardPage({offers: [listing("Umbreon VMAX 215/203 Evolving Skies English, not a proxy", 210000, 4), real], cardId: UMBREON.card_id, card: UMBREON, clock: NOW});
+  assert.match(page.text, /Best offer \$2,200\.00 .*A cheaper one is in the list, with something to check first: its row says what\./);
+  assert.match(page.rows["shopify:4"], /The title has a word sellers use for copies · check it’s an original card/);
+  assert.match(page.toggle("shopify:4").open.text, /The title has a word sellers use for copies · check it’s an original card .*Buy for \$2,100\.00/);
 });
 
 // Second review of pot#151: "レプリカ", 28 spaces and a name took four seconds, and each space more doubled it. A title is a stranger's text.

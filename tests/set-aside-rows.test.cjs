@@ -1,15 +1,14 @@
 "use strict";
-const React = require("react");
 // Live check (2026-12-10, Mew ex SAR 205/165 PSA 10): rows under Other printings still showed "Store checkout" (the
 // store checkout refuses them, shopifyBuying.cjs) and said only "Printing or language evidence conflicts", e.g. the
 // Shopify "PSA 10 Mew ex SR #195/165 – Pokémon Card 151 Japanese SV2a" at $155.
 const test = require("node:test"), assert = require("node:assert/strict");
-const harness = require("./helpers/shopifyBuyingUiHarness.cjs");
+const cardPage = require("./helpers/cardPage.cjs");
 const {normalizeCatalog} = require("../src/lib/pokemon/shopifyCatalog.cjs");
 const {validateCommerceResponse} = require("../src/lib/pokemon/commerceContract.cjs");
 const {comparisonAssessment} = require("../src/lib/pokemon/comparisonQuality.cjs");
 const {rowLine} = require("../src/lib/pokemon/offerRowText.cjs");
-const {buyRoute, hubHasQuotableOffer} = require("../src/lib/pokemon/cardHubOffers.cjs");
+const {hubHasQuotableOffer} = require("../src/lib/pokemon/cardHubOffers.cjs");
 const {shopifyProduct} = require("./helpers/journey/offers.cjs");
 const samples = require("./comparisonQualitySamples.cjs");
 
@@ -25,52 +24,25 @@ const shopify = (title, amount, n) => {
 const other = shopify("PSA 10 Mew ex SR #195/165 – Pokémon Card 151 Japanese SV2a", 15500, 1);
 const gold = shopify("Mew ex Hyper Rare Gold 205/165 SV2a Japanese PSA 10", 17300, 2);
 const own = shopify("Mew ex SAR 205/165 SV2a Japanese PSA 10", 27700, 3);
-const text = html => html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
-
-function hub() {
-  const calls = {store: [], outside: []};
-  const h = harness("CardHub.tsx", {identity: null, offers: [other, gold, own], cardId: MEW.card_id, clock: NOW, requestedPsaGrade: "10",
-    gradeLabel: "PSA 10", shipToLabel: "Hong Kong", budget: null, budgetLabel: "Not set", watching: false,
-    onWatch: () => {}, onEditTerms: () => {}, quotable: () => true, storeCheckout: true,
-    onQuote: () => {}, onAskForwarder: o => calls.store.push(o.offer_id), onOutside: o => calls.outside.push(o.offer_id), busy: false});
-  return {h, calls};
+function hub(offers = [other, gold, own]) {
+  const calls = {ask: [], outside: []};
+  return {calls, page: cardPage({offers, cardId: MEW.card_id, clock: NOW, requestedPsaGrade: "10", quotable: () => true,
+    onAskForwarder: o => calls.ask.push(o.offer_id), onOutside: o => calls.outside.push(o.offer_id)})};
 }
-const rowFor = (h, id) => h.find(n => typeof n.props?.onOpen === "function" && n.props.row?.id === id)[0];
 
-test("a set-aside row names what the seller's title says differently and offers no checkout", () => {
-  const {h} = hub();
-  h.find(n => n.type === "button" && n.props["aria-expanded"] === false)[0].props.onClick();
-  h.update({});
-  const page = text(h.html);
-  assert.match(page, /Other printings and grades · 2/);
-  assert.match(page, /\$155\.00 The seller’s title names another number and rarity See listing ↗/);
-  assert.match(page, /\$173\.00 The seller’s title names another rarity See listing ↗/);
-  assert.match(page, /\$277\.00 Check the finish and edition Store checkout ↗/, "the asked card keeps its checkout");
-  assert.equal((page.match(/Store checkout/g) || []).length, 1);
-  assert.match(page, /3 offers .*You can go straight to the store’s checkout for 1 of these\. The other 2 open on the seller’s own site\./);
-  assert.doesNotMatch(page, /Printing or language evidence conflicts/);
+test("a set-aside row names what the seller's title says differently", () => {
+  const {page} = hub(); assert.match(page.text, /1 offer .*2 set aside, and why/); assert.doesNotMatch(page.text, /\$155\.00|\$173\.00/);
+  page.press("set aside");
+  assert.match(page.rows["shopify:1"], /The seller’s title names another number and rarity .*\$155\.00/);
+  assert.match(page.rows["shopify:2"], /The seller’s title names another rarity .*\$173\.00/);
+  assert.match(page.rows["shopify:3"], /\$277\.00/); assert.doesNotMatch(page.text, /Printing or language evidence conflicts/);
+  assert.match(page.text, /Best PSA 10 offer \$277\.00/, "neither cheaper one is ever the best");
 });
 
-test("a sold Shopify listing of the asked card offers no checkout either", () => {
-  const sold = {...own, offer_id: "shopify:4", availability: "sold_out"};
-  const h = harness("CardHub.tsx", {identity: null, offers: [sold], cardId: MEW.card_id, clock: NOW, requestedPsaGrade: "10",
-    gradeLabel: "PSA 10", shipToLabel: "Hong Kong", budget: null, budgetLabel: "Not set", watching: false,
-    onWatch: () => {}, onEditTerms: () => {}, quotable: () => true, storeCheckout: true, onQuote: () => {}, onAskForwarder: () => {}, busy: false});
-  h.find(n => n.type === "button" && n.props["aria-expanded"] === false)[0].props.onClick();
-  h.update({});
-  const page = text(h.html);
-  assert.match(page, /\$277\.00 .*See listing ↗/);
-  assert.doesNotMatch(page, /Store checkout|Check out on the store|Buy&amp;Ship buys it/);
-  h.find(n => typeof n.props?.onOpen === "function" && n.props.row?.id === "shopify:4")[0].props.onOpen();
-  h.update({});
-  const detail = text(h.html);
-  assert.match(detail, /See the listing ↗ It’s sold or unavailable\. It opens on Shopify\./, "a sold row is the asked card");
-  assert.doesNotMatch(detail, /doesn’t fit your search|isn’t the card/);
-});
-
-test("a set-aside listing with no web link says so instead of linking", () => {
-  assert.deepEqual(buyRoute({source: "shopify", url: "http://kanto.example/p/1"}, {section: "excluded", storeCheckout: true}), {kind: "link", label: "Set aside"});
-  assert.deepEqual(buyRoute({source: "shopify", url: "https://kanto.example/p/1"}, {section: "sold", storeCheckout: true}), {kind: "link", label: "See listing ↗"});
+test("a sold Shopify listing of the asked card can't be bought either", () => {
+  const {page} = hub([{...own, offer_id: "shopify:4", availability: "sold_out"}]);
+  assert.match(page.text, /No offers right now/); page.press("set aside").toggle("shopify:4");
+  assert.match(page.open.text, /Why it’s set aside .*See it on Shopify/); assert.doesNotMatch(page.open.text, /Buy for|Buy&Ship|\/cart\//); assert.doesNotMatch(page.open.html, /\/cart\//);
 });
 
 test("the shipping notice waits for a listing the hub can quote, at the asked grade", () => {
@@ -81,31 +53,16 @@ test("the shipping notice waits for a listing the hub can quote, at the asked gr
   assert.equal(asked("9"), false, "a PSA 10 listing is set aside in a PSA 9 search and gets no quote");
 });
 
-test("its details say why it is set aside and open the listing, never the store checkout", () => {
-  const {h, calls} = hub();
-  h.find(n => n.type === "button" && n.props["aria-expanded"] === false)[0].props.onClick();
-  h.update({});
-  rowFor(h, "shopify:1").props.onOpen();
-  h.update({});
-  const page = text(h.html);
-  assert.match(page, /Why it’s set aside The seller’s title names another number and rarity/);
-  assert.doesNotMatch(page, /Why this is your card|Store checkout|Check out on the store|Get exact price|Buy&amp;Ship/);
-  assert.match(page, /See the listing ↗ It doesn’t fit your search, for the reason above\. It opens on Shopify\./);
-  assert.match(page, /See listing on Shopify/);
+test("opened, it says why it is set aside and shows the listing, never a way to buy", () => {
+  const {page, calls} = hub(); page.press("set aside").toggle("shopify:1");
+  assert.match(page.open.text, /Why it’s set aside The seller’s title names another number and rarity/);
+  assert.doesNotMatch(page.open.text, /Matches this card|Delivery to|Buy for|Buy&Ship/); assert.doesNotMatch(page.open.html, /\/cart\//);
+  const [link, ...more] = page.open.links; assert.equal(more.length, 0); assert.equal(link.props.href, other.url); assert.equal(link.props.className, "secondary");
   // Looking at a listing that isn't the card is no purchase to ask about in Orders.
-  // The harness walks host elements only, so the details component is rendered here to reach its link.
-  const detail = h.find(n => typeof n.type === "function" && n.type.name === "OfferDetail")[0];
-  const walk = (node, out = []) => { if (Array.isArray(node)) node.forEach(c => walk(c, out)); else if (React.isValidElement(node)) { if (node.type === "a" && typeof node.props.onClick === "function") out.push(node); walk(node.props.children, out); } return out; };
-  const links = walk(detail.type(detail.props));
-  assert.equal(links.length, 1);
-  links[0].props.onClick();
-  assert.deepEqual(calls, {store: [], outside: []});
-  // The asked card still offers the store checkout (and Buy&Ship, which every offer here may use).
-  h.find(n => typeof n.props?.onBack === "function")[0].props.onBack();
-  h.update({});
-  rowFor(h, "shopify:3").props.onOpen();
-  h.update({});
-  assert.match(text(h.html), /Why this is your card .*Check out on the store ↗ Opens the store’s own checkout with one of this item/);
+  link.props.onClick(); assert.deepEqual(calls, {ask: [], outside: []});
+  // The asked card opens the store's checkout, and is asked about.
+  page.toggle("shopify:3"); assert.match(page.open.text, /Matches this card .*Buy for \$277\.00 You pay on the shop’s own checkout/);
+  page.open.links[0].props.onClick(); assert.deepEqual(calls.outside, ["shopify:3"]);
 });
 
 test("a structured listing's conflict is the listing's, and a conflict with no field keeps the reason's label", () => {

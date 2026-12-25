@@ -24,38 +24,33 @@ function page(props) {
     onPreferences: noop, children: "PAGE", ...props}));
 }
 
-test("the card hub's phone tabs and sidebar are Find, Watchlist and Orders; explorer, compare and offers move under the tools", () => {
+test("the shopper's pages are Find, Watchlist and Orders; the menu's other tools are the chats, the preferences and signing out", () => {
   const html = page({cardHub: true, shortlistLabel: "Watchlist"});
   assert.equal(text(region(html, "Shopper sections")), "Find Watchlist Orders");
   assert.equal(text(region(html, "Shopper workspace")), "Find Watchlist Orders");
-  const tools = text(railTools(html));
-  for (const name of ["Card explorer", "Compare cards", "Seller offers", "Conversation history", "Shopping preferences"]) assert.match(tools, new RegExp(name));
-  assert.doesNotMatch(tools, /Watchlist|Shortlist/, "the Watchlist is a section, not also a tool");
+  assert.equal(text(railTools(html)), "Conversation history Shopping preferences Sign out");
+  assert.doesNotMatch(html, /Card explorer|Compare cards|Seller offers/, "a card's own page does what these did");
   assert.doesNotMatch(html, /aria-label="Watchlist" title="Watchlist"/, "no second Watchlist button in the chat bar");
   assert.match(html, /<h1[^>]*>Find<\/h1>/);
 });
 
-test("an open research page keeps its own title and is marked current among the tools", () => {
-  const html = page({cardHub: true, view: "compare"});
-  assert.match(html, /<h1[^>]*>Compare cards<\/h1>/);
-  assert.match(railTools(html), /aria-current="page"[^>]*>(?:(?!<\/button>).)*Compare cards/);
-  assert.doesNotMatch(region(html, "Shopper sections"), /aria-current/, "no section claims a research page");
+test("a card's page marks itself, so the page's own bar and tabs can make room for it", () => {
+  assert.match(page({cardHub: true, card: true}), /data-view="card"/); assert.doesNotMatch(page({cardHub: true}), /data-view="card"/);
 });
 
 test("without the card hub the shell keeps its five sections and the Shortlist tool", () => {
   const html = page({});
   assert.equal(text(region(html, "Shopper sections")), "Chat Explore Compare Offers Orders");
   assert.match(text(railTools(html)), /^Shortlist/);
-  const {shellSections} = shell();
-  assert.equal(JSON.stringify(shellSections(false).more.map(item => item.key)), "[]");
-  assert.equal(JSON.stringify(shellSections(true).main.map(item => item.key)), '["chat","watchlist","orders"]');
+  const {shellSections} = shell(), keys = hub => JSON.stringify(shellSections(hub).map(item => item.key));
+  assert.equal(keys(true), '["chat","watchlist","orders"]'); assert.equal(keys(false), '["chat","explorer","compare","offers","orders"]');
 });
 
-test("#watchlist opens the Watchlist page only with the card hub on; other fragments are unchanged", () => {
-  assert.equal(viewFromHash("#watchlist", true), "watchlist");
+test("an old link to a research page opens Find; without the card hub each keeps its page", () => {
+  assert.equal(viewFromHash("#watchlist", true), "watchlist"); assert.equal(viewFromHash("#orders", true), "orders");
   assert.equal(viewFromHash("#watchlist", false), "chat");
-  for (const view of ["explorer", "compare", "offers", "orders"]) assert.equal(viewFromHash("#" + view, true), view);
-  for (const hash of ["", "#", "#chat", "#nope"]) assert.equal(viewFromHash(hash, true), "chat");
+  for (const view of ["explorer", "compare", "offers"]) assert.deepEqual([viewFromHash("#" + view, true), viewFromHash("#" + view, false)], ["chat", view]);
+  for (const hash of ["", "#", "#chat", "#nope", "#card=en:SWSH7:215/203:holo"]) assert.equal(viewFromHash(hash, true), "chat");
 });
 
 function workspace(t, {hash, cardHub}) {

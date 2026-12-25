@@ -26,7 +26,8 @@ function listedFields(fields, names_ = FIELD_NAMES) {
 }
 
 // The line, and the reasons it says (so a list of the rest never repeats them).
-function matchLine({offer, section, reasons = [], labels = []}) {
+// names: its title names the card's set and number in words the evidence doesn't record ("Pokemon Card 151").
+function matchLine({offer, section, reasons = [], labels = []}, names = false) {
   const e = offer?.identity_evidence;
   const first = {tone: section === "review" ? "check" : "other", text: labels[0] || (section === "review" ? "Needs a check before buying" : "Not this card"), said: reasons.slice(0, 1)};
   if (section === "available") {
@@ -53,15 +54,15 @@ function matchLine({offer, section, reasons = [], labels = []}) {
   // An eBay listing the hub read for this printing: its title named the card, set and number (ebayHubOffers.cjs).
   if (offer?.ebay_title_match === true && !e)
     return {tone: "check", text: offer.ebay_title_names === "number" ? "The seller’s title names this card and number · check the photo for the set, language, finish and edition" : "The seller’s title names this card, set and number · check the photo for language, finish and edition", said: ["printing_unverified"]};
-  const missing = listedFields(e?.missing_fields);
+  const missing = listedFields(e?.missing_fields?.filter(f => !names || (f !== "set_code" && f !== "collector_number")));
   return missing ? {tone: "check", text: `Check the ${missing}`, said: ["printing_unverified"]} : first;
 }
 
 // Walkthrough 9 (2026-12-09): in a PSA 10 search for Giratina V 186/196, an ungraded "Giratina V (Alternate Full Art)
 // (186/196)" at $784 sat under Needs checking with "Check the language, set, finish and edition", the one row under
 // the $800 budget. A listing whose text names no grade may still be a slab, so it stays to check, but it says so.
-function rowLine(entry, {requestedPsaGrade = ""} = {}) {
-  const line = matchLine(entry);
+function rowLine(entry, {requestedPsaGrade = "", names = false} = {}) {
+  const line = matchLine(entry, names);
   // A line that already is the missing grade ("Seller grade claim is missing or ambiguous") doesn't say it twice.
   if (entry.section !== "review" || !requestedPsaGrade || !entry.reasons?.includes("grade_unknown") || line.said.includes("grade_unknown")) return line;
   return {...line, text: `${line.text} · the seller’s text names no grade`, said: [...line.said, "grade_unknown"]};

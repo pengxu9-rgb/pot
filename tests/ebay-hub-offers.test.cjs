@@ -1,10 +1,10 @@
 "use strict";
-// eBay US listings the card hub reads for a printing become hub offers (Peng, 2026-12-09: list them in Pot with their
+// eBay US listings the card hub reads for a printing become hub offers (2026-12-09: list them in Pot with their
 // buying options, not "2 listings matched by title · item prices · finish and edition unverified").
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const {ebayHubOffers} = require("../src/lib/pokemon/ebayHubOffers.cjs");
-const {cardHubOffers} = require("../src/lib/pokemon/cardHubOffers.cjs");
+const {cardHubOffers, buyRoutes} = require("../src/lib/pokemon/cardHubOffers.cjs");
 const W = require("../src/lib/pokemon/watchlist.cjs");
 
 const card = {card_id: "en:SWSH7:215/203:holo", name: "Umbreon VMAX"};
@@ -42,7 +42,7 @@ test("the hub lists them to check, with the eBay buying option, and the Watchlis
   const list = cardHubOffers(offers, {cardId: card.card_id, clock, requestedPsaGrade: "9"});
   const [row] = list.check;
   assert.equal(row.platform, "eBay");
-  assert.equal(row.route.label, "Buy on eBay ↗");
+  assert.deepEqual(buyRoutes(row, {country: "HK"}).map(route => route.label), ["Buy for $1,450.00"]);
   assert.match(row.match.text, /^The seller’s title names this card, set and number · check the photo/);
   assert.equal(W.lastCheckFrom(list, card.card_id, clock), null, "a title match read live is not the card's last price");
 });

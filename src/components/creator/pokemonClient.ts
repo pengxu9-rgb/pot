@@ -34,7 +34,7 @@ const ERRORS: Record<string, string> = {
   source_shared_allowance_exhausted: "The shared listing-read allowance is used up. Restarting or retrying cannot reset it. Wait before starting another check.",
   source_shared_budget_unavailable: "The shared listing-read allowance could not be safely checked. No new check was admitted.",
   source_window_closed: "This research action expired or was already admitted. Its allowance cannot be renewed by retrying.",
-  commerce_unavailable: "Listing research could not reach its source. Please try again.",
+  commerce_unavailable: "Pot couldn’t get an answer just now. Please try again.",
   invalid_commerce_response: "The listing response failed validation. No selection or handoff was accepted.",
   invalid_commerce_request: "Check your query and up to five HTTPS product URLs.",
   commerce_mode_mismatch: "The commerce service mode does not match this live or synthetic session.",

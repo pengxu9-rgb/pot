@@ -56,19 +56,15 @@ test("problems read plainly: a sold listing offers Watch, a refusal gives Buy&Sh
 
 function hub(quotePanel) {
   const snkr = listing("snkr-152k", {source: "snkrdunk", url: "https://snkrdunk.com/apparels/1", price_minor: 152000, currency: "JPY"});
-  const h = component("CardHub.tsx", {identity: null, offers: [snkr], cardId, clock, requestedPsaGrade: "10", gradeLabel: "PSA 10", shipToLabel: "Hong Kong",
+  const h = component("CardHub.tsx", {title: "Charizard ex", facts: "", offers: [snkr], cardId, clock, requestedPsaGrade: "10", shipTo: {country: "HK", region: "", label: "Hong Kong"},
     budget: null, budgetLabel: "Not set", watching: false, quotable: () => true, storeCheckout: false, busy: false, onQuote: () => {}, quotePanel});
-  h.find(n => n.props?.row?.id === "snkr-152k" && n.props.onOpen)[0].props.onOpen(); h.update({});
+  h.find(n => n.props?.row?.id === "snkr-152k" && n.props.onToggle)[0].props.onToggle(); h.update({});
   return text(h.html);
 }
 
-test("in the offer detail the panel replaces Get exact price, and an exact price replaces the estimate", () => {
-  const before = hub(() => null);
-  assert.match(before, /Estimated price ~¥157,320.*Get exact price/);
-  const getting = hub(() => ({exact: false, node: "PANEL-GETTING"}));
-  assert.match(getting, /Estimated price ~¥157,320.*PANEL-GETTING/, "the estimate stays while Buy&Ship is asked");
-  assert.doesNotMatch(getting, /Get exact price/);
-  const ready = hub(() => ({exact: true, node: "PANEL-READY"}));
-  assert.match(ready, /PANEL-READY/);
-  assert.doesNotMatch(ready, /Estimated price|~¥157,320/, "two totals never sit side by side");
+test("in the open offer the panel takes the place of the button that asks for the price", () => {
+  assert.match(hub(() => null), /About ¥157,320 with SNKRDUNK’s 3\.5% fee.*Buy&Ship buys it for me/);
+  for (const panel of [{exact: false, node: "PANEL"}, {exact: true, node: "PANEL"}]) {
+    const page = hub(() => panel); assert.match(page, /PANEL.*See it on SNKRDUNK/); assert.doesNotMatch(page, /Buy&Ship buys it for me/);
+  }
 });

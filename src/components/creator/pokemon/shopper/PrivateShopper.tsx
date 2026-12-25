@@ -4,7 +4,7 @@ import type {Offer} from "@/lib/pokemon/commerceTypes";
 import ShopperOfferFilters,{type ShopperOfferFilterValue} from "./ShopperOfferFilters";
 const {defaultOfferFilters,matchesOfferFilters,gradeChoices,singlePsaGrade}=require("@/lib/pokemon/shopperOfferFilters.cjs");
 import MobileAgent from "./MobileAgent";
-import {PrintingEbayOffers,type EbayListings} from "./EbayInvitePanel";
+import {PrintingEbayOffers,type OnEbayListings} from "./EbayInvitePanel";
 import type {Card} from "@/lib/pokemon/types";
 import PrivateWorkspace from "./PrivateWorkspace";
 import {PartnerHandoffProvider} from "./PartnerHandoff";
@@ -31,13 +31,14 @@ export default function PrivateShopper({partnerOrigin,...props}:Props) {
     // Shopify with no grade, and only raw copies came back).
     researchGrade:independentGrade||"",
     showAll:()=>setChoices(defaultOfferFilters()),
+    anyGrade:()=>setChoices(current=>current.grades===null?current:{...current,grades:null}),
     selectPsaGrade:(grade:string)=>{
       const id="PSA:"+grade;
       if(!gradeChoices.includes(id))return false;
       setChoices(current=>({...current,grades:[id]}));
       return true;
     },
-    printingEbayOffers:independentEbay?(card:Card,grade:string,referenceArtwork?:ReactNode,comparisonSlot?:HTMLElement|null,onListings?:(results:EbayListings|null)=>void,othersShown?:boolean)=><PrintingEbayOffers card={card} grade={independentGrade||grade} standalonePage={props.ebayStandalonePage} referenceArtwork={referenceArtwork} comparisonSlot={comparisonSlot} autoSearch={!!props.cardHub} onListings={onListings} othersShown={othersShown}/>:undefined,
+    printingEbayOffers:independentEbay?(card:Card,grade:string,referenceArtwork?:ReactNode,comparisonSlot?:HTMLElement|null,onListings?:OnEbayListings,othersShown?:boolean)=><PrintingEbayOffers card={card} grade={independentGrade||grade} standalonePage={props.ebayStandalonePage} referenceArtwork={referenceArtwork} comparisonSlot={comparisonSlot} autoSearch={!!props.cardHub} onListings={onListings} othersShown={othersShown}/>:undefined,
     allowsEbayGrade:(grade:string)=>(choices.markets===null || choices.markets.includes("ebay_us")) && (choices.grades===null || choices.grades.includes("PSA:"+grade)),
     showFee:choices.estimateSnkrdunkFee,
     showShopify:choices.markets===null||choices.markets.includes("shopify"),
