@@ -80,3 +80,10 @@ test('a listing carries at most three of its own photos, only from the places sh
   assert.match(offer.photoUrls[0],/own\.png/);assert.equal(new Set(offer.photoUrls).size,offer.photoUrls.length);
   assert.ok(offer.photoUrls.every(url=>new URL(url).hostname==='cdn.shopify.com'));
 });
+
+test('a copy is no graded match, by its title or by its shop (review of pot#151)', async()=>{
+  const own = listing(1), seller = own.variants[0].seller;
+  const products = [own, listing(2,{title:'Japanese Pokémon Pikachu SV4a 236/190 PSA 10 Style'}), listing(3,{seller:{...seller,name:'Synthetic Proxies TCG'}})];
+  const result = await queryGraded(payload,{fetchImpl:async()=>Response.json(response(products)),clock:()=>now});
+  assert.equal(result.checkedVariants,3);assert.deepEqual(result.offers.map(o=>o.variantId),[own.variants[0].id]);
+});
