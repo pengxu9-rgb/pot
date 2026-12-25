@@ -160,7 +160,9 @@ test('normal owner/version/pending gates and the existing followup character bou
 test('bare recovery preserves a known prior language and cannot discard unrecognized physical or negative constraints',()=>{
  for(const text of ['リザードンex349/190SV4A','Charizard ex 349/190 SV4A']){
   assert.deepEqual(conversationText(text,{goal_question:RICH}).action,{type:'ask',question:'Japanese '+(text.startsWith('リ')?'リザードンex':'Charizard ex')+' SV4A 349/190'});
-  for(const goal of [RICH.replace('No orders or payments.','No Pikachu.'),'Japanese Charizard ex SV4A 349/190 PSA 10','Japanese Charizard ex SV4A 349/190 holo']){
+  // A grade is kept with the chat, so it no longer holds a complete card back (live 2026-12-24).
+  assert.equal(conversationText(text,{goal_question:'Japanese Charizard ex SV4A 349/190 PSA 10'}).action.type,'ask');
+  for(const goal of [RICH.replace('No orders or payments.','No Pikachu.'),'Japanese Charizard ex SV4A 349/190 holo']){
    assert.deepEqual(conversationText(text,{goal_question:goal}).action,{type:'reply',text},goal);
   }
   for(const extra of [{scope_filters:{variant:'holo'}},{requested_scope:{language:'en'}},{discovery:{requested_scope:{language:'en'}}},{discovery:{scope_filters:{variant:'holo'}}},{comparison:{}},{discovery:{comparison:{left:{requested_scope:{variant:'holo'}}}}}])assert.deepEqual(conversationText(text,{goal_question:RICH,...extra}).action,{type:'reply',text});

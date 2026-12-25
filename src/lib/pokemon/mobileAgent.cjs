@@ -2,6 +2,8 @@
 const { commerceIntent, catalogLanguageQuery, catalogQuery, questionlessQuery, cardResearchQuery, researchGradeFilter, asksPriceHistory, asksCurrentPriceHistory } = require("./commerceChat.cjs");
 const { catalogChatRequest } = require("./catalogChatRequest.cjs");
 const requestRecord = require("./shopperRequest.cjs");
+const { marksAltArt, askedFirst } = require("./rarityMark.cjs");
+const { namesPrinting, namesOne, refines, narrow, aboutChoices, withoutGradeOrPrice, asksForCard, onlyTerms, rulesOut, asksNoLimit, corrected, putsRight, askedAgain, searchWords, finishFirst, readWords } = require("./cardWords.cjs");
 function catalogSearchCommand(value){
   if(typeof value!=="string")return null;
   const text=value.normalize("NFKC").trim();
@@ -216,7 +218,7 @@ function recordsOwnTurn(before, text, {acceptedOnly = false} = {}) {
 // Pot keeps no price history of its own. Compare buying options does show recent sold prices where a source has them,
 // so the note points there rather than saying no past prices exist (live persona rerun, 2026-11-26).
 const PRICE_HISTORY_NOTE = priceHistoryNote();
-const { typedPsaGrade, withoutPsaGrade, keptGrade, withdrawsGrade, gradeRange, NEGATION } = require("./chatGrade.cjs");
+const { typedPsaGrade, withoutPsaGrade, keptGrade, withdrawsGrade, gradeRange, otherGrade, staysGraded, NEGATION } = require("./chatGrade.cjs");
 const { messageLanguage, chatLanguage, localize } = require("./replyLanguage.cjs");
 // A message that only changes the grade ("PSA 9", "actually PSA 9 instead", "go with PSA 9", "改成PSA 9", "PSA9にして",
 // "PSA 9 instead of 10"): the grade, or "". Anything that also names a card or asks something else is not only that.
@@ -265,23 +267,24 @@ const UNSUPPORTED_TEXT_NO_LISTINGS = Object.freeze({
 const ALT_ART_WORDS = /\balt(?:ernate|ernative)?[\s-]*(?:full[\s-]*)?arts?\b/iu;
 const ALT_ART_QUESTION = /^(?:(?:ok|so|and|but),?\s+)?(?:which|what|where|is\s+there|are\s+there|is\s+any|are\s+any)\b/iu;
 const PLAIN_RARITY = /^(?:common|uncommon|rare|holo rare(?: .*)?|rare holo(?: .*)?|double rare|promo|none)$/iu;
+const cardLabel = card => [card.name, card.collector_number].filter(Boolean).join(" ");
+// Groups of cards of one rarity that may hold an alternate art the data doesn't mark. A rainbow or gold printing says
+// what it is, so it is never one.
+function unmarkedAltArts(cards) {
+  const byRarity = new Map();
+  for (const card of cards) if (!marksAltArt(card) && typeof card?.rarity === "string" && !PLAIN_RARITY.test(card.rarity.trim()) && !/(?:^|_)(?:rainbow|gold)(?:_|$)/u.test(String(card.variant || "")))
+    byRarity.set(card.rarity.trim(), [...(byRarity.get(card.rarity.trim()) || []), card]);
+  return [...byRarity].filter(([, items]) => items.length > 1);
+}
 function altArtAnswer(text, cards) {
   if (typeof text !== "string" || !Array.isArray(cards) || !cards.length) return null;
   const value = text.normalize("NFKC").trim();
   if (value.length > 80 || /\d/u.test(value) || !ALT_ART_WORDS.test(value) || !ALT_ART_QUESTION.test(value)) return null;
-  const {isAltArt} = require("./rarityLabel.cjs");
-  const label = card => [card.name, card.collector_number].filter(Boolean).join(" ");
   const list = items => items.length < 3 ? items.join(" and ") : items.slice(0, -1).join(", ") + " and " + items.at(-1);
-  const named = cards.filter(isAltArt);
-  // A rainbow or gold printing says what it is, so it is never the unmarked alternate art.
-  const unmarked = cards.filter(card => !isAltArt(card) && typeof card?.rarity === "string" && !PLAIN_RARITY.test(card.rarity.trim()) &&
-    !/(?:^|_)(?:rainbow|gold)(?:_|$)/u.test(String(card.variant || "")));
-  const byRarity = new Map();
-  for (const card of unmarked) byRarity.set(card.rarity.trim(), [...(byRarity.get(card.rarity.trim()) || []), label(card)]);
-  const look = [...byRarity].filter(([, items]) => items.length > 1)
-    .map(([rarity, items]) => `${list(items)} are ${items.length === 2 ? "both" : "all"} listed as “${rarity}”`);
+  const named = cards.filter(marksAltArt);
+  const look = unmarkedAltArts(cards).map(([rarity, items]) => `${list(items.map(cardLabel))} are ${items.length === 2 ? "both" : "all"} listed as “${rarity}”`);
   const parts = [];
-  if (named.length) parts.push(`The alternate art ${named.length === 1 ? "here is" : "cards here are"} ${list(named.map(label))}.`);
+  if (named.length) parts.push(`The alternate art ${named.length === 1 ? "here is" : "cards here are"} ${list(named.map(cardLabel))}.`);
   if (look.length) parts.push(`Pot’s card data doesn’t mark which of ${named.length ? "the others" : "these"} is an alternate art: ${look.join("; ")}.`);
   else if (!named.length) parts.push("Pot’s card data doesn’t mark an alternate art among these cards.");
   parts.push("Compare the reference art on each card, or open Compare buying options: sellers’ titles often say “Alt Art”.");
@@ -368,4 +371,49 @@ function refersToCard(query, card) {
 function clearSettling(message) {
   return typeof message === "string" && /still settling/.test(message) ? "" : message;
 }
-module.exports = { gradeFilteredNotice, altArtAnswer, answerHasCards, messageLanguage, chatLanguage, localize, typedPsaGrade, withoutPsaGrade, keptGrade, INVALID_GRADE_NOTICE, requestedStandaloneGrade, gradeOnlyChange, unsupportedAsk, unsupportedAnswer, priceHistoryNote, BUYING_ADVICE, buyingAdviceAboutCard, currentPrintingReminder, withdrawsGrade, gradeRange, UNSUPPORTED_TEXT, UNSUPPORTED_TEXT_NO_LISTINGS, gradeNotice, gradeOnlyNotice, relaxedNamesPrinting, boundedTurn, recordsOwnTurn, abortableSleep, TURN_TIMEOUT_TEXT, TURN_NOT_RECORDED_TEXT, PAGE_OUTDATED_TEXT, clearSettling, settleConversation, refersToCard, asksPriceHistory, asksCurrentPriceHistory, questionlessQuery, PRICE_HISTORY_NOTE, WELCOME_RESEARCH, previewScope, researchResumeContext, researchShortcutCard, catalogSearchCommand, savedBudget, hasBudget, budgetFormDraft, budgetMinorFromDraft, nativePsaGrade, requestedResearchGrade, gradeForResearch, urlsForResearch, mutationReady, visibleOffers, money, selectionRequest, sameEvidence, commerceIntent, catalogQuery, cardResearchQuery };
+// What a short answer about the cards on the page means ("alt art", "which one is the SAR?", "the second one", "第一张"):
+// the cards to leave there, best match first (null: all of them, as they are), and what Pot says beside them. Null when
+// the message says anything more. whole: these are all the cards the question found.
+function pickChoice(value, cards, {whole = true} = {}) {
+  const about = Array.isArray(cards) && cards.length ? aboutChoices(value) : null;
+  if (!about) return null;
+  if (about.place !== undefined) {
+    if (about.bare && (cards.length < about.place || cards.some(card => Number(String(card.collector_number).split("/")[0]) === about.place))) return null;
+    const card = cards.at(about.place > 0 ? about.place - 1 : about.place);
+    return card ? {cards: [card], said: "", place: true} : {cards: null, said: NOT_AMONG_SHOWN};
+  }
+  const {looks, words, plain} = about, meant = plain ? cards : whole ? narrow(cards, words) : [];
+  if (!meant.length) return null; // its language, set or number is another card's: the search answers that
+  const found = meant.map(card => ({card, how: looks.carried(card)})).filter(({how}) => how > 0).sort((a, b) => b.how - a.how).map(({card}) => card);
+  if (!found.length) return {cards: plain ? null : meant, said: `None of these cards is marked “${looks.said.join(" ")}” in Pot’s card data.`};
+  const unsure = looks.altArt ? unmarkedAltArts(meant).flatMap(([, items]) => items).map(cardLabel) : [];
+  return {cards: found, said: unsure.length ? `Pot’s card data doesn’t say whether these are alternate arts too: ${[...new Set(unsure)].join(", ")}.` : ""};
+}
+// The chat's latest question to the catalog agent and the cards its answer showed, or null. A reply that only narrowed
+// it ("Japanese") is read with the question it answered.
+function lastCatalogTurn(messages) {
+  const turns = (messages || []).filter(m => !m.commerce && !m.local);
+  const at = turns.findLastIndex(m => m.role === "assistant" && m.status === "accepted");
+  if (at < 1 || turns[at - 1].role !== "user") return null;
+  const asked = turns.slice(0, at).filter(m => m.role === "user").map(m => m.text), said = [];
+  do said.unshift(asked.pop()); while (asked.length && refines(said[0]));
+  return {text: said.join(", "), cards: turns[at].cards || []};
+}
+// The cards of a search in the order to show: the shopper's words first (rarityMark.cjs), the finish they named above all.
+const hasNumber = (card, n) => String(card.collector_number).split("/")[0].replace(/^0+/u, "") === String(Number(n));
+const inAskedOrder = (cards, text, hint) => {
+  const ordered = finishFirst(askedFirst(cards, text), readWords(text));
+  return hint ? [...ordered.filter(card => hasNumber(card, hint)), ...ordered.filter(card => !hasNumber(card, hint))] : ordered;
+};
+const ONLY_JA_EN = "Pot’s catalog has Japanese and English cards only.";
+const asksForeign = text => readWords(text).foreign;
+const NOT_LEFT_OUT = "Pot’s search can’t leave cards out, so some of these may be ones you didn’t want.";
+// "no limit": a typed limit guards an order too, so only another limit or the saved preferences change it (shopperRequest.cjs).
+const limitHolds = (typed, saved) => typed ? `Your ${money(typed.minor, typed.currency)} price limit still holds in this chat. A new one, such as “under $500”, replaces it.`
+  : saved ? `Your saved price limit of ${money(saved.minor, saved.currency)} still holds. You can change it in Shopping preferences.` : "Got it: no price limit is set.";
+const LIMIT_KEPT = "Got it. Compare buying options uses that price limit.";
+const ANY_GRADE = "Got it: no PSA grade. Compare buying options shows listings of every grade.";
+const NOT_AMONG_SHOWN = "None of the cards shown match that. Choose one of them, or type the card’s name and number.";
+// The search looked at every card with that number, in every set.
+const NOT_IN_CATALOG = "I couldn’t find that card in Pot’s catalog. Check the name and the number printed at the bottom of the card.";
+module.exports = { staysGraded, asksNoLimit, corrected, putsRight, askedAgain, limitHolds, rulesOut, NOT_LEFT_OUT, inAskedOrder, hasNumber, asksForCard, onlyTerms, searchWords, asksForeign, otherGrade, ONLY_JA_EN, LIMIT_KEPT, ANY_GRADE, pickChoice, withoutGradeOrPrice, lastCatalogTurn, namesPrinting, namesOne, refines, narrow, NOT_AMONG_SHOWN, NOT_IN_CATALOG, gradeFilteredNotice, altArtAnswer, answerHasCards, messageLanguage, chatLanguage, localize, typedPsaGrade, withoutPsaGrade, keptGrade, INVALID_GRADE_NOTICE, requestedStandaloneGrade, gradeOnlyChange, unsupportedAsk, unsupportedAnswer, priceHistoryNote, BUYING_ADVICE, buyingAdviceAboutCard, currentPrintingReminder, withdrawsGrade, gradeRange, UNSUPPORTED_TEXT, UNSUPPORTED_TEXT_NO_LISTINGS, gradeNotice, gradeOnlyNotice, relaxedNamesPrinting, boundedTurn, recordsOwnTurn, abortableSleep, TURN_TIMEOUT_TEXT, TURN_NOT_RECORDED_TEXT, PAGE_OUTDATED_TEXT, clearSettling, settleConversation, refersToCard, asksPriceHistory, asksCurrentPriceHistory, questionlessQuery, PRICE_HISTORY_NOTE, WELCOME_RESEARCH, previewScope, researchResumeContext, researchShortcutCard, catalogSearchCommand, savedBudget, hasBudget, budgetFormDraft, budgetMinorFromDraft, nativePsaGrade, requestedResearchGrade, gradeForResearch, urlsForResearch, mutationReady, visibleOffers, money, selectionRequest, sameEvidence, commerceIntent, catalogQuery, cardResearchQuery };

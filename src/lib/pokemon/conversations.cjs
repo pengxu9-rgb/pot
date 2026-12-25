@@ -14,6 +14,8 @@ const {keptGrade,withoutPsaGrade}=require('./chatGrade.cjs');
 const {foldShopperRequest,afterPreferences,chatShopperRequest,validShopperRequest,savedPsaGrade}=require('./shopperRequest.cjs');
 const localTurn=require('./localTurn.cjs');
 const {catalogNames,namesNotice}=require('./chineseNames.cjs');
+const {lettersSet,codeSets}=require('./cardSets.cjs');
+const {singleTitleSpecies}=require('./shopperCatalogPrinting.cjs');
 const {catalogChatRequest}=require('./catalogChatRequest.cjs');
 // The chat's language is its latest typed message's (replyLanguage.cjs): a button press, or a message with no sign of
 // a language ("好", "173/165"), keeps it.
@@ -27,8 +29,28 @@ const uuid=v=>typeof v==='string'&&/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab]
 const fail=code=>{throw new CollectorCallError(code);};
 const copy=v=>structuredClone(v);
 // Keep the shopper's wording in history. Only the question used by the catalog
-// drops a retained grade and translates a recognized species.
+// drops a retained grade, translates a recognized species and names the card as the catalog does.
 function catalogWording(typed, gradeKept) {
+  const read = catalogNamesWording(typed, gradeKept);
+  return {...read, text: catalogIdentity(read.text)};
+}
+// One complete card, in the catalog's own words: the letters printed on an English card are its set ("EVS" is SWSH7),
+// and a Japanese card goes by its Japanese name ("Umbreon VMAX S6a 095/069" found nothing; one in three Japanese cards
+// asked for in English did, 2026-12-24).
+function catalogIdentity(text) {
+  const request = catalogChatRequest(explicitQuestion(text) || text);
+  const parts = request && !request.segmented && /^(?:(Japanese|English) )?(.+) (\S+) (\S+)$/u.exec(request.question);
+  if (!parts) return text;
+  const [, language, name, release] = parts, plain = text.normalize('NFKC');
+  const swap = (value, from, to) => { const at = value.toLowerCase().lastIndexOf(from.toLowerCase()); return at < 0 ? null : value.slice(0, at) + to + value.slice(at + from.length); };
+  const printed = language !== 'Japanese' && lettersSet(release);
+  if (printed) return swap(plain, release, printed[0].split(':')[1]) || text;
+  const sets = codeSets(release) || [], japanese = sets.filter(set => set.startsWith('ja:'));
+  if (language === 'English' || !japanese.length || !language && japanese.length < sets.length) return text;
+  const species = singleTitleSpecies(name), type = species && name.toLowerCase().startsWith(species[1].toLowerCase()) ? name.slice(species[1].length) : null;
+  return type !== null && /^\s*(?:ex|gx|v|vmax|vstar)?$/iu.test(type) && swap(plain, name, species[2] + type.trim()) || text;
+}
+function catalogNamesWording(typed, gradeKept) {
   const base = gradeKept ? withoutPsaGrade(typed) : typed;
   const unchanged = {text: base, names: []};
   let named = catalogNames(typed);
@@ -141,7 +163,7 @@ function assistantReply(workspace,action,now,shown,request=null) {
     comparison:copy(r?.discovery?.comparison||null),comparisonNeedsRefresh,coverage:copy(r?.discovery?.coverage||null),
     blockers:copy(r?.card_selection_blockers||{}),selectionAllowed:r?.selection_allowed===true};
 }
-const NOT_FOUND_HINT='Search with the card’s name, set code and number as printed at the bottom of the card, for example “Charizard ex SV4a 349/190” or “ピカチュウ SV2a 173/165”. Leave out rarity marks such as SAR and grades such as PSA 10: you choose the grade when you compare offers. Your next message starts a new search.';
+const NOT_FOUND_HINT='Search with the card’s name and the number printed at the bottom of the card, for example “Charizard ex 349/190” or “ピカチュウ 173/165”. Add the set if you know it. Your next message starts a new search.';
 const NEW_CARD_HINT='To look up a different card, type “New question:” followed by its name, set code and number (for example “New question: Pikachu SV2a 025/165”), or start a new chat.';
 // The shopper's latest catalog question: not a commerce event, and not a turn the page answered itself (localTurn.cjs).
 function lastShopperQuestion(messages){return messages.findLast(message=>message.role==='user'&&!message.commerce&&!message.local);}

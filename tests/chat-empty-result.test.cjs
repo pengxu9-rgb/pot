@@ -41,7 +41,7 @@ test('a search that finds nothing says so in the shopper\'s words and how to sea
   assert.equal(reply.role,'assistant');assert.deepEqual(reply.cards,[]);
   assert.doesNotMatch(reply.text,/Clarify the requested exclusions|referenced checklist|collection scope/);
   assert.match(reply.text,/I couldn’t find “PSA 10 Charizard ex SAR from Shiny Treasure ex” in Pot’s catalog\./);
-  assert.match(reply.text,/name, set code and number/);assert.match(reply.text,/Leave out rarity marks such as SAR/);
+  assert.match(reply.text,/name and the number printed at the bottom of the card/);
   assert.match(reply.text,/Your next message starts a new search\./);
 });
 
@@ -58,7 +58,7 @@ test('the next message after a search that found nothing is a new search, and fi
   // A complete identity typed there is a new question too, in the catalog's request form.
   const h2=harness();let d=await h2.chats.create(h2.ctx,{});
   d=await send(h2,d,'Charizard ex SAR from Shiny Treasure ex');d=await send(h2,d,'Charizard ex SV4a 349/190');
-  assert.equal(h2.calls.at(-1).type,'ask');assert.match(h2.calls.at(-1).question,/Charizard ex SV4a 349\/190/);
+  assert.equal(h2.calls.at(-1).type,'ask');assert.match(h2.calls.at(-1).question,/^リザードンex SV4a 349\/190$/,'by the name the Japanese card prints');
   assert.equal(d.messages.at(-1).cards.length,1);
 });
 
@@ -95,9 +95,9 @@ test('only an answer with nothing to narrow restarts; every other answer keeps i
 });
 
 test('the not-found reply is written in the shopper\'s language, their own words kept',()=>{
-  const text='I couldn’t find “リザードン SAR” in Pot’s catalog. Search with the card’s name, set code and number as printed at the bottom of the card, for example “Charizard ex SV4a 349/190” or “ピカチュウ SV2a 173/165”. Leave out rarity marks such as SAR and grades such as PSA 10: you choose the grade when you compare offers. Your next message starts a new search.';
+  const text='I couldn’t find “リザードン SAR” in Pot’s catalog. Search with the card’s name and the number printed at the bottom of the card, for example “Charizard ex 349/190” or “ピカチュウ 173/165”. Add the set if you know it. Your next message starts a new search.';
   for(const lang of ['zh-Hans','zh-Hant','ja']){
     const out=localize(text,lang);
-    assert.doesNotMatch(out,/couldn’t find|Search with|Your next message/,lang);assert.match(out,/リザードン SAR/,lang);assert.match(out,/SV4a 349\/190/,lang);
+    assert.doesNotMatch(out,/couldn’t find|Search with|Your next message/,lang);assert.match(out,/リザードン SAR/,lang);assert.match(out,/Charizard ex 349\/190/,lang);
   }
 });

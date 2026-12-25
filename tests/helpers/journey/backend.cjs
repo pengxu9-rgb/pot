@@ -11,6 +11,7 @@ const history = require("../../../src/lib/pokemon/commerceHistory.cjs");
 const {runCommerce} = require("../../../src/lib/pokemon/commerceRun.cjs");
 const shopifyServer = require("../../../src/lib/pokemon/shopifyCatalogServer.cjs");
 const choiceServer = require("../../../src/lib/pokemon/shopifyBuyingServer.cjs"), {prepareBnsHandoff} = require("../../../src/lib/pokemon/shopifyBnsBridge.cjs");
+const {createLiveCatalog} = require("../../../src/lib/pokemon/liveCatalog.cjs");
 const {cardResearchQuery, researchGradeFilter} = require("../../../src/lib/pokemon/commerceChat.cjs");
 
 const CHAT_OPERATIONS = {"chat-create": "create", "chat-send": "send", "chat-action": "action", "chat-get": "get", "chat-list": "list", "chat-cancel": "cancel",
@@ -32,7 +33,7 @@ function memoryStore() {
 // catalog: {cards, answer(action, turns) -> {cards, status?, next_question?} | null} (see journeyCatalog.cjs)
 // offers: {sidecar(card, request) -> research | null, shopify(card, request) -> [products] | null}
 function createBackend({catalog, offers = {}, now = Date.now}) {
-  const requests = [], unscripted = [], owner = {id: "journey-shopper"};
+  const requests = [], reads = [], unscripted = [], owner = {id: "journey-shopper"};
   const authenticate = async c => c?.id ? {id: c.id} : null;
   const client = {async advance({session, action, limit}) {
     const turns = [...(session?.turns || []), action];
@@ -48,6 +49,8 @@ function createBackend({catalog, offers = {}, now = Date.now}) {
     fetchImpl: async () => new Response(JSON.stringify({jsonrpc: "2.0", id: 1, result: {structuredContent: {products, messages: []}}}), {status: 200, headers: {"content-type": "application/json"}})});
   const choices = choiceServer.createService({authenticate, store, now, isEnabled: () => true, getCard: async id => ({card: catalog.record(id)?.card}),
     readOffer: (payload, {card: record, signal}) => readShopify(payload, record, listed.get(payload.card_id) || [], signal), quoteBns: prepareBnsHandoff});
+  const reader = catalog.page && createLiveCatalog({baseUrl: "https://pokemon-commerce-index-journey.us-west1.run.app", getIdToken: async () => "journey",
+    fetchImpl: async url => { const p = new URL(url).searchParams, request = {q: p.get("q"), limit: Number(p.get("limit")), offset: Number(p.get("offset"))}; reads.push(request.q); return Response.json(catalog.page(request)); }});
   const refuse = (code, status = STATUS[code] || 503) => ({status, body: {error: code}});
   const card = id => catalog.record(id);
 
@@ -104,6 +107,7 @@ function createBackend({catalog, offers = {}, now = Date.now}) {
       const record = card(payload.card_id);
       return record ? {status: 200, body: structuredClone(record)} : refuse("catalog_record_unavailable", 404);
     }
+    if (route === "catalog/search" && catalog.page) return {status: 200, body: await reader.search(payload)};
     if (route === "catalog/search") { const cards = catalog.search(String(payload?.q || "")); return {status: 200, body: {query: payload?.q, total: cards.length, offset: 0, cards}}; }
     if (route.startsWith("commerce/")) return commerce(route.slice("commerce/".length), payload);
     if (route === "ebay-invite-offers") { // eBay US Browse search behind the card hub's eBay panel
@@ -131,6 +135,6 @@ function createBackend({catalog, offers = {}, now = Date.now}) {
     entry.status = result.status;
     return new Response(JSON.stringify(result.body), {status: result.status, headers: {"content-type": "application/json"}});
   }
-  return {fetch, requests, unscripted, chats, owner, newId: randomUUID};
+  return {fetch, requests, reads, unscripted, chats, owner, newId: randomUUID};
 }
 module.exports = {createBackend};

@@ -133,17 +133,24 @@ test('a complete card identity after a loose first question is a new question, n
  assert.deepEqual(JSON.parse(JSON.stringify(conversationText('リザードンex349/190SV4A',loose('リザードン'),'リザードン').action)),{type:'ask',question:'リザードンex SV4A 349/190'});
  assert.equal(conversationText('Charizard ex 199/165 SV03.5',loose('Charizard'),'Charizard').action.type,'ask');
 });
-test('a restart never drops an established refinement or a qualifier stated in the first question',()=>{
+test('the same card again never drops an established refinement or a qualifier stated in the first question; another card is a new question',()=>{
  const identity='Charizard ex SV03.5 199/165',base={...results(),trace:[{action:'ask',clarification_needed:false}]};
  const reply=(result,previous,why)=>assert.deepEqual(JSON.parse(JSON.stringify(conversationText(identity,result,previous).action)),{type:'reply',text:identity},why);
  // A refinement is in force.
- reply({...base,goal_question:'Charizard',scope_filters:{language:'ja'}},'Japanese');
- reply({...base,goal_question:'Charizard',scope_filters:{},discovery:{task:'character_cards',comparison:{}}},'Charizard');
- // The first question carried a grade, a negation, a market action, a finish, a printing, a price or another language.
+ reply({...base,goal_question:'Charizard 199/165',scope_filters:{language:'ja'}},'Japanese');
+ reply({...base,goal_question:'Charizard 199/165',scope_filters:{},discovery:{task:'character_cards',comparison:{}}},'Charizard');
+ // The first question carried a negation, a market action, a finish, a printing or another language.
  // The last message is neutral, so only the first question decides.
- for(const goal of ['Charizard PSA 10','Charizard not English','Charizard seller listings','Charizard holo','Charizard 1st edition','Charizard 1st','Charizard shadowless','Charizard unlimited','Charizard under $50',
-  'Charizard under 5000 yen','Charizard below 100','sealed Charizard','Charizard promo','Charizard nonholo','Korean Charizard','Charizard ＄','Charizard 限定'])
-  reply({...base,goal_question:goal,scope_filters:{}},'thanks',goal);
+ for(const goal of ['Charizard not English','Charizard seller listings','Charizard holo','Charizard 1st edition','Charizard 1st','Charizard shadowless','Charizard unlimited','sealed Charizard','Charizard promo','Charizard nonholo','Korean Charizard','Charizard ＄','Charizard 限定'])
+{
+  reply({...base,goal_question:goal+' 199/165',scope_filters:{}},'thanks',goal);
+  // Another card: what the earlier list was narrowed to says nothing about it (owner's rule 2026-12-24).
+  for(const scope_filters of [{},{language:'ja'}])assert.deepEqual(conversationText(identity,{...base,goal_question:goal+' 004/102',scope_filters},'thanks').action,{type:'ask',question:identity},goal);
+ }
+ // A grade and a price limit are the chat's own (shopperRequest.cjs): a new question drops neither, so neither may keep
+ // the shopper's next card from being found (live 2026-12-24).
+ for(const goal of ['Charizard PSA 10','Charizard under $50','Charizard under 5000 yen','Charizard below 100','Charizard PSA 9 or 10 under ¥50,000'])
+  assert.deepEqual(conversationText(identity,{...base,goal_question:goal+' 199/165',scope_filters:{}},'thanks').action,{type:'ask',question:identity},goal);
  // Text that is not a complete identity is still a reply for the catalog to interpret.
  for(const text of ['Zzyzx 999/999','199/165','Japanese','the second one'])assert.equal(conversationText(text,{...base,goal_question:'Charizard',scope_filters:{}},'Charizard').action.type,'reply',text);
 });

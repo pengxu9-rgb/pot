@@ -13,8 +13,24 @@ function printing(language, set_code, set_name, collector_number, name, rarity, 
 }
 const asCandidate = c => ({...c, structural_match_eligible: true, support_status: "research_candidate", price_comparable: false, automatic_offer_join_allowed: false, media_availability: MEDIA()});
 
+// The catalog service's own /catalog-search, by its rules (core.py catalog_search_internal, checked against the real
+// catalog on 2026-12-24): every word must be in the card's text, in any place; a printed number is refused unless a set
+// code stands beside it. set: the name a Japanese card's set has in Japanese is the only one the catalog knows.
+const PRINTED = /^(?:[a-z]{1,4})?\d{1,3}\/[a-z0-9-]{1,32}$/;
+function catalogPage(printings, {q, limit, offset}) {
+  const words = q.normalize("NFKC").toLowerCase().split(/\s+/).filter(Boolean), codes = new Set(printings.map(p => p.set_code.toLowerCase()));
+  const languages = words.filter(w => w === "ja" || w === "en"), rest = words.filter(w => w !== "ja" && w !== "en"), numbers = rest.filter(w => PRINTED.test(w));
+  const beside = numbers.length === 1 && [-1, 1].map(step => rest[rest.indexOf(numbers[0]) + step]).filter(w => codes.has(w));
+  const text = p => [p.name, p.set_name, p.set_code, p.collector_number, p.language, p.variant, p.also].filter(Boolean).join(" ").normalize("NFKC").toLowerCase();
+  const found = numbers.length && !(beside && beside.length === 1) ? [] : printings.filter(p => languages.every(l => l === p.language) && rest.every(w => text(p).includes(w)));
+  const cards = found.map(({also, release_date, release_provenance, ...p}) => ({...p, rights_reference: "synthetic:journey", display_allowed: 0, match_eligible: 1, official_printing_type: null, attributes: {}, media_availability: MEDIA()}));
+  return {query: q, total: cards.length, total_before_source_scan_filter: cards.length, with_source_scans: false, offset, cards: cards.slice(offset, offset + limit)};
+}
+
 // answers: [{ask: RegExp (matched against the question or reply text), cards: [card_id], status?, next_question?, task?}]
-function createCatalog({printings, answers}) {
+// question: true: only as a question of its own, as the live catalog takes a record's id; a reply with it finds nothing.
+// realSearch: the page's card search goes through Pot's own catalog reader (liveCatalog.cjs) to catalogPage.
+function createCatalog({printings, answers, realSearch = false}) {
   const byId = new Map(printings.map(p => [p.card_id, p]));
   const pick = ids => ids.map(id => { const p = byId.get(id); if (!p) throw Error("journey catalog has no printing " + id); return p; });
   function result({question, turns, cards, status, next_question, task, limit, selected = null}) {
@@ -40,6 +56,7 @@ function createCatalog({printings, answers}) {
   }
   return {
     printings,
+    ...(realSearch ? {page: request => catalogPage(printings, request)} : {}),
     record(id) {
       const p = byId.get(id);
       if (!p) return null;
@@ -67,7 +84,7 @@ function createCatalog({printings, answers}) {
         return {schema: "pokemon.collector-journey.v1", status: "accepted", target_intent: null, result: r, next_step: r.next_step};
       }
       const said = action.type === "ask" ? action.question : action.text ?? "";
-      const answer = answers.find(a => a.ask.test(said));
+      const answer = answers.find(a => a.ask.test(said) && (!a.question || action.type === "ask"));
       if (!answer) return null;
       const r = result({question: action.type === "ask" ? said : question, turns, cards: pick(answer.cards), status: answer.status || (action.type === "ask" ? "candidate_clarification_needed" : "followup_clarification_needed"),
         next_question: answer.next_question, task: answer.task || "character_cards", limit});
@@ -75,4 +92,4 @@ function createCatalog({printings, answers}) {
     },
   };
 }
-module.exports = {createCatalog, printing};
+module.exports = {createCatalog, printing, catalogPage};

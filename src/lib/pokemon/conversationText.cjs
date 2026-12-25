@@ -1,6 +1,7 @@
 'use strict';
 const {catalogChatRequest,hardQualifier,copyScope,CATALOG_COMMAND}=require('./catalogChatRequest.cjs');
 const {catalogNames}=require('./chineseNames.cjs');
+const {refines,openSets,withoutGradeOrPrice}=require('./cardWords.cjs');
 
 // This is a bounded chat interpretation, not a catalog alias or fuzzy matcher.
 // Never rewrite identifiers/links, and retain the original text in the message.
@@ -147,7 +148,11 @@ function borrowedSetRequest(value,result){
   return request&&!request.price&&!request.segmented?{question:request.question,set:first.set_name||first.set_code}:null;
 }
 
+// Watch on a card the page found itself: the page sends its record, in a chat that has an answer already too. Read as a
+// reply it was refused, so only the first card of a chat could be saved.
+const RECORD=/^Inspect catalog record (?:en|ja):\S+$/u;
 function conversationText(text,result,previousUserText) {
+  if(result&&typeof text==='string'&&RECORD.test(text.trim()))return {action:{type:'ask',question:text.trim()},notice:''};
   const interpreted=normalize(text,result?200:2000),value=interpreted.text;
   // A recommendation reply refines the current goal. A discovery reply keeps
   // its original text and asks for clarification if that goal cannot be refined.
@@ -181,6 +186,8 @@ function conversationText(text,result,previousUserText) {
   // identity is understood in: set-first, number-first, compact Japanese, a digit in the name, trailing punctuation.
   const explicitRequest=question&&text.length<=200&&value.length<=200?catalogChatRequest(question):null;
   if(explicitRequest)return {action:{type:'ask',question:explicitRequest.question},notice:[interpreted.notice,explicitRequest.price?PRICE_NOTICE:''].filter(Boolean).join('\n\n')};
+  // Pot tells the shopper to type "New question:" and a card; a name alone is one too.
+  if(question&&bounded&&bareSubject(question))return {action:{type:'ask',question:bareSubject(question)+' cards'},notice:interpreted.notice};
   const borrowed=bounded&&!question&&!request?borrowedSetRequest(value,result):null;
   if(borrowed)return {action:{type:'ask',question:borrowed.question},notice:[interpreted.notice,`I searched for “${borrowed.question}”, using ${borrowed.set}, the set of the cards shown. Your original message is kept above.`].filter(Boolean).join('\n\n')};
   const freshRequest=/^(?:please\s+)?(?:recommend|find|show(?:\s+me)?|search(?:\s+for)?)\s+/i.test(value);
@@ -238,14 +245,34 @@ function conversationText(text,result,previousUserText) {
     // negation, grade, market or printing qualifier that a restart would drop, the turn stays a reply as before.
     // Only the first question is weighed. A later typed message that the catalog could not use established nothing,
     // so it cannot hold a restart back; one that it did use shows up as a refinement above.
-    const goal=typeof result.goal_question==='string'?result.goal_question.normalize('NFKC'):'';
+    // A grade or price limit is not such a qualifier: the chat keeps both itself (shopperRequest.cjs). Held back by them,
+    // "Mew ex SV2a 205/165" was refused after "Japanese Mew ex 205/165 PSA 10 under $400" (live 2026-12-24).
+    const goal=typeof result.goal_question==='string'?withoutGradeOrPrice(result.goal_question.normalize('NFKC')):'';
     const looseStart=!prior&&!hardQualifier(goal)&&!RESTART_GUARD.test(goal);
-    if(!requested&&(refined||(prior?!unresolvedSafe:!looseStart)))return {action:{type:'reply',text:value},notice:interpreted.notice};
+    // A complete card with another number is another card: whatever narrowed the earlier list was about that list, and
+    // the shopper was refused the card they named (owner's rule 2026-12-24).
+    const number=text=>text.toUpperCase().replace(/\d+/gu,n=>String(Number(n)));
+    const another=!number(goal).split(/[^A-Z0-9/-]+/u).includes(number(question.split(' ').at(-1)));
+    if(!requested&&!another&&(refined||(prior?!unresolvedSafe:!looseStart)))return {action:{type:'reply',text:value},notice:interpreted.notice};
     const language=/^(Japanese|English)\s/u.exec(previous?.question||'')?.[1]||/^(Japanese|English)\s/u.exec(prior?.question||'')?.[1];
-    if(language&&!/^(?:Japanese|English)\s/u.test(question))question=language+' '+question;
+    if(!another&&language&&!/^(?:Japanese|English)\s/u.test(question))question=language+' '+question;
     // Nothing from a loose first question is carried, including a language it may have named. Say so.
     const dropped=!prior?droppedLanguageNote(result.goal_question):'';
     return {action:{type:'ask',question},notice:[interpreted.notice,separationNotice,dropped].filter(Boolean).join('\n\n')};
+  }
+  if(bounded){
+    // Another Pokémon cannot narrow the cards shown: it is a new question.
+    const cards=Array.isArray(result.candidate_cards)?result.candidate_cards:[],species=subject&&titleSpecies(subject.replace(/^(?:Japanese|English)\s+/iu,''));
+    const spellings=species?[...speciesByName].filter(([,name])=>name===species).map(([name])=>name):[];
+    if(species&&cards.length&&cards.every(card=>typeof card?.name==='string'&&!spellings.some(name=>nameKey(card.name).includes(name))))
+      return {action:{type:'ask',question:subject+' cards'},
+        notice:[interpreted.notice,NAMES_LANGUAGE.test(subject)?'':result.scope_filters?.language?DROPPED_LANGUAGE_NOTE:droppedLanguageNote(result.goal_question)].filter(Boolean).join('\n\n')};
+    // "the Japanese ones", "the Evolving Skies one": the catalog takes the language or the set alone.
+    const words=refines(value);
+    if(words&&!words.number&&!words.type&&!words.finish.length){
+      const sets=openSets(words.sets),alone=!sets?{ja:'Japanese',en:'English'}[words.language]:!words.language&&new Set(sets.map(set=>set.slice(3))).size===1?sets[0].slice(3):null;
+      if(alone)return {action:{type:'reply',text:alone},notice:interpreted.notice};
+    }
   }
   return {action:{type:'reply',text:value},notice:interpreted.notice};
 }

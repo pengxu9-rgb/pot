@@ -51,14 +51,16 @@ function printingSearch(query){
  }
  const species=names();
  let native=species.get(normalize(parts.join(' '))),set=null;
- if(!native && parts.length>1 && /^[A-Za-z][A-Za-z0-9.-]{0,14}$/.test(parts.at(-1))){
+ // "ex" and "V" are the card's type, never its set.
+ if(!native && parts.length>1 && !/^(?:ex|gx|v|vmax|vstar)$/i.test(parts.at(-1)) && /^[A-Za-z][A-Za-z0-9.-]{0,14}$/.test(parts.at(-1))){
   set=parts.pop();
   if(species.has(normalize(set)))return null;
   native=species.get(normalize(parts.join(' ')));
  }
- if(!native)return null;
+ // With no set code, the number itself finds the card, in one read (cardQuestion.cjs).
+ if(!native||!set)return null;
  const name=native[lang==='ja'?2:1];
- return {lang,name,number,set,query:[lang,name,...(set?[set,number]:[])].join(' ')};
+ return {lang,name,number,set,query:[lang,name,set,number].join(' ')};
 }
 function matchedPage(value,plan,query,offset,limit){
  if(!plan)return value;

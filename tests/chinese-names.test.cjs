@@ -56,11 +56,11 @@ function harness(){
   const store={async get(o,k,id){return structuredClone(records.get(o+'/'+k+'/'+id)||null);},async put(o,k,id,v){records.set(o+'/'+k+'/'+id,structuredClone(v));},async list(){return[];},async delete(o,k,id){records.delete(o+'/'+k+'/'+id);}};
   return{calls,chats:createConversationService({workspace,authenticate,store}),ctx:{id:'synthetic-chinese-names-owner'}};
 }
-test('the chat keeps the shopper\'s Chinese words; the catalog is asked in English and the reply says so',async()=>{
+test('the chat keeps the shopper\'s Chinese words; the catalog is asked by the card\'s own name and the reply says how it read them',async()=>{
   const h=harness();let c=await h.chats.create(h.ctx,{});
   c=await h.chats.send(h.ctx,{id:c.id,version:c.version,text:'推荐一张日版喷火龙ex SV4A 349/190'});
-  assert.equal(c.messages[0].text,'推荐一张日版喷火龙ex SV4A 349/190');assert.equal(c.messages[0].catalogText,'推荐一张日版 Charizard ex SV4A 349/190');
-  assert.match(JSON.stringify(h.calls),/Charizard ex SV4A 349\/190/);assert.doesNotMatch(JSON.stringify(h.calls),/喷火龙/);
+  assert.equal(c.messages[0].text,'推荐一张日版喷火龙ex SV4A 349/190');assert.equal(c.messages[0].catalogText,'推荐一张日版 リザードンex SV4A 349/190');
+  assert.match(JSON.stringify(h.calls),/リザードンex SV4A 349\/190/);assert.doesNotMatch(JSON.stringify(h.calls),/喷火龙/);
   assert.deepEqual(c.messages.at(-1).cards.map(card=>card.card_id).sort(),['ja:SV4A:349/190:holo','ja:SV4A:349/190:normal']);
   // The note is written in the shopper's language (replyLanguage.cjs).
   assert.match(c.messages.at(-1).text,/^我在目录里把“喷火龙”当作 Charizard 来查。/);
@@ -68,7 +68,7 @@ test('the chat keeps the shopper\'s Chinese words; the catalog is asked in Engli
 test('a Chinese name with a kept grade: both are applied for the catalog, the chat keeps both',async()=>{
   const h=harness();let c=await h.chats.create(h.ctx,{});
   c=await h.chats.send(h.ctx,{id:c.id,version:c.version,text:'日版喷火龙ex SV4A 349/190 PSA 10',grade_kept:true});
-  assert.equal(c.messages[0].text,'日版喷火龙ex SV4A 349/190 PSA 10');assert.equal(c.messages[0].catalogText,'日版 Charizard ex SV4A 349/190');
+  assert.equal(c.messages[0].text,'日版喷火龙ex SV4A 349/190 PSA 10');assert.equal(c.messages[0].catalogText,'日版 リザードンex SV4A 349/190');
   assert.doesNotMatch(JSON.stringify(h.calls),/PSA\s*10|喷火龙/);
 });
 
@@ -78,7 +78,7 @@ test('compact Chinese coordinates keep the printing identity, and translation re
   const h=harness();let c=await h.chats.create(h.ctx,{});
   c=await h.chats.send(h.ctx,{id:c.id,version:c.version,text:'喷火龙349/190SV4A'});
   assert.equal(c.messages[0].text,'喷火龙349/190SV4A');
-  assert.equal(h.calls[0].turns[0].question,'Charizard SV4A 349/190');
+  assert.equal(h.calls[0].turns[0].question,'リザードン SV4A 349/190');
   assert.match(c.messages.at(-1).text,/Charizard/);
   const long='只要日版的'+'耿鬼、喷火龙、皮卡丘、'.repeat(9)+'最好是近几年的卡';assert.ok(long.length<=200&&catalogNames(long).text.length>200);
   c=await h.chats.send(h.ctx,{id:c.id,version:c.version,text:long});
