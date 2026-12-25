@@ -15,6 +15,7 @@ function compile(relative,resolve){const m={exports:{}},code=ts.transpileModule(
   if(id.endsWith('.css'))return new Proxy({},{get:(_t,k)=>String(k)});
   if(id.startsWith('@/lib/'))return require(path.resolve(__dirname,'../src/lib',id.slice(6)));
   const value=resolve?.(id);if(value!==undefined)return value;
+  if(id==='react-dom')return {flushSync:run=>run()};
   throw Error('Unexpected '+id);
  }});return m.exports.default;}
 const Board=()=>compile('OfferEvidenceBoard.tsx');
