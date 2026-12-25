@@ -30,7 +30,7 @@ export default function useConversationCommerce(thread:Conversation|null,onConve
     if(latest.current?.id!==thread?.id){generation.current++;latest.current=thread;}
   }
   if(thread&&latest.current?.id===thread.id&&thread.version>=latest.current.version)latest.current=thread;
-  const transport=useCallback<CommerceTransport>(async<T,>(operation:string,payload:unknown,signal?:AbortSignal)=>{
+  const transport=useCallback<CommerceTransport>(async<T,>(operation:string,payload:unknown,signal?:AbortSignal,onAnswer?:(value:T)=>void)=>{
     if (marketReadPreview) {
       if (operation !== "commerce/research") throw Error("This preview supports listing searches only.");
       return api<T>(operation,{...(payload as Record<string,unknown>),comparison_action:crypto.randomUUID()},signal);
@@ -103,6 +103,7 @@ export default function useConversationCommerce(thread:Conversation|null,onConve
         }
       }
       if(!current())throw Error("The conversation changed. Refresh its current check.");
+      onAnswer?.(value);
       await reconcile();
       if(signal?.aborted)throw new Error("The check was stopped.");
       return value;

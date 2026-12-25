@@ -237,13 +237,16 @@ export function demoRuntime(): Runtime {
   // storage transaction ends before the next catalog/provider network request.
   const buying = require("./shopifyBuyingServer.cjs");
   const choiceStore = durable?.conversationStore || buying.createFileStore({directory:path.join(directory,"conversation-data")});
+  const ownerStep = (reads: boolean) => (owner: string, conversation: string, work: () => Promise<unknown>, options: {signal?: AbortSignal; deadline?: number} = {}) =>
+    require("./stateRequestAdmission.cjs").withOwnerTurn(owner, (deadline: number) =>
+      (reads ? durable.runRead : durable.run)(owner, conversation, work, options.signal, deadline, false), {signal: options.signal, until: options.deadline, reads});
   const shopifyBuying = buying.createService({
     authenticate: async (ctx: Context) => (await validDemoSession(directory,ctx?.demoSession)) ? {id:"owner-local-demo:"+ctx.demoSession} : null,
     store:choiceStore,
     // Each step waits its turn behind the owner's other state requests (stateRequestAdmission), never the whole choice:
-    // the store read between the steps holds nothing up.
-    ...(durable?{transaction:(owner:string,conversation:string,work:()=>Promise<unknown>,options:{signal?:AbortSignal;deadline?:number}={})=>
-      require("./stateRequestAdmission.cjs").withOwnerTurn(owner,(deadline:number)=>durable.run(owner,conversation,work,options.signal,deadline,false),{signal:options.signal,until:options.deadline})}:{}),
+    // the store read between the steps holds nothing up. Reading the saved choice takes no lease, unless something has to
+    // be repaired or cleared away first (googleState runRead).
+    ...(durable?{transaction:ownerStep(false),reading:ownerStep(true)}:{}),
     getCard:(id:string,signal:AbortSignal)=>liveCatalog().card(id,signal),
     readOffer:require("./shopifyCatalogServer.cjs").query,
     quoteBns:(args:unknown)=>require("./shopifyBnsBridge.cjs").prepareBnsHandoff(args),

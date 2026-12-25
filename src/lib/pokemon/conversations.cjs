@@ -210,6 +210,7 @@ const FAILURE_TEXT={catalog_cancelled:'The turn was interrupted. Your conversati
   catalog_rejected_action:'That choice needs current scope or evidence. Check the latest prompt before setting a target.',
   catalog_snapshot_changed:'The catalog snapshot changed. Start a new chat and review the card again before confirming a target.'};
 
+const TIDY_WAIT_MS=500;
 function createConversationService({workspace,authenticate,store,now=Date.now,retentionMs=86400000,localFixtureGuard=false,admitPresentation}) {
   const locks=new Map();
   const putCatalogChat=(user,doc)=>typeof store.putCatalogChat==='function'?store.putCatalogChat(user,doc.id,doc):store.put(user,'chats',doc.id,doc);
@@ -289,11 +290,30 @@ function createConversationService({workspace,authenticate,store,now=Date.now,re
     return {doc:{...doc,shopperRequest:request},mark:{lookups:fresh.map(said=>said.id)}};
   }
   // The caller writes a new chat, empty, before anything else of it.
+  // Reading every chat to make room took 0.5 to 0.8 s before any work began (live 2026-12-24). With fewer than 50 names
+  // there is room already, and only expired chats are left to drop. The caller lets `tidy` do that beside its own work,
+  // once it uses no workspace, and ends it (what it returns) when that work is done: nothing may be written once the
+  // turn is over. A removal is waited for, a slow read only TIDY_WAIT_MS: a turn that runs out of time after its work is
+  // saved is withdrawn, with the shopper's saved listings (review of pot#149). What is left goes with the next new chat.
   async function openChat(context,user,payload,admit=true,expiredAtOnce=3){
-    if(!newChat(payload))return read(user,payload.id,admit);
+    if(!newChat(payload))return {doc:await read(user,payload.id,admit),tidy:()=>undefined};
     // Sent twice, or an id already in use: the chat there stays as it is.
     if(await store.get(user,'chats',payload.id))fail('chat_version_conflict');
-    await makeRoom(context,user,expiredAtOnce);return emptyChat(payload.id);
+    if(typeof store.count!=='function'||await store.count(user,'chats')>=50){await makeRoom(context,user,expiredAtOnce);return {doc:emptyChat(payload.id),tidy:()=>undefined};}
+    const listed=navigation(user).catch(()=>[]);
+    return {doc:emptyChat(payload.id),tidy:()=>{
+      let over=false,removing;
+      const clearing=(async()=>{
+        for(const old of (await listed).filter(r=>!r.unavailable&&r.expiresAt<=now()).slice(0,expiredAtOnce)){
+          const doc=over?null:await storedChat(user,old.id);if(over)return;
+          await (removing=dropChat(context,user,doc||{id:old.id}));
+        }
+      })().catch(()=>{/* left for the next new chat */});
+      return async()=>{
+        let timer;await Promise.race([clearing,new Promise(resolve=>{timer=setTimeout(resolve,TIDY_WAIT_MS);})]);
+        clearTimeout(timer);over=true;await removing?.catch(()=>{});
+      };
+    }};
   }
   // Kept in the chat with its answer, and read into the shopper request like any other message. A lookup (the page's own
   // catalog search, whose choices are not kept) is read in and adds no message.
@@ -303,9 +323,9 @@ function createConversationService({workspace,authenticate,store,now=Date.now,re
       !exact(a,['type','kind','text',...(answered?['answer']:[])]))fail('invalid_chat_request');
     if(typeof a.text!=='string'||!a.text.trim()||a.text.length>2000)fail('invalid_chat_request');
     if(answered&&(typeof a.answer!=='string'||!a.answer||a.answer.length>4000))fail('invalid_chat_request');
-    const user=await owner(context),held=lock(user,payload.id);
+    const user=await owner(context),held=lock(user,payload.id);let tidying;
     try{
-      let doc=await openChat(context,user,payload);if(doc.pending||doc.commercePending)fail('logical_turn_in_progress');if(doc.version!==payload.version)fail('chat_version_conflict');
+      let {doc,tidy}=await openChat(context,user,payload);tidying=tidy();if(doc.pending||doc.commercePending)fail('logical_turn_in_progress');if(doc.version!==payload.version)fail('chat_version_conflict');
       const current=doc.workspaceId?await workspace.get(context,doc.workspaceId):null,prefs=current?.result?.preferences;
       const text=a.text.trim(),time=now(),messageId=answered?randomUUID():null;
       const savedGrade=savedPsaGrade(prefs),empty=doc;
@@ -319,7 +339,7 @@ function createConversationService({workspace,authenticate,store,now=Date.now,re
       doc={...doc,version:doc.version+1,updatedAt:time,title:doc.messages.length||!added.length?doc.title:text.slice(0,100),shopperRequest:recorded.request,messages};
       if(newChat(payload))await putCatalogChat(user,empty);
       await putCatalogChat(user,doc);return view(await read(user,doc.id),current);
-    }finally{release(user,held);}
+    }finally{await tidying?.();release(user,held);}
   }
   async function operate(context,payload,{signal}={},textMode=false){
     const user=await owner(context);
@@ -337,9 +357,9 @@ function createConversationService({workspace,authenticate,store,now=Date.now,re
     if(!textMode&&payload.action.type==='reply'&&(typeof payload.action.text!=='string'||!payload.action.text.trim()||payload.action.text.length>2000))fail('invalid_chat_request');
     if(!textMode&&payload.action.type==='ask'&&(typeof payload.action.question!=='string'||!payload.action.question.trim()||payload.action.question.length>2000))fail('invalid_chat_request');
     const held=lock(user,payload.id,true),abort=()=>held.controller.abort();signal?.addEventListener('abort',abort,{once:true});if(signal?.aborted)abort();
-    let doc,current,notice='',empty=null,made=false;
+    let doc,current,notice='',empty=null,made=false,tidy,tidying;
     try {
-      doc=await openChat(context,user,payload);if(newChat(payload))empty=doc;if(doc.commercePending)fail('logical_turn_in_progress');if(doc.version!==payload.version)fail('chat_version_conflict');
+      ({doc,tidy}=await openChat(context,user,payload));if(newChat(payload))empty=doc;if(doc.commercePending)fail('logical_turn_in_progress');if(doc.version!==payload.version)fail('chat_version_conflict');
       current=doc.workspaceId?await workspace.get(context,doc.workspaceId):null;
       const interpreted=textMode?conversationText(catalogText,current?.result,(previous=>previous?.catalogText??previous?.text)(lastShopperQuestion(doc.messages))):null;
       const action=interpreted?interpreted.action:copy(payload.action);notice=[translatedNotice,interpreted?.notice].filter(Boolean).join('\n\n');
@@ -369,7 +389,7 @@ function createConversationService({workspace,authenticate,store,now=Date.now,re
       if(!current){current=await workspace.start(context,{question:action.question,limit:CARD_LIMIT},{signal:held.controller.signal});doc.workspaceId=current.id;}
       else current=await workspace.advance(context,{id:current.id,version:current.version,action},{signal:held.controller.signal});
       if(action.type==='select')current=await workspace.save(context,{id:current.id,version:current.version},{signal:held.controller.signal});
-      current=await workspace.get(context,current.id);
+      current=await workspace.get(context,current.id);tidying=tidy();
       if(held.controller.signal.aborted)fail('catalog_cancelled');
       if(interpreted?.speciesExclusion&&current.result?.status==='followup_clarification_needed'&&!excluded.includes(interpreted.speciesExclusion)){
         excluded.push(interpreted.speciesExclusion);
@@ -396,7 +416,7 @@ function createConversationService({workspace,authenticate,store,now=Date.now,re
         await putCatalogChat(user,doc);
       }
       throw error;
-    }finally{signal?.removeEventListener('abort',abort);release(user,held);}
+    }finally{signal?.removeEventListener('abort',abort);await tidying?.();release(user,held);}
   }
   async function get(context,id){
     const user=await owner(context);
@@ -426,10 +446,10 @@ function createConversationService({workspace,authenticate,store,now=Date.now,re
     // onAccepted: called once the chat has accepted the check, before it is saved, so the provider work can start then.
     async beginCommerce(context,payload,{onAccepted}={}){
       if(!exact(payload,['id','version','request_id','operation','request',...extras(payload)])||!validExtras(payload)||extras(payload).length&&payload.operation!=='research')fail('invalid_commerce_request');
-      const user=await owner(context),held=lock(user,payload.id);
+      const user=await owner(context),held=lock(user,payload.id);let tidying;
       try{
         // A check has about five seconds to be saved: one expired chat at a time makes room.
-        const empty=await openChat(context,user,payload,false,1);let heard={doc:empty,mark:{}};
+        const {doc:empty,tidy}=await openChat(context,user,payload,false,1);let heard={doc:empty,mark:{}};
         if(saidBefore(payload)){
           // The saved grade counts only where the chat has none of its own. Read without the catalog's check of the
           // workspace's cards: that can take longer than a check has to be saved.
@@ -439,10 +459,10 @@ function createConversationService({workspace,authenticate,store,now=Date.now,re
         let next=commerceHistory.begin(heard.doc,payload,now());const event=next.commercePending.id;
         next={...next,messages:next.messages.map(m=>m.id===event?{...m,...heard.mark}:m)};
         const reservation={event_id:event,version:next.version,started_at:next.messages.find(m=>m.id===event).createdAt};
-        onAccepted?.(reservation);
+        onAccepted?.(reservation);tidying=tidy();
         if(newChat(payload))await putCatalogChat(user,empty);
         await putCommerceChat(user,next,commerceHistory.requestOriginSources(payload.operation,payload.request));return reservation;
-      }finally{release(user,held);}
+      }finally{await tidying?.();release(user,held);}
     },
     async checkOrderBudget(context,{id,review}){
       const user=await owner(context),doc=await read(user,id,false);

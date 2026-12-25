@@ -80,3 +80,22 @@ test('cancelled dirty work may compensate only with an exact monotonic empty Sho
  const current=await f.service.invoke({}, {action:'current',conversation_id:conversation});assert.equal(current.choice,null);assert.equal(current.version,record.version);
  await assert.rejects(f.service.invoke({}, {action:'direct',conversation_id:conversation,choice_id:before.choice_id,version:before.version}),{code:'shopify_choice_version_conflict'});assert.equal(f.reads,1);
 });
+
+// Choosing a listing took three locks, about a second each (live 2026-12-24: 5.7 s). The one in the middle only read.
+async function choosing(during=async()=>{}){
+ const b=backend();b.generation=async key=>b.rows.get(key)?.generation??null;let locks=0;const write=b.write;b.write=(key,value,generation)=>{if(key.endsWith('/lease.json')&&value.phase==='working')locks++;return write(key,value,generation);};
+ const durable=createDurableState({config:{namespace:'choice-tests',expiresAt:Infinity},backend:b}),store=durable.conversationStore,step=method=>(o,c,work,options)=>durable[method](o,c,work,options.signal,Date.now()+8000,false);
+ await durable.run(owner,conversation,()=>store.put(owner,'chats',conversation,{id:conversation,version:1,expiresAt:Date.now()+86400000,pending:null,messages:[]}));
+ const read=()=>normalizeCatalog({products:[product()]},card);let service;
+ service=createService({authenticate:async()=>({id:'owner-a'}),store,isEnabled:()=>true,transaction:step('run'),reading:step('runRead'),getCard:async()=>({card}),readOffer:async()=>{await during(service);return read();},quoteBns:async()=>{throw Error('no quote here');}});
+ const o=read().offers[0],e=o.shopify_catalog;locks=0;
+ const chosen=service.invoke({},{action:'select',conversation_id:conversation,choice_id:null,version:0,card_id:card.card_id,product_id:e.product_id,variant_id:e.variant_id,merchant_id:e.merchant_id,expected_fingerprint:await fingerprint(o)});
+ return {b,service,chosen,locks:()=>locks,key:'choice-tests/owners/'+owner+'/shopify_choices/'+conversation+'.json'};
+}
+test('choosing a listing takes the lock to reserve and to save, not to look in between',async()=>{
+ const f=await choosing(),value=await f.chosen;assert.equal(value.status,'selected');assert.equal(f.locks(),2);assert.equal(f.b.rows.get(f.key).value.choice_id,value.choice.choice_id);
+});
+test('a choice cleared while the store is read is still noticed: nothing is saved over the clearing',async()=>{
+ const f=await choosing(service=>service.invoke({},{action:'clear',conversation_id:conversation,choice_id:null,version:1}));
+ await assert.rejects(f.chosen,{code:'shopify_choice_version_conflict'});assert.equal(f.b.rows.get(f.key).value.choice_id,null);assert.equal(f.b.rows.get(f.key).value.version,2,'the clearing stands');
+});

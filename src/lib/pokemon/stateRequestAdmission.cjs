@@ -113,8 +113,10 @@ function withStateRequestAdmission(owner, operation, signal, deadline, options) 
 // time was cut off part way, which withdraws the shopper's saved choices in every chat (review 2026-12-24). For the
 // same reason one that has too little of the request left (until) doesn't start. A write that never got its turn says
 // so with the code it always had; the work itself runs at most once.
+// reads: work that writes nothing and tries the lease-free path (googleState runRead) runs beside the list reads. It has
+// twice the time, as its lease-free attempt may use half: the locked run behind it keeps what a write gets.
 const TURN_WAIT_MS = 8000, TURN_RUN_MS = 8000, TURN_MIN_MS = 5000;
-async function withOwnerTurn(owner, work, { signal, until = Infinity } = {}) {
+async function withOwnerTurn(owner, work, { signal, until = Infinity, reads = false } = {}) {
   let started = false;
   const clock = Date.now();
   try {
@@ -122,8 +124,8 @@ async function withOwnerTurn(owner, work, { signal, until = Infinity } = {}) {
       const at = Date.now();
       if (until - at < TURN_MIN_MS) throw fail("state_timeout");
       started = true;
-      return work(Math.min(at + TURN_RUN_MS, until));
-    }, signal, Math.min(clock + TURN_WAIT_MS, until));
+      return work(Math.min(at + (reads ? 2 : 1) * TURN_RUN_MS, until));
+    }, signal, Math.min(clock + TURN_WAIT_MS, until), { shared: reads });
   } catch (error) {
     if (!started && error?.code === "state_timeout") throw fail("logical_turn_in_progress");
     throw error;

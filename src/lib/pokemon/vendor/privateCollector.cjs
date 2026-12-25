@@ -139,14 +139,15 @@ function createPrivateCollectorWorkspace({client, authenticate, store=createMemo
       const user=await owner(context);
       if(!exact(payload,['question','limit'])||typeof payload.question!=='string'||!payload.question.trim()||payload.question.length>2000||!Number.isInteger(payload.limit)||payload.limit<1||payload.limit>50)fail('invalid_private_workspace_request');
       const record={id:randomUUID(),version:0,expiresAt:now()+retentionMs,session:null,result:null,next_step:null,savedDecision:null,needsReconfirmation:true,limit:payload.limit};
-      const lock=acquire(user,record.id);
+      const lock=acquire(user,record.id);let clearing=null;
       try {
-        const records=await store.list(user);let retained=0;
-        for(const old of records){if(old.expiresAt<=now())await store.delete(user,old.id);else retained++;}
-        if(retained>=50)fail('workspace_retention_limit');active(lock);
+        const clear=async()=>{let retained=0;for(const old of await store.list(user)){if(old.expiresAt<=now())await store.delete(user,old.id);else retained++;}return retained;};
+        // Fewer than 50 names: there is room, so the question doesn't wait while every workspace is read for expired ones.
+        if(typeof store.count==='function'&&await store.count(user)<50)clearing=clear().catch(()=>{});
+        else if(await clear()>=50)fail('workspace_retention_limit');active(lock);
         return view(user,await operate(user,lock,record,{type:'ask',question:payload.question},signal),lock);
-      } catch(error){await store.delete(user,record.id);throw error;}
-      finally {release(user,lock);}
+      } catch(error){await clearing;await store.delete(user,record.id);throw error;}
+      finally {await clearing;release(user,lock);}
     },
     async advance(context,payload,{signal}={}) {
       const user=await owner(context);

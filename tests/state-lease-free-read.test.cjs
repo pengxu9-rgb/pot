@@ -228,3 +228,14 @@ test('wrap() runs bookmarkAdd and bookmarkRemove not cancellable, with one lease
  assert.equal(state.operations.filter(([op,k])=>k===key&&op==='write').length-before,1,'remove: one lease write');
  assert.equal(before,1,'add: one lease write');
 });
+
+// Live 2026-12-24: every request looked the shopper's session up three to six times, one after another, about 35 ms each.
+test('a session is looked up once a minute, never remembered when it is unknown, and never past its end',async()=>{
+ const state=versioned(),at={now:NOW},durable=createDurableState({backend:state,now:()=>at.now,config:{...config,expiresAt:Infinity}});
+ const session=await durable.createSession(),lookups=()=>state.operations.filter(([op,key])=>op==='read'&&/\/sessions\//.test(key)).length,before=lookups();
+ for(let i=0;i<4;i++)assert.equal(await durable.validSession(session),true);assert.equal(lookups()-before,1);
+ at.now+=60001;assert.equal(await durable.validSession(session),true);assert.equal(lookups()-before,2);
+ for(let i=0;i<2;i++)assert.equal(await durable.validSession(SECOND),false);assert.equal(lookups()-before,4);
+ const ends=[...state.map].find(([key])=>/\/sessions\//.test(key))[1].value.expiresAt;at.now=ends-10;assert.equal(await durable.validSession(session),true);
+ at.now=ends;assert.equal(await durable.validSession(session),false);
+});

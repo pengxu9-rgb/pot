@@ -74,21 +74,24 @@ function createFileStore({directory}){
   async delete(owner,kind,id){if(kind!=='shopify_choices')fail('invalid_shopify_choice_request');await fs.rm(file(owner,kind,id),{force:true});},
  };
 }
-function createService({authenticate,store,transaction,getCard,readOffer,quoteBns=noBns,now=Date.now,randomId=randomUUID,isEnabled=enabled}){
+// transaction: a step that may write. reading: one that only reads the saved choice; it falls back to a locked step itself
+// when the read finds something to clear away.
+function createService({authenticate,store,transaction,reading,getCard,readOffer,quoteBns=noBns,now=Date.now,randomId=randomUUID,isEnabled=enabled}){
  if(!authenticate||!store||!getCard||!readOffer)throw Error('invalid_shopify_choice_configuration');
  const localLocks=new Set();
  transaction=transaction||(async(owner,_conversation,work)=>{
   if(localLocks.has(owner))fail('logical_turn_in_progress');localLocks.add(owner);
   try{return await work();}finally{localLocks.delete(owner);}
  });
+ reading=reading||transaction;
  async function owner(context){
   let principal;try{principal=await authenticate(context);}catch{fail('collector_caller_denied');}
   if(typeof principal?.id!=='string'||!principal.id||principal.id.length>200)fail('collector_caller_denied');
   return createHash('sha256').update(principal.id).digest('hex');
  }
- async function state(owner,conversation,work,options={}){
+ async function state(owner,conversation,work,options={},turn=transaction){
   if(!isEnabled())fail('shopify_buying_disabled');
-  return transaction(owner,conversation,async()=>{
+  return turn(owner,conversation,async()=>{
    options.signal?.throwIfAborted();
    const doc=await store.get(owner,'chats',conversation);
    if(!doc||doc.id!==conversation||!Number.isFinite(doc.expiresAt)||doc.expiresAt<=now())fail('chat_not_found');
@@ -102,6 +105,15 @@ function createService({authenticate,store,transaction,getCard,readOffer,quoteBn
  }
  function response(record,status,extra={}){
   return validateResponse({schema:SCHEMA,status,version:record?.version??0,busy:!!record?.operation_id&&Date.parse(record.operation_expires_at)>now(),choice:reference(record),...extra});
+ }
+ // Asked on every opened chat, and every few seconds while a check runs in it. That the chat is gone, or has a check
+ // running, is an answer like any other: thrown inside the step, it would be asked again under the lock.
+ async function current(user,conversation,options){
+  const refused=['chat_not_found','logical_turn_in_progress'];
+  const seen=await state(user,conversation,(_doc,record)=>response(record,!record?.choice_id?'empty':Date.parse(record.expires_at)<=now()?'expired':'needs_recheck'),options,
+   (owner,id,step,rest)=>reading(owner,id,async()=>{try{return await step();}catch(error){if(refused.includes(error?.code))return {refused:error.code};throw error;}},rest));
+  if(seen.refused)fail(seen.refused);
+  return seen;
  }
  async function fresh(target,signal){
   if(!isEnabled())fail('shopify_buying_disabled');
@@ -117,7 +129,7 @@ function createService({authenticate,store,transaction,getCard,readOffer,quoteBn
  async function invoke(context,payload,options={}){
   if(!isEnabled())fail('shopify_buying_disabled');
   const request=validateRequest(payload),user=await owner(context),conversation=request.conversation_id;
-  if(request.action==='current')return state(user,conversation,(_doc,record)=>response(record,!record?.choice_id?'empty':Date.parse(record.expires_at)<=now()?'expired':'needs_recheck'),options);
+  if(request.action==='current')return current(user,conversation,options);
   if(request.action==='clear')return state(user,conversation,async(doc,record)=>{
    if(!sameChoice(record,request))fail('shopify_choice_version_conflict');
    const tombstone=empty(conversation,(record?.version??0)+1,Math.min(doc.expiresAt,now()+RECORD_RETENTION_MS));
@@ -135,10 +147,11 @@ function createService({authenticate,store,transaction,getCard,readOffer,quoteBn
    await store.put(user,'shopify_choices',conversation,next);
    return {record:next,conversationVersion:doc.version,target:request.action==='select'?request:next,operation:next.operation_id};
   },options);
+  // Only reads: the last step below checks the same again under the lock, where it counts.
   const stillCurrent=()=>state(user,conversation,(doc,record)=>{
    if(record?.operation_id!==reservation.operation||record.version!==reservation.record.version||doc.version!==reservation.conversationVersion||Date.parse(record.operation_expires_at)<=now())fail('shopify_choice_version_conflict');
    return record;
-  },options);
+  },options,reading);
   try{
    const result=await fresh(reservation.target,options.signal);await stillCurrent();
    if(contract.BUYING_ACTIONS.includes(request.action))refuseSetAside(result.offer,reservation.target.card_id,now(),request.requested_grade);
