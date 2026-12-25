@@ -11,6 +11,7 @@ const {bnsSandboxListingAllowed} = require("./bnsChatState.cjs");
 const {sourceReadAllowed} = require("./sourceReadiness.cjs");
 const {FAR_BELOW, FAR_MINIMUM_ASKS} = require("./priceExplanation.cjs");
 const {rowLine, rowDetails, platformLabel} = require("./offerRowText.cjs");
+const {wordingDoubt} = require("./originalCard.cjs");
 
 const FORWARDED = ["snkrdunk", "mercari"];
 
@@ -66,6 +67,7 @@ function unquotedReason(row) {
   if (!row || !FORWARDED.includes(row.offer?.source) || row.route?.kind === "forwarder") return null;
   if (row.section === "sold") return "This listing is sold, so there is no price to get.";
   if (row.fresh?.stale) return "No exact price for this one yet: its price and availability were checked too long ago. Refresh offers to check it again.";
+  if (row.reasons?.includes("not_original")) return "No exact price for this one: by the seller’s own words it isn’t an original card.";
   if (row.section === "excluded") return "No exact price for this one: it isn’t the printing or grade you asked for.";
   if (row.section === "review")
     return `No exact price for this one yet: Pot asks Buy&Ship only about listings it can match to your card, and this one needs a check (${row.match?.text || "Needs a check before buying"}). Check the listing yourself, or open an exact match.`;
@@ -100,6 +102,7 @@ function row(entry, options) {
     reasons,
     labels,
     details: rowDetails(entry, match),
+    doubt: section === "available" || section === "review" ? wordingDoubt(offer) : "",
     route: buyRoute(offer, {quotable: quotable(offer), storeCheckout, section}),
     fresh: {label: ago(offer.observed_at, clock), stale: Number.isFinite(freshUntil) && freshUntil <= clock},
     overBudget: !!(budget && minor !== null && budget.currency === offer.currency && (fee ? fee.estimatedMinor : minor) > budget.minor),

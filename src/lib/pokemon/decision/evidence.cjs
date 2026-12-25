@@ -58,7 +58,7 @@ function decisionEvidence({ offers, target, constraints, certificates = {}, part
   });
   const isAlternative = row => row.section === "excluded" &&
     row.reasons.some(reason => ["target_mismatch", "grade_mismatch", "format_mismatch"].includes(reason)) &&
-    !row.reasons.some(reason => ["identity_conflict", "certificate_conflict"].includes(reason));
+    !row.reasons.some(reason => ["identity_conflict", "certificate_conflict", "not_original"].includes(reason));
   const exact = rows.filter(row => row.section === "available");
   const comparable = exact.filter(row => row.selectable);
   const recommendations = comparable.flatMap(row => {

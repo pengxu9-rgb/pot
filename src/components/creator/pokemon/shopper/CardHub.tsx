@@ -13,7 +13,7 @@ const {disclosures}=require("@/lib/pokemon/shopifyBuying.cjs");
 type Money={minor:number;currency:string;label:string};
 type Row={id:string;offer:Offer;section:string;platform:string;seller:string;price:Money|null;estimate:(Money&{note:string;siteNote:string})|null;
   match:{tone:"ok"|"check"|"other";text:string;said:string[]};reasons:string[];labels:string[];details:string[];route:{kind:"forwarder"|"store"|"link";label:string};
-  fresh:{label:string;stale:boolean};overBudget:boolean;farBelow?:{text:string}};
+  fresh:{label:string;stale:boolean};overBudget:boolean;farBelow?:{text:string};doubt?:string};
 type Budget={minor:number;currency:string}|null;
 type RouteKind=Row["route"]["kind"];
 
@@ -81,7 +81,8 @@ const isShopify=(row:Row)=>row.offer.source==="shopify";
 // A set-aside or sold listing is never offered to buy through Pot (cardHubOffers.cjs buyRoute); its listing stays one tap away.
 const setAside=(row:Row)=>row.section==="excluded"||row.section==="sold";
 // A sold row is the asked card; any other set-aside row doesn't fit the search, for the reason shown above.
-const asideNote=(row:Row)=>row.section==="sold"?`It’s sold or unavailable. It opens on ${row.platform}.`:`It doesn’t fit your search, for the reason above. It opens on ${row.platform}.`;
+const isCopy=(row:Row)=>row.section==="excluded"&&row.reasons.includes("not_original");
+const asideNote=(row:Row)=>isCopy(row)?`Pot won’t open its checkout or ask Buy&Ship for it. It opens on ${row.platform}.`:row.section==="sold"?`It’s sold or unavailable. It opens on ${row.platform}.`:`It doesn’t fit your search, for the reason above. It opens on ${row.platform}.`;
 
 function routesFor(row:Row,{quotable,storeCheckout}:{quotable:boolean;storeCheckout:boolean}):RouteKind[]{
   const list:RouteKind[]=[];
@@ -106,6 +107,7 @@ function OfferRow({row,onOpen,accent}:{row:Row;onOpen:()=>void;accent?:boolean})
     </span>
     <span className={s.match} data-tone={row.match.tone}>{row.match.text}</span>
     {row.farBelow&&<span className={s.match} data-tone="check">{row.farBelow.text}</span>}
+    {row.doubt&&<span className={s.match} data-tone="check">{row.doubt}</span>}
     <span className={s.rowFoot}>
       <span className={s.route} data-kind={row.route.kind}>{row.route.label}</span>
       {row.overBudget&&<span className={s.over}>Over budget</span>}
@@ -152,6 +154,7 @@ function OfferDetail({row,research,clock,quotable,storeCheckout,onBack,onQuote,o
       <h4>{setAside(row)?"Why it’s set aside":"Why this is your card"}</h4>
       <p className={s.match} data-tone={row.match.tone}>{row.match.text}</p>
       {row.farBelow&&<p className={s.match} data-tone="check">{row.farBelow.text}</p>}
+      {row.doubt&&<p className={s.match} data-tone="check">{row.doubt}</p>}
       {row.details.map(r=><p key={r} className={s.fine}>{r}</p>)}
     </div>
     <dl className={s.facts}>
@@ -278,7 +281,7 @@ export default function CardHub(p:CardHubProps){
         <ul className={s.rows} data-check="">{list.check.map((r:Row)=><OfferRow key={r.id} row={r} onOpen={()=>setOpenId(r.id)}/>)}</ul></>}
       {list.other.length>0&&<>
         <button type="button" className={s.fold} aria-expanded={showOther} onClick={()=>setShowOther(v=>!v)}>
-          Other printings and grades · {list.other.length}{showOther?<ChevronUp size={15} aria-hidden="true"/>:<ChevronDown size={15} aria-hidden="true"/>}
+          {list.other.some(isCopy)?"Other printings, grades and proxies":"Other printings and grades"} · {list.other.length}{showOther?<ChevronUp size={15} aria-hidden="true"/>:<ChevronDown size={15} aria-hidden="true"/>}
         </button>
         {showOther&&<ul className={s.rows}>{list.other.map((r:Row)=><OfferRow key={r.id} row={r} onOpen={()=>setOpenId(r.id)}/>)}</ul>}
       </>}

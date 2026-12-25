@@ -102,3 +102,11 @@ test('the actual hook sends the hub grade with select, checkout and Buy&Ship, an
  assert.deepEqual([asked().action,asked().requested_grade],['bns','10']);assert.equal(sent.at(-1).action,'current');assert.match(h.value.error,/doesn’t fit your search now/);
  assert.equal(f.quotes,before,'Buy&Ship is never asked');assert.equal(h.value.result.bns,undefined);
 });
+
+test('a listing its seller calls a proxy gets no choice, and a saved one no checkout link once its title says so (live 2026-12-25)',async()=>{
+ const f=fixture(),proxy=research=>{research.offers[0].title+=' Proxy';return research;};
+ const chosen=await f.select();f.transform(proxy);
+ for(const [action,extra] of [['direct',{}],['bns',{destination:{country:'HK'}}]])await assert.rejects(f.invoke(action,{...f.at(await f.invoke('current')),...extra}),refused('shopify_choice_set_aside'));
+ assert.equal(f.quotes,0);assert.equal((await f.invoke('current')).choice.choice_id,chosen.choice.choice_id);
+ const g=fixture();g.transform(proxy);await assert.rejects(g.select(),refused('shopify_choice_set_aside'));assert.equal(g.record().choice_id,null);
+});

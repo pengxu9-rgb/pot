@@ -2,6 +2,7 @@
 const {sellerView, platformIdentity} = require("./sellerEvidence.cjs");
 const {identityView,platformProductView,catalogCoordinateView,listingPhotos}=require("./listingEvidence.cjs");
 const {certificateRecordView}=require("./certificateRecordView.cjs");
+const {soldAsCopy}=require("./originalCard.cjs");
 const listingConflict = Symbol("conflicting listing observations");
 
 const STOCK_LABELS = {
@@ -225,7 +226,7 @@ function certificateBlocksSelection(result) {
 // research context. A proven different printing must not bypass the board via
 // chat, restored state or a direct handoff call.
 function canSelectForTarget(offer,targetCardId,clock=Date.now(),certificateResult) {
-  if(offer?.source==='shopify')return false;
+  if(offer?.source==='shopify'||soldAsCopy(offer))return false;
   const target=text(targetCardId),e=offerEvidence(offer,clock);
   if(!target||target!==targetCardId||!e.canSelect||certificateBlocksSelection(certificateResult)||certificateRecordView(offer,certificateResult,clock).blocked)return false;
   return (!e.cardId||e.cardId===target)&&(!e.identityEvidence?.target_card_id||e.identityEvidence.target_card_id===target);
