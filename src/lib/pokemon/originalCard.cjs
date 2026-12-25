@@ -8,6 +8,7 @@
 const START = "(?<![\\p{L}\\p{N}])", END = "(?![\\p{L}\\p{N}])";
 const word = source => `${START}(?:${source})${END}`;
 const PROXY = "p[\\W_]?r[\\W_]?[o0*]?[\\W_]?x[\\W_]?y|pr[o0]xies?(?!d)|pr[o0]x(?![\\p{L}\\p{N}])"; // also inside a word: "ProxyCard", "TCGproxy"
+// "Fake", not "fakes": those are other people's ("beware of fakes").
 const COPY = "replicas?|replicated|repro|reproductions?|counterfeits?|fake|bootlegs?|knock[\\s-]?offs?|orica|aceo|imitations?|facsimiles?|fan[\\s-]?(?:made|art)|unofficial|inauthentic|(?:high[\\s-]quality|collector['’]?s|museum)\\s+copy|carte\\s+fausse|fausse\\s+carte|f[äa]lschung";
 const MADE = "(?:custom|hand|home)[\\s-]?(?:made|crafted)|custom(?:i[sz]ed|s)?|novelty|(?:tribute|placeholder|fantasy)\\s+(?:card|art)";
 // "PSA Style Slab", "PSA 10 Style", "graded style". Not "PSA style grading" nor a holder.
@@ -31,8 +32,6 @@ const ASIDE = [
   new RegExp(`${START}not\\s+(?:an?\\s+)?(?:psa|bgs|cgc)\\s+style${END}`, G),
   // "Reproduction? No", "real or fake?", "fake-proof", "with free proxy".
   new RegExp(`${START}(?:${ALSO})\\s*\\?\\s*(?:no|nope|not)${END}|${START}real\\s+or\\s+(?:${ALSO})${END}|${START}(?:${ALSO})[\\s-]+proof${END}|${START}(?:w/|with|plus)\\s*(?:an?\\s+)?free\\s+(?:${ALSO})${END}`, G),
-  // "Fakes" are other people's.
-  new RegExp(word("fakes"), G),
   // A custom case, a handmade stand, a fan art sleeve.
   new RegExp(`${START}(?:${MADE}|${COPY}|${PROXY})(?:\\s+(?!(?:${JOIN})${END})[\\p{L}\\p{N}'’-]+){0,5}?\\s+(?:${THING})${END}`, G),
   /(?:オリカ|自作|レプリカ|プロキシ|ハンドメイド|ファンアート)(?:の)?[^\s、。,|]{0,8}?(?:ケース|スリーブ|スタンド|ローダー|フレーム|風呂敷|梱包|プレイマット|台座)/gu,
