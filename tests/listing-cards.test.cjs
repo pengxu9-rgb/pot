@@ -28,6 +28,8 @@ const FINISHES = [
   printing("en", "SWSH7", "Evolving Skies", "095/203", "Umbreon VMAX", "Holo Rare", "holo"), printing("en", "BASE1", "Base Set", "010/102", "Mewtwo", "Holo Rare", "holo_unlimited"),
   printing("ja", "SV2A", "ポケモンカード151", "025/165", "ピカチュウ", "C", "normal"), printing("ja", "SV2A", "ポケモンカード151", "025/165", "ピカチュウ", "C", "reverse_pokeball"), printing("ja", "SV2A", "ポケモンカード151", "025/165", "ピカチュウ", "C", "reverse_masterball"),
   printing("ja", "M2A", "MEGAドリームex", "237/193", "ロケット団のミュウツーex", "SAR", "holo"), printing("ja", "M2A", "MEGAドリームex", "234/193", "ピカチュウex", "SAR", "holo"), printing("ja", "M2", "インフェルノX", "110/080", "メガリザードンXex", "MA", "holo"),
+  printing("ja", "M2A", "MEGAドリームex", "004/193", "ケムッソ", "C", "normal"), printing("ja", "M2A", "MEGAドリームex", "004/193", "ケムッソ", "C", "reverse_loveball"), printing("ja", "S8A", "25th アニバーサリーコレクション", "001/028", "ピカチュウ", "", "holo"), printing("ja", "SV-P", "プロモカード", "098/SV-P", "ピカチュウ", "Promo", "normal"),
+  printing("en", "SV02", "Paldea Evolved", "043/193", "Gyarados", "Rare", "holo"), printing("en", "SV02", "Paldea Evolved", "043/193", "Gyarados", "Rare", "holo_cosmos"), printing("en", "CEL25", "Celebrations", "011/025", "Mew", "Holo Rare", "holo"),
   printing("ja", "SV9", "バトルパートナーズ", "020/100", "ホゲータ", "C", "normal"), printing("ja", "SV9", "バトルパートナーズ", "020/100", "ホゲータ", "C", "reverse_pokeball"),
   printing("ja", "S3A", "伝説の鼓動", "056/076", "レックウザ", "A", "unverified"), printing("ja", "S10A", "ダークファンタズマ", "074/071", "ゲンガー", "CHR", "holo"),
 ];
@@ -42,6 +44,13 @@ test("a finish the title names is the card's, and another finish is another card
     "2023 POKEMON MEW EN-151 REVERSE HOLO 025/165 PIKACHU PSA 8": "SV03.5 025/165 reverse", "Pikachu 025/165 Rev Holo Scarlet & Violet 151 English PSA 10": "SV03.5 025/165 reverse",
     "PSA 10 GEM MINT JAPANESE POKEMON 2025 Team Rocket's Mewtwo ex 237/193 M2a": "M2A 237/193 holo", "Mega Charizard X ex 110/080 Japanese PSA 10 Inferno X": "M2 110/080 holo", "メガリザードンXex 110/080 MA PSA10": "M2 110/080 holo",
     "PSA10 2025 POKEMON JAPANESE M2a-MEGA DREAM ex 234/193 PIKACHU ex SPECIAL ART RARE": "M2A 234/193 holo",
+    // Words for a printing the shared title reader doesn't know: the printing that has it.
+    "Charizard 4/102 Base Set First Ed. Holo PSA 8": "BASE1 004/102 holo_shadowless_1st_edition", "Charizard 4/102 Base Set 1st Edition Thick Stamp PSA 7": "BASE1 004/102 holo_shadowless_1st_edition",
+    "Charizard 4/102 Base Set 4th Print PSA 8": "BASE1 004/102 holo_1999_2000_copyright", "Charizard 4/102 Base Set UK Print 1999-2000 PSA 8": "BASE1 004/102 holo_1999_2000_copyright", "Gyarados 043/193 Paldea Evolved Cosmos Foil PSA 10": "SV02 043/193 holo_cosmos",
+    "Pikachu 025/165 SV2a Monster Ball Mirror Japanese PSA 10": "SV2A 025/165 reverse_pokeball", "ピカチュウ 025/165 モンボ SV2a PSA10": "SV2A 025/165 reverse_pokeball", "ピカチュウ 025/165 マスボ SV2a PSA10": "SV2A 025/165 reverse_masterball", "Wurmple 004/193 Love Ball Japanese PSA 10": "M2A 004/193 reverse_loveball",
+    // The same words where they are the set's own name, or say where a numbered promo came from.
+    "Pikachu 001/028 25th Anniversary Collection Japanese PSA 10": "S8A 001/028 holo", "Mew 011/025 Celebrations 25th Anniversary PSA 10": "CEL25 011/025 holo", "Pikachu 098/SV-P Pokemon Center Japanese PSA 10": "SV-P 098/SV-P normal",
+    "Wurmple 004/193 Mega Dream ex Japanese PSA 10": "M2A 004/193 normal", "Gyarados 043/193 Paldea Evolved PSA 10": "SV02 043/193 holo",
   };
   assert.deepEqual(await found(Object.keys(right)), Object.values(right));
 });
@@ -55,6 +64,14 @@ test("another card, more than one, or no card at all is left as a listing of its
     "Amazing Rare 056/076 S3a Japanese PSA 10", "メガレックウザ 056/076 S3a PSA10", "Fuecoco 020/100 Reverse Holo Japanese PSA 10"];
   assert.deepEqual(await found(titles), titles.map(() => null));
   assert.deepEqual(await found(["Umbreon VMAX 095/203 PSA 10 Evolving Skies", "PSA 9 Mewtwo 10/102 Base Set", "Fuecoco 020/100 Japanese PSA 10", "Fuecoco 020/100 Poke Ball Japanese PSA 10"]), ["SWSH7 095/203 holo", "BASE1 010/102 holo_unlimited", "SV9 020/100 normal", "SV9 020/100 reverse_pokeball"], "the same cards, plainly named");
+});
+
+test("a printing the catalog doesn't have, a signed copy or an error is never the plain card", async () => {
+  const titles = ["Charizard 4/102 25th Anniversary Classic Collection PSA 10 Pokemon", "Charizard 4/102 Classic Collection 2021 Holo PSA 10 Pokemon", "2021 Pokemon Charizard 4/102 Holo PSA 10 Celebration", "Charizard 4/102 1st Base Set PSA 8", "Charizard 4/102 Base Set No Symbol PSA 9",
+    "Pikachu 025/165 Pokemon Japanese SV2a Mirror PSA 10", "Wurmple 004/193 Friend Ball Japanese PSA 10", "Wurmple 004/193 Great Ball Japanese PSA 10", "Gyarados 043/193 Paldea Evolved Cracked Ice PSA 10", "Umbreon VMAX 095/203 Evolving Skies Pokemon Center Stamp PSA 10",
+    "Umbreon VMAX 095/203 Evolving Skies GameStop Promo PSA 10", "Umbreon VMAX 095/203 Evolving Skies Prize Pack Stamp PSA 10", "Mewtwo 10/102 Base Set Signed Autograph PSA 8 Auto 10", "Mewtwo 10/102 Base Set Error Miscut PSA 8", "Rayquaza 056/076 S3a Pokemon Center Stamp Japanese PSA 10"];
+  assert.deepEqual(await found(titles), titles.map(() => null));
+  assert.deepEqual(await found(["Pikachu 025/165 PSA 10", "Pikachu 025/165 English PSA 10"]), [null, "SV03.5 025/165 normal"], "a number and name two cards share is neither of them");
 });
 
 test("one catalog read that fails or never answers leaves only its own titles unread, in time", async () => {

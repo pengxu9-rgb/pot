@@ -38,7 +38,8 @@ function parseResult(payload:unknown, filters:Filters,offset:number):Result|null
       typeof o.url === "string" && itemLink.test(o.url) && Number.isSafeInteger(o.priceMinor) && o.priceMinor > 0 &&
       o.priceMinor < filters.maxPriceExclusiveMinor && (o.photoUrls === undefined || Array.isArray(o.photoUrls) && o.photoUrls.length <= 8 &&
         o.photoUrls.every(url => listingPhotoUrl(url,"ebay_us")))) || new Set(data.offers.map(o=>o.url)).size !== data.offers.length) return null;
-  return {offers:[...data.offers].sort((a,b)=>a.priceMinor-b.priceMinor),observedAt:data.observedAt,checked:coverage.checkedListings,pageSize:coverage.maxListings,nextOffset:coverage.nextOffset,pageStatus:coverage.pageStatus};
+  // Five minutes by the shopper's own clock, which may be behind: never counted from a moment still to come.
+  return {offers:[...data.offers].sort((a,b)=>a.priceMinor-b.priceMinor),observedAt:new Date(Math.min(observed,Date.now())).toISOString(),checked:coverage.checkedListings,pageSize:coverage.maxListings,nextOffset:coverage.nextOffset,pageStatus:coverage.pageStatus};
 }
 
 export function useGradedListingSearch(available:boolean, filterAllows?:(grade:string)=>boolean) {
@@ -64,7 +65,7 @@ export function useGradedListingSearch(available:boolean, filterAllows?:(grade:s
   },[clear]);
   useEffect(() => {
     if (turn?.status !== "done") return;
-    const deadline = Math.min(Date.now(),Date.parse(turn.result.observedAt)) + freshness;
+    const deadline = Date.parse(turn.result.observedAt) + freshness;
     const expire = () => setTurn(current => current === turn ? {question:turn.question,intent:turn.intent,offset:turn.offset,ebayOnly:turn.ebayOnly,status:"expired"} : current);
     const check = () => { if (Date.now() >= deadline) expire(); };
     const timer = window.setTimeout(expire,Math.max(0,deadline-Date.now()));

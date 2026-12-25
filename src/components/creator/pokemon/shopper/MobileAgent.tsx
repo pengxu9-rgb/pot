@@ -421,7 +421,7 @@ export default function MobileAgent({Workspace,listingFilters,marketReadPreview=
                 onRetry={quoteReady?()=>void a.prepareHandoff(offer.offer_id,true):undefined} onWatch={canMutate?()=>void a.saveCard(a.card!):undefined}>
                 {sandboxReviewPanel(true)}</HubQuote>};
             }}
-            onOutside={(offer,platform,url)=>{try{recordOutside(window.sessionStorage,{offer,platform,url});}catch{/* Orders simply won't ask about this one. */}}}
+            onOutside={(offer,platform,url)=>{try{recordOutside(window.sessionStorage,{offer,platform,url,card:a.card});}catch{/* Orders simply won't ask about this one. */}}}
             onListed={list=>{const now=Date.now(),check=lastCheckFrom(list,a.card!.card_id,now);if(!check)return;try{writeCheck(window.localStorage,check,now);}catch{/* storage blocked: the Watchlist shows no last price */}}}/>}
           {a.sheet==="compare"&&!hub&&!(manualEbay&&!selectedSources.length)&&(f.research?<>{f.recheckRequired&&<div className={s.evidenceNotice} role="alert">Refresh listings before choosing. The price or availability may have changed.</div>}{!listingFilters&&hasSandboxOffer&&quoteDestination}<OfferEvidenceBoard renderDeliveryPreview={invitedCheckout && checkoutEnabled && previewDestination && (a.thread?.id || a.temporaryComparison) ?
               offer=><DeliveredPricePreview readPreview={a.readQuotePreview} offer={offer} cardId={a.card!.card_id} destination={previewDestination} conversationId={a.temporaryComparison?null:a.thread!.id}/> : undefined}

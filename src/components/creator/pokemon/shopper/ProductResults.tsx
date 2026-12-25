@@ -11,8 +11,8 @@ const {offersLine, finishLine} = require("@/lib/pokemon/productResults.cjs");
 const {englishName} = require("@/lib/pokemon/englishName.cjs");
 const usd = new Intl.NumberFormat("en-US",{style:"currency",currency:"USD"});
 const price = (minor:number) => usd.format(minor / 100);
-const clock = new Intl.DateTimeFormat(undefined,{hour:"numeric",minute:"2-digit"});
-const at = (iso:string) => clock.format(new Date(iso));
+const clock = new Intl.DateTimeFormat(undefined,{hour:"numeric",minute:"2-digit"}), day = new Intl.DateTimeFormat(undefined,{month:"short",day:"numeric",hour:"numeric",minute:"2-digit"});
+const at = (iso:string) => { const read = new Date(iso); return (read.toDateString() === new Date().toDateString() ? clock : day).format(read); };
 const places:Record<Listing["source"],string> = {ebay:"eBay",shopify:"the shop’s own site"};
 
 // The first of the sellers' photos that loads.
@@ -60,15 +60,16 @@ function ListingView({listing,unread,back,onBack}:{listing:Listing;unread:boolea
 export default function ProductResults({turn,storesEnabled,ready,waiting,needsContext,onPage,onClose,onCard,onListing}:{
   turn:ListingTurn;storesEnabled:boolean;ready:boolean;waiting?:boolean;needsContext:boolean;onPage:(offset:number)=>void;onClose:()=>void;onCard:(card:Card,intent:GradedIntent,offers:Listing[])=>void;onListing?:(close:(()=>void)|null)=>void;
 }) {
-  const {intent} = turn, {products,checkedAt,loading,next,dropped,forget,unread,readAgain,storesFailed,refreshStores} = useListingProducts(turn,storesEnabled);
+  const {intent} = turn, {products,checkedAt,loading,next,dropped,shopsOld,forget,renew,unread,readAgain,storesFailed,refreshStores} = useListingProducts(turn,storesEnabled);
   // The listing itself stays with the results: when its price runs out, it leaves this page with them.
-  const [opened,setOpened] = useState(""), region = useRef<HTMLElement>(null), place = useRef(0), tiles = useRef(new Map<string,HTMLButtonElement>());
+  const [opened,setOpened] = useState(""), region = useRef<HTMLElement>(null), head = useRef<HTMLHeadingElement>(null), place = useRef(0), tiles = useRef(new Map<string,HTMLButtonElement>());
   const shown = opened ? products.find(product => product.key === opened && !product.card) : undefined, viewing = !!shown;
-  useEffect(() => { if (opened && !viewing) setOpened(""); },[opened,viewing]);
+  useEffect(() => { if (opened && !viewing) { setOpened(""); head.current?.focus({preventScroll:true}); } },[opened,viewing]);
   const cards = products.filter(product => product.card).length, limit = price(intent.priceMinor);
   const count = `${products.length} ${products.length === 1 ? "result" : "results"}`;
   const old = dropped || turn.status === "expired", retry = turn.status === "error" && turn.retry;
   const more = next !== null && (turn.status === "done" || turn.status === "expired" || retry);
+  const found = products.length ? cards === products.length ? `${cards} ${cards === 1 ? "card" : "cards"}` : count : "No cards for sale right now", again = old || shopsOld;
   const back = () => { const key = opened; setOpened(""); requestAnimationFrame(() => { if (region.current) region.current.scrollTop = place.current; tiles.current.get(key)?.focus({preventScroll:true}); }); };
   // The browser's Back closes it too (backSteps.cjs).
   const close = useRef(back); close.current = back;
@@ -83,18 +84,18 @@ export default function ProductResults({turn,storesEnabled,ready,waiting,needsCo
     <p className={s.asked}>{turn.question}</p>
     {shown ? <ListingView key={shown.key} listing={shown.offers[0]} unread={!!shown.unread} back={count} onBack={back}/> : <>
       <header className={s.head}>
-        <h2>{products.length ? cards === products.length ? `${cards} ${cards === 1 ? "card" : "cards"}` : count : loading ? "Finding cards for sale…" : "No cards for sale right now"}</h2>
-        <p>{language(intent)} · PSA {intent.grade}, as the sellers say · {intent.comparison === "lt" ? "under " + limit : limit + " or less"}. {products.length > 0 && checkedAt && `Prices checked at ${at(checkedAt)}, before delivery and tax. `}<span role="status">{loading ? products.length ? "Checking more shops…" : "Checking the shops…" : ""}</span></p>
+        <h2 ref={head} tabIndex={-1}>{products.length || !loading ? found : "Finding cards for sale…"}</h2>
+        <p>{language(intent)} · PSA {intent.grade}, as the sellers say · {intent.comparison === "lt" ? "under " + limit : limit + " or less"}. {products.length > 0 && checkedAt && `Prices checked at ${at(checkedAt)}, before delivery and tax. `}<span role="status">{loading ? products.length ? "Checking more shops…" : "Checking the shops…" : <span className={s.heard}>{found}</span>}</span></p>
       </header>
       {(turn.status === "error" || turn.status === "skipped") && <p className={s.note} role="status">{turn.message}</p>}
       {old && turn.status !== "searching" && <p className={s.note} role="status">Some prices are more than five minutes old and are left out.</p>}
       {storesFailed && <p className={s.note} role="status">Some shops couldn’t be checked. <button type="button" onClick={()=>void refreshStores()}>Try them again</button></p>}
       {unread > 0 && <p className={s.note} role="status">Pot couldn’t look up the card for {unread === 1 ? "one listing" : `${unread} listings`} just now, so {unread === 1 ? "it stands" : "they stand"} alone. <button type="button" onClick={readAgain}>Look again</button></p>}
       {waiting && products.length > 0 && <p className={s.note} role="status">Pot is finishing the last check. The cards open again when it’s done.</p>}
-      {products.length > 0 && <CurrentCards cards={products.flatMap(product => product.card ? [product.card] : [])}><ul className={s.grid}>{products.map(product => <Tile key={product.key} product={product} ready={ready} onOpen={()=>open(product)} hold={button => { if (button) tiles.current.set(product.key,button); else tiles.current.delete(product.key); }}/>)}</ul></CurrentCards>}
+      {products.length > 0 && <CurrentCards cards={products.flatMap(product => product.card ? [product.card] : []).sort((a,b) => a.card_id < b.card_id ? -1 : 1)}><ul className={s.grid}>{products.map(product => <Tile key={product.key} product={product} ready={ready} onOpen={()=>open(product)} hold={button => { if (button) tiles.current.set(product.key,button); else tiles.current.delete(product.key); }}/>)}</ul></CurrentCards>}
       {!products.length && !loading && !old && !retry && <p>Try another grade, a higher price or a card’s name.</p>}
       <div className={s.actions}>
-        {more && (old || retry) && <button type="button" onClick={()=>{ if (old) forget(); onPage(next); }}>{old ? "Check the prices again" : "Try again"}</button>}
+        {(again || more && retry) && turn.status !== "searching" && <button type="button" disabled={loading} onClick={()=>{ head.current?.focus({preventScroll:true}); if (again) forget(); else renew(); if (more && (old || retry)) onPage(next); }}>{again ? "Check the prices again" : "Try again"}</button>}
         {more && !old && !retry && <button type="button" disabled={loading} onClick={()=>onPage(next)}>Show more</button>}
         <button type="button" onClick={onClose}>{turn.status === "searching" ? "Cancel search" : "Back to conversation"}</button>
       </div>

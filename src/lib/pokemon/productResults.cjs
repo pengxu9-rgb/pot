@@ -27,9 +27,9 @@ function productResults(listings, cardOf) {
   // Products a shopper can compare come first; a single listing Pot can't name a card for comes after them.
   return {products: rows.sort((a, b) => !a.card - !b.card || byPrice(a.offers[0], b.offers[0])), waiting};
 }
-// The printing in words where it sets the card apart ("Master Ball mirror"); a plain holo or a finish the catalog hasn't
-// confirmed says nothing.
-const finishLine = card => { const code = String(card.card_id).split(":").slice(3).join(":"); return !code || /^(?:normal|holo|standard|unverified.*)$/.test(code) ? "" : variantLabel(code); };
+// The printing in words where it sets the card apart ("Master Ball mirror"); a plain holo, a finish the catalog hasn't
+// confirmed or an Unlimited print, which sellers leave unsaid, says nothing.
+const finishLine = card => { const code = String(card.card_id).split(":").slice(3).join(":").replace(/^(normal|holo)_unlimited$/, "$1"); return !code || /^(?:normal|holo|standard|unverified.*)$/.test(code) ? "" : variantLabel(code); };
 const offersLine = count => `${count} ${count === 1 ? "offer" : "offers"}`;
 
 module.exports = {productResults, offersLine, finishLine};

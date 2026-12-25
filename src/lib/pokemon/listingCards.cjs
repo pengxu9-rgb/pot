@@ -12,6 +12,7 @@ const {readWords, missing, plain} = require("./cardWords.cjs");
 const {readTitle} = require("./titleClaims.cjs");
 const {printingSearch, refusesPrinting} = require("./ebayPrintingMatch.cjs");
 const {names, numberWords, FORMS} = require("./cardQuestion.cjs");
+const {printingWords, printingParts} = require("./printingWords.cjs");
 
 const escape = value => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const MAX_LISTINGS = 30, MAX_TITLE = 300, AT_ONCE = 4, TIME_MS = 8000;
@@ -54,23 +55,24 @@ function namesCard(card, text, records) {
 // Set 2 or an Italian copy has the same picture and its own number.
 const NOT_THIS_CARD = /(?<![a-z])(?:staff|pre-?release|championships?|metal|case(?!\s+hit)|pair|duo|trio|sequential|base\s+set\s+(?:ii|2)|italian[ao]|fran[cç]ais|deutsch|espa[nñ]ol|portugu[eê]s)(?![\p{L}\d])/iu;
 // "1st Ed." is 1st Edition, and the "MEW" of "MEW EN-151" is the set's code, not the Pokémon (whose own number is 151/165).
-const asRead = title => title.normalize("NFKC").replace(/(?<![a-z])rev[\s-]+(?=holo)/giu, "Reverse ").replace(/(?<![a-z\d])1st\s+ed(?:\.|(?![a-z]))/giu, "1st Edition").replace(/(?<![a-z])mew(?=[\s-]*(?:en[\s-]*)?151(?![\/\d]))|(?<=(?<![\d\/#])151[\s-]{0,3})mew(?![a-z])(?!\s*ex(?![a-z]))/giu, " ");
+const asRead = title => title.normalize("NFKC").replace(/(?<![a-z])rev[\s-]+(?=holo)/giu, "Reverse ").replace(/(?<![a-z\d])(?:1st|first)[\s-]+ed(?:\.|(?![a-z]))/giu, "1st Edition")
+  // A mirror or a parallel is the reverse; a Monster Ball is the Poké Ball.
+  .replace(/(?<![a-z])(?:mirror|parallel)(?![a-z])|パラレル/giu, "Reverse Holo").replace(/monster\s*ball|pok[eé]mon\s+ball|モンボ/giu, "Poke Ball").replace(/マスボ/gu, "Master Ball").replace(/(?<![a-z])mew(?=[\s-]*(?:en[\s-]*)?151(?![\/\d]))|(?<=(?<![\d\/#])151[\s-]{0,3})mew(?![a-z])(?!\s*ex(?![a-z]))/giu, " ");
 // The printing of one numbered card a title means. A finish of its own (reverse, Master Ball, 1st Edition, Shadowless…)
 // counts only where the title names it, and one the title names must be the card's. Two left over: not known.
 const PLAIN_FINISH = new Set(["normal", "holo", "standard", "unlimited"]);
-// What another finish says without a word: a Master Ball or Poké Ball pattern is a reverse, and Base Set's 1st Edition is Shadowless.
-const SAYS = {masterball: "reverse", pokeball: "reverse", "1st": "shadowless"};
-const finishParts = card => String(card.variant || "").replace("1st_edition", "1st").replace("set_logo", "logo").split("_");
+// What another finish says without a word: a pattern of balls is a reverse, and Base Set's 1st Edition is Shadowless.
+const SAYS = {...Object.fromEntries(["masterball", "pokeball", "loveball", "friendball", "quickball", "duskball", "team-rocket", "energy"].map(part => [part, "reverse"])), "1st": "shadowless"};
 const unconfirmed = card => /^unverified/u.test(card.variant);
 function printingOf(cards, title, records) {
   const text = asRead(title), read = readTitle(text), known = cards.filter(card => !unconfirmed(card));
   const said = new Set(read.finishes.map(finish => ({"1st_edition": "1st", stamp: "logo"})[finish] || finish));
-  const told = new Set([...said].flatMap(part => [part, SAYS[part]])), rivals = known.length ? known : cards;
+  const tells = parts => new Set(parts.flatMap(part => [part, SAYS[part]])), rivals = known.length ? known : cards;
   // What every printing of the number has tells none of them apart.
-  const shared = part => rivals.every(card => finishParts(card).includes(part));
+  const shared = part => rivals.every(card => printingParts(card).includes(part));
   const rows = rivals.flatMap(card => {
-    const target = printingSearch(card), parts = unconfirmed(card) ? [] : finishParts(card);
-    if (!target || [...said].some(part => !PLAIN_FINISH.has(part) && !parts.includes(part))) return [];
+    const target = printingSearch(card), parts = unconfirmed(card) ? [] : printingParts(card), words = printingWords(text, card), told = tells([...said, ...words.map(word => word.part)]);
+    if (!target || [...said].some(part => !PLAIN_FINISH.has(part) && !parts.includes(part)) || words.some(({part, needed}) => needed && !parts.includes(part))) return [];
     if (refusesPrinting({...target, pokemon: names(records).read(card.name).who.map(who => who.english)}, text, read)) return [];
     return [{card, extra: parts.filter(part => !PLAIN_FINISH.has(part) && !told.has(part) && !shared(part)).length}];
   });

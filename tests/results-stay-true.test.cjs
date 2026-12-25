@@ -2,7 +2,7 @@
 // The results page over time: prices that run out, reads that fail, a limit typed later, the browser's Back. Each test is
 // a fault the review of the first build found (2026-12-25).
 const test = require("node:test"), assert = require("node:assert/strict");
-const {RAYQUAZA, GENGAR, link, shop, area, tidy, tiles, ask, SHOP, shopifyProduct} = require("./helpers/results-shop.cjs");
+const {RAYQUAZA, GENGAR, link, shop, area, tidy, tiles, ask, SHOP, shopifyProduct, sidecarResearch} = require("./helpers/results-shop.cjs");
 const {seenHubOffers, ebayEnds, stillShown} = require("../src/lib/pokemon/seenHubOffers.cjs"), {rowLine} = require("../src/lib/pokemon/offerRowText.cjs");
 const {productResults, finishLine} = require("../src/lib/pokemon/productResults.cjs");
 const MINUTES = 60_000, endingIn = ms => new Date(Date.now() - 5 * MINUTES + ms).toISOString();
@@ -104,6 +104,74 @@ test("a limit typed after the search is the card's from then on", async () => {
   } finally { page.close(); }
 });
 
+// Found by the second review.
+const later = ms => { const real = Date.now, {setTimeout: wait} = globalThis; let by = ms; Date.now = () => real() + by; return {more: ms => { by += ms; }, done: () => { Date.now = real; globalThis.setTimeout = wait; }}; };
+const wake = async page => { page.browser.document.dispatchEvent({type: "visibilitychange"}); page.renderer.flush(); await page.settle(50); };
+test("Back while the card's first check still runs keeps the results, also when the answer makes a new chat", async () => {
+  const {page, offers} = shop(); let answer; const held = new Promise(resolve => { answer = resolve; });
+  offers.sidecar = async (card, request) => { await held; return sidecarResearch(card, request); };
+  try {
+    await ask(page); const opening = page.tapIn("056/076", /Rayquaza/); await new Promise(resolve => setTimeout(resolve, 300)); page.renderer.flush(); assert.ok(page.hub);
+    page.browser.window.history.back(); await new Promise(resolve => setTimeout(resolve, 100)); page.renderer.flush(); assert.equal(page.hub, ""); assert.equal(tiles(page).length, 3);
+    answer(); await opening; await page.settle(300); assert.equal(tiles(page).length, 3, "the results are still there when the check has ended");
+  } finally { page.close(); }
+});
+test("an eBay price is gone five minutes after it came, also where the shopper's clock is behind the server's", async () => {
+  const clock = later(0), {page} = shop({observedAt: () => new Date(Date.now() + 25_000).toISOString()});
+  try {
+    await ask(page); await page.tapIn("056/076", /Rayquaza/); await page.settle(100); assert.match(page.hub, /\$174\.86/);
+    clock.more(5 * MINUTES + 1000); await wake(page); assert.doesNotMatch(page.hub, /\$174\.86/);
+    await page.tap("Close panel"); assert.doesNotMatch(tidy(area(page)), /\$174\.86|\$128\.58|\$90\.00/); assert.match(tidy(area(page)), /more than five minutes old/);
+  } finally { clock.done(); page.close(); }
+});
+test("leaving the page takes eBay's prices out of an opened card at once", async () => {
+  const {page} = shop();
+  try {
+    await ask(page); await page.tapIn("056/076", /Rayquaza/); await page.settle(100); assert.match(page.hub, /\$174\.86/);
+    page.browser.window.dispatchEvent({type: "pagehide", persisted: true}); assert.doesNotMatch(page.text + page.hub, /\$174\.86|\$179\.00/, "before anything else runs");
+  } finally { page.close(); }
+});
+test("a card look-up that never answers doesn't hide the listings", async () => {
+  const {page, backend} = shop(), answer = backend.fetch, {window} = page.browser, real = window.setTimeout; window.setTimeout = (fn, ms, ...more) => real(fn, ms === 12_000 ? 150 : ms, ...more);
+  backend.fetch = (url, init) => /"listings"/.test(init?.body || "") ? new Promise((_, stop) => init.signal.addEventListener("abort", () => stop(init.signal.reason))) : answer(url, init);
+  try {
+    await page.settle(); void page.say("Japanese PSA 10s under $300"); await new Promise(resolve => setTimeout(resolve, 900)); page.renderer.flush();
+    assert.equal(tiles(page).length, 5); assert.match(tidy(area(page)), /couldn’t look up the card for 5 listings/); assert.equal(page.buttons("Show more").length, 1);
+  } finally { page.close(); }
+});
+test("a shop's old price is read again when the shopper asks, by button or by the same question", async () => {
+  const clock = later(0), {page, backend} = shop({ebay: null}), read = backend.fetch, reads = () => backend.requests.filter(r => r.payload?.shopify_graded_search).length;
+  // The shops' answer carries the pretend time too.
+  backend.fetch = async (url, init) => { const reply = await read(url, init); if (!/shopify_graded_search/.test(init?.body || "")) return reply; return Response.json({...await reply.json(), observedAt: new Date(Date.now()).toISOString()}); };
+  try {
+    await ask(page); assert.match(tiles(page).join("|"), /\$172\.00/); assert.equal(reads(), 1); assert.equal(page.buttons("Check the prices again").length, 0);
+    await page.tap("Try again"); await page.settle(200); assert.equal(reads(), 1, "still fresh: not asked again");
+    clock.more(6 * MINUTES); await wake(page); assert.match(tiles(page).join("|"), /\$172\.00/); await page.tap("Check the prices again"); await page.settle(200); assert.equal(reads(), 2);
+    clock.more(6 * MINUTES); await page.say("Japanese PSA 10s under $300"); await page.settle(200); assert.equal(reads(), 3);
+    await page.say("Japanese PSA 10s under $300"); await page.settle(200); assert.equal(reads(), 3);
+  } finally { clock.done(); page.close(); }
+});
+test("what ran out isn't kept behind the page: its titles are looked up afresh when it comes back", async () => {
+  const clock = later(0), {page, backend} = shop({observedAt: () => new Date(Date.now()).toISOString()}), asked = () => backend.requests.filter(r => r.payload?.listings?.some(title => title.includes("CHARMANDER"))).length;
+  try {
+    await ask(page); assert.equal(asked(), 1); clock.more(5 * MINUTES + 1000); await wake(page); assert.doesNotMatch(tidy(area(page)), /CHARMANDER/);
+    await page.tap("Check the prices again"); await page.settle(200); assert.match(tidy(area(page)), /CHARMANDER/); assert.equal(asked(), 2);
+  } finally { clock.done(); page.close(); }
+});
+test("the number of results is said aloud once the shops have answered", async () => {
+  const {page} = shop();
+  try { await ask(page); assert.ok(page.find(n => n.props?.role === "status").some(n => tidy(n) === "3 results")); } finally { page.close(); }
+});
+test("opening a listing on eBay leaves neither its title nor its price in the browser's storage", async () => {
+  const {page} = shop();
+  try {
+    await ask(page); await page.tapIn("056/076", /Rayquaza/); await page.settle(100);
+    await page.tap(/^eBay offer, \$174\.86/); const buy = page.find(n => n.type === "a" && n.props.href === link(0) && n.props.onClick)[0]; assert.ok(buy, "a way to eBay");
+    buy.props.onClick({}); page.renderer.flush();
+    const kept = page.browser.window.sessionStorage.getItem("pot.orders.outside.v1"); assert.match(kept, /レックウザ 056\/076/); assert.match(kept, /itm\/100000000000/); assert.doesNotMatch(kept, /17486|174\.86|Legendary Heartbeat|#056/);
+  } finally { page.close(); }
+});
+
 const row = (key, observedAt, more = {}) => ({key, source: "ebay", title: "Rayquaza 056/076 S3a Japanese PSA 10", priceMinor: 100, url: link(Number(key)), observedAt, ...more});
 test("each listing goes by its own read time; a shop's stay", () => {
   const now = Date.now(), old = new Date(now - 4 * MINUTES).toISOString(), late = new Date(now).toISOString(), offers = [row("1", late), row("2", old), row("3", old, {source: "shopify"})];
@@ -118,5 +186,5 @@ test("a row says the set is named only where the seller's title names it", () =>
 test("a finish of its own is a product of its own, and is named on the tile", () => {
   const plain = {...GENGAR, card_id: "ja:SV2A:025/165:normal"}, ball = {...GENGAR, card_id: "ja:SV2A:025/165:reverse_masterball"};
   assert.equal(productResults([row("1", "", {priceMinor: 9000}), row("2", "", {priceMinor: 400})], o => o.key === "1" ? ball : plain).products.length, 2);
-  assert.deepEqual([plain, ball, {card_id: "ja:S3A:056/076:unverified"}, {card_id: "en:BASE1:004/102:holo_shadowless_1st_edition"}].map(finishLine), ["", "Master Ball mirror", "", "Holo Shadowless 1st Edition"]);
+  assert.deepEqual([plain, ball, {card_id: "ja:S3A:056/076:unverified"}, {card_id: "en:BASE1:004/102:holo_shadowless_1st_edition"}, {card_id: "en:BASE1:004/102:holo_unlimited"}].map(finishLine), ["", "Master Ball mirror", "", "Holo Shadowless 1st Edition", ""], "no seller said Unlimited");
 });

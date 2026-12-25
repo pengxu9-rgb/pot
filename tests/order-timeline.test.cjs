@@ -74,7 +74,8 @@ test("tapping Buy on eBay in the hub adds one 'Did you buy?' row; marking it bou
   assert.equal(rows.length, 1, "a second tap is the same row");
   const [ask] = T.orderTimeline({outside: rows});
   assert.equal(ask.status.label, "Did you buy?");
-  assert.equal(ask.total, "$1,035.00");
+  assert.equal(ask.total, "Price on the site"); assert.equal(ask.title, "eBay listing");
+  assert.doesNotMatch(JSON.stringify(rows), /103500|1,035/, "eBay's price is shown and never kept"); assert.ok(!JSON.stringify(rows).includes(ebay.title), "nor its title");
   assert.match(ask.next, /Pot can’t see eBay orders/);
   T.markOutside(store, "ebay-1035", true);
   T.recordOutside(store, {offer: ebay, platform: "eBay", url: "https://www.ebay.com/itm/1", at: clock + 5});

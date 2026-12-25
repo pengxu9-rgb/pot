@@ -5,7 +5,8 @@
 // Everything here is per tab (sessionStorage), like the receipts it sits
 // beside. Declined orders are kept under the same account partition as the
 // receipts; outside-Pot rows hold only the public listing (platform, title,
-// https link, ask) and what the shopper said about it.
+// https link, ask) and what the shopper said about it. eBay's titles and prices may be shown and never kept, so its rows
+// have the card's own name and no price.
 const {money} = require("./mobileAgent.cjs");
 const {listingSummary} = require("./sandboxOrderRecovery.cjs");
 
@@ -66,10 +67,11 @@ function removeDeclined(storage, partition, at) {
 }
 
 function outsideOrders(storage) { return read(storage, OUTSIDE, validOutside); }
-// A tap on "Buy on eBay" (or another listing's own site) from the card hub.
-function recordOutside(storage, {offer, platform, url, at = Date.now()}) {
-  const row = {id: String(offer?.offer_id || ""), at, platform, title: String(offer?.title || "").trim().slice(0, 240), url,
-    price: Number.isSafeInteger(offer?.price_minor) && /^[A-Z]{3}$/.test(offer?.currency || "") ? {currency: offer.currency, subunit_amount: offer.price_minor} : null,
+// A tap on "Buy on eBay" (or another listing's own site) from the card hub. card: the one whose offers were open.
+function recordOutside(storage, {offer, platform, url, card, at = Date.now()}) {
+  const ebay = String(offer?.source || "").startsWith("ebay"), title = ebay ? [card?.name, card?.collector_number].filter(Boolean).join(" ") || "eBay listing" : offer?.title;
+  const row = {id: String(offer?.offer_id || ""), at, platform, title: String(title || "").trim().slice(0, 240), url,
+    price: !ebay && Number.isSafeInteger(offer?.price_minor) && /^[A-Z]{3}$/.test(offer?.currency || "") ? {currency: offer.currency, subunit_amount: offer.price_minor} : null,
     bought: false};
   if (!validOutside(row)) return false;
   const kept = outsideOrders(storage).filter(r => r.id !== row.id || r.bought);

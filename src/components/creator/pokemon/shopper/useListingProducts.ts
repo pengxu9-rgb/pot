@@ -10,7 +10,7 @@ export type Product = {key:string; card:Card|null; offers:Listing[]; unread?:boo
 type Page = {offers:Listing[]; observedAt:string; nextOffset:number|null};
 type ShopifyResult = {offers:{variantId:string; title:string; seller:string; priceMinor:number; url:string; photoUrls?:string[]}[]; observedAt:string};
 type Read = {scope:string; status:"idle"|"loading"|"ready"|"failed"; result?:ShopifyResult};
-const EBAY_FRESH_MS = 5 * 60_000, SETTLE_MS = 3000, BATCH = 30, MAX_TITLE = 300; // listingCards.cjs reads 30 titles of 300 characters
+const FRESH_MS = 5 * 60_000, LOOKUP_MS = 12_000, SETTLE_MS = 3000, BATCH = 30, MAX_TITLE = 300; // listingCards.cjs reads 30 titles of 300 characters
 
 export const listingScope = (intent:GradedIntent) => JSON.stringify([intent.language,intent.grader,intent.grade,intent.currency,intent.priceMinor,intent.comparison]);
 
@@ -26,7 +26,8 @@ function useStoreListings(intent:GradedIntent, enabled:boolean) {
     setRead(current => ({scope,status:"loading",result:current.scope === scope ? current.result : undefined}));
     try {
       const result = await pokemonApi<ShopifyResult>("commerce/research",{platforms:["shopify"],shopify_graded_search:{language,grader:"PSA",grade,currency:"USD",maxPriceExclusiveMinor:limit}},controller.signal);
-      if (!controller.signal.aborted) setRead({scope,status:"ready",result});
+      // By the shopper's own clock, which may be behind the shops'.
+      if (!controller.signal.aborted) setRead({scope,status:"ready",result:{...result,observedAt:new Date(Math.min(Date.parse(result.observedAt),Date.now())).toISOString()}});
     } catch {
       if (!controller.signal.aborted) setRead(current => ({...current,scope,status:"failed"}));
     } finally {
@@ -48,21 +49,28 @@ function useListingCards(listings:Listing[], language:"ja"|"en") {
   const ask = useCallback((titles:string[]) => {
     const controller = life.current;
     if (!controller) return;
-    const settle = (found:[string,Card|null|false][]) => { if (!controller.signal.aborted) setCards(current => new Map([...current,...found])); };
+    const settle = (found:[string,Card|null|false][]) => { if (!controller.signal.aborted) setCards(current => new Map([...current,...found.filter(([title]) => asked.current.has(title))])); };
     const read = async (batch:string[], again = true):Promise<void> => {
+      // The server answers within eight seconds. A connection that never does must not hide every shop's listings.
+      const reading = new AbortController(), stop = () => reading.abort(), timer = window.setTimeout(stop,LOOKUP_MS);
+      controller.signal.addEventListener("abort",stop);
       try {
-        const reply = await pokemonApi<{schema?:string;cards:(Card|null)[];unread:number[]}>("catalog/search",{listings:batch.map(title => title.slice(0,MAX_TITLE)),language},controller.signal);
+        const reply = await pokemonApi<{schema?:string;cards:(Card|null)[];unread:number[]}>("catalog/search",{listings:batch.map(title => title.slice(0,MAX_TITLE)),language},reading.signal);
         if (reply.schema !== "pot.listing-cards.v1" || !Array.isArray(reply.cards) || reply.cards.length !== batch.length || !Array.isArray(reply.unread)) throw Error("unexpected reply");
         const unread = new Set(reply.unread), later = again && unread.size < batch.length; // asked again at once only while the catalog answers
         const cardAt = (i:number):Card|null|false => unread.has(i) ? false : reply.cards[i]?.language === language ? reply.cards[i] : null;
         settle(batch.map((title,i):[string,Card|null|false] => [title,cardAt(i)]).filter(([,card]) => card !== false || !later));
         if (later && unread.size) await read(batch.filter((_,i) => unread.has(i)),false);
       } catch { settle(batch.map(title => [title,false])); }
+      finally { window.clearTimeout(timer); controller.signal.removeEventListener("abort",stop); }
     };
     for (let i = 0; i < titles.length; i += BATCH) void read(titles.slice(i,i + BATCH));
   },[language]);
   const titles = [...new Set(listings.map(listing => listing.title))], key = JSON.stringify(titles);
   useEffect(() => {
+    // The title of a listing that has left the page goes with it.
+    const here = new Set(titles), gone = [...asked.current].filter(title => !here.has(title));
+    if (gone.length) { gone.forEach(title => asked.current.delete(title)); setCards(current => new Map([...current].filter(([title]) => here.has(title)))); }
     const next = titles.filter(title => !asked.current.has(title));
     next.forEach(title => asked.current.add(title));
     ask(next);
@@ -84,9 +92,12 @@ export default function useListingProducts(turn:ListingTurn, storesEnabled:boole
     setPages(current => ({scope,results:new Map([...(current.scope === scope ? current.results : []),[turn.offset,{offers,observedAt:turn.result.observedAt,nextOffset:turn.result.nextOffset}]])}));
     setClock(Date.now());
   },[turn,scope]);
-  const ending = (page:Page) => Date.parse(page.observedAt) + EBAY_FRESH_MS, held = pages.scope === scope ? [...pages.results] : [];
+  const ending = (page:{observedAt:string}) => Date.parse(page.observedAt) + FRESH_MS, held = pages.scope === scope ? [...pages.results] : [];
   const fresh = new Map(held.filter(([,page]) => ending(page) > clock)), dropped = held.length > fresh.size;
-  const ebay = [...fresh.values()].flatMap(page => page.offers), ends = Math.min(...[...fresh.values()].map(ending));
+  const ebay = [...fresh.values()].flatMap(page => page.offers);
+  // A shop's price stays, with the time it was read; after five minutes the shopper can have it read again.
+  const shopsEnd = stores.result?.offers.length ? ending(stores.result) : Infinity, shopsOld = shopsEnd <= clock;
+  const ends = Math.min(...[...fresh.values()].map(ending),shopsOld ? Infinity : shopsEnd);
   // The first page not on screen: the one after the last, or one whose prices ran out.
   let next:number|null = 0;
   while (next !== null && fresh.has(next)) next = fresh.get(next)!.nextOffset;
@@ -98,9 +109,18 @@ export default function useListingProducts(turn:ListingTurn, storesEnabled:boole
     document.addEventListener("visibilitychange",look); // a sleeping tab's timer comes late
     return () => { window.clearTimeout(timer); document.removeEventListener("visibilitychange",look); };
   },[ends]);
+  // What ran out isn't kept behind the page either: only that it was here.
+  const ranOut = held.some(([,page]) => page.offers.length > 0 && ending(page) <= clock);
+  useEffect(() => {
+    if (ranOut) setPages(current => ({scope:current.scope,results:new Map([...current.results].map(([offset,page]) => [offset,ending(page) <= clock ? {...page,offers:[]} : page]))}));
+  },[ranOut,clock]);
+  // The same question asked again, or eBay tried again: the shops' prices are read again where they are old.
+  const renew = useCallback(() => { if (Date.now() >= shopsEnd) void refresh(); },[refresh,shopsEnd]), renewing = useRef(renew);
+  renewing.current = renew;
+  useEffect(() => { if (turn.offset === 0 && turn.status !== "expired") renewing.current(); },[turn]); // never by itself when prices run out
   // Before the prices are checked again: what ran out is forgotten, and the shops are asked again too.
   const forget = useCallback(() => {
-    setPages(current => ({scope:current.scope,results:new Map([...current.results].filter(([,page]) => Date.parse(page.observedAt) + EBAY_FRESH_MS > Date.now()))}));
+    setPages(current => ({scope:current.scope,results:new Map([...current.results].filter(([,page]) => Date.parse(page.observedAt) + FRESH_MS > Date.now()))}));
     void refresh();
   },[refresh]);
   const listings:Listing[] = [...ebay,...(stores.result?.offers || []).map(offer => ({key:offer.variantId,source:"shopify" as const,title:offer.title,seller:offer.seller,priceMinor:offer.priceMinor,url:offer.url,observedAt:stores.result!.observedAt,photoUrls:offer.photoUrls}))];
@@ -120,5 +140,5 @@ export default function useListingProducts(turn:ListingTurn, storesEnabled:boole
   },[some,loading,scope]);
   // The oldest read behind the prices shown.
   const checkedAt = listings.map(listing => listing.observedAt).sort((a,b) => Date.parse(a) - Date.parse(b))[0];
-  return {products:settled === scope ? products : [], checkedAt, loading, next, dropped, forget, unread, readAgain, storesFailed:stores.status === "failed", refreshStores:refresh};
+  return {products:settled === scope ? products : [], checkedAt, loading, next, dropped, shopsOld, forget, renew, unread, readAgain, storesFailed:stores.status === "failed", refreshStores:refresh};
 }

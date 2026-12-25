@@ -44,3 +44,6 @@
 .buy{min-height:48px;display:flex;align-items:center;justify-content:center;gap:8px;border-radius:12px;background:var(--pot-accent);color:var(--pot-ink);font-size:15px;font-weight:600;text-decoration:none}
 .buy:hover{background:var(--pot-accent-hover)}
 .results :is(button,a):focus-visible{outline:2px solid var(--pot-focus);outline-offset:2px}
+/* Read aloud only: the heading shows it. */
+.heard{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.head h2:focus{outline:none}

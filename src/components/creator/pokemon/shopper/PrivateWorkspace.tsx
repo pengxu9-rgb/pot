@@ -48,8 +48,8 @@ export default function PrivateWorkspace({ownBack,onListing,onMarketResearch,lis
   useEffect(() => {
     if(previousThread.current===a.thread?.id)return;
     // The first offer check can create the shopper’s first saved chat. Keep the
-    // graded search beneath that comparison, but clear it when changing chats.
-    const ownComparison=!previousThread.current && !!a.thread?.id && a.sheet==="compare" &&
+    // graded search beneath that comparison, also when Back closed it before the check answered, but clear it when changing chats.
+    const ownComparison=!previousThread.current && !!a.thread?.id && (a.sheet==="compare" || a.sheet===null) &&
       !!turn && acquiringComparisonChat.current===turn.intent && a.gradedOfferSearch?.intent===turn.intent;
     previousThread.current=a.thread?.id;
     acquiringComparisonChat.current=null;
