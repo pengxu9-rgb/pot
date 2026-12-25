@@ -4,6 +4,9 @@
 // eBay's rows (ebayHubOffers.cjs); a shop's row links to the shop and is never a way to check out (no shopify_catalog).
 const {ebayHubOffers} = require("./ebayHubOffers.cjs");
 const {gradeClaim, titleIdentity, TTL} = require("./shopifyCatalog.cjs");
+const {printingSearch, matchesPrinting} = require("./ebayPrintingMatch.cjs");
+
+const EBAY_FRESH_MS = 5 * 60_000;
 
 function shopRow(offer, card) {
   const id = String(offer.key).split("/").at(-1), read = Date.parse(offer.observedAt);
@@ -18,13 +21,22 @@ function shopRow(offer, card) {
   };
 }
 
-// seen: the tile's listings (useListingProducts.ts) and when the oldest of them was read.
+// A tile's eBay listing named the card's number and name, not always its set (listingCards.cjs): the row says which.
+function ebayRow(offer, card) {
+  const target = printingSearch(card);
+  return ebayHubOffers({mode: "live", observedAt: offer.observedAt, offers: [offer]}, card).map(row => target && matchesPrinting(target, offer.title) ? row : {...row, ebay_title_names: "number"});
+}
+
+// seen: the tile's listings (useListingProducts.ts), each with the time it was read.
 function seenHubOffers(seen, card) {
   if (!seen || !card?.card_id || seen.cardId !== card.card_id) return [];
-  return [...ebayHubOffers({mode: "live", observedAt: seen.observedAt, offers: seen.offers.filter(offer => offer.source === "ebay")}, card),
+  return [...seen.offers.filter(offer => offer.source === "ebay").flatMap(offer => ebayRow(offer, card)),
     ...seen.offers.filter(offer => offer.source === "shopify").map(offer => shopRow(offer, card)).filter(Boolean)];
 }
+// eBay's listings may be shown for five minutes after they were read; a shop's stay, marked with their age.
+const ebayEnds = offers => Math.min(...offers.filter(offer => offer.source === "ebay").map(offer => Date.parse(offer.observedAt) + EBAY_FRESH_MS));
+const stillShown = (offers, now) => offers.filter(offer => offer.source !== "ebay" || Date.parse(offer.observedAt) + EBAY_FRESH_MS > now);
 // A row the card's own check has is the newer read of it.
 const withSeen = (rows, seen) => [...rows, ...seen.filter(row => !rows.some(known => known.offer_id === row.offer_id))];
 
-module.exports = {seenHubOffers, withSeen};
+module.exports = {seenHubOffers, withSeen, ebayEnds, stillShown};

@@ -27,6 +27,8 @@ export type WorkspaceProps={
   onMarketResearch:(card:Card,intent?:GradedIntent,seen?:Listing[])=>void;listingFilters?:ListingFilters; offerCount?:number;
   // A Back that only closes a sheet or an offer (backSteps.cjs): the page under it stays the one it was.
   ownBack?:(event:Event)=>boolean;
+  // How to close the seller's listing open in the results, or null: the browser's Back does it.
+  onListing?:(close:(()=>void)|null)=>void;
   agent:Agent; cardHub?:boolean; watchlist?:ReactNode; conversation:ReactNode; dialog:ReactNode; resume:ReactNode;
   input:string; onInput:(text:string)=>void; onSubmit:(text:string)=>void; onStop:()=>void;
   busy:boolean; canAct:boolean; soldEnabled:boolean; canFindSellers:boolean; orderPartition:string|null; ebaySearch:boolean; ebayStandalonePage?:boolean;
@@ -34,7 +36,7 @@ export type WorkspaceProps={
 
 const { viewFromHash } = require("@/lib/pokemon/shopperSections.cjs") as {viewFromHash:(hash:string,cardHub:boolean)=>ShopperView};
 
-export default function PrivateWorkspace({ownBack,onMarketResearch,listingFilters,offerCount,agent:a,cardHub=false,watchlist,conversation,dialog,resume,input,onInput,onSubmit,onStop,busy,canAct,soldEnabled,canFindSellers,orderPartition,ebaySearch,ebayStandalonePage=true}:WorkspaceProps) {
+export default function PrivateWorkspace({ownBack,onListing,onMarketResearch,listingFilters,offerCount,agent:a,cardHub=false,watchlist,conversation,dialog,resume,input,onInput,onSubmit,onStop,busy,canAct,soldEnabled,canFindSellers,orderPartition,ebaySearch,ebayStandalonePage=true}:WorkspaceProps) {
   const [view,setView]=useState<ShopperView>("chat"), [visitedResearch,setVisitedResearch]=useState(false);
   const labels:Record<string,string>={snkrdunk:"SNKRDUNK",mercari:"Mercari",shopify:"Shopify stores",ebay:"eBay US",ebay_us:"eBay US"};
   const markets=listingFilters?.marketSources?.map(id=>labels[id]||id) || [];
@@ -131,7 +133,7 @@ export default function PrivateWorkspace({ownBack,onMarketResearch,listingFilter
           { label: "Japanese PSA 10s under $300", run: () => sendMessage("Japanese PSA 10s under $300") },
         ]} disabled={!canAct}>
         {composer}
-      </ShopperWelcome>:<>{turn ? <ProductResults turn={turn} ready={canAct&&canFindSellers} needsContext={needsContext} onPage={readPage} onClose={clearGraded} onCard={openProduct}
+      </ShopperWelcome>:<>{turn ? <ProductResults turn={turn} ready={canAct&&canFindSellers} waiting={canFindSellers&&!canAct} needsContext={needsContext} onPage={readPage} onClose={clearGraded} onCard={openProduct} onListing={onListing}
           storesEnabled={!!listingFilters?.marketSources?.includes("shopify") && listingFilters?.allowsGrade?.(turn.intent.grade)!==false}/> : conversation}<footer className={s.dock}>
         {busy&&a.pending!=="history"&&<button type="button" className={s.tool} onClick={onStop}><Square size={13}/> Stop this check</button>}
         {!turn && a.card && <p className={s.context}>{[a.card.name, a.card.set_code, a.card.collector_number].filter(Boolean).join(" · ")}</p>}

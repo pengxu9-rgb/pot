@@ -4,13 +4,16 @@
 // search with no card named ("Japanese PSA 10s under $300"), where each shop lists what it has.
 //
 // Certain or nothing. A listing under the wrong card would show one card's price as another's, so a title counts only
-// where it names the card's number and its name, and nothing it says disagrees: language, number, name and total name one
+// where it names the card's number and its name, and nothing it says disagrees, by the same refusals the card's own eBay
+// check has (ebayPrintingMatch.cjs): another set, finish or Pokémon, a lot, a case. Language, number, name and total name one
 // set in 99% of the catalog's 44,903 such groups. A number without its total ("#074") needs the set too. Any other
 // listing stays one of its own.
-const {readWords, missing, finishFirst, plain} = require("./cardWords.cjs");
-const {askedFirst} = require("./rarityMark.cjs");
-const {names, numberWords} = require("./cardQuestion.cjs");
+const {readWords, missing, plain} = require("./cardWords.cjs");
+const {readTitle} = require("./titleClaims.cjs");
+const {printingSearch, refusesPrinting} = require("./ebayPrintingMatch.cjs");
+const {names, numberWords, FORMS} = require("./cardQuestion.cjs");
 
+const escape = value => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const MAX_LISTINGS = 30, MAX_TITLE = 300, AT_ONCE = 4, TIME_MS = 8000;
 // What sellers write around a card: the year, the game, the slab, the certificate.
 const AROUND = /(?<![\d/])(?:19|20)\d\d(?![\d/])|(?<![a-z])(?:pok[eé]mon(?:\s+(?:card\s+game|tcg|cards?|center))?|tcg|gem\s*-?\s*(?:mint|mt)|graded(?:\s+card)?|cert(?:ificate)?\s*(?:no\.?|number|#)?\s*\d{6,12}|pop\s*\d+|low\s+pop|free\s+shipping|us\s+seller|1st\s+ed(?:ition|\.)?)(?![a-z])|ポケモンカード(?:ゲーム)?(?!\s*151)|ポケカ|[^\p{L}\p{N}\s#/&'’:.,☆★δ()-]/giu;
@@ -18,6 +21,7 @@ const AROUND = /(?<![\d/])(?:19|20)\d\d(?![\d/])|(?<![a-z])(?:pok[eé]mon(?:\s+(
 const SLAB = /(?<![a-z])(?:psa|bgs|cgc|sgc)\s*\d{1,2}(?:\.5)?(?![\d\/])(?:[\s(]*(?:(?:nm|vg|ex|gd|good|fair|pr|poor|excellent|very\s+good|near\s+mint|mint)(?:\s*[-\/]?\s*(?:mt|ex|mint|nm))?\+?)(?![a-z])\)?)?/giu;
 const cleaned = title => {
   const text = title.normalize("NFKC").replace(/&amp;/giu, "&").replace(/&(?:#\d+|[a-z]+);/giu, " ").replace(SLAB, " ").replace(/(?<![\p{L}])M(?=\s+[A-Z][a-z]+\s+EX(?![a-z]))/gu, "Mega").replace(/(\d\/\d{2,3})\/(?=[a-z])/giu, "$1 ")
+    .replace(/(?<=\p{Script=Katakana}[XY])(?=ex(?![a-z]))/giu, " ") // メガリザードンXex
     .replace(AROUND, " "), said = new Set();
   // Sellers write the number twice ("#4 … 4/102 4/102"): once is enough.
   return text.replace(/#?(?<![\p{L}\p{N}\/.])\d{1,3}(?:\/\d{1,3})?(?![\p{L}\p{N}\/.])/gu, number => { const own = number.replace(/^#?0*/u, ""); if (said.has(own)) return " "; said.add(own); return number; })
@@ -34,30 +38,76 @@ function lookup(title, language) {
   if (!number.total && code.length !== 1) return null;
   return {text, words, query: number.total ? numberWords(number).join(" ") : [code[0].slice(0, 2), code[0].slice(3), numberWords(number)[0]].join(" ")};
 }
+// メガリザードンXex: its type is written onto the X.
+const typed = card => ({...card, name: String(card.name).replace(/(?<=\p{Script=Katakana}[XY])(?=ex$)/u, " ")});
+// The catalog's names are read once and kept; the seller's title is not (eBay's are never stored).
 function namesCard(card, text, records) {
-  const reader = names(records), own = reader.read(card.name).who, said = reader.read(text).who;
-  return own.length ? own.every(who => said.includes(who)) : plain(text).includes(plain(card.name));
+  const reader = names(records), own = reader.read(card.name).who, said = reader.read(text, false).who;
+  if (!own.length) return plain(text).includes(plain(card.name));
+  if (!own.every(who => said.includes(who))) return false;
+  // "Mega Charizard" is not Charizard; the "Mega" of the set Mega Dream ex says nothing.
+  const words = plain(text), called = own.flatMap(who => [who.english, who.japanese]).map(name => escape(plain(name))).join("|");
+  return !FORMS.some(form => !own.some(who => who.english === form[0]) && new RegExp(`(?:${form.map(name => escape(plain(name))).join("|")})\\s*(?:${called})`, "u").test(words));
 }
 
-// titles: as the sellers wrote them. page(query, limit): one page of the catalog's search. Returns, for each title, the
-// card (its finishes in the order the title suggests, the first one shown) or null; and the places of the titles there
-// was no time for, which say nothing about their cards.
-async function listingCards(titles, {page, records, language = null, now = Date.now}) {
-  const until = now() + TIME_MS, pages = new Map(), rows = titles.map(() => null), unread = [];
-  const read = query => { if (!pages.has(query)) pages.set(query, page(query, 60)); return pages.get(query); };
+// Not the plain card: a stamped or tournament copy has a price of its own, a case or a pair is no single card, and Base
+// Set 2 or an Italian copy has the same picture and its own number.
+const NOT_THIS_CARD = /(?<![a-z])(?:staff|pre-?release|championships?|metal|case(?!\s+hit)|pair|duo|trio|sequential|base\s+set\s+(?:ii|2)|italian[ao]|fran[cç]ais|deutsch|espa[nñ]ol|portugu[eê]s)(?![\p{L}\d])/iu;
+// "1st Ed." is 1st Edition, and the "MEW" of "MEW EN-151" is the set's code, not the Pokémon (whose own number is 151/165).
+const asRead = title => title.normalize("NFKC").replace(/(?<![a-z])rev[\s-]+(?=holo)/giu, "Reverse ").replace(/(?<![a-z\d])1st\s+ed(?:\.|(?![a-z]))/giu, "1st Edition").replace(/(?<![a-z])mew(?=[\s-]*(?:en[\s-]*)?151(?![\/\d]))|(?<=(?<![\d\/#])151[\s-]{0,3})mew(?![a-z])(?!\s*ex(?![a-z]))/giu, " ");
+// The printing of one numbered card a title means. A finish of its own (reverse, Master Ball, 1st Edition, Shadowless…)
+// counts only where the title names it, and one the title names must be the card's. Two left over: not known.
+const PLAIN_FINISH = new Set(["normal", "holo", "standard", "unlimited"]);
+// What another finish says without a word: a Master Ball or Poké Ball pattern is a reverse, and Base Set's 1st Edition is Shadowless.
+const SAYS = {masterball: "reverse", pokeball: "reverse", "1st": "shadowless"};
+const finishParts = card => String(card.variant || "").replace("1st_edition", "1st").replace("set_logo", "logo").split("_");
+const unconfirmed = card => /^unverified/u.test(card.variant);
+function printingOf(cards, title, records) {
+  const text = asRead(title), read = readTitle(text), known = cards.filter(card => !unconfirmed(card));
+  const said = new Set(read.finishes.map(finish => ({"1st_edition": "1st", stamp: "logo"})[finish] || finish));
+  const told = new Set([...said].flatMap(part => [part, SAYS[part]])), rivals = known.length ? known : cards;
+  // What every printing of the number has tells none of them apart.
+  const shared = part => rivals.every(card => finishParts(card).includes(part));
+  const rows = rivals.flatMap(card => {
+    const target = printingSearch(card), parts = unconfirmed(card) ? [] : finishParts(card);
+    if (!target || [...said].some(part => !PLAIN_FINISH.has(part) && !parts.includes(part))) return [];
+    if (refusesPrinting({...target, pokemon: names(records).read(card.name).who.map(who => who.english)}, text, read)) return [];
+    return [{card, extra: parts.filter(part => !PLAIN_FINISH.has(part) && !told.has(part) && !shared(part)).length}];
+  });
+  const least = Math.min(...rows.map(row => row.extra)), best = rows.filter(row => row.extra === least);
+  // Several unconfirmed records of one number are one card to a shopper.
+  if (best.length > 1) return best.every(row => unconfirmed(row.card)) ? best[0].card : null;
+  // Left with a finish the title doesn't name, because the plain copy was refused: a guess.
+  return best.length && least === 0 ? best[0].card : null;
+}
+
+// titles: as the sellers wrote them. page(query, limit, signal): one page of the catalog's search. Returns, for each
+// title, the card or null; and the places of the titles whose card could not be looked up (a read that failed, or no
+// time left), which says nothing about them.
+async function listingCards(titles, {page, records, language = null, timeMs = TIME_MS}) {
+  const rows = titles.map(() => null), unread = [], pages = new Map(), over = new AbortController();
+  let timer;
+  const ended = new Promise(resolve => { timer = setTimeout(() => { over.abort(); resolve(null); }, timeMs); });
+  const read = query => {
+    if (!pages.has(query)) pages.set(query, Promise.race([Promise.resolve().then(() => page(query, 60, over.signal)).catch(() => null), ended]));
+    return pages.get(query);
+  };
   let next = 0;
-  await Promise.all(Array.from({length: Math.min(AT_ONCE, titles.length)}, async () => {
-    while (next < titles.length) {
-      const at = next++, asked = records.length ? lookup(titles[at], language) : null;
-      if (!asked) continue;
-      if (now() >= until) { unread.push(at); continue; }
-      const value = await read(asked.query);
-      if (value.total > value.cards.length) continue;
-      const cards = value.cards.filter(card => missing(card, asked.words)?.length === 0 && namesCard(card, asked.text, records));
-      if (new Set(cards.map(card => [card.language, card.set_code, card.collector_number].join(":"))).size !== 1) continue;
-      rows[at] = finishFirst(askedFirst(cards, asked.text), asked.words)[0];
-    }
-  }));
+  try {
+    await Promise.all(Array.from({length: Math.min(AT_ONCE, titles.length)}, async () => {
+      while (next < titles.length) {
+        const at = next++, title = titles[at], asked = records.length && !NOT_THIS_CARD.test(title) ? lookup(title, language) : null;
+        // A Japanese card in a search for English ones is not what was asked for; it stays a listing of its own.
+        if (!asked || language && asked.words.language !== language) continue;
+        const value = over.signal.aborted ? null : await read(asked.query);
+        if (!value) { unread.push(at); continue; }
+        if (value.total > value.cards.length) continue;
+        const cards = value.cards.filter(card => missing(typed(card), asked.words)?.length === 0 && namesCard(card, asked.text, records));
+        if (new Set(cards.map(card => [card.language, card.set_code, card.collector_number].join(":"))).size !== 1) continue;
+        rows[at] = printingOf(cards, title, records);
+      }
+    }));
+  } finally { clearTimeout(timer); }
   return {cards: rows, unread: unread.sort((a, b) => a - b)};
 }
 const validListings = value => Array.isArray(value) && value.length > 0 && value.length <= MAX_LISTINGS &&

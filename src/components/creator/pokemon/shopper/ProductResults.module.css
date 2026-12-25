@@ -20,7 +20,7 @@
 .open::after{content:"";position:absolute;inset:0;border-radius:inherit}
 .open:focus-visible{outline:0}
 .open:focus-visible::after{outline:2px solid var(--pot-focus);outline-offset:-2px}
-.open:disabled{cursor:default;opacity:.6}
+.open[aria-disabled=true]{cursor:default;opacity:.6}
 .open strong{font-size:15px;font-weight:600;line-height:1.3;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
 .facts{font-size:12.5px;color:var(--pot-muted);line-height:1.35;overflow-wrap:anywhere}
 .price{margin-top:auto;padding-top:6px;font:600 18px/1.2 var(--pot-mono)}

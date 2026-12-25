@@ -731,7 +731,7 @@ function createLiveCatalog({
         const {listingCards, validListings} = require("./listingCards.cjs"), {listings, language, ...rest} = payload;
         if (Object.keys(rest).length || !validListings(listings) || language !== undefined && !["ja", "en"].includes(language)) fail("invalid_catalog_request");
         return bounded(async s => ({schema: "pot.listing-cards.v1", ...await listingCards(listings, {language, records: require("./shopperCatalogPrinting.cjs").speciesNames(),
-          page: (query, limit) => searchPage(query, limit, 0, undefined, s)}), backend: config.baseUrl, data_source: "live_catalog"}), signal);
+          page: (query, limit, stop) => searchPage(query, limit, 0, undefined, AbortSignal.any([s, stop]))}), backend: config.baseUrl, data_source: "live_catalog"}), signal);
       }
       if (
         !payload ||

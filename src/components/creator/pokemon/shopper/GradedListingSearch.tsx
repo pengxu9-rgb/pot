@@ -126,11 +126,10 @@ export function useGradedListingSearch(available:boolean, filterAllows?:(grade:s
     void search(question,intent,0,/\bon ebay\b/i.test(question) || (!initial && !!turn?.ebayOnly));
     return true;
   }
+  // One more page of this search, or one whose prices ran out. The results page keeps the pages read (useListingProducts.ts).
   function readPage(offset:number) {
-    if (!turn) return;
-    const allowed = (offset === turn.offset && (turn.status === "expired" || (turn.status === "error" && turn.retry))) ||
-      (turn.status === "done" && (offset === turn.result.nextOffset || offset === turn.offset - turn.result.pageSize));
-    if (allowed && Number.isInteger(offset) && offset >= 0 && offset < 10000)
+    if (!turn || turn.status === "searching" || turn.status === "skipped" || turn.status === "error" && !turn.retry) return;
+    if (Number.isInteger(offset) && offset >= 0 && offset < 10000)
       void search(turn.question,turn.intent,offset,turn.ebayOnly);
   }
   return {turn,submit,clear,readPage,needsContext};
