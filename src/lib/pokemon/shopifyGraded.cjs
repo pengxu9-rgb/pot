@@ -10,6 +10,9 @@ const disqualifyingCautions = new Set(['more than one card or a choice of cards'
 const merchandise = /\b(?:pair|duo|trio|accessor(?:y|ies)|case|holder|display stand|sleeves?|packs?|collection box|plush|repacks?|booster|video\s?game|cartridge|pre[- ]?order|(?:replacement|replica|reproduction|custom) (?:slab )?label|grading service|set of \d+)\b|セット|オリパ|スリーブ|ケース/iu;
 const multipleUnits = /\b(?:two|three|four|five|six|seven|eight|nine|ten|multiple|several|[2-9]|[1-9]\d+)[ -]+(?:cards?|copies|slabs?)\b|[×✕]\s*(?:[2-9]|[1-9]\d+)|(?:[2-9]|[1-9]\d+)\s*[×✕]|(?:[2-9]|[1-9]\d+|[两兩二三四五六七八九十])\s*[枚张張]/iu;
 
+// The listing's own photos: a product with none of its own shows the catalog's picture of the card.
+const photos = variant => [...new Set((Array.isArray(variant.media) ? variant.media : []).filter(item => item?.type === 'image' && publicUrl(item.url, {image:true})).map(item => item.url))].slice(0, 4);
+
 function invalid(code, reason) {
   throw Object.assign(new Error(code), {code}, reason ? {reason} : {});
 }
@@ -64,7 +67,7 @@ function gradedOffers(catalog, filters, now, onSkip) {
       const lookup = (claims.set_code || species ? coordinates.join(' ') : '') ||
         normalized.replace(/\b(?:PSA\s*(?:10|[1-9])(?:\.5)?|Japanese|English|JPN|ENG|graded|single|trading|card|pok[eé]mon|gem mint)\b/giu, ' ').replace(/\s+/g,' ').trim().slice(0,150);
       if (!/[\p{L}\p{N}]/u.test(lookup)) continue;
-      offers.push({variantId:variant.id, title, seller:seller.name, url:variant.url, priceMinor:price.amount, printingHint:lookup});
+      offers.push({variantId:variant.id, title, seller:seller.name, url:variant.url, priceMinor:price.amount, printingHint:lookup, photoUrls:photos(variant)});
     }
   }
   const reasons = Object.keys(skipped);

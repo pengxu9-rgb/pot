@@ -40,6 +40,8 @@ const {sourceReadAllowed}=require("@/lib/pokemon/sourceReadiness.cjs");
 const {hubQuotable:hubQuotableOffer,hubHasQuotableOffer}=require("@/lib/pokemon/cardHubOffers.cjs");
 const {requestedGrade}=require("@/lib/pokemon/shopperOfferFilters.cjs");
 const {ebayHubOffers}=require("@/lib/pokemon/ebayHubOffers.cjs");
+const {seenHubOffers,withSeen}=require("@/lib/pokemon/seenHubOffers.cjs");
+import type {Listing} from "./useListingProducts";
 import type {EbayListings} from "./EbayInvitePanel";
 const {englishName}=require("@/lib/pokemon/englishName.cjs");
 const {comparisonRecords,canChooseComparison}=require("@/lib/pokemon/comparisonRecords.cjs");
@@ -66,18 +68,33 @@ export default function MobileAgent({Workspace,listingFilters,marketReadPreview=
   const changedMarkets=!!currentMarketCheck && (requestedChannels.length!==selectedSources.length || selectedSources.some(id=>!requestedChannels.includes(id)));
   const canReadShopify=selectedSources.includes("shopify");
   const combined:Research|null=shopifyEnabled?mergeResearch(a.flow.research,a.shopify.research,a.card?.card_id,{requestedSources:requestedChannels.filter(id=>id!=="shopify"),primaryPending:!!a.flow.pending,primaryError:a.flow.error,primaryNotStarted:a.flow.researchNotStarted,shopifyPending:a.shopify.pending,shopifyError:a.shopify.error}):a.flow.research;
-  // The card hub lists the eBay US listings it read for this printing as rows of their own (Peng, 2026-12-09).
+  // The search the open card was found with. In the hub its grade and price mark offers and hide none: a card's page
+  // lists every platform's offers for it.
+  const searched=a.gradedOfferSearch?.cardId===a.card?.card_id ? a.gradedOfferSearch?.intent : undefined;
+  // The offers behind the tile the shopper opened, there at once while the card's own check runs. In this page only, for
+  // the five minutes eBay's listings may be shown (the oldest read counts for all), and gone when the page is left.
+  const [seen,setSeen]=useState<{cardId:string;observedAt:string;offers:Listing[]}|null>(null);
+  useEffect(()=>{
+    if(!seen)return;
+    const until=Date.parse(seen.observedAt)+5*60_000,drop=()=>setSeen(current=>current===seen?null:current),look=()=>{if(Date.now()>=until)drop();};
+    const timer=window.setTimeout(drop,Math.max(0,until-Date.now()));
+    document.addEventListener("visibilitychange",look);window.addEventListener("pagehide",drop);
+    return()=>{window.clearTimeout(timer);document.removeEventListener("visibilitychange",look);window.removeEventListener("pagehide",drop);};
+  },[seen]);
+  const seenHere=cardHub&&searched&&seen?.cardId===a.card?.card_id?seen:null;
+  // The card hub lists the eBay US listings it read for this printing as rows of their own (2026-12-09), and before that
+  // the ones the shopper came from.
   const hubListsOffers=cardHub&&!!listingFilters&&a.sheet==="compare"&&!!a.card;
   const [ebayListings,setEbayListings]=useState<{cardId:string;results:EbayListings}|null>(null);
   // The same offers while the same listings are shown (kept by the listings read, not rebuilt on every render).
-  const ebayRows=useRef<{from:typeof ebayListings;card:Card|null;offers:Research["offers"]}>({from:null,card:null,offers:[]});
-  if(ebayRows.current.from!==ebayListings||ebayRows.current.card!==a.card)ebayRows.current={from:ebayListings,card:a.card,
-    offers:ebayListings&&ebayListings.cardId===a.card?.card_id?ebayHubOffers(ebayListings.results,a.card):[]};
+  const ebayRows=useRef<{from:typeof ebayListings;seen:typeof seen;card:Card|null;offers:Research["offers"]}>({from:null,seen:null,card:null,offers:[]});
+  if(ebayRows.current.from!==ebayListings||ebayRows.current.card!==a.card||ebayRows.current.seen!==seenHere)ebayRows.current={from:ebayListings,seen:seenHere,card:a.card,
+    offers:withSeen(ebayListings&&ebayListings.cardId===a.card?.card_id?ebayHubOffers(ebayListings.results,a.card):[],seenHubOffers(seenHere,a.card))};
   const ebayOffers=ebayRows.current.offers;
-  const filteredOffers=(hubListsOffers&&ebayOffers.length?[...(combined?.offers||[]),...ebayOffers]:combined?.offers||[]).filter(offer=>!listingFilters || listingFilters.matches(offer));
+  const filteredOffers=((hubListsOffers&&ebayOffers.length?withSeen(combined?.offers||[],ebayOffers):combined?.offers||[]) as Research["offers"]).filter(offer=>!listingFilters || listingFilters.matches(offer));
   // Offers the user's own filters hide: the hub says so instead of "no offers yet" (walkthrough 6, 2026-12-09).
   const filterHidden=listingFilters?.customized&&!filteredOffers.length?(combined?.offers.length||0)+(hubListsOffers?ebayOffers.length:0):0;
-  const scope=a.gradedOfferSearch?.cardId===a.card?.card_id ? a.gradedOfferSearch?.intent : undefined;
+  const scope=cardHub ? undefined : searched;
   const manualEbay=!scope && !!listingFilters?.printingEbayOffers;
   const [expandedScope,setExpandedScope]=useState<typeof a.gradedOfferSearch>(null);
   const showNeedsCheck=!!scope && expandedScope===a.gradedOfferSearch;
@@ -205,10 +222,11 @@ export default function MobileAgent({Workspace,listingFilters,marketReadPreview=
   const restoredEmpty=cardHub&&a.sheet==="compare"&&a.restoredResearchAnchor&&!!a.card&&!f.research?.offers.length&&!a.shopify.research&&!busy&&canMutate;
   useEffect(()=>{if(restoredEmpty&&a.card&&autoChecked.current!==a.card.card_id){autoChecked.current=a.card.card_id;void researchSellerListings(a.card);}},[restoredEmpty]);// eslint-disable-line react-hooks/exhaustive-deps
   function researchSellerListings(card:Card,urls?:string[]){
-    return a.researchCard(card,urls,scope?.grade ?? (requestedGrade(listingFilters,undefined)),undefined,a.gradedOfferSearch?.cardId===card.card_id?scope:undefined);
+    return a.researchCard(card,urls,searched?.grade ?? (requestedGrade(listingFilters,undefined)),undefined,a.gradedOfferSearch?.cardId===card.card_id?searched:undefined);
   }
-  function researchMarketCard(card:Card,intent?:GradedIntent){
+  function researchMarketCard(card:Card,intent?:GradedIntent,offers?:Listing[]){
     if (intent && (card.language!==intent.language || listingFilters?.allowsGrade?.(intent.grade)===false)) return;
+    setSeen(offers?.length?{cardId:card.card_id,offers,observedAt:offers.reduce((oldest,offer)=>Date.parse(offer.observedAt)<Date.parse(oldest)?offer.observedAt:oldest,offers[0].observedAt)}:null);
     // Begin from the catalog printing. eBay titles/IDs and a previous seller URL
     // never become the identity or destination for a Buy&Ship selection.
     void a.researchCard(card,[],intent?.grade ?? (requestedGrade(listingFilters,undefined)),undefined,intent);
@@ -264,7 +282,9 @@ export default function MobileAgent({Workspace,listingFilters,marketReadPreview=
   // tightens; the order check holds both).
   const savedLimit=hasBudget(a.budget,a.budgetCurrency)?{minor:a.budget!,currency:a.budgetCurrency!}:null;
   const chatLimitShown=!!a.typedBudget&&!(savedLimit&&savedLimit.currency===a.typedBudget.currency&&savedLimit.minor<a.typedBudget.minor);
-  const hubBudget=chatLimitShown?a.typedBudget:savedLimit??a.typedBudget;
+  // The price limit of the search the card was opened from is the one the shopper has in mind.
+  const searchLimit=cardHub&&searched?{minor:searched.priceMinor,currency:"USD"}:null;
+  const hubBudget=searchLimit??(chatLimitShown?a.typedBudget:savedLimit??a.typedBudget);
   const decisionReview=a.sheet==="compare"&&a.card&&!scope&&!listingFilters?.customized&&browsingBeta&&readOnlyOffers&&!ebayBrowseOnly&&a.ready&&!syntheticResearch&&<PrivateDecisionReview
             card={a.card} research={f.research} requestedSources={requestedChannels} clock={listingClock} grade={f.grade}
             budgetMinor={hubBudget?.minor??null} currency={hubBudget?.currency??null} destination={f.country} busy={busy}
@@ -361,12 +381,12 @@ export default function MobileAgent({Workspace,listingFilters,marketReadPreview=
           </section>}
           {hub&&<CardHub onOpenOffer={close=>{closeOffer.current=close;setOfferOpen(!!close);}} identity={null} offers={matchingOffers} known={combined?.offers} filterHidden={filterHidden} onShowAll={listingFilters?.showAll} research={f.research} cardId={a.card.card_id} clock={listingClock} certificateResults={f.certificateResults}
             requestedPsaGrade={requestedGrade(listingFilters,f.grade)} gradeLabel={listingFilters?.customGrade?listingFilters.researchGrade?`PSA ${listingFilters.researchGrade}`:"Your filter":f.grade?`PSA ${f.grade}`:"Any grade"}
-            shipToLabel={shipToLabel+(f.country==="US"&&f.region?" · "+f.region:"")} budget={hubBudget} budgetLabel={hubBudget?money(hubBudget.minor,hubBudget.currency)+(chatLimitShown?" · this chat"+(savedLimit&&savedLimit.currency!==a.typedBudget!.currency?" · saved "+money(savedLimit.minor,savedLimit.currency)+" also applies":""):a.typedBudget?" · saved, lower than this chat’s":""):"Not set"}
+            shipToLabel={shipToLabel+(f.country==="US"&&f.region?" · "+f.region:"")} budget={hubBudget} budgetLabel={searchLimit?money(searchLimit.minor,"USD")+" · this search":hubBudget?money(hubBudget.minor,hubBudget.currency)+(chatLimitShown?" · this chat"+(savedLimit&&savedLimit.currency!==a.typedBudget!.currency?" · saved "+money(savedLimit.minor,savedLimit.currency)+" also applies":""):a.typedBudget?" · saved, lower than this chat’s":""):"Not set"}
             watching={a.bookmarks.some(b=>b.card.card_id===a.card!.card_id)} watchPending={a.pending==="save"} watchIntent={a.watchIntent?.cardId===a.card!.card_id?(a.watchIntent.add?"add":"remove"):undefined} onWatch={canMutate?()=>void a.saveCard(a.card!):undefined} onEditTerms={()=>a.setSheet("preferences")}
             history={saleRead?(saleRead.reference||saleRead.pending||saleRead.error?saleHistory:<button type="button" className={s.secondary} onClick={()=>saleRead.onRead?.({history_grade:"Ungraded"})}>Check sold prices</button>):undefined}
             filters={listingFilters?.controls} marketChecks={channelStrip||undefined} summarySlot={manualEbay?setEbayComparisonSlot:undefined}
             savedOpen={reviewSaved} unchecked={sourcesNeedingReview.map(sourceName)}
-            notices={<>{busy&&<p role="status">Checking seller listings…</p>}{shopifyGap&&<div role="status" className={s.hubNotice}><p>Shopify’s offers aren’t in this list. {a.shopify.error||"The check didn’t finish."}</p><button type="button" className={s.secondary} disabled={!canMutate} onClick={readShopifyAgain}>Check Shopify again</button></div>}{shopifyEnabled&&canReadShopify&&!!liveShopify&&a.shopify.notice&&<p role="status">{a.shopify.notice}</p>}{hasSandboxOffer&&!quoteReady&&<div><p role="status">Choose where to ship before getting an exact price.</p>{quoteDestination}</div>}</>}
+            notices={<>{busy&&<p role="status">Checking seller listings…</p>}{shopifyGap&&<div role="status" className={s.hubNotice}><p>Shopify’s {matchingOffers.some(offer=>offer.source==="shopify")?"other ":""}offers aren’t in this list. {a.shopify.error||"The check didn’t finish."}</p><button type="button" className={s.secondary} disabled={!canMutate} onClick={readShopifyAgain}>Check Shopify again</button></div>}{shopifyEnabled&&canReadShopify&&!!liveShopify&&a.shopify.notice&&<p role="status">{a.shopify.notice}</p>}{hasSandboxOffer&&!quoteReady&&<div><p role="status">Choose where to ship before getting an exact price.</p>{quoteDestination}</div>}</>}
             quotable={hubQuotable} storeCheckout={shopifyBuyingEnabled}
             savedChoice={shopChoice||shopifyChoice?.error&&shopifyChoice.errorAction!=="select"?choiceView():undefined}
             onAskForwarder={shopifyBuyingEnabled&&canMutate&&a.thread?.id&&!a.shopify.hidden?offer=>void shopifyChoice.choose(offer):undefined}
@@ -405,7 +425,7 @@ export default function MobileAgent({Workspace,listingFilters,marketReadPreview=
             {!hub&&(!f.research || !selectedSources.length)&&<div ref={setEbayComparisonSlot}/>}
             <div ref={ebaySection} tabIndex={-1}>{listingFilters?.printingEbayOffers?.(a.card,f.grade,<CatalogArtwork card={a.card} thumbnail/>,
               !selectedSources.length||effectiveComparisonCurrency==="all"||effectiveComparisonCurrency==="USD"?ebayComparisonSlot:null,
-              hub?(results=>setEbayListings(results&&a.card?{cardId:a.card.card_id,results}:null)):undefined)}</div>
+              hub?(results=>setEbayListings(results&&a.card?{cardId:a.card.card_id,results}:null)):undefined,hub&&ebayOffers.some(offer=>offer.source==="ebay_us"))}</div>
           </>}
           {listingFilters&&!hub&&channelStrip&&<details ref={sourceChecks} className={s.marketDisclosure}><summary>Marketplace results and refresh</summary>{channelStrip}</details>}
           {listingFilters&&!hub&&decisionReview&&<details className={s.marketDisclosure}><summary>Card match and recommendation</summary>{decisionReview}</details>}

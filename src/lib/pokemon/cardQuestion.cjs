@@ -219,4 +219,4 @@ function carriesAll(query, value, records) {
     return miss?.cost === 0 && words.finish.every(f => f.test(card.variant));
   });
 }
-module.exports = {findPrintings, carriesAll, plainQuestion, oneSlip};
+module.exports = {names, numberWords, findPrintings, carriesAll, plainQuestion, oneSlip};

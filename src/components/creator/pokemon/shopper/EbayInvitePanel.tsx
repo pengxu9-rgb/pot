@@ -73,16 +73,17 @@ function errorMessage(status: number) {
 
 // autoSearch: search once when the panel opens for a printing (the card hub), instead of waiting for "Search eBay".
 // Live walkthrough (2026-12-08): eBay was the one platform the hub checked only on request.
+// othersShown: the hub already shows an eBay listing of this card, from the search it was opened from.
 // onListings: the card hub lists the listings as its own rows (ebayHubOffers.cjs); this panel then only searches, says
 // how the search went and pages. Peng, 2026-12-09: list them in Pot with their buying options, not as a summary line.
 export type EbayListings = Results;
-export function PrintingEbayOffers({card,grade="",standalonePage=false,referenceArtwork,comparisonSlot,autoSearch=false,onListings}:{card:Card;grade?:string;standalonePage?:boolean;referenceArtwork?:ReactNode;comparisonSlot?:HTMLElement|null;autoSearch?:boolean;onListings?:(results:Results|null)=>void}) {
+export function PrintingEbayOffers({card,grade="",standalonePage=false,referenceArtwork,comparisonSlot,autoSearch=false,onListings,othersShown=false}:{card:Card;grade?:string;standalonePage?:boolean;referenceArtwork?:ReactNode;comparisonSlot?:HTMLElement|null;autoSearch?:boolean;onListings?:(results:Results|null)=>void;othersShown?:boolean}) {
   const target=printingSearch(card,grade);
   if(!target)return null;
-  return <EbayInvitePanel key={card.card_id+"|"+target.query} mode="live" printing={target} standalonePage={standalonePage} referenceArtwork={referenceArtwork} comparisonSlot={comparisonSlot} autoSearch={autoSearch} onListings={onListings}/>;
+  return <EbayInvitePanel key={card.card_id+"|"+target.query} mode="live" printing={target} standalonePage={standalonePage} referenceArtwork={referenceArtwork} comparisonSlot={comparisonSlot} autoSearch={autoSearch} onListings={onListings} othersShown={othersShown}/>;
 }
 
-export default function EbayInvitePanel({mode,printing,standalonePage=false,referenceArtwork,comparisonSlot,autoSearch=false,onListings}:{mode:Results["mode"];printing?:ReturnType<typeof printingSearch>;standalonePage?:boolean;referenceArtwork?:ReactNode;comparisonSlot?:HTMLElement|null;autoSearch?:boolean;onListings?:(results:Results|null)=>void}) {
+export default function EbayInvitePanel({mode,printing,standalonePage=false,referenceArtwork,comparisonSlot,autoSearch=false,onListings,othersShown=false}:{mode:Results["mode"];printing?:ReturnType<typeof printingSearch>;standalonePage?:boolean;referenceArtwork?:ReactNode;comparisonSlot?:HTMLElement|null;autoSearch?:boolean;onListings?:(results:Results|null)=>void;othersShown?:boolean}) {
   const [query, setQuery] = useState("");
   const [state, setState] = useState<SearchState>({ status: "ready" });
   const request = useRef<AbortController | null>(null);
@@ -203,7 +204,7 @@ export default function EbayInvitePanel({mode,printing,standalonePage=false,refe
     {searching && <p className={styles.message} role="status">Checking eBay US…</p>}
     {state.status==="failed" && <p className={`${styles.message} ${styles.error}`} role="alert">{state.message}</p>}
     {state.status==="expired" && <p className={styles.message} role="status">eBay US prices are more than 5 minutes old. Check again for current listings.</p>}
-    {state.status==="results" && !state.results.offers.length && <p className={styles.message} role="status">eBay US: no listing title in this check names this card’s set, number{printing.grade?" and grade":""}.</p>}
+    {state.status==="results" && !state.results.offers.length && <p className={styles.message} role="status">eBay US: no {othersShown?"other ":""}listing title in this check names this card’s set, number{printing.grade?" and grade":""}.</p>}
     {(state.status==="failed"||state.status==="expired"||state.status==="ready")&&<form className={styles.form} method="post" onSubmit={search}>
       <div className={styles.formRow}><button type="submit" disabled={searching}>{state.status==="failed"?"Retry eBay listings":state.status==="expired"?"Check eBay again":"Check eBay listings"}</button></div>
     </form>}

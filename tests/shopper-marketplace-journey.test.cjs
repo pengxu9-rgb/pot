@@ -166,19 +166,19 @@ test("the separate printing eBay check follows the live access flag, marketplace
 
 test("opening the first exact-card comparison keeps the broad results until the shopper changes chats",t=>{
   const Empty=()=>null,mod={__esModule:true,default:Empty},Turn=()=>null,turn={question:"Japanese PSA 10 under $300",intent,offset:0,status:"searching"};
-  let clears=0,selected=0;
+  let clears=0,selected=0;const offers=[];
   const agent={ready:true,sheet:null,thread:null,messages:[],bookmarks:[],cards:[],flow:{grade:"10"}};
   const filters={marketSources:["mercari"],allowsGrade:()=>true};
-  const props={agent,listingFilters:filters,onMarketResearch(chosen,scope){assert.equal(chosen,card);assert.equal(scope,intent);selected++;},
+  const props={agent,listingFilters:filters,onMarketResearch(chosen,scope,seen){assert.equal(chosen,card);assert.equal(scope,intent);assert.equal(seen,offers);selected++;},
     input:"",onInput(){},onSubmit(){},canAct:true,canFindSellers:true,ebaySearch:true};
   const clear=()=>{clears++;};
   const {window}=globalThis;
   const h=mount("PrivateWorkspace.tsx",props,{"./ShopperShell":{...mod,ShopperWelcome:Empty,shopperStyles:{}},
-    "./GradedListingSearch":{GradedListingTurn:Turn,useGradedListingSearch:()=>({turn,clear})},
-    "./ShopperResearch":mod,"./SellerPrintingPicker":mod,"./ShopifyGradedListings":mod,"./ShopperOrders":mod,
+    "./GradedListingSearch":{useGradedListingSearch:()=>({turn,clear})},"./ProductResults":{__esModule:true,default:Turn},
+    "./ShopperResearch":mod,"./SellerPrintingPicker":mod,"./ShopperOrders":mod,
     "./PartnerHandoff":{PartnerRequestBanner:Empty}},{window:window||{location:{hash:""},addEventListener(){},removeEventListener(){}}});
   t.after(()=>h.dispose());const original=clears;
-  h.find(n=>n.type===Turn)[0].props.marketplacePicker.props.onChoose(card);assert.equal(selected,1);
+  h.find(n=>n.type===Turn)[0].props.onCard(card,intent,offers);assert.equal(selected,1);
   h.update({agent:{...agent,sheet:"compare",thread:{id:"research-chat"},gradedOfferSearch:{cardId:card.card_id,intent}}});
   assert.equal(clears,original);
   h.update({agent:{...agent,sheet:"compare",thread:{id:"other-chat"},gradedOfferSearch:{cardId:card.card_id,intent}}});

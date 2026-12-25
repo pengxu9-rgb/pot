@@ -11,7 +11,7 @@ const history = require("../../../src/lib/pokemon/commerceHistory.cjs");
 const {runCommerce} = require("../../../src/lib/pokemon/commerceRun.cjs");
 const shopifyServer = require("../../../src/lib/pokemon/shopifyCatalogServer.cjs");
 const choiceServer = require("../../../src/lib/pokemon/shopifyBuyingServer.cjs"), {prepareBnsHandoff} = require("../../../src/lib/pokemon/shopifyBnsBridge.cjs");
-const {createLiveCatalog} = require("../../../src/lib/pokemon/liveCatalog.cjs");
+const {createLiveCatalog} = require("../../../src/lib/pokemon/liveCatalog.cjs"), {queryGraded} = require("../../../src/lib/pokemon/shopifyGraded.cjs");
 const {cardResearchQuery, researchGradeFilter} = require("../../../src/lib/pokemon/commerceChat.cjs");
 
 const CHAT_OPERATIONS = {"chat-create": "create", "chat-send": "send", "chat-action": "action", "chat-get": "get", "chat-list": "list", "chat-cancel": "cancel",
@@ -31,7 +31,7 @@ function memoryStore() {
 }
 
 // catalog: {cards, answer(action, turns) -> {cards, status?, next_question?} | null} (see journeyCatalog.cjs)
-// offers: {sidecar(card, request) -> research | null, shopify(card, request) -> [products] | null}
+// offers: {sidecar(card, request) -> research | null, shopify(card, request) -> [products] | null, graded(filters) -> [products] | null, ebay(payload)}
 function createBackend({catalog, offers = {}, now = Date.now}) {
   const requests = [], reads = [], unscripted = [], owner = {id: "journey-shopper"};
   const authenticate = async c => c?.id ? {id: c.id} : null;
@@ -45,8 +45,8 @@ function createBackend({catalog, offers = {}, now = Date.now}) {
   const store = memoryStore(), chats = createConversationService({workspace, authenticate, store, now});
   // The stores' listings as the last search returned them: the exact read of a chosen one answers from the same rows.
   const listed = new Map();
-  const readShopify = (payload, record, products, signal) => shopifyServer.query(payload, {card: record, signal, now: now(), clock: now,
-    fetchImpl: async () => new Response(JSON.stringify({jsonrpc: "2.0", id: 1, result: {structuredContent: {products, messages: []}}}), {status: 200, headers: {"content-type": "application/json"}})});
+  const shopifyAnswer = products => async () => new Response(JSON.stringify({jsonrpc: "2.0", id: 1, result: {structuredContent: {products, messages: []}}}), {status: 200, headers: {"content-type": "application/json"}});
+  const readShopify = (payload, record, products, signal) => shopifyServer.query(payload, {card: record, signal, now: now(), clock: now, fetchImpl: shopifyAnswer(products)});
   const choices = choiceServer.createService({authenticate, store, now, isEnabled: () => true, getCard: async id => ({card: catalog.record(id)?.card}),
     readOffer: (payload, {card: record, signal}) => readShopify(payload, record, listed.get(payload.card_id) || [], signal), quoteBns: prepareBnsHandoff});
   const reader = catalog.page && createLiveCatalog({baseUrl: "https://pokemon-commerce-index-journey.us-west1.run.app", getIdToken: async () => "journey",
@@ -60,6 +60,10 @@ function createBackend({catalog, offers = {}, now = Date.now}) {
     if (operation !== "research") { unscripted.push("commerce/" + operation); return refuse("commerce_unavailable"); }
     const comparison = typeof payload?.comparison_action === "string";
     if (comparison) { payload = {...payload}; delete payload.comparison_action; }
+    if (payload?.shopify_graded_search) { // a search with no card named: the stores' products through the real graded reader
+      const products = offers.graded?.(payload.shopify_graded_search);
+      return products ? {status: 200, body: await queryGraded(payload, {signal: undefined, clock: now, fetchImpl: shopifyAnswer(products)})} : refuse("shopify_unavailable");
+    }
     if (Array.isArray(payload?.platforms) && payload.platforms.includes("shopify")) {
       const record = card(payload.card_id);
       if (!record) return refuse("catalog_record_unavailable");
@@ -111,7 +115,7 @@ function createBackend({catalog, offers = {}, now = Date.now}) {
     if (route === "catalog/search") { const cards = catalog.search(String(payload?.q || "")); return {status: 200, body: {query: payload?.q, total: cards.length, offset: 0, cards}}; }
     if (route.startsWith("commerce/")) return commerce(route.slice("commerce/".length), payload);
     if (route === "ebay-invite-offers") { // eBay US Browse search behind the card hub's eBay panel
-      const results = offers.ebay?.(payload);
+      const results = await offers.ebay?.(payload);
       return results ? {status: 200, body: results} : refuse("ebay_unavailable");
     }
     unscripted.push(route);

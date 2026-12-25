@@ -421,6 +421,54 @@ function createLiveCatalog({
     (peerFor(value) || reviewedReferenceFor(value));
   const withReferenceAvailability = value => value && canLookUpReference(value)
     ? {...value, reference_lookup_available:true} : value;
+  // One page of the catalog's search, checked. scans: with_source_scans as asked, undefined for none.
+  async function searchPage(wireQuery, limit, offset, scans, s) {
+    const value = await read(
+      "/catalog-search?q=" +
+        encodeURIComponent(wireQuery) +
+        "&limit=" + limit + "&offset=" + offset +
+        (scans !== undefined
+          ? "&with_source_scans=" + scans
+          : ""),
+      s,
+    );
+    if (
+      !Array.isArray(value?.cards) ||
+      value.cards.length > limit ||
+      !Number.isInteger(value.total) ||
+      value.total < 0 ||
+      value.offset !== offset ||
+      value.query !== wireQuery
+    )
+      fail("invalid_live_catalog_response");
+    value.cards.forEach((c) => card(c));
+    await admitFamily(value, s);
+    if (
+      value.with_source_scans !== undefined ||
+      scans !== undefined
+    ) {
+      if (
+        typeof value.with_source_scans !== "boolean" ||
+        value.with_source_scans !== (scans ?? false) ||
+        !Number.isSafeInteger(value.total_before_source_scan_filter) ||
+        value.total_before_source_scan_filter < value.total ||
+        (!value.with_source_scans &&
+          value.total_before_source_scan_filter !== value.total) ||
+        value.cards.some((c) => !c.media_availability) ||
+        (value.with_source_scans &&
+          value.cards.some(
+            (c) =>
+              c.media_availability?.with_source_scans_eligible !== true,
+          ))
+      )
+        fail("invalid_live_catalog_response");
+    }
+    if (
+      new Set(value.cards.map((c) => c.card_id)).size !== value.cards.length
+    )
+      fail("invalid_live_catalog_response");
+    return value;
+  }
   async function bounded(run, signal, deadline) {
     const controller = new AbortController();
     if (signal?.aborted) fail("catalog_cancelled");
@@ -678,6 +726,13 @@ function createLiveCatalog({
       }, signal);
     },
     async search(payload, signal) {
+      // Listings to find the card of, in place of a question (listingCards.cjs). An older server refuses it.
+      if (payload && Object.hasOwn(payload, "listings")) {
+        const {listingCards, validListings} = require("./listingCards.cjs"), {listings, language, ...rest} = payload;
+        if (Object.keys(rest).length || !validListings(listings) || language !== undefined && !["ja", "en"].includes(language)) fail("invalid_catalog_request");
+        return bounded(async s => ({schema: "pot.listing-cards.v1", ...await listingCards(listings, {language, records: require("./shopperCatalogPrinting.cjs").speciesNames(),
+          page: (query, limit) => searchPage(query, limit, 0, undefined, s)}), backend: config.baseUrl, data_source: "live_catalog"}), signal);
+      }
       if (
         !payload ||
         Object.keys(payload).some(
@@ -699,53 +754,7 @@ function createLiveCatalog({
         const query=payload.q.trim().normalize("NFKC");
         const {printingSearch,matchedPage,speciesNames}=require("./shopperCatalogPrinting.cjs");
         const plan=payload.printing_lookup===true?printingSearch(query):null;
-        const page=async (wireQuery,limit,offset)=>{
-        const value = await read(
-          "/catalog-search?q=" +
-            encodeURIComponent(wireQuery) +
-            "&limit=" + limit + "&offset=" + offset +
-            (payload.with_source_scans !== undefined
-              ? "&with_source_scans=" + payload.with_source_scans
-              : ""),
-          s,
-        );
-        if (
-          !Array.isArray(value?.cards) ||
-          value.cards.length > limit ||
-          !Number.isInteger(value.total) ||
-          value.total < 0 ||
-          value.offset !== offset ||
-          value.query !== wireQuery
-        )
-          fail("invalid_live_catalog_response");
-        value.cards.forEach((c) => card(c));
-        await admitFamily(value, s);
-        if (
-          value.with_source_scans !== undefined ||
-          payload.with_source_scans !== undefined
-        ) {
-          if (
-            typeof value.with_source_scans !== "boolean" ||
-            value.with_source_scans !== (payload.with_source_scans ?? false) ||
-            !Number.isSafeInteger(value.total_before_source_scan_filter) ||
-            value.total_before_source_scan_filter < value.total ||
-            (!value.with_source_scans &&
-              value.total_before_source_scan_filter !== value.total) ||
-            value.cards.some((c) => !c.media_availability) ||
-            (value.with_source_scans &&
-              value.cards.some(
-                (c) =>
-                  c.media_availability?.with_source_scans_eligible !== true,
-              ))
-          )
-            fail("invalid_live_catalog_response");
-        }
-        if (
-          new Set(value.cards.map((c) => c.card_id)).size !== value.cards.length
-        )
-          fail("invalid_live_catalog_response");
-        return value;
-        };
+        const page=(wireQuery,limit,offset)=>searchPage(wireQuery,limit,offset,payload.with_source_scans,s);
         const served={backend: config.baseUrl, data_source: "live_catalog"};
         const asTyped=async()=>{
           const wireQuery=plan?.query||query,filterPage=plan&&plan.filterPage;

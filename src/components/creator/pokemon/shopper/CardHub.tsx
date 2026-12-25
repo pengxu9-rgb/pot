@@ -129,7 +129,7 @@ function OfferDetail({row,research,clock,quotable,storeCheckout,onBack,onQuote,o
   const link=listingLink(row.offer);
   const checkout=storeLink(row.offer);
   const [asked,setAsked]=useState(false);
-  const mayAsk=isShopify(row)&&!setAside(row);
+  const mayAsk=isShopify(row)&&!!row.offer.shopify_catalog&&!setAside(row);
   const request=mayAsk?forwarderPanel?.(row.offer,asked)??null:null;
   const panel=route==="forwarder"?quotePanel?.(row.offer,onBack)??null:null;
   const e=offerEvidence(row.offer,clock);
