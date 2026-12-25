@@ -84,7 +84,7 @@ function createRenderer() {
     let out;
     try { out = type.$$typeof === FORWARD ? type.render(props, ref) : type(props); }
     finally { [current, cursor] = saved; }
-    const rendered = node(out, path + "/0");
+    const rendered = node(out, path + "/" + (out && typeof out === "object" && out.key != null ? "k" + out.key : "0")); // another key is another one, as in React
     queue.push(...inst.pending); inst.pending = [];
     layoutQueue.push(...inst.layout); inst.layout = [];
     return rendered;

@@ -4,6 +4,7 @@
 const test = require("node:test"), assert = require("node:assert/strict");
 const {createBackend} = require("./helpers/journey/backend.cjs"), {openShopper} = require("./helpers/journey/shopper.cjs"), {text} = require("./helpers/journey/render.cjs");
 const scenes = require("./helpers/journey/scenes.cjs");
+const {shopifyProduct, sidecarResearch} = require("./helpers/journey/offers.cjs");
 
 const sale = (grade, median) => ({kind: grade ? "slab" : "raw", company: grade && "PSA", grade, enough: median !== null, sales: median === null ? null : 12, window_days: median === null ? null : 30,
   median_minor: median, low_minor: median, high_minor: median, newest_sale: median === null ? null : "2026-12-20"});
@@ -112,6 +113,55 @@ test("eBay's next page adds to the list, and one that fails takes nothing away",
     await page.tap("Check more eBay listings"); await page.settle(20); assert.deepEqual(ebayPrices(), ["$325.00", "$359.00"], "a page that fails takes nothing away");
     broken = false; await page.tap("Retry eBay listings"); await page.settle(20); assert.deepEqual(ebayPrices(), ["$325.00", "$359.00", "$600.00"]); assert.deepEqual(asked, [0, 3, 3], "the page that failed is the one read again");
   } finally { page.close(); }
+});
+
+// eBay's listings of this Mew, three pages of two; `ctl.age(offset)` says how old a page is as it is read, `ctl.fail` whether it isn't.
+function ebayPages(ctl) {
+  return async ({offset = 0}) => { ctl.asked.push(offset); await ctl.wait?.(offset); if (ctl.fail?.(offset)) return null;
+    return {mode: "live", observedAt: new Date(Date.now() - (ctl.age?.(offset) || 0)).toISOString(), offers: [0, 1].map(i => ({title: "Mew ex SAR 205/165 SV2a Japanese PSA 10", priceMinor: 32500 + offset * 100 + i * 100, url: "https://www.ebay.com/itm/" + (100000000000 + offset * 10 + i)})),
+      coverage: {source: "ebay_us", maxListings: 10, offset, nextOffset: offset < 20 ? offset + 10 : null, pageStatus: offset < 20 ? "more" : "end"}}; };
+}
+const fromEbay = page => page.rows.filter(row => /eBay/.test(row)).map(row => /\$[\d.]+/.exec(row)[0]);
+
+test("a phone that slept shows no eBay price past its five minutes, whichever page it is of", async () => {
+  // Last look 2026-12-25: after a page that failed, or with an older page listed, they were still there ten minutes later.
+  const real = Date.now, sleep = async (page, ms) => { page.browser.hide(); Date.now = () => real() + ms; page.browser.show(); await page.settle(40); };
+  for (const [scene, ctl, ms, left] of [["the next page failed", {fail: offset => offset === 10}, 600000, []], ["the first page is older", {age: offset => offset ? 0 : 200000}, 240000, ["$335.00", "$336.00"]],
+    ["both are old", {}, 300001, []], ["a clock that is behind", {age: () => -180000}, 300001, []]]) {
+    const {page} = await atMew({ebay: ebayPages(Object.assign(ctl, {asked: []}))});
+    try {
+      await page.tap("Check more eBay listings"); await page.settle(40); assert.ok(fromEbay(page).length >= 2, scene);
+      await sleep(page, ms); assert.deepEqual(fromEbay(page), left, scene);
+    } finally { Date.now = real; page.close(); }
+  }
+});
+
+test("eBay's first page, once it is too old, can be read again", async () => {
+  // Last look 2026-12-25: it left without a word, and only the pages after it could be asked for.
+  const real = Date.now;
+  for (const failed of [false, true]) {
+    const ctl = {asked: [], age: offset => offset ? 0 : 200000, fail: offset => failed && offset === 10}, {page} = await atMew({ebay: ebayPages(ctl)});
+    try {
+      await page.tap("Check more eBay listings"); await page.settle(40); assert.equal(fromEbay(page).length, failed ? 2 : 4); assert.equal(page.buttons("Check eBay again").length, 0);
+      page.browser.hide(); Date.now = () => real() + 240000; page.browser.show(); await page.settle(40); assert.equal(fromEbay(page).length, failed ? 0 : 2);
+      if (!failed) assert.match(page.hub, /Some eBay US prices were more than 5 minutes old, so they left the list\. Check again/); assert.match(page.hub, /Best PSA 10 offer so far .*eBay’s prices need a new check, so this can change\./);
+      ctl.age = null; await page.tap(failed ? "Retry eBay listings" : "Check eBay again"); await page.settle(40); assert.deepEqual(ctl.asked, [0, 10, 0]);
+      assert.deepEqual(fromEbay(page).slice(0, 2), ["$325.00", "$326.00"]); assert.doesNotMatch(page.hub, /so far|left the list/); assert.equal(page.buttons("Check more eBay listings").length, 1);
+    } finally { Date.now = real; page.close(); }
+  }
+});
+
+test("while eBay is still read the best offer is the best so far, and no last price for the Watchlist", async () => {
+  // Last look 2026-12-25: one shop's $40 was the best offer and the Watchlist's price until eBay's three of $325 came, and it stayed there.
+  const cheap = shopifyProduct({title: "Mew ex SAR 205/165 SV2a Japanese PSA 10", amount: 4000, shop: "1"}), kept = page => page.browser.window.localStorage.getItem("pot.watch.last-check.v1") || "";
+  let answer; const ctl = {asked: [], wait: () => new Promise(done => { answer = done; })}, only = {shopify: () => [cheap], sidecar: (card, request) => sidecarResearch(card, request, {now: Date.now()}), reference: () => null};
+  const at = await atMew({...only, ebay: ebayPages(ctl)}), {page} = at;
+  try {
+    assert.match(page.hub, /Best PSA 10 offer so far \$40\.00 .*Pot is still checking eBay, so this can change\./); assert.doesNotMatch(kept(page), /4000/);
+    answer(); await page.settle(40); assert.doesNotMatch(page.hub, /so far/); assert.match(page.hub, /Best PSA 10 offer \$325\.00/); assert.doesNotMatch(kept(page), /4000/);
+  } finally { page.close(); }
+  const without = await atMew({...only, ebay: () => null}); // eBay gave no answer: the shops' prices are what there is
+  try { assert.match(without.page.hub, /Best PSA 10 offer \$40\.00/); assert.match(kept(without.page), /4000/); } finally { without.page.close(); }
 });
 
 test("a question about other cards, asked on a card opened from the Watchlist, is answered on Find", async () => {

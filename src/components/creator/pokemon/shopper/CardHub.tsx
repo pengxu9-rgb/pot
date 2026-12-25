@@ -61,8 +61,9 @@ export type CardHubProps={
   // Shops asked whose check gave no answer, by name: an empty list says so.
   unchecked?:string[];
   deliveryPreview?:(offer:Offer)=>ReactNode;
-  // checking: a shop's answer is still to come. busy: Pot is doing anything at all.
-  busy:boolean;checking?:boolean;recheckRequired?:boolean;onRefresh?:()=>void;
+  // checking: a shop's answer is still to come. busy: Pot is doing anything at all. ebayWaiting: eBay's own check, which runs
+  // beside the shops' (EbayInvitePanel.tsx).
+  busy:boolean;checking?:boolean;ebayWaiting?:""|"reading"|"old";recheckRequired?:boolean;onRefresh?:()=>void;
   // Called with the list once a check settles, so the Watchlist can keep the last price seen.
   onListed?:(list:{exact:Row[];check:Row[]})=>void;
   // Called when the shopper leaves to buy on the listing's own site, so Orders can ask whether they bought it.
@@ -215,9 +216,12 @@ export default function CardHub(p:CardHubProps){
   const openRow=openId?[...list.list,...list.aside].find(r=>r.id===openId)||stray:undefined,requestOpen=!!openRow&&!!p.forwarderPanel?.(openRow.offer,false);
   const asideShown=showAside||list.aside.some(r=>r.id===openId);
   const snkrRead=p.offers.filter(o=>o.source==="snkrdunk"&&o.scope==="listing").length;
+  // Until every shop and eBay have answered and the sold prices are in, a fake may still look like the best one there is: it is
+  // the best so far, and no last price for the Watchlist (last look 2026-12-25).
+  const soFar=!!p.checking||!!p.sold?.pending||!!p.ebayWaiting;
   // Runs when a check settles, with the sold prices that may set an offer aside: keyed on what they say, since the caller
   // builds a new array each render.
-  const listedKey=p.busy||p.sold?.pending?"":p.cardId+"|"+JSON.stringify(sold)+"|"+[p.offers,p.known||[]].map(all=>all.map(o=>`${o.offer_id}:${o.price_minor}:${o.observed_at}`).join("|")).join("||");
+  const listedKey=p.busy||soFar?"":p.cardId+"|"+JSON.stringify(sold)+"|"+[p.offers,p.known||[]].map(all=>all.map(o=>`${o.offer_id}:${o.price_minor}:${o.observed_at}`).join("|")).join("||");
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(()=>{if(listedKey&&p.offers.length)p.onListed?.(list);},[listedKey]);
   // Another card's page starts from its top, with nothing open; the page that opens takes the focus.
@@ -231,8 +235,6 @@ export default function CardHub(p:CardHubProps){
   const watch=<button type="button" className={p.watching?s.watching:s.secondary} aria-pressed={p.watching} aria-busy={settling||undefined} disabled={!p.onWatch||p.watchPending} onClick={p.onWatch}>
     {p.watching?<BookmarkCheck size={16} aria-hidden="true"/>:<Bookmark size={16} aria-hidden="true"/>}
     {settling?(adding?"Adding to Watchlist…":"Removing…"):p.watching?"In your Watchlist":"Watch the price"}</button>;
-  // Until every shop has answered and the sold prices are in, a fake may still look like the best one there is.
-  const soFar=!!p.checking||!!p.sold?.pending;
   const inWords=p.ungraded?"ungraded":asked;
   const why=!best?"":!best.named?"The cheapest one that doesn’t name a grade. Look at its photo first.":!asked?`The cheapest one Pot found: ${best.row.grade||"its grade isn’t named"}.`:p.ungraded?best.row.grade?"The cheapest ungraded copy.":"The cheapest whose seller names no grade.":`The cheapest whose seller says ${asked}.`;
 
@@ -251,10 +253,10 @@ export default function CardHub(p:CardHubProps){
         <p className={s.identity}>{p.facts}</p>
         <Grades p={p} asked={asked}/>
         <section className={s.best} aria-label="Best offer">
-          <h3>{best?best.named?`Best ${asked?inWords+" ":""}offer${soFar?" so far":""}`:`No ${inWords} offer ${list.list.some(r=>r.grade===asked)?"Pot is sure about":"right now"}`:p.busy?"Looking for offers…":list.list.length?`No ${asked?inWords+" ":""}offer Pot is sure about`:"No offers right now"}</h3>
+          <h3>{best?best.named?`Best ${asked?inWords+" ":""}offer${soFar?" so far":""}`:`No ${inWords} offer ${list.list.some(r=>r.grade===asked)?"Pot is sure about":"right now"}`:p.busy||p.ebayWaiting==="reading"?"Looking for offers…":list.list.length?`No ${asked?inWords+" ":""}offer Pot is sure about`:"No offers right now"}</h3>
           {best&&<><p className={s.bestPrice}><strong>{best.row.usd!.label}</strong>{ownPrice(best.row)&&<small> {ownPrice(best.row)}</small>}</p>
             <p>{why} {seller(best.row)}.</p>
-            {soFar&&<p className={s.fine}>Pot is still checking {p.checking?"shops":"what it sells for"}, so this can change.</p>}
+            {soFar&&<p className={s.fine}>{p.checking?"Pot is still checking shops":p.ebayWaiting==="reading"?"Pot is still checking eBay":p.sold?.pending?"Pot is still checking what it sells for":"eBay’s prices need a new check"}, so this can change.</p>}
             {best.row.fresh.stale&&!p.recheckRequired&&<p className={s.match} data-tone="check">{best.row.fresh.label}. Check prices again before you buy.</p>}
             {best.unsure>0&&<p className={s.fine}>{best.unsure===1?"A cheaper one is in the list, with something to check first: its row says what.":`${best.unsure} cheaper ones are in the list, with something to check first: their rows say what.`}</p>}
             {best.row.overBudget&&<p className={s.match} data-tone="check">That’s above your limit of {p.budgetLabel}.</p>}</>}

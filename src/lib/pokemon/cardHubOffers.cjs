@@ -139,29 +139,40 @@ function byPrice(a, b) {
 const SPECIAL = [["1st_edition", "1st Edition", "\\b(?:1\\s?st|first)[\\s-]*ed(?:ition|n)?\\b|\\b1ed\\b|初版"], ["shadowless", "Shadowless", "\\bshadowless\\b|\\bno[\\s-]shadow\\b"],
   ["masterball", "the Master Ball mirror", BALL.reverse_masterball], ["pokeball", "the Poké Ball mirror", BALL.reverse_pokeball],
   ["cosmos", "the cosmos holo", "\\bcosmos?\\b|コスモス"], ["reverse", "the reverse holo", "\\brev(?:erse)?\\b|\\brh\\b|\\bmirror\\b|リバース|ミラー"]];
-const DENIED = /(?:(?:\b(?:not|isn['’]?t|no|non|without|except|excluding)\b|非|不是)[\s-]*(?:(?:an?|the)\s+)?|\bnot\s[^.,;:|()[\]]{1,24}?\s(?:or|nor)\s+(?:(?:an?|the)\s+)?)$/iu, DENIED_AFTER = /^\s*(?:ではない|じゃない|ではありません|なし|無し|以外)/u;
+const DENIED = /(?:(?:\b(?:not|isn['’]?t|never|no|non|without|except|excluding)\b|非|不是)[\s-]*(?:(?:an?|the)\s+)?|\bnot\s[^.,;:|()[\]]{1,24}?\s(?:or|nor)\s+(?:(?:an?|the)\s+)?)$/iu, DENIED_AFTER = /^\s*(?:ではない|じゃない|ではありません|なし|無し|以外)/u;
 function unnamedPrinting(offer, cardId, card) {
   const finish = String(cardId || "").split(":")[3] || "", special = SPECIAL.find(([word]) => finish.includes(word));
   if (!special) return "";
   const title = String(offer.title || "").normalize("NFKC"), said = [...title.matchAll(new RegExp(special[2], "giu"))];
   if (said.some(hit => DENIED.test(title.slice(0, hit.index)) || DENIED_AFTER.test(title.slice(hit.index + hit[0].length)))) return `The seller’s title says it isn’t ${special[1]}`;
   if (!said.length) return `The seller’s title doesn’t say it’s ${special[1]} · look at the photo`;
+  // "1st Edition or Unlimited", "Reverse Holo or Holo": one of them is sold, or either.
+  if (/\bor\s+(?:non[\s-]*)?(?:holo|normal|regular|rev(?:erse)?|unlimited|1st)\b/iu.test(title) || finish.includes("1st_edition") && /\bunlimited\b/iu.test(title)) return "The seller’s title names more than one version · look at the photo";
   // A plain reverse holo isn't one of the ball mirrors, which share its number too. A card that is itself a ball says so.
   return finish === "reverse" && !/ball|ボール/iu.test(card?.name || "") && titleNamesOtherMirror(offer.title, "normal") ? "The seller’s title names a Poké Ball or Master Ball mirror" : "";
 }
 
 // What else in a title keeps a listing from being the best offer: several cards for one price, something that isn't the
-// card, damage on a copy nobody graded.
+// card, damage on a copy nobody graded. "No creases or scratches" and 傷なし name none, and a free sticker beside the card isn't
+// the card (last look 2026-12-25: such copies lost the best offer for damage their title denies). Only the words denied go:
+// "no creases, bent corner" is still a damaged one, and "no major creases" still has some.
+const HARM = "(?:creas(?:es?|ing)|scratch(?:es)?|scuffs?|stains?|dents?|bends?|tears?|rips?|whitening|wrinkles?|damages?|ink\\s+marks?)", HARM_JA = "(?:傷|キズ|折れ|凹み|へこみ|ダメージ|破れ|汚れ|スレ|白かけ)";
+const UNHARMED = new RegExp(`\\b(?:no|without|zero)\\s+${HARM}(?:\\s*(?:\\b(?:or|nor|and)\\b|&|/)\\s*(?:no\\s+)?${HARM})*\\b|\\b(?:not|un|non)[\\s-]*(?:damaged|creased|bent|scratched)\\b|無傷|(?<!目立つ|目立った|大きな)${HARM_JA}(?:[・、や]?${HARM_JA})*\\s*(?:なし|無し|ナシ|(?:は|も)?ありません)`, "giu");
+// Things sold under a card's name that likelyMatch.cjs doesn't list.
+const NO_CARD = /\b(?:deposit|raffle|(?:break|razz)\s+spot|play\s?mat|key\s?(?:chain|ring))s?\b|プレイマット|キーホルダー/iu;
+const GIFT = /(?:\bw\/|\bwith\b|\bplus\b|\+|&)\s*(?:a\s+)?(?:free|bonus)\s+(?:display\s+case|sticker|sleeve|poster)s?\b|\bdisplay\s+case\s+(?:is\s+)?included\b/giu;
 function titleDoubt(offer, card, slab) {
-  const said = wordingCautions(offer.title, card?.name);
+  const title = String(offer.title || "").normalize("NFKC").replace(UNHARMED, " ").replace(GIFT, " "), said = wordingCautions(title, card?.name);
   return said.includes("more than one card or a choice of cards") ? "The title speaks of several cards or a choice · read the listing first" :
-    said.includes("not the card itself") ? "The title may not mean the card itself · read the listing first" :
+    said.includes("not the card itself") || NO_CARD.test(title) ? "The title may not mean the card itself · read the listing first" :
     said.includes("damage mentioned") && !slab ? "The title mentions damage · read the listing first" : "";
 }
 
-// A title that speaks of a grade Pot can't read ("PSA-9", "SGC 10", "PSA 7 No Reserve"): no copy to call ungraded.
+// A title that speaks of a grade Pot can't read ("PSA-9", "SGC 10", "PSA 7 No Reserve"): no copy to call ungraded. One that only
+// hopes for a grade ("Raw, PSA ready", 鑑定推奨) or calls the card pristine is ungraded.
+const HOPES = /\b(?:(?:not|non|un|never)[\s-]*(?:been\s+)?graded|(?:(?:psa|bgs|cgc|sgc)[\s-]*)?(?:(?:10|9)[\s-]*)?(?:ready(?!\s+to)|worthy|candidate|contender|potential)|pristine(?![\s-]*10))\b|鑑定(?:推奨|向け|用|候補|前)/giu;
 const speaksOfGrade = offer => offer.grade?.kind !== "raw" && !/^ungraded/iu.test(offer.seller_condition || "") &&
-  (/^graded/iu.test(offer.seller_condition || "") || GRADING_WORDS.test(String(offer.title || "").replace(/\b(?:not|non|un)[\s-]?graded\b/giu, " ")));
+  (/^graded/iu.test(offer.seller_condition || "") || GRADING_WORDS.test(String(offer.title || "").normalize("NFKC").replace(HOPES, " ")));
 function host(url) { try { return "shop|" + new URL(url).hostname.replace(/^www\./, ""); } catch { return ""; } }
 
 // A price too low to be true. Walkthrough 4 (2026-12-09): a Shopify "PSA10 Mew ex SAR" at $40, against every other ask at
@@ -172,22 +183,25 @@ function host(url) { try { return "shop|" + new URL(url).hostname.replace(/^www\
 //    FAR_MINIMUM_ASKS ask twice as much or more, and more of them than ask about the same. With fewer it stays in the
 //    list, never as the best offer, unless another seller asks about the same. (Counted, not averaged: two dear sellers
 //    set three fair copies aside, re-check 2026-12-25.)
-//  - Copies at a small part of what others ask keep a warning even where they are many: fakes come in numbers.
+//  - Copies at a small part of what others ask keep a warning even where they are many: fakes come in numbers. So do those at
+//    a quarter of it, where as many sellers ask that much more as ask about the same.
+//  - A shop never speaks for its own price: one that listed the same cheap copy twice had the best offer (last look 2026-12-25).
 // Every currency counts together: two shops asked $47 for an Umbreon that SNKRDUNK's sellers asked ¥80,000 for (live
 // 2026-12-25). A yen ask is held to yen ones, though: prices in Japan are often well under those abroad.
 // eBay listings matched by title alone never mark a checked listing (pot#116 review), only one that needs a check too.
 const inGrade = (r, asked) => r.grade === asked || (asked === "Ungraded" && !r.grade); // few sellers write "ungraded"
 const CHECK = "check it’s genuine and the same card";
-const TWICE = 1 / FAR_BELOW, TINY = 8, DEAR = 10000; // a fake asks a tenth or less of a card worth $100 and more
+const TWICE = 1 / FAR_BELOW, FOUR = 2 * TWICE, TINY = 8, ALIKE = 1.5;
+const DEAR = 10000, WORTH = 2000; // a fake asks a tenth or less of a card worth $100 and more; a $1 card at $5 is nobody's fake
 function judgePrices(rows, sold) {
   const kind = r => r.grade || (r.unclearGrade ? "unclear" : "Ungraded"), byTitle = r => r.offer.ebay_title_match === true, yen = r => r.offer.currency === "JPY";
   let live = rows.filter(r => r.usd && (r.section === "available" || r.section === "review"));
   const beside = r => live.filter(o => o !== r && kind(o) === kind(r)), near = r => yen(r) ? beside(r).filter(yen) : beside(r);
   const asks = others => { const lowest = new Map(); for (const o of others) lowest.set(o.sellerKey, Math.min(o.usd.minor, lowest.get(o.sellerKey) ?? Infinity)); return [...lowest.values()]; };
-  // How many sellers ask about the same as r (or less), and how many `times` as much or more. eBay's title matches can
-  // speak for a price; against one Pot could check better only where `titles` says so.
-  const weigh = (r, others, times, titles = false) => ({same: asks(others).filter(ask => ask < r.usd.minor * times).length,
-    dear: asks(others.filter(o => titles || byTitle(r) || !byTitle(o))).filter(ask => ask >= r.usd.minor * times && (times < TINY || ask >= DEAR)).length});
+  // How many other sellers ask about the same as r (or less), and how many `times` as much or more, at least `least`. eBay's
+  // title matches can speak for a price; against one Pot could check better only where `titles` says so.
+  const weigh = (r, others, times, titles = false, least = 0) => ({same: asks(others.filter(o => o.sellerKey !== r.sellerKey)).filter(ask => ask < r.usd.minor * times).length,
+    dear: asks(others.filter(o => titles || byTitle(r) || !byTitle(o))).filter(ask => ask >= r.usd.minor * times && ask >= least).length});
   const words = (r, {same, dear}, others) => (same ? dear === 1 ? "another ask" : dear + " other asks" : dear === 1 ? "the other ask" : `the other ${dear} asks`) + (yen(r) && others.every(yen) ? " in yen" : "");
   const setAside = marks => { for (const [r, text] of marks) r.farBelow = {text}; live = live.filter(r => !r.farBelow); };
   const known = r => sold?.[kind(r)] > 0 ? sold[kind(r)] : 0, low = [];
@@ -195,17 +209,17 @@ function judgePrices(rows, sold) {
   setAside(live.filter(r => r.usd.minor <= 0).map(r => [r, "Its price says $0, which can’t be right"]));
   setAside(live.filter(r => known(r) && r.usd.minor <= known(r) * FAR_BELOW).flatMap(r => {
     const copies = `what ${r.grade && r.grade !== "Ungraded" ? r.grade : "ungraded"} copies sell for (${dollars(known(r), known(r) % 100 === 0)})`;
-    // Sold prices are American ones. Where the sellers in Japan agree with each other the copy stays, with the difference said.
-    const agree = yen(r) && asks(near(r)).length >= FAR_MINIMUM_ASKS && !far(r);
-    if (agree) low.push([r, `Far below ${copies}, as the other asks in yen are · ${CHECK}`]);
+    // Sold prices are American ones. Where other sellers in Japan ask about the same the copy stays, with the difference said.
+    const agree = yen(r) && weigh(r, near(r), ALIKE).same >= FAR_MINIMUM_ASKS && !far(r);
+    if (agree) low.push([r, `Far below ${copies}, though others ask about the same in yen · ${CHECK}`]);
     return agree ? [] : [[r, `Far below ${copies} · ${CHECK}`]];
   }));
   setAside(live.filter(r => !known(r) && far(r)).map(r => [r, `Far below ${words(r, far(r), near(r))} · ${CHECK}`]));
   // Those set aside say nothing about the price of the rest (re-check 2026-12-25: two asks of $47 made $400 the best offer
   // beside two of $1,000).
   for (const r of live) if (!known(r)) {
-    const titles = r.section === "review", here = near(r), all = beside(r), few = weigh(r, here, TWICE, titles), any = weigh(r, all, 2 * TWICE, titles), tiny = weigh(r, all, TINY, titles);
-    const found = !few.same && few.dear > 1 ? [few, here] : !any.same && any.dear ? [any, all] : tiny.dear > 1 || tiny.dear && tiny.dear >= tiny.same ? [tiny, all] : null;
+    const titles = r.section === "review", here = near(r), all = beside(r), few = weigh(r, here, TWICE, titles), any = weigh(r, all, FOUR, titles), many = weigh(r, all, FOUR, titles, WORTH), tiny = weigh(r, all, TINY, titles, DEAR);
+    const found = !few.same && few.dear > 1 ? [few, here] : !any.same && any.dear ? [any, all] : many.dear > 1 && many.dear > many.same ? [many, all] : tiny.dear > 1 || tiny.dear && tiny.dear >= tiny.same ? [tiny, all] : null;
     if (found) low.push([r, `Much cheaper than ${words(r, ...found)} · ${CHECK}`]);
   }
   for (const [r, text] of low) { r.low = true; r.doubt = r.doubt || text; }

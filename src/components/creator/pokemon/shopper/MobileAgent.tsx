@@ -16,6 +16,7 @@ import BnsSandboxDestination from "./BnsSandboxDestination";
 import useMobileAgent from "./useMobileAgent";
 import type {GradedIntent} from "./GradedListingSearch";
 const {gradedOfferScope}=require("@/lib/pokemon/gradedOfferScope.cjs");
+const {printingSearch}=require("@/lib/pokemon/ebayPrintingMatch.cjs");
 const {lastCheckFrom,writeCheck}=require("@/lib/pokemon/watchlist.cjs");
 const {recordOutside}=require("@/lib/pokemon/orderTimeline.cjs");
 const {createBackSteps}=require("@/lib/pokemon/backSteps.cjs");
@@ -96,7 +97,7 @@ export default function MobileAgent({Workspace,listingFilters,marketReadPreview=
   useEffect(()=>{if(!hub)setOver(null);},[hub]);
   // Only copies nobody graded: a choice on this card's page (a PSA grade is the chat's own, f.grade).
   const [ungradedFor,setUngradedFor]=useState("");
-  const [ebayListings,setEbayListings]=useState<{cardId:string;results:EbayListings}|null>(null);
+  const [ebayListings,setEbayListings]=useState<{cardId:string;results:EbayListings}|null>(null),[ebaySaid,setEbaySaid]=useState<{search:string;waiting:""|"reading"|"old"}|null>(null);
   // The same offers while the same listings are shown (kept by the listings read, not rebuilt on every render).
   const ebayRows=useRef<{from:typeof ebayListings;seen:typeof seen;card:Card|null;offers:Research["offers"]}>({from:null,seen:null,card:null,offers:[]});
   if(ebayRows.current.from!==ebayListings||ebayRows.current.card!==a.card||ebayRows.current.seen!==seenHere)ebayRows.current={from:ebayListings,seen:seenHere,card:a.card,
@@ -110,6 +111,8 @@ export default function MobileAgent({Workspace,listingFilters,marketReadPreview=
   const carriedShopify=hubListsOffers?ebayOffers.filter(offer=>offer.source==="shopify"&&!combined?.offers.some(known=>known.offer_id===offer.offer_id)).length:0;
   const scope=cardHub ? undefined : searched;
   const manualEbay=!scope && !!listingFilters?.printingEbayOffers;
+  // Before eBay's own check of this card and grade has said anything, it is still to come.
+  const ebaySearch:string=hub&&manualEbay&&a.card?printingSearch(a.card,listingFilters?.researchGrade||a.flow.grade)?.query||"":"",ebayWaiting=!ebaySearch?"":ebaySaid?.search===ebaySearch?ebaySaid.waiting:"reading";
   const [expandedScope,setExpandedScope]=useState<typeof a.gradedOfferSearch>(null);
   const showNeedsCheck=!!scope && expandedScope===a.gradedOfferSearch;
   const needsCheck=scope ? filteredOffers.filter(offer=>gradedOfferScope(offer,a.card,scope)==="needs_check") : [];
@@ -504,7 +507,7 @@ export default function MobileAgent({Workspace,listingFilters,marketReadPreview=
       savedOpen={reviewSaved} unchecked={sourcesNeedingReview.map(sourceName)}
       notices={<>{busy&&<p role="status">Checking every shop…</p>}{shopifyGap&&<div role="status" className={s.hubNotice}><p>Shopify’s {matchingOffers.some(offer=>offer.source==="shopify")?"other ":""}offers aren’t in this list. {a.shopify.error||"The check didn’t finish."}</p><button type="button" className={s.secondary} disabled={!canMutate} onClick={readShopifyAgain}>Check Shopify again</button></div>}{shopifyEnabled&&canReadShopify&&!!liveShopify&&a.shopify.notice&&<p role="status">{a.shopify.notice}</p>}{hasSandboxOffer&&!quoteReady&&f.country!=="JP"&&<p role="status">{f.country==="US"?"Add your state above to get an exact price from Buy&Ship.":"Buy&Ship’s exact prices are for Hong Kong and the United States for now."}</p>}
         {/* eBay's own check, and its next pages. Its offers are rows of the list. */}
-        {manualEbay&&listingFilters?.printingEbayOffers?.(a.card!,f.grade,undefined,null,results=>setEbayListings(results&&a.card?{cardId:a.card.card_id,results}:null),ebayOffers.some(offer=>offer.source==="ebay_us"))}</>}
+        {manualEbay&&listingFilters?.printingEbayOffers?.(a.card!,f.grade,undefined,null,(results,waiting)=>{setEbayListings(results&&a.card?{cardId:a.card.card_id,results}:null);setEbaySaid(waiting===null?null:{search:ebaySearch,waiting});},ebayOffers.some(offer=>offer.source==="ebay_us"))}</>}
       quotable={hubQuotable} storeCheckout={shopifyBuyingEnabled}
       savedChoice={shopChoice||shopifyChoice?.error&&shopifyChoice.errorAction!=="select"?choiceView():undefined}
       onAskForwarder={shopifyBuyingEnabled&&canMutate&&a.thread?.id&&!a.shopify.hidden?offer=>void shopifyChoice.choose(offer):undefined}
@@ -516,7 +519,7 @@ export default function MobileAgent({Workspace,listingFilters,marketReadPreview=
       onQuote={quoteReady?id=>{setQuoteAsked({offer:id,card:a.card!.card_id});void a.prepareHandoff(id,true);}:undefined}
       deliveryPreview={invitedCheckout && checkoutEnabled && previewDestination && (a.thread?.id || a.temporaryComparison) ?
         offer=><DeliveredPricePreview readPreview={a.readQuotePreview} offer={offer} cardId={a.card!.card_id} destination={previewDestination} conversationId={a.temporaryComparison?null:a.thread!.id}/> : undefined}
-      busy={busy} checking={checking} recheckRequired={f.recheckRequired} onRefresh={selectedSources.length&&(canMutate||busy)?()=>checkGrade(hubGrade):undefined}
+      busy={busy} checking={checking} ebayWaiting={ebayWaiting} recheckRequired={f.recheckRequired} onRefresh={selectedSources.length&&(canMutate||busy)?()=>checkGrade(hubGrade):undefined}
       quotePanel={(offer,back)=>{
         const state=quoteFailed(offer.offer_id)?{step:"failed",title:"No exact price this time",note:f.error,retry:true}:quoteState({offerId:offer.offer_id,chosenId:f.chosen?.offer_id,pending:f.pending,receipt:f.receipt,error:f.error,clock:f.clock,
           selectionExpiresAt:f.selection?.expires_at,productUrl:offer.url});

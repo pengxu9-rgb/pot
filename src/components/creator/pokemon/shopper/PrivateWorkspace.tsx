@@ -21,7 +21,7 @@ const { requestedGrade } = require("@/lib/pokemon/shopperOfferFilters.cjs");
 
 type Agent=ReturnType<typeof useMobileAgent>;
 export type ListingFilters={
-  marketSources?:string[];printingEbayOffers?:(card:Card,grade:string,referenceArtwork?:ReactNode,comparisonSlot?:HTMLElement|null,onListings?:(results:import("./EbayInvitePanel").EbayListings|null)=>void,othersShown?:boolean)=>ReactNode;allowsGrade?:(grade:string)=>boolean;controls:ReactNode; matches:(offer:Offer)=>boolean; customized:boolean; customGrade:boolean; researchGrade?:string; showAll?:()=>void; anyGrade?:()=>void; selectPsaGrade:(grade:string)=>boolean; showFee:boolean; showShopify:boolean; allowsEbayGrade?:(grade:string)=>boolean;
+  marketSources?:string[];printingEbayOffers?:(card:Card,grade:string,referenceArtwork?:ReactNode,comparisonSlot?:HTMLElement|null,onListings?:import("./EbayInvitePanel").OnEbayListings,othersShown?:boolean)=>ReactNode;allowsGrade?:(grade:string)=>boolean;controls:ReactNode; matches:(offer:Offer)=>boolean; customized:boolean; customGrade:boolean; researchGrade?:string; showAll?:()=>void; anyGrade?:()=>void; selectPsaGrade:(grade:string)=>boolean; showFee:boolean; showShopify:boolean; allowsEbayGrade?:(grade:string)=>boolean;
 };
 export type WorkspaceProps={
   onMarketResearch:(card:Card,intent?:GradedIntent,seen?:Listing[])=>void;listingFilters?:ListingFilters; offerCount?:number;

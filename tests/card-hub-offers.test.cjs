@@ -164,6 +164,10 @@ test("a title that denies the special printing is not one", () => {
   assert.equal(doubtOf(BASE("shadowless"), "Charizard 4/102 Base Set Not Shadowless PSA 10"), "The seller’s title says it isn’t Shadowless");
   assert.equal(doubtOf(SV2A("reverse"), "Pikachu 025/165 SV2a Japanese Non-Reverse PSA 10"), "The seller’s title says it isn’t the reverse holo");
   assert.equal(doubtOf(SV2A("reverse_masterball"), "Pikachu 025/165 SV2a Japanese Reverse Holo (Not Master Ball) PSA 10"), "The seller’s title says it isn’t the Master Ball mirror");
+  for (const [finish, words] of [["1st_edition", "1st Edition or Unlimited"], ["1st_edition", "1st Edition / Unlimited"]]) assert.equal(doubtOf(BASE(finish), `Charizard 4/102 Base Set Holo ${words} PSA 10`), "The seller’s title names more than one version · look at the photo", words);
+  assert.equal(doubtOf(BASE("1st_edition"), "Charizard 4/102 Base Set Unlimited, never 1st Edition PSA 10"), "The seller’s title says it isn’t 1st Edition");
+  assert.equal(doubtOf(SV2A("reverse"), "Pikachu 025/165 SV2a Reverse Holo or Holo PSA 10"), "The seller’s title names more than one version · look at the photo");
+  assert.equal(doubtOf(BASE("shadowless"), "Charizard 4/102 Base Set Shadowless Unlimited PSA 10"), "", "a Shadowless one is no 1st Edition");
   const card = BASE("1st_edition"), r = read([titled("not", "Charizard 4/102 Base Set Holo Not 1st Edition PSA 10", 300000), titled("first", "Charizard 4/102 Base Set 1st Edition PSA 10", 500000)], {card, cardId: card.card_id});
   assert.deepEqual([r.best.row.id, r.best.unsure], ["first", 1]);
 });
@@ -194,9 +198,20 @@ test("a mystery pack, a lot, an empty case or a damaged copy is never the best o
   for (const [words, doubt] of [["Mystery Slab Pack PSA 10", /several cards or a choice/], ["choose your card PSA 10", /several cards or a choice/], ["PSA 10 empty slab", /may not mean the card itself/]]) {
     const r = read([said(words), usd("a", 100000)]); assert.equal(r.best.row.id, "a", words); assert.match(by(r, "odd").doubt, doubt);
   }
+  for (const words of ["PSA 10 deposit", "PSA 10 raffle", "PSA 10 break spot", "PSA 10 playmat", "PSA 10 slab keychain"]) assert.equal(read([said(words), usd("a", 100000)]).best.row.id, "a", words);
   const grade = {kind: "raw", company: null, value: null}, r = read([{...said("creased"), grade}, raw("fine", 70000)], {ungraded: true, requestedPsaGrade: ""});
   assert.deepEqual([r.best.row.id, by(r, "odd").doubt], ["fine", "The title mentions damage · read the listing first"]);
   assert.equal(read([said("PSA 10 small scratch on case"), usd("a", 100000)]).best.row.id, "odd", "a grade already says what state the card is in");
+});
+
+test("an honest title doesn't lose the best offer for words it denies", () => {
+  // Last look 2026-12-25: "No Whitening" and 傷なし were read as damage, "Raw, PSA ready" as a grade, a free sticker as the card.
+  const grade = {kind: "unknown", company: null, value: null}, best = (words, extra = {}) => read([{...usd("odd", 60000), grade, title: `Charizard ex SV4a 349/190 ${words}`, ...extra}, {...usd("a", 100000, {grade}), title: "Charizard ex SV4a 349/190"}], {ungraded: true, requestedPsaGrade: ""}).best.row.id;
+  for (const words of ["Near Mint - No Creases or Scratches", "No Whitening", "not damaged", "美品 傷なし", "傷・折れなし", "無傷", "Raw PSA Ready", "RAW - never graded", "PSA 10 worthy", "Pack Fresh Pristine", "鑑定推奨 美品"]) assert.equal(best(words), "odd", words);
+  for (const words of ["no creases, bent corner", "no major creases", "目立った傷なし", "傷あり", "No Reserve small dent", "Pristine 10", "PSA-9 ready to ship", "鑑定済み"]) assert.equal(best(words), "a", words);
+  const slab = words => read([{...usd("odd", 60000), title: `Charizard ex SV4a 349/190 ${words}`}, usd("a", 100000)]).best.row.id;
+  for (const words of ["PSA 10 w/ Free Sticker", "PSA 10 Slab, Display Case Included"]) assert.equal(slab(words), "odd", words);
+  for (const words of ["PSA 10 Sticker", "PSA 10 Display Case", "PSA 10 empty slab w/ free sticker"]) assert.equal(slab(words), "a", words);
 });
 
 test("what the filters hide still says what is too cheap", () => {
@@ -235,9 +250,28 @@ test("copies at a tenth of what others ask are never the best, however many they
 
 test("a market in Japan that agrees with itself is not emptied by American sales", () => {
   const japan = [7000, 7100, 7200, 7300].map((price, i) => snkrAt("jp-" + i, price)), sold = {"PSA 10": 10500}, r = read(japan, {sold});
-  assert.deepEqual([r.list.length, r.aside.length, r.best], [4, 0, null]); assert.equal(by(r, "jp-0").doubt, "Far below what PSA 10 copies sell for ($105), as the other asks in yen are · check it’s genuine and the same card");
+  assert.deepEqual([r.list.length, r.aside.length, r.best], [4, 0, null]); assert.equal(by(r, "jp-0").doubt, "Far below what PSA 10 copies sell for ($105), though others ask about the same in yen · check it’s genuine and the same card");
   assert.deepEqual(ids(read(japan.slice(0, 3), {sold}).aside), ["jp-0", "jp-1", "jp-2"], "two others are no market");
   assert.deepEqual(ids(read([usd("us", 4700), ...japan], {sold}).aside), ["us"], "a dollar ask has no such excuse"); assert.deepEqual(ids(read([snkrAt("fake", 700), ...japan], {sold}).aside), ["fake"]);
+  // Last look 2026-12-25: ¥7,000 beside three of ¥12,500 stayed, "as the other asks in yen are".
+  const lone = read([snkrAt("lone", 7000), ...[12400, 12500, 12600].map((price, i) => snkrAt("jp-" + i, price))], {sold}); assert.deepEqual([ids(lone.aside), lone.best.row.id], [["lone"], "jp-0"]);
+});
+
+test("a shop never speaks for its own price", () => {
+  // Last look 2026-12-25: a shop that listed its $200 copy twice had the best offer beside two of $1,329 and $1,399.
+  const shop = (id, price, host) => usd(id, price, {source: "shopify", url: `https://${host}.example/products/${id}`}), fair = [shop("a", 132900, "one"), shop("b", 139900, "two")];
+  for (const more of [[], [shop("c2", 21000, "cheap")], [shop("c2", 21000, "cheap"), shop("c3", 22000, "cheap")]]) {
+    const r = read([shop("c1", 20000, "cheap"), ...more, ...fair]); assert.deepEqual([r.best.row.id, r.best.unsure], ["a", 1 + more.length]); assert.match(by(r, "c1").doubt, /^Much cheaper than the other 2 asks ·/);
+  }
+  assert.equal(read([shop("c1", 40000, "cheap"), shop("c2", 41000, "other"), ...fair]).best.row.id, "c1", "another shop does");
+  assert.equal(read([snkrAt("y1", 7000), ...[7100, 7200, 7300].map((price, i) => ({...snkrAt("y" + (i + 2), price), seller: snkrAt("y1", 1).seller}))], {sold: {"PSA 10": 10500}}).list.length, 0, "nor one seller's four listings for a market");
+});
+
+test("as many asks at a quarter of the others keep a warning, but a common card's dreamers don't give it one", () => {
+  // Last look 2026-12-25: beside $95 and $98, two at $5 were the best offer without a word.
+  const at = (...prices) => read(prices.map((price, i) => usd("n" + i, price * 100)));
+  for (const prices of [[150, 155, 1000, 1050], [5, 5.5, 95, 98], [150, 155, 160, 1000, 1010, 1020]]) { const r = at(...prices), fair = prices.findIndex(price => price > 90 && price !== 150 && price !== 155 && price !== 160); assert.equal(r.best.row.id, "n" + fair, prices.join()); assert.match(by(r, "n0").doubt || by(r, "n0").farBelow.text, /other [23] asks|[23] other asks/); }
+  assert.equal(at(150, 152, 155, 160, 1000, 1010, 1020).best.row.id, "n0", "more sellers ask about this than ask the others’ price"); assert.equal(at(1, 1.5, 5, 6).best.row.id, "n0");
 });
 
 test("a shop is one seller however Pot found it, and sellers without a name are one each", () => {

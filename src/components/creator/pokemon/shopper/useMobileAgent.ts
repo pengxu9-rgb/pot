@@ -264,8 +264,8 @@ export default function useMobileAgent({selectedMarketSources,customGradeFilter,
     finally{if(mine===generation.current){running.current=false;setPending("");}}
   }
   async function refreshConversation(){
-    // A first load that takes too long is begun again.
-    if(running.current){if(!ready&&!pending){threadRef.current=null;setBoot(n=>n+1);}return;}
+    // A first load that takes too long is begun again, also once its chat has come.
+    if(running.current){if(!ready&&!pending){threadRef.current=null;setThread(null);setBoot(n=>n+1);}return;}
     if(listsMissing.current||bookmarkUnverified)void loadLists();
     const active=threadRef.current,mine=generation.current;
     // Without a conversation there is nothing to re-read: load the session again.

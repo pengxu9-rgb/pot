@@ -200,6 +200,16 @@ test("a first load that takes long can be begun again, more than once", async t 
   } finally { page.close(); }
 });
 
+test("a first load whose card takes long is begun again too, once its chat has come", async () => {
+  // Last look 2026-12-25: "Try again" stopped the read and started nothing, for another eight seconds.
+  const first = await atUmbreon(), kept = first.page.browser.keep(); first.page.close(); let reads = 0;
+  first.on = name => name === "catalog/card" && !reads++ ? new Promise(() => {}) : null; const page = openShopper(first.backend, {persisted: kept});
+  try {
+    for (let i = 0; i < 83; i++) { await pause(100); page.renderer.flush(); } assert.equal(page.hub, ""); const before = reads;
+    page.buttons("Try again")[0].props.onClick(); page.renderer.flush(); await page.settle(60); assert.ok(reads > before); assert.match(page.hub, /215\/203 .*3 offers/); assert.equal(page.browser.url, kept.url);
+  } finally { page.close(); }
+});
+
 test("when Pot loses sight of the last check, the waiting page and an open card both offer to look again", async () => {
   // Re-check 2026-12-25: three failed reads left "Your last check is still finishing." with no button and nobody looking.
   const at = await atUmbreon(), {page} = at; let down = false;
