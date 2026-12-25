@@ -1,10 +1,7 @@
 "use client";
 
 import {useCallback, useEffect, useRef, useState} from "react";
-import EbayOfferDetails from "./EbayOfferDetails";
-import type {ReactNode} from "react";
 import {flushSync} from "react-dom";
-import styles from "./PrivateWorkspace.module.css";
 
 export type GradedIntent = {
   language:"ja"|"en"; grader:"PSA"; grade:string; currency:"USD";
@@ -14,14 +11,13 @@ type Filters = Pick<GradedIntent,"language"|"grader"|"grade"|"currency"> & {maxP
 type Offer = Pick<GradedIntent,"language"|"grader"|"grade"|"currency"> & {title:string; priceMinor:number; url:string;photoUrls?:string[]};
 type Result = {offers:Offer[]; observedAt:string; checked:number; pageSize:number; nextOffset:number|null; pageStatus:PageStatus};
 type PageStatus = "more"|"end"|"limit"|"unknown";
-type Turn = {question:string; intent:GradedIntent; ebayOnly:boolean; offset:number} & (
+export type ListingTurn = {question:string; intent:GradedIntent; ebayOnly:boolean; offset:number} & (
   {status:"searching"|"expired"} | {status:"skipped";message:string} | {status:"error"; message:string; retry:boolean} | {status:"done"; result:Result}
 );
 const {parseBroadShoppingIntent,refineBroadShoppingIntent}: {parseBroadShoppingIntent:(value:string)=>GradedIntent|null; refineBroadShoppingIntent:(value:string,previous:GradedIntent)=>GradedIntent|null} = require("@/lib/pokemon/broadShoppingIntent.cjs");
 const {ebayRetryNotice} = require("@/lib/pokemon/ebayRetryNotice.cjs");
 const {listingPhotoUrl} = require("@/lib/pokemon/listingEvidence.cjs");
-const usd = new Intl.NumberFormat("en-US", {style:"currency",currency:"USD"});
-const language = (intent:GradedIntent) => intent.language === "ja" ? "Japanese" : "English";
+export const language = (intent:GradedIntent) => intent.language === "ja" ? "Japanese" : "English";
 const freshness = 5 * 60_000;
 const itemLink = /^https:\/\/www\.ebay\.com\/itm\/[0-9]{8,20}$/;
 
@@ -42,11 +38,12 @@ function parseResult(payload:unknown, filters:Filters,offset:number):Result|null
       typeof o.url === "string" && itemLink.test(o.url) && Number.isSafeInteger(o.priceMinor) && o.priceMinor > 0 &&
       o.priceMinor < filters.maxPriceExclusiveMinor && (o.photoUrls === undefined || Array.isArray(o.photoUrls) && o.photoUrls.length <= 8 &&
         o.photoUrls.every(url => listingPhotoUrl(url,"ebay_us")))) || new Set(data.offers.map(o=>o.url)).size !== data.offers.length) return null;
-  return {offers:[...data.offers].sort((a,b)=>a.priceMinor-b.priceMinor),observedAt:data.observedAt,checked:coverage.checkedListings,pageSize:coverage.maxListings,nextOffset:coverage.nextOffset,pageStatus:coverage.pageStatus};
+  // Five minutes by the shopper's own clock, which may be behind: never counted from a moment still to come.
+  return {offers:[...data.offers].sort((a,b)=>a.priceMinor-b.priceMinor),observedAt:new Date(Math.min(observed,Date.now())).toISOString(),checked:coverage.checkedListings,pageSize:coverage.maxListings,nextOffset:coverage.nextOffset,pageStatus:coverage.pageStatus};
 }
 
 export function useGradedListingSearch(available:boolean, filterAllows?:(grade:string)=>boolean) {
-  const [turn,setTurn] = useState<Turn|null>(null);
+  const [turn,setTurn] = useState<ListingTurn|null>(null);
   const [needsContext,setNeedsContext] = useState(false);
   const active = useRef<{controller:AbortController; key:string}|null>(null);
   const clear = useCallback(() => {
@@ -68,7 +65,7 @@ export function useGradedListingSearch(available:boolean, filterAllows?:(grade:s
   },[clear]);
   useEffect(() => {
     if (turn?.status !== "done") return;
-    const deadline = Math.min(Date.now(),Date.parse(turn.result.observedAt)) + freshness;
+    const deadline = Date.parse(turn.result.observedAt) + freshness;
     const expire = () => setTurn(current => current === turn ? {question:turn.question,intent:turn.intent,offset:turn.offset,ebayOnly:turn.ebayOnly,status:"expired"} : current);
     const check = () => { if (Date.now() >= deadline) expire(); };
     const timer = window.setTimeout(expire,Math.max(0,deadline-Date.now()));
@@ -130,45 +127,11 @@ export function useGradedListingSearch(available:boolean, filterAllows?:(grade:s
     void search(question,intent,0,/\bon ebay\b/i.test(question) || (!initial && !!turn?.ebayOnly));
     return true;
   }
+  // One more page of this search, or one whose prices ran out. The results page keeps the pages read (useListingProducts.ts).
   function readPage(offset:number) {
-    if (!turn) return;
-    const allowed = (offset === turn.offset && (turn.status === "expired" || (turn.status === "error" && turn.retry))) ||
-      (turn.status === "done" && (offset === turn.result.nextOffset || offset === turn.offset - turn.result.pageSize));
-    if (allowed && Number.isInteger(offset) && offset >= 0 && offset < 10000)
+    if (!turn || turn.status === "searching" || turn.status === "skipped" || turn.status === "error" && !turn.retry) return;
+    if (Number.isInteger(offset) && offset >= 0 && offset < 10000)
       void search(turn.question,turn.intent,offset,turn.ebayOnly);
   }
   return {turn,submit,clear,readPage,needsContext};
-}
-
-export function GradedListingTurn({turn,onPage,onClose,needsContext,marketplacePicker,broadMarketResults,onFindPrinting}:{onFindPrinting?:()=>void;turn:Turn;marketplacePicker?:ReactNode;broadMarketResults?:ReactNode;needsContext:boolean;onPage:(offset:number)=>void;onClose:()=>void}) {
-  const {intent} = turn;
-  const price = usd.format(intent.priceMinor / 100);
-  return <section className={styles.inventory} aria-label="Graded seller listings">
-    <div className={styles.inventoryInner}>
-      <p className={styles.buyer}>{turn.question}</p>
-      <h2>{language(intent)} PSA {intent.grade} · {intent.comparison === "lt" ? "under "+price : price+" or less"}</h2>
-      {!turn.ebayOnly && broadMarketResults}
-      {!turn.ebayOnly && marketplacePicker}
-      {turn.status === "searching" && <p role="status">Checking current eBay US listings…</p>}
-      {turn.status === "skipped" && <p role="status">{turn.message}</p>}
-      {turn.status === "error" && <p role="alert">{turn.message}</p>}
-      {turn.status === "expired" && <p role="status">These listings have expired. Search again for current prices.</p>}
-      {turn.status === "done" && <>
-        <p role="status">{turn.result.offers.length ? turn.result.offers.length + (turn.result.offers.length === 1 ? " match" : " matches") : "No matches"} among {turn.result.checked} eligible eBay US listings checked.</p>
-        <p>Page {turn.offset / turn.result.pageSize + 1} · Up to {turn.result.pageSize} listings checked at a time. Prices exclude shipping and tax. Language and grade come from the seller.</p>
-        <ul className={styles.gradedOfferGrid}>{turn.result.offers.map(o => <li key={turn.result.observedAt+o.url}><EbayOfferDetails offer={o} featured onFindPrinting={turn.ebayOnly ? undefined : onFindPrinting} matchReason={`Seller listing reports ${language(intent)}, PSA ${intent.grade} and a single-card USD ask within your budget. Check the exact printing.`}/></li>)}</ul>
-        <small>Checked <time dateTime={turn.result.observedAt}>{new Date(turn.result.observedAt).toLocaleTimeString()}</time></small>
-        <nav aria-label="Listing pages" className={styles.inventoryPages}>
-          {turn.offset > 0 && <button className={styles.tool} onClick={()=>onPage(turn.offset-turn.result.pageSize)}>Previous page</button>}
-          {turn.result.nextOffset !== null && <button className={styles.tool} onClick={()=>onPage(turn.result.nextOffset!)}>Check next {turn.result.pageSize}</button>}
-        </nav>
-        {turn.result.pageStatus === "end" && <small>End of the results returned by eBay US for this search.</small>}
-        {turn.result.pageStatus === "limit" && <small>eBay’s search limit has been reached.</small>}
-        {turn.result.pageStatus === "unknown" && <small>eBay did not confirm whether more listings are available.</small>}
-      </>}
-      {(turn.status === "expired" || (turn.status === "error" && turn.retry)) && <button className={styles.tool} onClick={()=>onPage(turn.offset)}>Search again</button>}
-      {needsContext && <p role="status">To refine these listings, enter a grade, a language or a USD price limit. Choose Back to conversation to ask about a specific card or quote.</p>}
-      <button className={styles.tool} onClick={onClose}>{turn.status === "searching" ? "Cancel search" : "Back to conversation"}</button>
-    </div>
-  </section>;
 }

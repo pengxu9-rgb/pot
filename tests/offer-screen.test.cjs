@@ -15,8 +15,8 @@ const FIRST = /^Shopify offer, \$1,329\.99/, SECOND = /^Shopify offer, \$1,495\.
 const SHOPS = () => [shopifyProduct({title: "Umbreon VMAX 215/203 Evolving Skies Alt Art PSA 9", amount: 132999, shop: "1"}),
   shopifyProduct({title: "Umbreon VMAX (Alternate Art Secret) 215/203 PSA 9 MINT", amount: 149500, shop: "2"})];
 // A shop whose Shopify answers can be changed on the way: `refuse(payload)` gives an error code, or nothing.
-function shop({products = SHOPS(), slow = 0} = {}) {
-  const base = scenes.offers(), backend = createBackend({catalog: scenes.catalog(), offers: {...base, shopify: () => products}}), answer = backend.fetch;
+function shop({products = SHOPS(), slow = 0, offers = {}} = {}) {
+  const base = scenes.offers(), backend = createBackend({catalog: scenes.catalog(), offers: {...base, shopify: () => products, ...offers}}), answer = backend.fetch;
   const at = {products, refuse: () => null, reads: 0};
   backend.fetch = async (url, init) => {
     const route = String(url).split("/pokemon-collector/")[1], payload = init?.body ? JSON.parse(init.body) : {};
@@ -207,24 +207,22 @@ async function toggle(page, kind, label) {
   if (!labels().length) await page.tap(new RegExp("^" + kind));
   labels()[0].children.find(x => x?.type === "input").props.onChange({target: {}}); await page.settle(20);
 }
-test("an offer whose newer price is over the search's own limit stays open, and says what changed", async () => {
-  const at = shop(), {page, backend} = at, answer = backend.fetch;
-  // The journey's catalog doesn't read a language in front of the name, as the real one does.
-  backend.fetch = (url, init) => answer(url, /catalog\/search$/.test(String(url)) ? {...init, body: init.body.replace('"en ', '"')} : init);
+test("an offer whose newer price is over the search's own limit stays open, and stays in the list, marked", async () => {
+  const products = SHOPS(); products[0].title = products[0].variants[0].title = "English Pokémon Umbreon VMAX 215/203 Evolving Skies Alt Art PSA 9";
+  const at = shop({products, offers: {graded: () => [products[0]]}}), {page, backend} = at, answer = backend.fetch, umbreon = scenes.catalog().record("en:SWSH7:215/203:holo").card;
+  // Which card each listing is: this journey's catalog doesn't read titles (results-are-cards.test.cjs does).
+  backend.fetch = async (url, init) => { const {listings} = init?.body ? JSON.parse(init.body) : {};
+    return listings ? Response.json({schema: "pot.listing-cards.v1", cards: listings.map(title => /215\/203/.test(title) ? umbreon : null), unread: []}) : answer(url, init); };
   try {
-    // A search for a grade and a price first, the printing after it: such a search lists only what fits it.
+    // A search for a grade and a price, then the card: the limit marks the card's offers and hides none (2026-12-25).
     await page.settle(); await page.say("English PSA 9 under $1400"); await page.settle(40);
-    const name = () => page.find(n => n.type === "input" && /Card name or set/.test(n.props["aria-label"] || "")).at(-1);
-    if (!name()) await page.tap(/Find a printing|Find printing/, {index: 0});
-    name().props.onChange({target: {value: "Umbreon VMAX"}}); await page.settle(20); await page.tap("Find printings", {index: 0}); await page.settle(40);
-    const picks = page.buttons(/Compare buying options →/).filter(b => !b.props.disabled);
-    (picks.find(b => /215\/203/.test(words(b))) || picks.at(-1)).props.onClick({preventDefault() {}, stopPropagation() {}}); await page.settle(60);
-    if (page.buttons(/additional/).length) await page.tap(/additional/);
+    await page.tap(/Umbreon.*1 offer/); await page.settle(60);
+    assert.equal(shopify(page).length, 2); assert.match(page.hub, /\$1,495\.00.*Over budget/); assert.doesNotMatch(page.hub, /Over budget.*\$1,495\.00/, "the other one is within it");
     await page.tap(FIRST); at.products[0].variants[0].price.amount = 145000;
     await page.tap("Ask Buy&Ship to buy it"); await page.settle(60);
     assert.match(page.hub, /How you buy/); assert.match(page.hub, /\$1,450\.00/); assert.doesNotMatch(page.hub, /\$1,329\.99/);
-    assert.match(page.hub, /isn’t in your current filters/);
-    await page.tap("All offers"); assert.equal(rows(page).filter(label => /1,450|1,329/.test(label)).length, 0, "the list still holds only what fits");
+    assert.doesNotMatch(page.hub, /isn’t in your current filters/);
+    await page.tap("All offers"); assert.match(page.hub, /\$1,450\.00.*Over budget.*\$1,495\.00.*Over budget/); assert.equal(rows(page).filter(label => /1,329/.test(label)).length, 0);
   } finally { page.close(); }
 });
 test("an offer outside the filters stays open; its row does not come back to the list", t => {

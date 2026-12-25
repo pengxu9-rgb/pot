@@ -2,12 +2,13 @@
 import {useEffect,useRef,useState,type ReactNode} from "react";
 import {ArrowUp, Columns2, Square} from "lucide-react";
 import ShopperShell,{ShopperWelcome,shopperStyles,type ShopperView} from "./ShopperShell";
-import {GradedListingTurn,useGradedListingSearch} from "./GradedListingSearch";
+import {useGradedListingSearch} from "./GradedListingSearch";
+import ProductResults from "./ProductResults";
 import ShopperResearch from "./ShopperResearch";
 import SellerPrintingPicker from "./SellerPrintingPicker";
-import ShopifyGradedListings from "./ShopifyGradedListings";
 import type {Card} from "@/lib/pokemon/types";
 import type {GradedIntent} from "./GradedListingSearch";
+import type {Listing} from "./useListingProducts";
 import ShopperOrders from "./ShopperOrders";
 import OrderTimeline from "./OrderTimeline";
 import {PartnerRequestBanner} from "./PartnerHandoff";
@@ -20,12 +21,14 @@ const { requestedGrade } = require("@/lib/pokemon/shopperOfferFilters.cjs");
 
 type Agent=ReturnType<typeof useMobileAgent>;
 export type ListingFilters={
-  marketSources?:string[];printingEbayOffers?:(card:Card,grade:string,referenceArtwork?:ReactNode,comparisonSlot?:HTMLElement|null,onListings?:(results:import("./EbayInvitePanel").EbayListings|null)=>void)=>ReactNode;allowsGrade?:(grade:string)=>boolean;controls:ReactNode; matches:(offer:Offer)=>boolean; customized:boolean; customGrade:boolean; researchGrade?:string; showAll?:()=>void; selectPsaGrade:(grade:string)=>boolean; showFee:boolean; showShopify:boolean; allowsEbayGrade?:(grade:string)=>boolean;
+  marketSources?:string[];printingEbayOffers?:(card:Card,grade:string,referenceArtwork?:ReactNode,comparisonSlot?:HTMLElement|null,onListings?:(results:import("./EbayInvitePanel").EbayListings|null)=>void,othersShown?:boolean)=>ReactNode;allowsGrade?:(grade:string)=>boolean;controls:ReactNode; matches:(offer:Offer)=>boolean; customized:boolean; customGrade:boolean; researchGrade?:string; showAll?:()=>void; selectPsaGrade:(grade:string)=>boolean; showFee:boolean; showShopify:boolean; allowsEbayGrade?:(grade:string)=>boolean;
 };
 export type WorkspaceProps={
-  onMarketResearch:(card:Card,intent?:GradedIntent)=>void;listingFilters?:ListingFilters; offerCount?:number;
+  onMarketResearch:(card:Card,intent?:GradedIntent,seen?:Listing[])=>void;listingFilters?:ListingFilters; offerCount?:number;
   // A Back that only closes a sheet or an offer (backSteps.cjs): the page under it stays the one it was.
   ownBack?:(event:Event)=>boolean;
+  // How to close the seller's listing open in the results, or null: the browser's Back does it.
+  onListing?:(close:(()=>void)|null)=>void;
   agent:Agent; cardHub?:boolean; watchlist?:ReactNode; conversation:ReactNode; dialog:ReactNode; resume:ReactNode;
   input:string; onInput:(text:string)=>void; onSubmit:(text:string)=>void; onStop:()=>void;
   busy:boolean; canAct:boolean; soldEnabled:boolean; canFindSellers:boolean; orderPartition:string|null; ebaySearch:boolean; ebayStandalonePage?:boolean;
@@ -33,11 +36,10 @@ export type WorkspaceProps={
 
 const { viewFromHash } = require("@/lib/pokemon/shopperSections.cjs") as {viewFromHash:(hash:string,cardHub:boolean)=>ShopperView};
 
-export default function PrivateWorkspace({ownBack,onMarketResearch,listingFilters,offerCount,agent:a,cardHub=false,watchlist,conversation,dialog,resume,input,onInput,onSubmit,onStop,busy,canAct,soldEnabled,canFindSellers,orderPartition,ebaySearch,ebayStandalonePage=true}:WorkspaceProps) {
+export default function PrivateWorkspace({ownBack,onListing,onMarketResearch,listingFilters,offerCount,agent:a,cardHub=false,watchlist,conversation,dialog,resume,input,onInput,onSubmit,onStop,busy,canAct,soldEnabled,canFindSellers,orderPartition,ebaySearch,ebayStandalonePage=true}:WorkspaceProps) {
   const [view,setView]=useState<ShopperView>("chat"), [visitedResearch,setVisitedResearch]=useState(false);
   const labels:Record<string,string>={snkrdunk:"SNKRDUNK",mercari:"Mercari",shopify:"Shopify stores",ebay:"eBay US",ebay_us:"eBay US"};
   const markets=listingFilters?.marketSources?.map(id=>labels[id]||id) || [];
-  const [printingSeed,setPrintingSeed]=useState<{query:string;scope:string}|null>(null);
   const textarea=useRef<HTMLTextAreaElement>(null);
   const {turn,submit:submitGraded,clear:clearGraded,readPage,needsContext} = useGradedListingSearch(ebaySearch,listingFilters?.allowsEbayGrade);
   const previousThread=useRef(a.thread?.id);
@@ -46,8 +48,8 @@ export default function PrivateWorkspace({ownBack,onMarketResearch,listingFilter
   useEffect(() => {
     if(previousThread.current===a.thread?.id)return;
     // The first offer check can create the shopper’s first saved chat. Keep the
-    // graded search beneath that comparison, but clear it when changing chats.
-    const ownComparison=!previousThread.current && !!a.thread?.id && a.sheet==="compare" &&
+    // graded search beneath that comparison, also when Back closed it before the check answered, but clear it when changing chats.
+    const ownComparison=!previousThread.current && !!a.thread?.id && (a.sheet==="compare" || a.sheet===null) &&
       !!turn && acquiringComparisonChat.current===turn.intent && a.gradedOfferSearch?.intent===turn.intent;
     previousThread.current=a.thread?.id;
     acquiringComparisonChat.current=null;
@@ -89,12 +91,12 @@ export default function PrivateWorkspace({ownBack,onMarketResearch,listingFilter
     a.flow.setCountry("US");a.flow.setRegion("CA");
     void a.searchCatalog(query);
   }
-  const broadScope=turn ? JSON.stringify([turn.intent.language,turn.intent.grader,turn.intent.grade,turn.intent.currency,turn.intent.priceMinor,turn.intent.comparison]) : "";
-  const marketPicker=(intent?:GradedIntent)=>{
-    const sources=!intent && listingFilters?.printingEbayOffers ? [...markets,cardHub?"eBay US":"eBay US (on request)"] : markets;
-    return canFindSellers && sources.length>0 && (!intent || listingFilters?.allowsGrade?.(intent.grade)!==false) &&
-    <SellerPrintingPicker key={intent?.language||"all"} language={intent?.language} seed={intent && printingSeed?.scope===broadScope?printingSeed:undefined} sources={sources} ready={canAct} activeCard={a.card}
-      onChoose={card=>{acquiringComparisonChat.current=intent||null;onMarketResearch(card,intent);}}/>;
+  // Results are cards from every shop; opening one compares all its offers here (product decision, 2026-12-25).
+  const openProduct=(card:Card,intent:GradedIntent,offers:Listing[])=>{acquiringComparisonChat.current=intent;onMarketResearch(card,intent,offers);};
+  const marketPicker=()=>{
+    const sources=listingFilters?.printingEbayOffers ? [...markets,cardHub?"eBay US":"eBay US (on request)"] : markets;
+    return canFindSellers && sources.length>0 &&
+    <SellerPrintingPicker sources={sources} ready={canAct} activeCard={a.card} onChoose={card=>onMarketResearch(card)}/>;
   };
   function sendMessage(text: string) {
     const question = text.trim();
@@ -131,9 +133,8 @@ export default function PrivateWorkspace({ownBack,onMarketResearch,listingFilter
           { label: "Japanese PSA 10s under $300", run: () => sendMessage("Japanese PSA 10s under $300") },
         ]} disabled={!canAct}>
         {composer}
-      </ShopperWelcome>:<>{turn ? <GradedListingTurn onFindPrinting={markets.length && listingFilters?.allowsGrade?.(turn.intent.grade)!==false ? ()=>setPrintingSeed({query:"",scope:broadScope}) : undefined} broadMarketResults={listingFilters?.marketSources?.includes("shopify") && listingFilters?.allowsGrade?.(turn.intent.grade)!==false ?
-          <ShopifyGradedListings key={broadScope} intent={turn.intent} onFindPrinting={query=>setPrintingSeed({query,scope:broadScope})}/> : undefined}
-          marketplacePicker={marketPicker(turn.intent)} turn={turn} needsContext={needsContext} onPage={readPage} onClose={clearGraded}/> : conversation}<footer className={s.dock}>
+      </ShopperWelcome>:<>{turn ? <ProductResults turn={turn} ready={canAct&&canFindSellers} waiting={canFindSellers&&!canAct} needsContext={needsContext} onPage={readPage} onClose={clearGraded} onCard={openProduct} onListing={onListing}
+          storesEnabled={!!listingFilters?.marketSources?.includes("shopify") && listingFilters?.allowsGrade?.(turn.intent.grade)!==false}/> : conversation}<footer className={s.dock}>
         {busy&&a.pending!=="history"&&<button type="button" className={s.tool} onClick={onStop}><Square size={13}/> Stop this check</button>}
         {!turn && a.card && <p className={s.context}>{[a.card.name, a.card.set_code, a.card.collector_number].filter(Boolean).join(" · ")}</p>}
         {composer}
@@ -142,7 +143,7 @@ export default function PrivateWorkspace({ownBack,onMarketResearch,listingFilter
         {!turn&&canFindSellers&&<button disabled={busy} onClick={()=>a.card?a.setSheet("compare"):navigate("offers")}><Columns2 size={15}/> Compare buying options</button>}
         {/* The protected eBay page expects document navigation. */}
         {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
-        {ebaySearch&&ebayStandalonePage&&<a href="/creator/pokemon-collector/ebay">Search eBay US ↗</a>}
+        {ebaySearch&&ebayStandalonePage&&!cardHub&&<a href="/creator/pokemon-collector/ebay">Search eBay US ↗</a>}
       </div>}
     </section>}
     {visitedResearch&&<div hidden={view!=="explorer"&&view!=="compare"} key={a.thread?.id||"new"}>

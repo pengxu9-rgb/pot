@@ -255,4 +255,4 @@ function mergeResearch(base,shopify,cardId,{requestedSources=[],primaryPending=f
  return result;
 }
 const currencyForView=(value,currencies)=>value==='all'||currencies.includes(value)?value:'all';
-module.exports={REFUSALS,LINK_REFUSALS,SOURCE,TTL,MAX_OFFERS,publicUrl,merchantCheckoutUrl,variantId,productId,merchantId,shopifyRequest,normalizeCatalog,validateShopifyEvidence,mergeResearch,claimsFromTitle,gradeClaim,currencyForView,nonCardMerchandise};
+module.exports={REFUSALS,LINK_REFUSALS,SOURCE,TTL,MAX_OFFERS,publicUrl,merchantCheckoutUrl,variantId,productId,merchantId,shopifyRequest,normalizeCatalog,validateShopifyEvidence,mergeResearch,claimsFromTitle,titleIdentity:identity,gradeClaim,currencyForView,nonCardMerchandise};

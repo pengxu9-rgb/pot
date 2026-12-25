@@ -28,11 +28,13 @@ function nameTable(records) {
     `${start}${escape(name)}${FORMS.some(([, japanese]) => japanese === name) ? "" : `(?!${kana})`}` : `(?<![a-z\\d])${escape(name)}(?:'s)?(?![a-z\\d])`).join("|"), "gu");
   const known = new Map();
   // Who a text names, and the text without them.
-  const read = text => {
+  // keep: false for a seller's title: eBay's are never stored, not in this process either.
+  const read = (text, keep = true) => {
     const own = plain(text).replace(/^m (?=[a-z])/u, "mega "); // "M Charizard EX", as XY cards print it
     if (known.has(own)) return known.get(own);
     const who = [], rest = own.replace(pattern, name => { const one = byName.get(name) || byName.get(name.slice(0, -2)); if (!who.includes(one)) who.push(one); return " "; });
     const value = {who, rest: rest.split(/\s+/u).filter(word => /[\p{L}\p{N}]/u.test(word))};
+    if (!keep) return value;
     if (known.size > 5000) known.clear();
     known.set(own, value); return value;
   };
@@ -219,4 +221,4 @@ function carriesAll(query, value, records) {
     return miss?.cost === 0 && words.finish.every(f => f.test(card.variant));
   });
 }
-module.exports = {findPrintings, carriesAll, plainQuestion, oneSlip};
+module.exports = {names, numberWords, FORMS, findPrintings, carriesAll, plainQuestion, oneSlip};

@@ -63,8 +63,8 @@ function workspace(t, {hash, cardHub}) {
   const sheets = [], window = {location: {hash}, addEventListener() {}, removeEventListener() {}};
   const agent = {ready: true, sheet: null, thread: null, messages: [], bookmarks: [], cards: [], flow: {grade: "10"}, setSheet: sheet => sheets.push(sheet)};
   const h = mount("PrivateWorkspace.tsx", {agent, cardHub, watchlist: React.createElement(Marker), input: "", onInput() {}, onSubmit() {}, canAct: true, canFindSellers: true},
-    {"./ShopperShell": {__esModule: true, default: Shell, ShopperWelcome: Empty, shopperStyles: {}}, "./GradedListingSearch": {GradedListingTurn: Empty, useGradedListingSearch: () => ({turn: null, clear() {}})},
-      "./ShopperResearch": mod, "./SellerPrintingPicker": mod, "./ShopifyGradedListings": mod, "./ShopperOrders": mod, "./OrderTimeline": mod, "./PartnerHandoff": {PartnerRequestBanner: Empty}},
+    {"./ShopperShell": {__esModule: true, default: Shell, ShopperWelcome: Empty, shopperStyles: {}}, "./ProductResults": mod, "./GradedListingSearch": {useGradedListingSearch: () => ({turn: null, clear() {}})},
+      "./ShopperResearch": mod, "./SellerPrintingPicker": mod, "./ShopperOrders": mod, "./OrderTimeline": mod, "./PartnerHandoff": {PartnerRequestBanner: Empty}},
     {window});
   t.after(() => h.dispose());
   const shellProps = () => h.find(n => n.type === Shell)[0].props;

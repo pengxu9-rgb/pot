@@ -1,5 +1,5 @@
 "use client";
-import {useEffect,useRef,useState} from "react";
+import {useEffect,useRef,useState,type ReactNode} from "react";
 import {pokemonApi} from "../../pokemonClient";
 import s from "./Live.module.css";
 
@@ -28,8 +28,8 @@ async function fetchReference(id:string, identity:string, signal:AbortSignal) {
   return data.reference;
 }
 
-export default function ReferenceArtwork({id,identity,name,referenceReads,thumbnail=false,compactCaption=false}:{
-  id:string;identity:string;name:string;referenceReads?:Map<string,ReferenceRead>;thumbnail?:boolean;compactCaption?:boolean;
+export default function ReferenceArtwork({id,identity,name,referenceReads,thumbnail=false,compactCaption=false,fallback}:{
+  id:string;identity:string;name:string;referenceReads?:Map<string,ReferenceRead>;thumbnail?:boolean;compactCaption?:boolean;fallback?:ReactNode;
 }) {
   const tile=useRef<HTMLDivElement>(null);
   const [attempt,setAttempt]=useState(0);
@@ -80,6 +80,7 @@ export default function ReferenceArtwork({id,identity,name,referenceReads,thumbn
   const credit = result && !failed && <small className={s.imageCredit}>{result.provider === "Scrydex"
     ? <><a href={result.source_url} target="_blank" rel="noopener noreferrer">Scrydex reference</a> · Card artwork © Pokémon.</>
     : result.provider + " reference"}</small>;
+  if (fallback && (failed || result===null)) return fallback;
   return <div ref={tile} data-reference-artwork className={thumbnail?s.thumbnailReference:undefined}>
     <div className={thumbnail ? `${s.scan} ${s.thumbnail}` : compactCaption ? `${s.scan} ${s.compactScan}` : s.scan}>{result && !failed ? <img src={"data:image/webp;base64,"+result.thumbnail}
       alt={name+" · reference art"} onError={()=>{

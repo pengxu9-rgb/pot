@@ -5,6 +5,7 @@ import {
   useEffect,
   useRef,
   useState,
+  type ReactNode,
 } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -180,6 +181,7 @@ function Scan({
   thumbnail = false,
   compactCaption = false,
   peerDetails,
+  fallback,
 }: {
   card: Card & { media_availability?: MediaAvailability };
   media: MediaEvidence | null;
@@ -188,6 +190,7 @@ function Scan({
   thumbnail?: boolean;
   compactCaption?: boolean;
   peerDetails?: Detail[];
+  fallback?: ReactNode;
 }) {
   const query = new URLSearchParams({
     card_id: card.card_id,
@@ -222,6 +225,7 @@ function Scan({
   const gif = sourceReference && media?.source_animation?.schema === "pokemon.source-GIF-animation.v1" ? media.source_animation : undefined;
   const currentDetails = useContext(CurrentDetails);
   const caption = referenceCaption(media, card, peerDetails ?? currentDetails?.cards ?? []);
+  if (fallback && state.status !== "recorded") return fallback;
   return (
     <>
     <div className={thumbnail ? `${s.scan} ${s.thumbnail}` : compactCaption ? `${s.scan} ${s.compactScan}` : s.scan}>
@@ -315,19 +319,20 @@ function TitleReviewNote({ card }: { card: Card }) {
   );
 }
 // The mobile surface uses the same admitted image evidence and delivery path.
-export function CatalogArtwork({ card, lookupReference = true, thumbnail = false, compactCaption = false }: { card: Card; lookupReference?: boolean; thumbnail?: boolean; compactCaption?: boolean }) {
+// fallback: shown wherever there is no picture of the card to show (a seller's photo, say) instead of the reason.
+export function CatalogArtwork({ card, lookupReference = true, thumbnail = false, compactCaption = false, fallback }: { card: Card; lookupReference?: boolean; thumbnail?: boolean; compactCaption?: boolean; fallback?: ReactNode }) {
   const state = useContext(CurrentDetails);
   const read = state?.reads.get(card.card_id);
-  if (!state?.requested.has(card.card_id)) return <div>Image unavailable</div>;
+  if (!state?.requested.has(card.card_id)) return fallback ?? <div>Image unavailable</div>;
   if (!read) return <div role="status">Loading card artwork…</div>;
-  if ("error" in read) return thumbnail ? <div>Image unavailable</div> : <ArtworkReadFailure retry={() => state.retry(card.card_id)} />;
+  if ("error" in read) return fallback ? fallback : thumbnail ? <div>Image unavailable</div> : <ArtworkReadFailure retry={() => state.retry(card.card_id)} />;
   const detail = read.detail;
   if (lookupReference && detail.reference_lookup_available && detail.primary_image?.status === "missing" &&
       !detail.media_evidence && !detail.source_scan_hold && !detail.card.variant_dimension_hold)
     return <ReferenceArtwork key={card.card_id+detail.primary_image.identity_sha256} id={card.card_id}
-      identity={detail.primary_image.identity_sha256} name={detail.card.name} referenceReads={state.referenceReads} thumbnail={thumbnail} compactCaption={compactCaption}/>;
+      identity={detail.primary_image.identity_sha256} name={detail.card.name} referenceReads={state.referenceReads} thumbnail={thumbnail} compactCaption={compactCaption} fallback={fallback}/>;
   return <Scan card={detail.card} media={detail.media_evidence} numberHeld={detail.source_scan_hold || !!detail.card.variant_dimension_hold}
-    peerDetails={state.cards} thumbnail={thumbnail} compactCaption={compactCaption} />;
+    peerDetails={state.cards} thumbnail={thumbnail} compactCaption={compactCaption} fallback={fallback} />;
 }
 function Tile({
   card,

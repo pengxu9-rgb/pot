@@ -1,0 +1,49 @@
+/* Results are products: one tile a card, whichever shops sell it. Mobile first: two across, then as many as fit. */
+.results{flex:1;min-height:0;overflow:auto;padding:20px 16px;color:var(--pot-text)}
+.inner{max-width:1040px;margin:0 auto;display:flex;flex-direction:column;gap:12px;line-height:1.5}
+.inner p{margin:0}
+.asked{align-self:flex-end;max-width:90%;padding:8px 14px;border-radius:12px;background:var(--pot-hover);overflow-wrap:anywhere}
+.head h2{margin:8px 0 2px;font-size:clamp(20px,3vw,24px);font-weight:600;letter-spacing:-.01em}
+.head p,.fine{color:var(--pot-muted);font-size:14px}
+.note{padding:10px 14px;border:1px solid var(--pot-line);border-radius:12px;font-size:14px}
+.note button{min-height:32px;padding:0 6px;border:0;background:none;color:var(--pot-accent);font:inherit;font-weight:600;cursor:pointer}
+.grid{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+@media(min-width:640px){.grid{grid-template-columns:repeat(auto-fill,minmax(178px,1fr));gap:16px}}
+.tile{position:relative;min-width:0;display:flex;flex-direction:column;border:1px solid var(--pot-line);border-radius:var(--pot-radius);background:var(--pot-panel);overflow:hidden}
+.tile:hover{border-color:var(--pot-outline)}
+.art{min-height:190px;padding:14px 10px 6px;display:grid;place-items:center;color:var(--pot-muted);font-size:12px;text-align:center}
+.art>div:first-child{width:min(100%,122px);aspect-ratio:734/1024;align-content:center}
+.art img{display:block;max-width:100%;max-height:190px;object-fit:contain;border-radius:6px}
+/* The picture's own controls (a retry, a credit) stay usable above the tile's button. */
+.art button,.art a{position:relative;z-index:1;color:var(--pot-accent)}
+.open{flex:1;display:flex;flex-direction:column;align-items:flex-start;gap:3px;padding:8px 12px 14px;border:0;background:none;color:inherit;font:inherit;text-align:left;cursor:pointer}
+.open::after{content:"";position:absolute;inset:0;border-radius:inherit}
+.open:focus-visible{outline:0}
+.open:focus-visible::after{outline:2px solid var(--pot-focus);outline-offset:-2px}
+.open[aria-disabled=true]{cursor:default;opacity:.6}
+.open strong{font-size:15px;font-weight:600;line-height:1.3;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.facts{font-size:12.5px;color:var(--pot-muted);line-height:1.35;overflow-wrap:anywhere}
+.price{margin-top:auto;padding-top:6px;font:600 18px/1.2 var(--pot-mono)}
+.price small{font:500 12.5px/1.2 Inter,sans-serif;color:var(--pot-muted)}
+.sellerPhoto{margin:0;display:grid;gap:4px;justify-items:center;font-size:11px}
+.sellerPhoto img{max-height:170px}
+.noPhoto{color:var(--pot-muted);font-size:13px}
+.actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:4px}
+.actions button,.back{min-height:44px;padding:0 16px;border:1px solid var(--pot-line);border-radius:12px;background:transparent;color:var(--pot-text);font:inherit;font-size:14px;font-weight:500;cursor:pointer}
+.actions button:disabled{opacity:.5;cursor:default}
+.back{align-self:flex-start;display:inline-flex;align-items:center;gap:8px;padding:0 14px 0 10px}
+.listing{display:flex;flex-direction:column;gap:16px}
+.listingBody{display:grid;gap:20px}
+@media(min-width:760px){.listingBody{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}}
+.photos{min-height:220px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;border-radius:var(--pot-radius);background:var(--pot-panel);padding:14px}
+.photos img{max-width:100%;border-radius:8px}
+.listingFacts{display:flex;flex-direction:column;gap:12px}
+.listingFacts h3{margin:0;font-size:20px;line-height:1.35;font-weight:600;overflow-wrap:anywhere}
+.bigPrice{font:600 30px/1.1 var(--pot-mono);color:var(--pot-accent)}
+.check{color:var(--pot-warning)}
+.buy{min-height:48px;display:flex;align-items:center;justify-content:center;gap:8px;border-radius:12px;background:var(--pot-accent);color:var(--pot-ink);font-size:15px;font-weight:600;text-decoration:none}
+.buy:hover{background:var(--pot-accent-hover)}
+.results :is(button,a):focus-visible{outline:2px solid var(--pot-focus);outline-offset:2px}
+/* Read aloud only: the heading shows it. */
+.heard{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.head h2:focus{outline:none}

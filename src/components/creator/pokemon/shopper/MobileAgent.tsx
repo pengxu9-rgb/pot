@@ -1,5 +1,6 @@
 "use client";
 import {useEffect,useLayoutEffect,useRef,useState,type ComponentType} from "react";
+import {flushSync} from "react-dom";
 import type {WorkspaceProps, ListingFilters} from "./PrivateWorkspace";
 import Link from "next/link";
 import {ArrowUp,ArrowUpRight,ArrowRight,Bookmark,BookmarkCheck,Check,ChevronDown,Clock3,Columns2,Heart,MessageCircle,Plus,RefreshCw,Search,Settings2,ShieldCheck,Sparkles,X,Square} from "lucide-react";
@@ -40,6 +41,8 @@ const {sourceReadAllowed}=require("@/lib/pokemon/sourceReadiness.cjs");
 const {hubQuotable:hubQuotableOffer,hubHasQuotableOffer}=require("@/lib/pokemon/cardHubOffers.cjs");
 const {requestedGrade}=require("@/lib/pokemon/shopperOfferFilters.cjs");
 const {ebayHubOffers}=require("@/lib/pokemon/ebayHubOffers.cjs");
+const {seenHubOffers,withSeen,ebayEnds,stillShown}=require("@/lib/pokemon/seenHubOffers.cjs");
+import type {Listing} from "./useListingProducts";
 import type {EbayListings} from "./EbayInvitePanel";
 const {englishName}=require("@/lib/pokemon/englishName.cjs");
 const {comparisonRecords,canChooseComparison}=require("@/lib/pokemon/comparisonRecords.cjs");
@@ -66,18 +69,37 @@ export default function MobileAgent({Workspace,listingFilters,marketReadPreview=
   const changedMarkets=!!currentMarketCheck && (requestedChannels.length!==selectedSources.length || selectedSources.some(id=>!requestedChannels.includes(id)));
   const canReadShopify=selectedSources.includes("shopify");
   const combined:Research|null=shopifyEnabled?mergeResearch(a.flow.research,a.shopify.research,a.card?.card_id,{requestedSources:requestedChannels.filter(id=>id!=="shopify"),primaryPending:!!a.flow.pending,primaryError:a.flow.error,primaryNotStarted:a.flow.researchNotStarted,shopifyPending:a.shopify.pending,shopifyError:a.shopify.error}):a.flow.research;
-  // The card hub lists the eBay US listings it read for this printing as rows of their own (Peng, 2026-12-09).
+  // The search the open card was found with. In the hub its grade and price mark offers and hide none: a card's page
+  // lists every platform's offers for it.
+  const searched=a.gradedOfferSearch?.cardId===a.card?.card_id ? a.gradedOfferSearch?.intent : undefined;
+  // The offers behind the tile the shopper opened, there at once while the card's own check runs. In this page only, each
+  // eBay listing for the five minutes it may be shown, and gone when the page is left.
+  const [seen,setSeen]=useState<{cardId:string;offers:Listing[]}|null>(null);
+  useEffect(()=>{
+    if(!seen)return;
+    const until:number=ebayEnds(seen.offers),drop=()=>flushSync(()=>setSeen(null));
+    // A timer may fire a moment early: the listings go by it, not by the clock.
+    const go=(now:number)=>setSeen(current=>current===seen?{...seen,offers:stillShown(seen.offers,now)}:current),look=()=>{if(Date.now()>=until)go(Date.now());};
+    const timer=Number.isFinite(until)?window.setTimeout(()=>go(Math.max(Date.now(),until)),Math.max(0,until-Date.now())):0;
+    document.addEventListener("visibilitychange",look);window.addEventListener("pagehide",drop);
+    return()=>{window.clearTimeout(timer);document.removeEventListener("visibilitychange",look);window.removeEventListener("pagehide",drop);};
+  },[seen]);
+  const seenHere=cardHub&&searched&&seen?.cardId===a.card?.card_id?seen:null;
+  // The card hub lists the eBay US listings it read for this printing as rows of their own (2026-12-09), and before that
+  // the ones the shopper came from.
   const hubListsOffers=cardHub&&!!listingFilters&&a.sheet==="compare"&&!!a.card;
   const [ebayListings,setEbayListings]=useState<{cardId:string;results:EbayListings}|null>(null);
   // The same offers while the same listings are shown (kept by the listings read, not rebuilt on every render).
-  const ebayRows=useRef<{from:typeof ebayListings;card:Card|null;offers:Research["offers"]}>({from:null,card:null,offers:[]});
-  if(ebayRows.current.from!==ebayListings||ebayRows.current.card!==a.card)ebayRows.current={from:ebayListings,card:a.card,
-    offers:ebayListings&&ebayListings.cardId===a.card?.card_id?ebayHubOffers(ebayListings.results,a.card):[]};
+  const ebayRows=useRef<{from:typeof ebayListings;seen:typeof seen;card:Card|null;offers:Research["offers"]}>({from:null,seen:null,card:null,offers:[]});
+  if(ebayRows.current.from!==ebayListings||ebayRows.current.card!==a.card||ebayRows.current.seen!==seenHere)ebayRows.current={from:ebayListings,seen:seenHere,card:a.card,
+    offers:withSeen(ebayListings&&ebayListings.cardId===a.card?.card_id?ebayHubOffers(ebayListings.results,a.card):[],seenHubOffers(seenHere,a.card))};
   const ebayOffers=ebayRows.current.offers;
-  const filteredOffers=(hubListsOffers&&ebayOffers.length?[...(combined?.offers||[]),...ebayOffers]:combined?.offers||[]).filter(offer=>!listingFilters || listingFilters.matches(offer));
+  const filteredOffers=((hubListsOffers&&ebayOffers.length?withSeen(combined?.offers||[],ebayOffers):combined?.offers||[]) as Research["offers"]).filter(offer=>!listingFilters || listingFilters.matches(offer));
   // Offers the user's own filters hide: the hub says so instead of "no offers yet" (walkthrough 6, 2026-12-09).
   const filterHidden=listingFilters?.customized&&!filteredOffers.length?(combined?.offers.length||0)+(hubListsOffers?ebayOffers.length:0):0;
-  const scope=a.gradedOfferSearch?.cardId===a.card?.card_id ? a.gradedOfferSearch?.intent : undefined;
+  // The search's shop offers this card's own check didn't find again.
+  const carriedShopify=hubListsOffers?ebayOffers.filter(offer=>offer.source==="shopify"&&!combined?.offers.some(known=>known.offer_id===offer.offer_id)).length:0;
+  const scope=cardHub ? undefined : searched;
   const manualEbay=!scope && !!listingFilters?.printingEbayOffers;
   const [expandedScope,setExpandedScope]=useState<typeof a.gradedOfferSearch>(null);
   const showNeedsCheck=!!scope && expandedScope===a.gradedOfferSearch;
@@ -159,7 +181,7 @@ export default function MobileAgent({Workspace,listingFilters,marketReadPreview=
       if(a.shopify.hidden)return {text:"Return to this tab to check Shopify.",tone:"warn"};
       if(a.shopify.pending)return {text:"Checking…"};
       if(liveShopify)return {
-        text:count(returnedShopifyCount)+(visibleShopifyCount===returnedShopifyCount?"":` · ${visibleShopifyCount} shown`),
+        text:count(returnedShopifyCount)+(visibleShopifyCount===returnedShopifyCount?"":` · ${visibleShopifyCount} shown`)+(carriedShopify?` · ${carriedShopify} more from your search`:""),
         detail:`${returnedShopifyStores} ${returnedShopifyStores===1?"store":"stores"} reported${seconds}. Recheck the price before buying.`,
         tone:"ok",
       };
@@ -190,8 +212,11 @@ export default function MobileAgent({Workspace,listingFilters,marketReadPreview=
   useEffect(()=>{if(a.sheet)dialog.current?.showModal();else dialog.current?.close();},[a.sheet]);
   // The browser's Back closes an open offer, then the sheet, before it leaves the page (backSteps.cjs).
   const [offerOpen,setOfferOpen]=useState(false),closeOffer=useRef<(()=>void)|null>(null);
-  const layers=!a.sheet?0:a.sheet==="compare"&&offerOpen?2:1;
-  const stepTo=useRef<(layer:number)=>void>(()=>{});stepTo.current=layer=>{if(layer)closeOffer.current?.();else a.setSheet(null);};
+  // A seller's listing open in the search results is a step of its own (ProductResults.tsx), under any sheet.
+  const [listingOpen,setListingOpen]=useState(false),closeListing=useRef<(()=>void)|null>(null);
+  const onListing=useRef((close:(()=>void)|null)=>{closeListing.current=close;setListingOpen(!!close);}).current;
+  const layers=!a.sheet?listingOpen?1:0:a.sheet==="compare"&&offerOpen?2:1;
+  const stepTo=useRef<(layer:number)=>void>(()=>{});stepTo.current=layer=>{if(layer)closeOffer.current?.();else if(a.sheet)a.setSheet(null);else closeListing.current?.();};
   const backSteps=useRef<{update:(layers:number)=>void;listen:()=>()=>void;owns:(event:Event)=>boolean}|null>(null);
   const ownBack=useRef((event:Event)=>!!backSteps.current?.owns(event)).current;
   // In the commit itself: the address is read before a Back can land.
@@ -205,10 +230,14 @@ export default function MobileAgent({Workspace,listingFilters,marketReadPreview=
   const restoredEmpty=cardHub&&a.sheet==="compare"&&a.restoredResearchAnchor&&!!a.card&&!f.research?.offers.length&&!a.shopify.research&&!busy&&canMutate;
   useEffect(()=>{if(restoredEmpty&&a.card&&autoChecked.current!==a.card.card_id){autoChecked.current=a.card.card_id;void researchSellerListings(a.card);}},[restoredEmpty]);// eslint-disable-line react-hooks/exhaustive-deps
   function researchSellerListings(card:Card,urls?:string[]){
-    return a.researchCard(card,urls,scope?.grade ?? (requestedGrade(listingFilters,undefined)),undefined,a.gradedOfferSearch?.cardId===card.card_id?scope:undefined);
+    return a.researchCard(card,urls,searched?.grade ?? (requestedGrade(listingFilters,undefined)),undefined,a.gradedOfferSearch?.cardId===card.card_id?searched:undefined);
   }
-  function researchMarketCard(card:Card,intent?:GradedIntent){
-    if (intent && (card.language!==intent.language || listingFilters?.allowsGrade?.(intent.grade)===false)) return;
+  const typedAtSearch=useRef("null"); // the chat's limit when a card was opened from a search
+  function researchMarketCard(card:Card,intent?:GradedIntent,offers?:Listing[]){
+    // Filters set since the search may hide its offers; the card opens all the same and says so.
+    if(intent&&card.language!==intent.language)return;
+    setSeen(offers?.length?{cardId:card.card_id,offers}:null);
+    typedAtSearch.current=JSON.stringify(a.typedBudget??null);
     // Begin from the catalog printing. eBay titles/IDs and a previous seller URL
     // never become the identity or destination for a Buy&Ship selection.
     void a.researchCard(card,[],intent?.grade ?? (requestedGrade(listingFilters,undefined)),undefined,intent);
@@ -264,7 +293,11 @@ export default function MobileAgent({Workspace,listingFilters,marketReadPreview=
   // tightens; the order check holds both).
   const savedLimit=hasBudget(a.budget,a.budgetCurrency)?{minor:a.budget!,currency:a.budgetCurrency!}:null;
   const chatLimitShown=!!a.typedBudget&&!(savedLimit&&savedLimit.currency===a.typedBudget.currency&&savedLimit.minor<a.typedBudget.minor);
-  const hubBudget=chatLimitShown?a.typedBudget:savedLimit??a.typedBudget;
+  // The price limit of the search the card was opened from is the one the shopper has in mind, until they type another. A
+  // lower saved one tightens it, as it does the chat's.
+  const searchLimit=cardHub&&searched&&!(a.typedBudget&&JSON.stringify(a.typedBudget)!==typedAtSearch.current)?{minor:searched.priceMinor,currency:"USD"}:null;
+  const savedTighter=!!searchLimit&&savedLimit?.currency==="USD"&&savedLimit.minor<searchLimit.minor;
+  const hubBudget=searchLimit?savedTighter?savedLimit:searchLimit:chatLimitShown?a.typedBudget:savedLimit??a.typedBudget;
   const decisionReview=a.sheet==="compare"&&a.card&&!scope&&!listingFilters?.customized&&browsingBeta&&readOnlyOffers&&!ebayBrowseOnly&&a.ready&&!syntheticResearch&&<PrivateDecisionReview
             card={a.card} research={f.research} requestedSources={requestedChannels} clock={listingClock} grade={f.grade}
             budgetMinor={hubBudget?.minor??null} currency={hubBudget?.currency??null} destination={f.country} busy={busy}
@@ -361,12 +394,12 @@ export default function MobileAgent({Workspace,listingFilters,marketReadPreview=
           </section>}
           {hub&&<CardHub onOpenOffer={close=>{closeOffer.current=close;setOfferOpen(!!close);}} identity={null} offers={matchingOffers} known={combined?.offers} filterHidden={filterHidden} onShowAll={listingFilters?.showAll} research={f.research} cardId={a.card.card_id} clock={listingClock} certificateResults={f.certificateResults}
             requestedPsaGrade={requestedGrade(listingFilters,f.grade)} gradeLabel={listingFilters?.customGrade?listingFilters.researchGrade?`PSA ${listingFilters.researchGrade}`:"Your filter":f.grade?`PSA ${f.grade}`:"Any grade"}
-            shipToLabel={shipToLabel+(f.country==="US"&&f.region?" · "+f.region:"")} budget={hubBudget} budgetLabel={hubBudget?money(hubBudget.minor,hubBudget.currency)+(chatLimitShown?" · this chat"+(savedLimit&&savedLimit.currency!==a.typedBudget!.currency?" · saved "+money(savedLimit.minor,savedLimit.currency)+" also applies":""):a.typedBudget?" · saved, lower than this chat’s":""):"Not set"}
+            shipToLabel={shipToLabel+(f.country==="US"&&f.region?" · "+f.region:"")} budget={hubBudget} budgetLabel={searchLimit?money(hubBudget!.minor,"USD")+(savedTighter?" · saved, lower than this search’s":" · this search"):hubBudget?money(hubBudget.minor,hubBudget.currency)+(chatLimitShown?" · this chat"+(savedLimit&&savedLimit.currency!==a.typedBudget!.currency?" · saved "+money(savedLimit.minor,savedLimit.currency)+" also applies":""):a.typedBudget?" · saved, lower than this chat’s":""):"Not set"}
             watching={a.bookmarks.some(b=>b.card.card_id===a.card!.card_id)} watchPending={a.pending==="save"} watchIntent={a.watchIntent?.cardId===a.card!.card_id?(a.watchIntent.add?"add":"remove"):undefined} onWatch={canMutate?()=>void a.saveCard(a.card!):undefined} onEditTerms={()=>a.setSheet("preferences")}
             history={saleRead?(saleRead.reference||saleRead.pending||saleRead.error?saleHistory:<button type="button" className={s.secondary} onClick={()=>saleRead.onRead?.({history_grade:"Ungraded"})}>Check sold prices</button>):undefined}
             filters={listingFilters?.controls} marketChecks={channelStrip||undefined} summarySlot={manualEbay?setEbayComparisonSlot:undefined}
             savedOpen={reviewSaved} unchecked={sourcesNeedingReview.map(sourceName)}
-            notices={<>{busy&&<p role="status">Checking seller listings…</p>}{shopifyGap&&<div role="status" className={s.hubNotice}><p>Shopify’s offers aren’t in this list. {a.shopify.error||"The check didn’t finish."}</p><button type="button" className={s.secondary} disabled={!canMutate} onClick={readShopifyAgain}>Check Shopify again</button></div>}{shopifyEnabled&&canReadShopify&&!!liveShopify&&a.shopify.notice&&<p role="status">{a.shopify.notice}</p>}{hasSandboxOffer&&!quoteReady&&<div><p role="status">Choose where to ship before getting an exact price.</p>{quoteDestination}</div>}</>}
+            notices={<>{busy&&<p role="status">Checking seller listings…</p>}{shopifyGap&&<div role="status" className={s.hubNotice}><p>Shopify’s {matchingOffers.some(offer=>offer.source==="shopify")?"other ":""}offers aren’t in this list. {a.shopify.error||"The check didn’t finish."}</p><button type="button" className={s.secondary} disabled={!canMutate} onClick={readShopifyAgain}>Check Shopify again</button></div>}{shopifyEnabled&&canReadShopify&&!!liveShopify&&a.shopify.notice&&<p role="status">{a.shopify.notice}</p>}{hasSandboxOffer&&!quoteReady&&<div><p role="status">Choose where to ship before getting an exact price.</p>{quoteDestination}</div>}</>}
             quotable={hubQuotable} storeCheckout={shopifyBuyingEnabled}
             savedChoice={shopChoice||shopifyChoice?.error&&shopifyChoice.errorAction!=="select"?choiceView():undefined}
             onAskForwarder={shopifyBuyingEnabled&&canMutate&&a.thread?.id&&!a.shopify.hidden?offer=>void shopifyChoice.choose(offer):undefined}
@@ -388,7 +421,7 @@ export default function MobileAgent({Workspace,listingFilters,marketReadPreview=
                 onRetry={quoteReady?()=>void a.prepareHandoff(offer.offer_id,true):undefined} onWatch={canMutate?()=>void a.saveCard(a.card!):undefined}>
                 {sandboxReviewPanel(true)}</HubQuote>};
             }}
-            onOutside={(offer,platform,url)=>{try{recordOutside(window.sessionStorage,{offer,platform,url});}catch{/* Orders simply won't ask about this one. */}}}
+            onOutside={(offer,platform,url)=>{try{recordOutside(window.sessionStorage,{offer,platform,url,card:a.card});}catch{/* Orders simply won't ask about this one. */}}}
             onListed={list=>{const now=Date.now(),check=lastCheckFrom(list,a.card!.card_id,now);if(!check)return;try{writeCheck(window.localStorage,check,now);}catch{/* storage blocked: the Watchlist shows no last price */}}}/>}
           {a.sheet==="compare"&&!hub&&!(manualEbay&&!selectedSources.length)&&(f.research?<>{f.recheckRequired&&<div className={s.evidenceNotice} role="alert">Refresh listings before choosing. The price or availability may have changed.</div>}{!listingFilters&&hasSandboxOffer&&quoteDestination}<OfferEvidenceBoard renderDeliveryPreview={invitedCheckout && checkoutEnabled && previewDestination && (a.thread?.id || a.temporaryComparison) ?
               offer=><DeliveredPricePreview readPreview={a.readQuotePreview} offer={offer} cardId={a.card!.card_id} destination={previewDestination} conversationId={a.temporaryComparison?null:a.thread!.id}/> : undefined}
@@ -405,7 +438,7 @@ export default function MobileAgent({Workspace,listingFilters,marketReadPreview=
             {!hub&&(!f.research || !selectedSources.length)&&<div ref={setEbayComparisonSlot}/>}
             <div ref={ebaySection} tabIndex={-1}>{listingFilters?.printingEbayOffers?.(a.card,f.grade,<CatalogArtwork card={a.card} thumbnail/>,
               !selectedSources.length||effectiveComparisonCurrency==="all"||effectiveComparisonCurrency==="USD"?ebayComparisonSlot:null,
-              hub?(results=>setEbayListings(results&&a.card?{cardId:a.card.card_id,results}:null)):undefined)}</div>
+              hub?(results=>setEbayListings(results&&a.card?{cardId:a.card.card_id,results}:null)):undefined,hub&&ebayOffers.some(offer=>offer.source==="ebay_us"))}</div>
           </>}
           {listingFilters&&!hub&&channelStrip&&<details ref={sourceChecks} className={s.marketDisclosure}><summary>Marketplace results and refresh</summary>{channelStrip}</details>}
           {listingFilters&&!hub&&decisionReview&&<details className={s.marketDisclosure}><summary>Card match and recommendation</summary>{decisionReview}</details>}
@@ -421,7 +454,7 @@ export default function MobileAgent({Workspace,listingFilters,marketReadPreview=
       </div>
       {a.sheet==="compare"&&!hub&&!filteredSelection&&f.research&&(!readOnlyOffers||f.chosen)&&!(priceOnly&&shopifyBuyingEnabled&&(!!shopifyChoice?.result?.choice||!!shopifyChoice?.pending))&&<footer className={s.sheetFooter+(priceOnly?" "+s.priceOnlyFooter:"")}><div><span>{readOnlyOffers?"Read-only seller observations":f.chosen?"Selected item ask · before delivery":"Choose a seller listing"}</span><strong>{f.chosen?money(f.chosen.price_minor,f.chosen.currency):readOnlyOffers?"Compare item asks":"No selection"}</strong>{f.chosen&&<small className={s.selectedListing}>{sourceName(f.chosen.source)} · {sellerView(f.chosen).label} · {f.chosen.grade.company||"Raw / unknown"} {f.chosen.grade.value||""} · #{f.chosen.native_id}</small>}</div>{priceOnly?<>{f.chosen&&<div className={s.selectedReview}><strong role="status">{f.selectionExpired?"Selection expired · refresh listings":f.selection?mercariReceipt?"Listing checked for Buy&Ship HK":sandboxReceipt?"Ready for a delivery quote":"Selected for price review":"Listing marked for review"}</strong><label>Listing link<input aria-label="Listing link" readOnly value={f.chosen.url}/></label></div>}</>:<><button className={s.primary} disabled={busy||!f.chosen||!sourceReadAllowed(f.research,f.chosen?.source)||f.selectionExpired||!f.forwarder} onClick={()=>void a.prepareHandoff()}>{busy?"Checking…":f.research.forwarders.find(p=>p.id===f.forwarder)?.quote_available?"Check BNS quote":"Prepare URL handoff"}<ArrowRight size={16}/></button><p>The original observation is rechecked. No order or payment is created.</p></>}</footer>}
     </dialog>;
-  if(Workspace)return <CurrentCards cards={a.cards}><Workspace ownBack={ownBack} onMarketResearch={researchMarketCard} listingFilters={listingFilters} offerCount={combined?.card_id===a.card?.card_id && combined ? matchingOffers.length : undefined} agent={a} cardHub={cardHub} watchlist={watchlist} conversation={conversation} dialog={sheet}
+  if(Workspace)return <CurrentCards cards={a.cards}><Workspace ownBack={ownBack} onListing={onListing} onMarketResearch={researchMarketCard} listingFilters={listingFilters} offerCount={combined?.card_id===a.card?.card_id && combined ? matchingOffers.length : undefined} agent={a} cardHub={cardHub} watchlist={watchlist} conversation={conversation} dialog={sheet}
     resume={bnsSandboxOrders && orderPartition && !a.sheet ? <BnsSandboxResume key={orderPartition} partition={orderPartition}/> : null}
     input={input} onInput={setInput} onSubmit={text=>void submit(text)} onStop={stopChecks} busy={busy} canAct={canMutate}
     soldEnabled={soldReferenceEnabled} canFindSellers={!browsingBeta||readOnlyOffers} orderPartition={bnsSandboxOrders?orderPartition:null}

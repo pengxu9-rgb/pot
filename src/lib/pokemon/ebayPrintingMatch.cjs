@@ -32,31 +32,38 @@ function printingSearch(card,grade=''){
   setNames:setNames(card),finish,
   rarity:normalized(card.rarity),grade:wantedGrade};
 }
-function matchesPrinting(target,title){
- if(!target||!normalized(title)||normalized(title).length>2000)return false;
- const read=readTitle(title),text=read.text;
- const printing={language:target.language,code:target.code,number:target.number,finish:target.finish,setNames:target.setNames,
-  rarity:target.language==='ja'?japaneseCode(target.rarity):null};
- const fields=compareTitle(read,printing);
- // Every printing field the title names must be this printing's; the set and one number, this one, must be named.
- if(['language','set_code','collector_number','finish','edition','rarity'].some(field=>['conflict','negated'].includes(fields[field].status)))return false;
- if(fields.set_code.status!=='match'||fields.collector_number.status!=='match')return false;
+// Whether something a title says rules this printing out: another set, number, finish or language, another Pokémon,
+// more than one card, or not a card at all. target.pokemon: who the card's name names, where the caller has read it (a
+// Japanese name with its type written on, ミュウツーex, isn't read here).
+function refusesPrinting(target,title,read=readTitle(title)){
+ const text=read.text,fields=printingFields(target,read);
+ // Every printing field the title names must be this printing's.
+ if(['language','set_code','collector_number','finish','edition','rarity'].some(field=>['conflict','negated'].includes(fields[field].status)))return true;
  const namedTerms=[...target.names,...target.setNames,target.code].map(escape);
  const identityTerms=[...namedTerms,coordinate].join('|');
- if(new RegExp('\\b(?:not|except|excluding|without|unlike|instead of)\\s+(?:from\\s+)?(?:(?:the|a|an)\\s+)?#?(?:'+identityTerms+')(?![a-z0-9])','iu').test(text))return false;
- if(new RegExp('(?:'+identityTerms+')\\s*(?:では(?:ありません|ない|なく|無い)|じゃない)','iu').test(text))return false;
- if(nonCardMerchandise(text,target.names[0])||wordingCautions(text,target.names[0]).some(reason=>disallowed.has(reason)))return false;
- if(!target.names.some(name=>mentions(text,name)))return false;
- if(target.names.some(name=>new RegExp('(?:\\b(?:alolan|galarian|hisuian|paldean|dark|light|mega|radiant|flying|surfing|detective)\\s+|[\\p{L}]+[’\']s\\s+|の)'+escape(name)+'(?![a-z])','iu').test(text)))return false;
- const expected=subjects(target.names.join(' ')),found=subjects(text);
- if([...found].some(name=>!expected.has(name)))return false;
+ if(new RegExp('\\b(?:not|except|excluding|without|unlike|instead of)\\s+(?:from\\s+)?(?:(?:the|a|an)\\s+)?#?(?:'+identityTerms+')(?![a-z0-9])','iu').test(text))return true;
+ if(new RegExp('(?:'+identityTerms+')\\s*(?:では(?:ありません|ない|なく|無い)|じゃない)','iu').test(text))return true;
+ if(nonCardMerchandise(text,target.names[0])||wordingCautions(text,target.names[0]).some(reason=>disallowed.has(reason)))return true;
+ if(target.names.some(name=>new RegExp('(?:\\b(?:alolan|galarian|hisuian|paldean|dark|light|mega|radiant|flying|surfing|detective)\\s+|[\\p{L}]+[’\']s\\s+|の)'+escape(name)+'(?![a-z])','iu').test(text)))return true;
+ const expected=new Set([...subjects(target.names.join(' ')),...(target.pokemon||[])]),found=subjects(text);
+ if([...found].some(name=>!expected.has(name)))return true;
  const mechanic=/\b(?:ex|gx|vmax|vstar|v)\s*$/iu;
  if(!target.names.some(name=>mechanic.test(name)) && target.names.some(name=>
-  new RegExp(escape(name)+'[ -]*(?:ex|gx|vmax|vstar|v)(?![a-z])','iu').test(text)))return false;
+  new RegExp(escape(name)+'[ -]*(?:ex|gx|vmax|vstar|v)(?![a-z])','iu').test(text)))return true;
+ return false;
+}
+const printingFields=(target,read)=>compareTitle(read,{language:target.language,code:target.code,number:target.number,finish:target.finish,setNames:target.setNames,
+ rarity:target.language==='ja'?japaneseCode(target.rarity):null});
+function matchesPrinting(target,title){
+ if(!target||!normalized(title)||normalized(title).length>2000)return false;
+ const read=readTitle(title),fields=printingFields(target,read);
+ // The set and one number, this one, must be named, and the card's name.
+ if(fields.set_code.status!=='match'||fields.collector_number.status!=='match'||!target.names.some(name=>mentions(read.text,name)))return false;
+ if(refusesPrinting(target,title,read))return false;
  if(target.grade){
   const grade=read.grade;
   if(grade.company!=='PSA'||grade.value!==target.grade||grade.review_required)return false;
  }
  return true;
 }
-module.exports={printingSearch,matchesPrinting};
+module.exports={printingSearch,matchesPrinting,refusesPrinting};

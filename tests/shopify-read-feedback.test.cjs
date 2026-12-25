@@ -28,6 +28,7 @@ function consumer(){
   if(id.endsWith('.css'))return {__esModule:true,default:new Proxy({},{get:(_,key)=>String(key)})};
   if(id.startsWith('@/lib/'))return require(path.resolve(__dirname,'../src/lib',id.slice(6)));
   if(id==='next/link'||id.startsWith('.'))return {__esModule:true,default:empty};
+  if(id==='react-dom')return {flushSync:run=>run()};
   throw Error('Unexpected '+id);
  }});
  return snapshot=>{

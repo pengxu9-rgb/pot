@@ -5,7 +5,7 @@
 // A Japanese set's own name is here too: "シャイニースターV" ends in a card's type.
 const ROWS = [
   ["en", "SV01", "Scarlet & Violet", "SVI"], ["en", "SV02", "Paldea Evolved", "PAL"], ["en", "SV03", "Obsidian Flames", "OBF"],
-  ["en", "SV03.5", "151", "MEW"], ["en", "SV04", "Paradox Rift", "PAR"], ["en", "SV04.5", "Paldean Fates", "PAF"],
+  ["en", "SV03.5", "151|Scarlet & Violet 151", "MEW"], ["en", "SV04", "Paradox Rift", "PAR"], ["en", "SV04.5", "Paldean Fates", "PAF"],
   ["en", "SV05", "Temporal Forces", "TEF"], ["en", "SV06", "Twilight Masquerade", "TWM"], ["en", "SV06.5", "Shrouded Fable", "SFA"],
   ["en", "SV07", "Stellar Crown", "SCR"], ["en", "SV08", "Surging Sparks", "SSP"], ["en", "SV08.5", "Prismatic Evolutions|Prismatic Evolution", "PRE"],
   ["en", "SV09", "Journey Together", "JTG"], ["en", "SV10", "Destined Rivals", "DRI"], ["en", "SV10.5B", "Black Bolt", "BLK"], ["en", "SV10.5W", "White Flare", "WHT"],
@@ -44,6 +44,7 @@ const ROWS = [
   ["ja", "S7R", "Blue Sky Stream|蒼空ストリーム"], ["ja", "S7D", "Skyscraping Perfection|Towering Perfection|摩天パーフェクト"], ["ja", "S8", "Fusion Arts|フュージョンアーツ"], ["ja", "S8A", "25th Anniversary Collection|25th アニバーサリーコレクション"],
   ["ja", "S8B", "VMAX Climax|VMAXクライマックス"], ["ja", "S9", "Star Birth|スターバース"], ["ja", "S9A", "Battle Region|バトルリージョン"], ["ja", "S10D", "Time Gazer|タイムゲイザー"], ["ja", "S10P", "Space Juggler|スペースジャグラー"], ["ja", "S10A", "Dark Phantasma|ダークファンタズマ"],
   ["ja", "S10B", "Pokemon Go"], ["ja", "S11", "Lost Abyss|ロストアビス"], ["ja", "S11A", "Incandescent Arcana|白熱のアルカナ"], ["ja", "S12", "Paradigm Trigger|パラダイムトリガー"], ["ja", "S12A", "VSTAR Universe|VSTARユニバース"],
+  ["ja", "SM4P", "GX Battle Boost"], ["ja", "XY3", "Rising Fist"], ["ja", "L3-B", "Clash at the Summit"],
   ["ja", "SM8B", "GX Ultra Shiny|Ultra Shiny GX|GXウルトラシャイニー"], ["ja", "SM9", "Tag Bolt|タッグボルト"], ["ja", "SM10", "Double Blaze|ダブルブレイズ"], ["ja", "SM10B", "Sky Legend|スカイレジェンド"], ["ja", "SM11", "Miracle Twin|Miracle Twins|ミラクルツイン"],
   ["ja", "SM11B", "Dream League|ドリームリーグ"], ["ja", "SM12", "Alter Genesis|オルタージェネシス"], ["ja", "SM12A", "Tag All Stars|Tag Team GX All Stars|TAG TEAM GX タッグオールスターズ"],
 ];

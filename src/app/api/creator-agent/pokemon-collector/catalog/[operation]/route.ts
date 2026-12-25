@@ -43,7 +43,7 @@ export async function POST(
         const r = await reader.read();
         if (r.done) break;
         size += r.value.length;
-        if (size > (operation === "card" ? 32768 : 4096)) {
+        if (size > (["card", "search"].includes(operation) ? 32768 : 4096)) {
           await reader.cancel();
           return json(413, { error: "request_too_large" });
         }

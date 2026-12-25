@@ -52,7 +52,7 @@ function matchLine({offer, section, reasons = [], labels = []}) {
   }
   // An eBay listing the hub read for this printing: its title named the card, set and number (ebayHubOffers.cjs).
   if (offer?.ebay_title_match === true && !e)
-    return {tone: "check", text: "The seller’s title names this card, set and number · check the photo for language, finish and edition", said: ["printing_unverified"]};
+    return {tone: "check", text: offer.ebay_title_names === "number" ? "The seller’s title names this card and number · check the photo for the set, language, finish and edition" : "The seller’s title names this card, set and number · check the photo for language, finish and edition", said: ["printing_unverified"]};
   const missing = listedFields(e?.missing_fields);
   return missing ? {tone: "check", text: `Check the ${missing}`, said: ["printing_unverified"]} : first;
 }

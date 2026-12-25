@@ -28,6 +28,7 @@ test('actual mobile comparison keeps a later independent response fresh without 
    if(id.endsWith('.css'))return new Proxy({},{get:(_t,k)=>String(k)});
    if(id.startsWith('@/lib/'))return require(path.resolve(__dirname,'../src/lib',id.slice(6)));
    if(id.startsWith('.'))return {__esModule:true,default:empty};
+   if(id==='react-dom')return {flushSync:run=>run()};
    throw Error('Unexpected '+id);
   }});
   const markup=renderToStaticMarkup(React.createElement(m.exports.default,{browsingBeta:true,readOnlyOffers:true,shopifyEnabled:true}));
