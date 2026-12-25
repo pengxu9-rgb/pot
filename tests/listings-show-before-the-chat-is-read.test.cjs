@@ -24,8 +24,8 @@ async function checking(readBack) {
 test("what the marketplaces answered shows while the chat is read back, and can be acted on once it is", async () => {
   let open; const slow = new Promise(resolve => { open = resolve; }), {page} = await checking(() => slow);
   try {
-    assert.ok(shown(page), "shown before the chat is read"); assert.equal(enabled(page, "Refresh offers"), false, "the buttons wait");
-    open(); await page.settle(40); assert.ok(shown(page)); assert.ok(enabled(page, "Refresh offers")); assert.match(page.browser.url, /conversation=/);
+    assert.ok(shown(page), "shown before the chat is read"); assert.equal(enabled(page, "Check prices again"), false, "the buttons wait");
+    open(); await page.settle(40); assert.ok(shown(page)); assert.ok(enabled(page, "Check prices again")); assert.match(page.browser.url, /conversation=/);
   } finally { open(); page.close(); }
 });
 
@@ -34,7 +34,7 @@ test("Stop while the chat is read back takes it away again", async () => {
   try {
     assert.ok(shown(page)); at.readBack = () => null; page.tap(/^Stop/, {index: 0}).catch(() => {}); await turns(page); await page.settle(40);
     assert.equal(shown(page), false); open(); await page.settle(40);
-    assert.equal(shown(page), false, "also once the late read is in"); assert.ok(enabled(page, "Check offers"), "and the check can be asked for again");
+    assert.equal(shown(page), false, "also once the late read is in"); assert.ok(enabled(page, "Check prices again"), "and the check can be asked for again");
   } finally { open(); page.close(); }
 });
 

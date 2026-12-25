@@ -1,6 +1,6 @@
 "use strict";
 // eBay US listings read for one printing (the invite search behind the card hub), as offers the hub lists beside every
-// other seller's: each with its own row, section and "Buy on eBay ↗". Peng, 2026-12-09: the hub showed only "2 listings
+// other seller's: each with its own row, section and "Buy on eBay ↗". 2026-12-09: the hub showed only "2 listings
 // matched by title · item prices · finish and edition unverified"; the listings belong in Pot, with their buying options.
 // Rows stay in the page: they are never sent to the chat or saved (eBay's listings are read for the shopper, live).
 const {gradeClaim} = require("./shopifyCatalog.cjs");

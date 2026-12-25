@@ -44,7 +44,7 @@ test("affiliate links cannot change listing identity, marketplace, disclosure or
     affiliate.replace("www.ebay.com","www.ebay.com.evil.example"),affiliate.replace("www.ebay.com","u@www.ebay.com"),
     affiliate.replace("www.ebay.com","www.ebay.com:443"),affiliate.replace("https:","http:"),
     affiliate+"#",affiliate+"#tracking",affiliate+"&redirect=https%3A%2F%2Fevil.example",affiliate+"&campid=5331234567",
-    affiliate.replace("campid=5331234567","campid=123"),affiliate.replace("customid=pilot_1","customid=peng%40example.com"),
+    affiliate.replace("campid=5331234567","campid=123"),affiliate.replace("customid=pilot_1","customid=someone%40example.com"),
     affiliate.replace("mkevt=1","mkevt=2"),affiliate.replace("mkcid=1","mkcid=2"),affiliate+"&var=8",
     affiliate.replace("/itm/","/foo/../itm/"),affiliate.replace("/itm/","/%69tm/"),
     affiliate+"&hash=%0D%0AX-Test",affiliate.replace("/itm/","/itm/\\")];

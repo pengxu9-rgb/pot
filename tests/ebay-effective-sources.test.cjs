@@ -52,6 +52,7 @@ async function pageProps(e){
    if(id==='@/lib/pokemon/shopifyCatalogServer.cjs')return {enabled:()=>false};
    if(id==='@/lib/pokemon/shopifyBuyingServer.cjs')return {enabled:()=>false};
    if(id==='@/lib/pokemon/pokeinvestServer.cjs')return {enabled:()=>false};
+   if(id==='@/lib/pokemon/usdRatesServer.cjs')return require('../src/lib/pokemon/usdRatesServer.cjs');
    if(id==='@/lib/pokemon/ebayInviteAccess.cjs')return {inviteOffersPageMode:headers=>require('../src/lib/pokemon/ebayInviteAccess.cjs').inviteOffersPageMode(headers,e)};
    throw Error('unexpected page dependency '+id);
   }});

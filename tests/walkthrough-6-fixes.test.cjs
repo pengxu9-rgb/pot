@@ -7,8 +7,8 @@ const {singlePsaGrade, matchesOfferFilters} = require("../src/lib/pokemon/shoppe
 const {rarityLabel} = require("../src/lib/pokemon/rarityLabel.cjs");
 const {rarityFirst} = require("../src/lib/pokemon/rarityMark.cjs");
 const {card, now, product} = require("./shopifyCatalogSamples.cjs");
-const harness = require("./helpers/shopifyBuyingUiHarness.cjs");
-const {cardId, clock, listing} = require("./comparisonQualitySamples.cjs");
+const cardPage = require("./helpers/cardPage.cjs");
+const {cardId, clock} = require("./comparisonQualitySamples.cjs");
 const src = file => fs.readFileSync(path.resolve(__dirname, "../src/components/creator/pokemon/shopper", file), "utf8");
 
 const titled = (title, extra = {}) => {
@@ -69,24 +69,12 @@ test("a grade filter of PSA 10 alone keeps the research a PSA 10 search", () => 
   assert.equal(matchesOfferFilters({source: "shopify", grade: g}, {markets: null, grades: ["PSA:10"]}, ["snkrdunk", "shopify"]), true);
 });
 
-test("when the user's filters hide every offer the hub says so and offers to show them all", () => {
-  let shown = 0;
-  const h = harness("CardHub.tsx", {identity: null, offers: [], cardId, clock, requestedPsaGrade: "", gradeLabel: "Your filter",
-    shipToLabel: "Hong Kong", budget: null, budgetLabel: "Not set", watching: false, onWatch() {}, onEditTerms() {},
-    quotable: () => false, storeCheckout: true, onQuote() {}, onAskForwarder() {}, busy: false, onRefresh() {},
-    filterHidden: 21, onShowAll: () => shown++});
-  const page = h.html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
-  assert.match(page, /Your filters hide all 21 offers\./);
-  assert.match(page, /Nothing here matches the platforms and grades you chose\./);
-  assert.doesNotMatch(page, /No offers yet for this card|No offers in this check yet/);
-  h.find(n => n.type === "button" && /Show all platforms and grades/.test(JSON.stringify(n.props.children)))[0].props.onClick();
-  assert.equal(shown, 1);
-  const empty = harness("CardHub.tsx", {identity: null, offers: [], cardId, clock, requestedPsaGrade: "10", gradeLabel: "PSA 10",
-    shipToLabel: "Hong Kong", budget: null, budgetLabel: "Not set", watching: false, onWatch() {}, onEditTerms() {},
-    quotable: () => false, storeCheckout: true, onQuote() {}, onAskForwarder() {}, busy: false, onRefresh() {}});
-  assert.match(empty.html, /No offers yet for this card/, "an empty check still says so");
+test("when the user's filters hide every offer the page says so and offers to show them all", () => {
+  let shown = 0; const page = cardPage({offers: [], cardId, clock, filterHidden: 21, onShowAll: () => shown++});
+  assert.match(page.text, /Your filters hide all 21 offers\./); assert.doesNotMatch(page.text, /No offers for this card right now/);
+  page.press("Show all shops and grades"); assert.equal(shown, 1);
+  assert.match(cardPage({offers: [], cardId, clock, requestedPsaGrade: "10"}).text, /No offers for this card right now\./, "an empty check still says so");
   // That the page passes the hidden count and Show all through is walked in tests/shopper-journeys.test.cjs (walkthrough 6).
-  void listing;
 });
 
 test("Escape closes an open filter menu without closing the hub, wherever focus is", () => {

@@ -19,19 +19,16 @@ const destinations = [
   { key: "orders", name: "Orders", tab: "Orders", icon: ReceiptText },
 ] as const;
 
-// With the card hub on, the shopper has three jobs: find a card and its offers,
-// watch it, and follow what was ordered. The research pages stay one tap away
-// under the tools, never removed.
+// With the card hub on, the shopper has three jobs: find a card and its offers, watch it, and follow what was ordered.
 const hubSections = [
   { key: "chat", name: "Find", tab: "Find", icon: Search },
   { key: "watchlist", name: "Watchlist", tab: "Watchlist", icon: Bell },
   { key: "orders", name: "Orders", tab: "Orders", icon: ShoppingBag },
 ] as const;
-const hubMore = destinations.filter(item => item.key === "explorer" || item.key === "compare" || item.key === "offers");
 
 type Destination = { key: ShopperView; name: string; tab: string; icon: typeof Search };
-export function shellSections(cardHub: boolean): { main: readonly Destination[]; more: readonly Destination[] } {
-  return cardHub ? { main: hubSections, more: hubMore } : { main: destinations, more: [] };
+export function shellSections(cardHub: boolean): readonly Destination[] {
+  return cardHub ? hubSections : destinations;
 }
 
 type ShellProps = {
@@ -46,6 +43,8 @@ type ShellProps = {
   // Find, Watchlist and Orders as the sections; the Watchlist is a page, not a sheet.
   cardHub?: boolean;
   busy?: boolean;
+  // A card's own page is open in place of `view`.
+  card?: boolean;
   children: ReactNode;
 };
 
@@ -56,15 +55,15 @@ function Brand({ onClick }: { onClick: () => void }) {
 }
 
 export default function ShopperShell({
-  view, onNavigate, onNewChat, onHistory, onShortlist, onPreferences, busy = false, children, shortlistLabel = "Shortlist", cardHub = false,
+  view, onNavigate, onNewChat, onHistory, onShortlist, onPreferences, busy = false, children, shortlistLabel = "Shortlist", cardHub = false, card = false,
 }: ShellProps) {
-  const { main: sections, more } = shellSections(cardHub);
+  const sections = shellSections(cardHub);
   const drawer = useRef<HTMLDialogElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const priorView = useRef(view);
   const drawerId = useId();
   const [menuOpen, setMenuOpen] = useState(false);
-  const active = [...sections, ...more].find((item) => item.key === view) ?? sections[0];
+  const active = sections.find((item) => item.key === view) ?? sections[0];
 
   useEffect(() => {
     if (view !== priorView.current) {
@@ -88,9 +87,6 @@ export default function ShopperShell({
   }
 
   const tools = <>
-    {more.map(({ key, name, icon: Icon }) => (
-      <button type="button" key={key} aria-current={key === view ? "page" : undefined} onClick={() => act(() => onNavigate(key))}><Icon size={17} aria-hidden="true"/>{name}</button>
-    ))}
     {!cardHub && <button type="button" disabled={busy} onClick={() => act(onShortlist)}><Bookmark size={17} aria-hidden="true"/>{shortlistLabel}</button>}
     <button type="button" disabled={busy} onClick={() => act(onHistory)}><History size={17} aria-hidden="true"/>Conversation history</button>
     <button type="button" disabled={busy} onClick={() => act(onPreferences)}><Settings2 size={17} aria-hidden="true"/>Shopping preferences</button>
@@ -142,7 +138,7 @@ export default function ShopperShell({
           <button type="button" className={styles.mobileTool} aria-label="Start a new chat" disabled={busy} onClick={onNewChat}><SquarePen size={18} aria-hidden="true"/></button>
         </div>
       </header>
-      <main className={styles.main} data-view={view} aria-label={active.name}>{children}</main>
+      <main className={styles.main} data-view={card ? "card" : view} aria-label={active.name}>{children}</main>
       <nav className={styles.tabs} aria-label="Shopper sections">
         {sections.map(({ key, tab, icon: Icon }) => (
           <button type="button" key={key} aria-current={key === view ? "page" : undefined} onClick={() => onNavigate(key)}>

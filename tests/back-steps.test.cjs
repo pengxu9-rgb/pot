@@ -1,104 +1,93 @@
 "use strict";
 // Live 2026-12-24: the browser's Back from an open offer left the chat for the start page, and the offers were gone.
-// Back now takes the page's own steps: offer, offer list, what was under the sheet, and only then away. The page runs on
-// a history with Next's router on it, as in the browser (tests/helpers/journey/browser.cjs).
+// Back takes the page's own steps: a sheet over a card, the card's page, and only then away. A card has an address, so a
+// reload or a link opens it (product decision, 2026-12-25). The page runs on a history with Next's router on it, as in
+// the browser (tests/helpers/journey/browser.cjs).
 const test = require("node:test"), assert = require("node:assert/strict");
-const {createBackSteps} = require("../src/lib/pokemon/backSteps.cjs");
+const {createBackSteps, cardFromHash, cardHash} = require("../src/lib/pokemon/backSteps.cjs");
 const {createBackend} = require("./helpers/journey/backend.cjs"), {openShopper} = require("./helpers/journey/shopper.cjs"), scenes = require("./helpers/journey/scenes.cjs");
-const OFFER = /^Shopify offer, \$1,329\.99/, LIST = /5 offers/, DETAIL = /Check out on the store/;
+const UMBREON = "en:SWSH7:215/203:holo", CARD = "#card=" + UMBREON, OFFERS = /3 offers/, CHAT = /source-backed options/;
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 
-function shop({slowChat = 0} = {}) {
-  const backend = createBackend({catalog: scenes.catalog(), offers: scenes.offers()}), answer = backend.fetch;
-  // A new chat takes a moment to make, as live (4.7 s on 2026-12-24): the sheet is open before it exists.
-  backend.fetch = async (url, init) => { if (slowChat && /"create":true/.test(init?.body || "")) await pause(slowChat); return answer(url, init); };
-  return {backend, page: openShopper(backend), loads: () => backend.requests.filter(r => r.route === "bootstrap").length};
+function shop({slowChat = 0, slowChecks = 0, url} = {}) {
+  const backend = createBackend({catalog: scenes.catalog(), offers: scenes.offers()}), answer = backend.fetch, at = {backend, slowChecks};
+  // A new chat takes a moment to make, as live (4.7 s on 2026-12-24): the card is open before it exists.
+  backend.fetch = async (address, init) => {
+    if (slowChat && /"create":true/.test(init?.body || "")) await pause(slowChat);
+    if (at.slowChecks && /commerce\/research$/.test(address)) await pause(at.slowChecks);
+    return answer(address, init);
+  };
+  return Object.assign(at, {page: openShopper(backend, url ? {url} : {}), loads: () => backend.requests.filter(r => r.route === "bootstrap").length});
 }
-async function atOffers(options) {
+const ASK = "Umbreon VMAX alt art Evolving Skies PSA 9 under $1500";
+async function atCard(options) {
   const at = shop(options), {page} = at;
-  await page.settle(); await page.say("Umbreon VMAX alt art Evolving Skies PSA 9 under $1500");
-  await page.tapIn("215/203 Secret Rare · Alternate art", "Compare buying options"); await page.settle();
-  return {...at, chat: page.browser.url};
+  await page.settle(); await page.say(ASK); const chat = page.browser.url;
+  await page.tapIn("215/203 Secret Rare · Alternate art", "Compare buying options"); await page.settle(20);
+  return Object.assign(at, {chat: options?.slowChat ? page.browser.url.replace(/#.*/, "") : chat});
 }
 const sheetOpen = page => page.find(n => n.type === "dialog" && n.dom?.open).length > 0;
-const section = page => page.find(n => n.props?.["aria-current"] === "page").map(n => String(n.children?.at?.(-1) ?? "")).join() ;
+const section = page => page.find(n => n.props?.["aria-current"] === "page").map(n => String(n.children?.at?.(-1) ?? "")).join();
 
-test("Back from an open offer shows the list, then the chat, with nothing loaded again", async () => {
-  const {page, chat, loads} = await atOffers();
+test("a card opens as a page with its own address; Back shows the chat, with nothing loaded again, and Forward the card", async () => {
+  const {page, chat, loads} = await atCard();
   try {
     const before = loads(), start = page.browser.at - 1;
-    await page.tap(OFFER); assert.match(page.hub, DETAIL);
-    await page.back(); assert.match(page.hub, LIST); assert.doesNotMatch(page.hub, DETAIL);
-    await page.back(); assert.equal(sheetOpen(page), false); assert.match(page.text, /source-backed options/, "the chat is still there");
+    assert.equal(page.browser.url, chat + CARD); assert.match(page.hub, OFFERS); assert.doesNotMatch(page.text, CHAT, "a page, not a sheet over the chat"); assert.equal(sheetOpen(page), false);
+    await page.back(); assert.equal(page.hub, ""); assert.match(page.text, CHAT, "the chat is still there");
     assert.equal(page.browser.url, chat); assert.equal(loads(), before, "the chat was not loaded again"); assert.equal(page.browser.reloads, 0);
     // The next Back is the browser's own: no step of Pot's is left before it, and the entry is the router's again.
     assert.equal(page.browser.at, start); assert.equal(page.browser.entries[start].state.__NA, true);
+    await page.forward(); await page.settle(20); assert.match(page.hub, /Umbreon VMAX .*3 offers/); assert.equal(page.browser.url, chat + CARD); assert.equal(page.browser.reloads, 0);
+    await page.back(); assert.match(page.text, CHAT); assert.equal(page.browser.url, chat);
   } finally { page.close(); }
 });
 
-test("a long press on Back, from an offer past the list, closes the sheet and stays in the chat", async () => {
-  const {page, chat, loads} = await atOffers();
+test("the page's own Back leaves no extra step behind, and the card opened again steps back the same way", async () => {
+  const {page, chat, loads} = await atCard();
   try {
-    const before = loads(), start = page.browser.at - 1;
-    await page.tap(OFFER); page.browser.window.history.go(-2); await page.settle(20);
-    assert.equal(sheetOpen(page), false); assert.equal(page.browser.at, start); assert.equal(page.browser.url, chat); assert.equal(loads(), before);
+    const card = page.browser.at, before = loads();
+    await page.tap("Back"); await page.settle(20); assert.equal(page.hub, ""); assert.equal(page.browser.at, card - 1); assert.equal(page.browser.url, chat);
+    await page.tap("Compare buying options", {index: 0}); await page.settle(20); assert.equal(page.browser.at, card);
+    await page.back(); assert.equal(page.hub, ""); assert.equal(page.browser.url, chat); assert.equal(loads(), before);
   } finally { page.close(); }
 });
 
-test("All offers and Close leave no extra step behind, and Forward to one does no harm", async () => {
-  const {page, chat, loads} = await atOffers();
+test("a sheet opened from the card lies over it: Back closes the sheet, then the card; a long press closes both", async () => {
+  const {page, chat} = await atCard();
   try {
-    const list = page.browser.at, before = loads();
-    await page.tap(OFFER); await page.settle(20); assert.equal(page.browser.at, list + 1);
-    await page.tap("All offers"); await page.settle(20); assert.equal(page.browser.at, list); assert.match(page.hub, LIST);
-    await page.tap(OFFER); await page.settle(20);
-    await page.tap("Close panel"); await page.settle(20); assert.equal(sheetOpen(page), false); assert.equal(page.browser.at, list - 1);
-    page.browser.window.history.forward(); await page.settle(20);
-    assert.equal(page.browser.reloads, 0); assert.equal(page.browser.url, chat); assert.match(page.text, /source-backed options/); assert.equal(loads(), before);
-    // Opened again, it steps back the same way.
-    await page.tap("Compare buying options", {index: 0}); await page.settle(20); await page.tap(OFFER);
-    await page.back(); assert.match(page.hub, LIST); await page.back(); assert.equal(sheetOpen(page), false); assert.equal(page.browser.url, chat);
+    const card = page.browser.at;
+    await page.tap("Shopping preferences", {index: 0}); await page.settle(20); assert.equal(sheetOpen(page), true); assert.match(page.hub, OFFERS, "the card is under it");
+    await page.back(); assert.equal(sheetOpen(page), false); assert.match(page.hub, OFFERS); assert.equal(page.browser.at, card);
+    await page.tap("Shopping preferences", {index: 0}); await page.settle(20); await page.tap("Close panel"); await page.settle(20); assert.match(page.hub, OFFERS); assert.equal(page.browser.at, card);
+    await page.tap("Shopping preferences", {index: 0}); await page.settle(20); page.browser.window.history.go(-2); await page.settle(20);
+    assert.equal(sheetOpen(page), false); assert.equal(page.hub, ""); assert.equal(page.browser.url, chat); assert.match(page.text, CHAT);
   } finally { page.close(); }
 });
 
 async function watchlistCheck(options) {
-  const at = await atOffers(options), {page} = at;
-  await page.tap("Watch"); await page.settle(20); await page.tap("Close panel"); await page.settle(20);
+  const at = await atCard(options), {page} = at;
+  await page.tap("Watch the price"); await page.settle(20); await page.tap("Back"); await page.settle(20);
   await page.tap("New chat", {index: 0}); await page.settle(20); await page.tap("Watchlist", {index: 0}); await page.settle(20);
   assert.match(page.browser.url, /shopper#watchlist$/);
   await page.tap("Check now"); await page.settle(150);
   return at;
 }
-test("a check from the Watchlist makes its chat under the open list: Back keeps that chat, and the Watchlist under it", async () => {
+test("a card opened from the Watchlist goes back to the Watchlist, also when its chat was made meanwhile", async () => {
   const {page, loads} = await watchlistCheck({slowChat: 40});
   try {
-    const start = page.browser.at - 1, chat = page.browser.url; assert.match(chat, /\?conversation=/);
-    assert.match(page.browser.entries[start].url, /shopper#watchlist$/, "the entry under the list is from before the chat");
-    await page.tap(OFFER); await page.settle(20);
+    const start = page.browser.at - 1, card = page.browser.url; assert.match(card, /\?conversation=[0-9a-f-]+#card=/); assert.match(page.hub, /^Watchlist .*3 offers/, "its Back says where it goes");
+    assert.match(page.browser.entries[start].url, /shopper#watchlist$/, "the entry under the card is from before the chat");
     const before = loads();
-    await page.back(); assert.match(page.hub, LIST); assert.equal(page.browser.url, chat); assert.match(section(page), /Watchlist/);
-    await page.back(); assert.equal(sheetOpen(page), false); assert.match(page.text, /Check now/, "back on the Watchlist it was started from"); assert.match(section(page), /Watchlist/);
-    assert.equal(page.browser.url, chat, "still this chat, as after Close"); assert.equal(loads(), before); assert.equal(page.browser.reloads, 0);
-  } finally { page.close(); }
-});
-
-test("Back from a list opened on the start page keeps the chat", async () => {
-  const at = shop({slowChat: 40}), {page} = at;
-  try {
-    await page.settle(); await page.tap("Seller offers", {index: 0}); await page.settle(20);
-    // The start page's own entry, written by the router, has no chat in its address.
-    await page.tap("Find", {index: 0}); await page.settle(20);
-    await page.say("Umbreon VMAX alt art Evolving Skies PSA 9 under $1500"); await page.settle(80);
-    const chat = page.browser.url;
-    await page.tapIn("215/203 Secret Rare · Alternate art", "Compare buying options"); await page.settle(80); await page.back();
-    assert.equal(sheetOpen(page), false); assert.equal(page.browser.url, chat); assert.match(page.text, /source-backed options/);
+    await page.back(); assert.equal(page.hub, ""); assert.match(page.text, /Check now/, "back on the Watchlist it was started from"); assert.match(section(page), /Watchlist/);
+    assert.equal(page.browser.url, card.replace(/#.*/, "#watchlist"), "still this chat"); assert.equal(loads(), before); assert.equal(page.browser.reloads, 0);
   } finally { page.close(); }
 });
 
 test("choosing another chat from the history sheet is not undone by the sheet's own step back", async () => {
-  const {page, backend} = await atOffers();
+  const {page, backend} = await atCard();
   try {
-    await page.tap("Close panel"); await page.settle(20); const first = page.browser.url;
+    await page.tap("Back"); await page.settle(20); const first = page.browser.url;
     await page.tap("New chat", {index: 0}); await page.settle(20); await page.say("Giratina V alt art PSA 10"); await page.settle(20);
     const second = page.browser.url; assert.notEqual(second, first);
     for (const late of [true, false]) { // the switch commits after the step back lands, and before
@@ -115,34 +104,82 @@ test("choosing another chat from the history sheet is not undone by the sheet's 
   } finally { page.close(); }
 });
 
-test("after a reload with an offer open, Back walks out over the steps left behind without a reload or a lost chat", async () => {
-  const {page, chat} = await atOffers();
-  await page.tap(OFFER); await page.settle(20);
-  const again = await page.reload();
+test("a reload on a card opens that card again; Back goes to the chat it was opened from, with no reload", async () => {
+  const {page, chat} = await atCard(), again = await page.reload(); await again.settle(40);
   try {
-    assert.equal(again.browser.url, chat); assert.equal(sheetOpen(again), false);
-    for (const step of [1, 2]) { await again.back(); assert.equal(again.browser.url, chat, `Back ${step}`); assert.match(again.text, /source-backed options/); }
-    assert.equal(again.browser.reloads, 0);
-  } finally { again.close(); }
-});
-test("after a reload on a check from the Watchlist, Back goes to the Watchlist entry it came from", async () => {
-  const {page} = await watchlistCheck({slowChat: 40}), again = await page.reload();
-  try {
-    assert.match(again.browser.url, /\?conversation=/); await again.back();
-    assert.match(again.browser.url, /shopper#watchlist$/); assert.match(again.text, /Check now/); assert.equal(again.browser.reloads, 0);
-    // That address has no chat, so the page has none either: the next message starts a new one, not the old.
-    await again.tap("Find", {index: 0}); await again.settle(20); assert.match(again.text, /What’s on your wantlist\?/);
+    assert.equal(again.browser.url, chat + CARD); assert.match(again.hub, /Umbreon VMAX .*Your limit: \$1,500\.00 · this chat .*3 offers/); assert.equal(again.grade, "PSA 9");
+    await again.back(); assert.equal(again.hub, ""); assert.equal(again.browser.url, chat); assert.match(again.text, CHAT); assert.equal(again.browser.reloads, 0);
   } finally { again.close(); }
 });
 
-test("Escape, and Android's Back on the sheet, close an open offer before the sheet", async () => {
-  const {page} = await atOffers();
+test("a reload while the card's check still runs opens it again and lists its offers", async () => {
+  const at = await atCard(), {page} = at; at.slowChecks = 60;
+  await page.tap("Back"); await page.settle(20); 
+  page.buttons("Compare buying options")[1].props.onClick({preventDefault() {}, stopPropagation() {}}); await pause(10); page.renderer.flush(); assert.match(page.hub, /095\/203 .*Looking for offers…/);
+  const again = await page.reload(); await again.settle(200);
+  try { assert.match(again.hub, /095\/203/); assert.doesNotMatch(again.text, /This chat changed/); } finally { again.close(); }
+});
+
+test("a link to a card opens it, named with its set; its own Back goes to Find", async () => {
+  const {page} = shop({url: "https://pot.journey/creator/pokemon-collector/shopper" + CARD});
   try {
-    const list = page.browser.at, dialog = () => page.find(n => n.type === "dialog" && n.dom?.open)[0];
-    const cancel = () => { let kept = false; const d = dialog(); d.props.onCancel({target: d.dom, preventDefault() { kept = true; }}); return kept; };
-    await page.tap(OFFER); await page.settle(20);
-    assert.equal(cancel(), true); await page.settle(20); assert.match(page.hub, LIST); assert.equal(page.browser.at, list);
-    assert.equal(cancel(), false, "from the list, the browser closes the sheet");
+    await page.settle(60); assert.match(page.hub, /Umbreon VMAX Evolving Skies/); assert.match(page.hub, OFFERS); assert.equal(page.browser.at, 0, "no step of Pot's was added");
+    await page.tap("Back"); await page.settle(20); assert.equal(page.hub, ""); assert.match(section(page), /Find/); assert.doesNotMatch(page.browser.url, /#card/); assert.equal(page.browser.at, 0);
+  } finally { page.close(); }
+});
+
+test("an address naming no card Pot knows opens Find, and one that is no card at all is left alone", async () => {
+  for (const id of ["en:SWSH7:999/203:holo", "nonsense", "en:a:b", "%E0%A4%A"]) {
+    const {page} = shop({url: "https://pot.journey/creator/pokemon-collector/shopper#card=" + id});
+    try { await page.settle(60); assert.equal(page.hub, "", id); assert.doesNotMatch(page.text, /Opening the card/, id); assert.match(page.text, id === "en:SWSH7:999/203:holo" ? /This exact card is unavailable in the connected catalog\./ : /What’s on your wantlist\?/, id); } finally { page.close(); }
+  }
+  assert.equal(cardFromHash(cardHash(UMBREON)), UMBREON); assert.equal(cardFromHash(cardHash("ja:SV-P:001/SV-P:non holo")), ""); assert.equal(cardFromHash("#watchlist"), "");
+});
+
+test("the menu goes on from a card, and the card is still one Back away", async () => {
+  const {page, chat} = await atCard();
+  try {
+    await page.tap("Watchlist", {index: 0}); await page.settle(20); assert.equal(page.hub, ""); assert.match(section(page), /Watchlist/); assert.match(page.browser.url, /#watchlist$/);
+    await page.back(); await page.settle(40); assert.match(page.hub, /Umbreon VMAX .*3 offers/); assert.equal(page.browser.url, chat + CARD);
+    await page.tap("Find", {index: 0}); await page.settle(20); assert.equal(page.hub, ""); assert.match(page.text, CHAT, "Find is the page under it"); assert.equal(page.browser.reloads, 0);
+  } finally { page.close(); }
+});
+
+test("New chat from a card starts empty", async () => {
+  const {page} = await atCard();
+  try {
+    await page.tap("New chat", {index: 0}); await page.settle(40);
+    assert.equal(page.hub, ""); assert.match(page.text, /What’s on your wantlist\?/); assert.doesNotMatch(page.browser.url, /conversation=|#card/);
+    await page.say("Giratina V alt art PSA 10"); assert.match(page.text, CHAT); assert.equal(page.hub, "");
+  } finally { page.close(); }
+});
+
+test("another version opens in the card's place: one Back returns to the chat", async () => {
+  const {page, chat} = await atCard();
+  try {
+    const at = page.browser.at; await page.tap("Show other versions"); await page.settle(20);
+    await page.tap(/095\/203/); await page.settle(40);
+    assert.match(page.hub, /Umbreon VMAX Evolving Skies \(SWSH7\) · 095\/203/); assert.equal(page.browser.at, at); assert.equal(page.browser.url, chat + "#card=en:SWSH7:095/203:holo"); assert.equal(page.grade, "PSA 9", "the grade stays");
+    await page.back(); assert.equal(page.hub, ""); assert.equal(page.browser.url, chat);
+  } finally { page.close(); }
+});
+
+test("a card's check running in the background never holds up another card, nor the same one opened again", async () => {
+  const at = await atCard(), {page} = at, tap = async (words, index = 0) => {
+    const button = page.buttons(words)[index]; assert.ok(!button.props.disabled, `${words} can be pressed`);
+    button.props.onClick({preventDefault() {}, stopPropagation() {}}); page.renderer.flush(); };
+  const turn = async () => { await pause(10); page.renderer.flush(); };
+  try {
+    await page.tap("Watch the price"); await page.settle(20); await page.tap("Back"); await page.settle(20); at.slowChecks = 120;
+    await tap("Compare buying options", 1); await turn(); assert.match(page.hub, /095\/203 .*Looking for offers…/);
+    page.browser.window.history.back(); await turn(); assert.match(page.text, CHAT);
+    await tap("Compare buying options", 1); await turn(); assert.match(page.hub, /095\/203 .*Looking for offers…/, "the same card, its check still running");
+    page.browser.window.history.back(); await turn();
+    await tap("Compare buying options", 0); assert.match(page.text, /Opening Umbreon VMAX…/, "its page is there before its offers"); await page.settle(400);
+    assert.match(page.hub, /215\/203 .*3 offers/); assert.match(page.browser.url, /215\/203/);
+    // From the Watchlist too.
+    await page.tap("Back"); await page.settle(20); await tap("Compare buying options", 1); await turn(); page.browser.window.history.back(); await turn();
+    await tap("Watchlist"); await turn(); await tap("Check now"); await page.settle(400); assert.match(page.hub, /^Watchlist .*215\/203 .*3 offers/);
   } finally { page.close(); }
 });
 

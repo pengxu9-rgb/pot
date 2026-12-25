@@ -36,7 +36,7 @@ test("a card opens in Pot with the offers its tile counted, before its own check
     release(); await opening; await page.settle(200);
     assert.match(page.hub, /4 offers/); assert.match(page.hub, /\$199\.00/, "the card's own eBay check runs too");
     assert.doesNotMatch(page.hub, /listings report the requested language/);
-    await page.tap("Close panel");
+    await page.back();
     assert.equal(tiles(page).length, 3, "the results are still there");
     assert.deepEqual(backend.unscripted, []);
   } finally { release(); page.close(); }
@@ -47,7 +47,7 @@ test("the search's grade and limit hide no offer of the card: a yen copy and one
   const {page} = shop({cardShop: over});
   try {
     await ask(page); await page.tapIn("056/076", /Rayquaza/); await page.settle(200);
-    assert.match(page.hub, /\$450\.00.*Over budget/); assert.match(page.hub, /¥21,000/); assert.match(page.hub, /6 offers/);
+    assert.match(page.rows.at(-1), /\$450\.00 Over your limit$/); assert.match(page.rows[0], /about \$140 ¥21,000$/); assert.match(page.hub, /6 offers/);
   } finally { page.close(); }
 });
 
@@ -58,7 +58,7 @@ test("what a card's own check doesn't find is said beside the offers the tile br
     await page.tapIn("056/076", /Rayquaza/); await page.settle(200);
     assert.match(page.hub, /3 offers/); assert.match(page.hub, /Shopify’s other offers aren’t in this list/); assert.match(page.hub, /eBay US: no other listing title in this check names/);
     // The shop's offer links to the shop: Pot has no checkout for a listing its own check didn't read.
-    await page.tap(/^Shopify offer, \$172\.00/); assert.equal(page.buttons(/Buy&Ship/).length, 0);
+    await page.row(/\$172\.00/); assert.equal(page.buttons(/Buy&Ship/).length, 0);
     assert.equal(page.find(n => n.type === "a" && /journey-cards-1\.example\.org\/products\/card-901/.test(n.props.href || "")).length > 0, true);
   } finally { page.close(); }
 });
@@ -103,7 +103,7 @@ test("eBay's listings leave after five minutes, on the results and on the card o
     await ask(page); await page.tapIn("074/071", /Gengar/);
     assert.match(page.hub, /\$128\.58/);
     await page.settle(3200);
-    assert.doesNotMatch(page.hub, /\$128\.58/); await page.tap("Close panel");
+    assert.doesNotMatch(page.hub, /\$128\.58/); await page.back();
     const left = tiles(page).join("|"); assert.match(left, /056\/076 \$172\.00 1 offer/); assert.doesNotMatch(left, /CHARMANDER|\$17[49]/);
     assert.match(tidy(area(page)), /more than five minutes old/); assert.ok(page.buttons("Check the prices again").length);
   } finally { page.close(); }

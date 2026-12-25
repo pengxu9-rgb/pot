@@ -3,7 +3,7 @@
 // the real order form reading a Buy&Ship refusal, outside rows from the real card
 // hub's buy link, receipts from the real receipt recorder.
 const test = require("node:test"), assert = require("node:assert/strict");
-const component = require("./helpers/shopifyBuyingUiHarness.cjs");
+const component = require("./helpers/shopifyBuyingUiHarness.cjs"), cardPage = require("./helpers/cardPage.cjs");
 const T = require("../src/lib/pokemon/orderTimeline.cjs");
 const {saveOrder, recordReceipt, listingSummary} = require("../src/lib/pokemon/sandboxOrderRecovery.cjs");
 const {cardId, clock, listing} = require("./comparisonQualitySamples.cjs");
@@ -55,20 +55,13 @@ test("when Buy&Ship declines a new order, Orders keeps it as declined with the l
   assert.deepEqual(T.declinedOrders(expired, partition), [], "an expired price is not a declined order");
 });
 
-test("tapping Buy on eBay in the hub adds one 'Did you buy?' row; marking it bought keeps it, removing drops it", () => {
+test("tapping Buy on an eBay offer adds one 'Did you buy?' row; marking it bought keeps it, removing drops it", () => {
   const store = db();
   const ebay = listing("ebay-1035", {source: "ebay_us", url: "https://www.ebay.com/itm/1", price_minor: 103500, currency: "USD"});
-  const hub = component("CardHub.tsx", {identity: null, offers: [ebay], cardId, clock, requestedPsaGrade: "10", gradeLabel: "PSA 10", shipToLabel: "Hong Kong",
-    budget: null, budgetLabel: "Not set", watching: false, quotable: () => false, storeCheckout: false, busy: false,
-    onOutside: (offer, platform, url) => T.recordOutside(store, {offer, platform, url, at: clock})});
-  hub.find(n => n.props?.row?.id === "ebay-1035" && n.props.onOpen)[0].props.onOpen(); hub.update({});
-  const detail = hub.find(n => typeof n.props?.onOutside === "function")[0];
-  // Render the offer detail and tap its own "Buy on eBay" link, twice.
-  const links = [];
-  (function walk(node) { if (Array.isArray(node)) return node.forEach(walk); if (!node || typeof node !== "object" || !node.props) return;
-    if (node.type === "a" && node.props.onClick) links.push(node); walk(node.props.children); })(detail.type(detail.props));
-  const buy = links.find(a => a.props.href === "https://www.ebay.com/itm/1" && a.props.className === "primary");
-  assert.ok(buy, "the detail shows a Buy on eBay link");
+  const page = cardPage({offers: [ebay], cardId, clock, requestedPsaGrade: "10", storeCheckout: false,
+    onOutside: (offer, platform, url) => T.recordOutside(store, {offer, platform, url, at: clock})}).toggle("ebay-1035");
+  const [buy, ...more] = page.open.links;
+  assert.deepEqual([buy.props.href, buy.props.className, more.length], ["https://www.ebay.com/itm/1", "primary", 0]);
   buy.props.onClick(); buy.props.onClick();
   let rows = T.outsideOrders(store);
   assert.equal(rows.length, 1, "a second tap is the same row");

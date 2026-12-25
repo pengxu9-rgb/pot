@@ -35,7 +35,7 @@ test("cards show as soon as the search answers, with nothing saved for them; the
     assert.deepEqual(chats(at), ["commerce/research"]); assert.equal(chatOf(page), conversation.id);
     const chat = await chatNow(at); assert.equal(chat.shopper_request.grade, "9"); assert.equal(chat.shopper_request.budget.minor, 150000); assert.match(page.hub, /\$1,500\.00/);
     // Said once: the next check of this chat has nothing left to take along.
-    await page.tap("Refresh offers"); await page.settle(40); const again = at.sent.filter(r => r.route === "commerce/research" && r.payload.conversation).at(-1).payload.conversation;
+    await page.tap("Check prices again"); await page.settle(40); const again = at.sent.filter(r => r.route === "commerce/research" && r.payload.conversation).at(-1).payload.conversation;
     assert.equal(again.lookups, undefined); assert.equal(again.create, undefined);
   } finally { page.close(); }
 });
@@ -51,7 +51,7 @@ test("Stop, then the same check again: the question's grade and price limit are 
   try {
     await page.settle(); await page.say(QUESTION); await page.settle(20); page.tapIn(CARD, "Compare buying options").catch(() => {}); await turns(page);
     page.tap(/^Stop/, {index: 0}).catch(() => {}); await turns(page); held = false; at.sent.length = 0;
-    page.tap(/Refresh offers|Check offers/, {index: 0}).catch(() => {}); await turns(page, 80); await page.settle(40);
+    page.tap("Check prices again").catch(() => {}); await turns(page, 80); await page.settle(40);
     assert.deepEqual(said(checkOf(at).payload.conversation), [QUESTION]); assert.match(checkOf(at).payload.query, /PSA 9$/); assert.match(page.hub, /\$1,500\.00/);
     const chat = await chatNow({backend, page}); assert.equal(chat.shopper_request.grade, "9"); assert.equal(chat.shopper_request.budget.minor, 150000);
   } finally { slow.open(); page.close(); }
@@ -114,7 +114,7 @@ test("until it is saved, a question's grade and limit hold on the page: for the 
   try {
     await page.settle(); await page.say(QUESTION); await page.settle(20); await page.say("Find offers for Umbreon V 189/203"); await page.settle(20);
     await page.tapIn("189/203", "Compare buying options"); await page.settle(40); assert.match(checkOf(at).payload.query, /189\/203 PSA 9$/, "the grade of the question before");
-    await page.tap("Close panel"); await page.settle(20); await page.say("Umbreon VMAX 215/203 PSA 10 under $900"); await page.settle(20);
+    await page.back(); await page.say("Umbreon VMAX 215/203 PSA 10 under $900"); await page.settle(20);
     fail = true; await page.say("Which Umbreon cards are popular?"); await page.settle(60); fail = false; // the chat is read again, and knows only the first limit
     await page.say("actually PSA 9 instead"); await page.settle(40); assert.equal((await chatNow(at)).shopper_request.budget.minor, 90000);
   } finally { page.close(); }
@@ -126,7 +126,7 @@ test("the chat read again after Stop does not bring back the limit of an earlier
     return Promise.race([never ? new Promise(() => {}) : answer(url, init), new Promise((_, reject) => init?.signal?.addEventListener("abort", () => reject(init.signal.reason), {once: true}))]); };
   try {
     await page.settle(); await page.say(QUESTION); await page.settle(20); await page.tapIn(CARD, "Compare buying options"); await page.settle(40); assert.match(page.hub, /\$1,500\.00/);
-    await page.tap("Close panel"); await page.settle(20); await page.say("Umbreon V 189/203 PSA 10 under $900"); await page.settle(20); held = true;
+    await page.back(); await page.say("Umbreon V 189/203 PSA 10 under $900"); await page.settle(20); held = true;
     page.tapIn("189/203", "Compare buying options").catch(() => {}); await turns(page); page.tap(/^Stop/, {index: 0}).catch(() => {}); await turns(page, 80);
     assert.match(page.hub, /\$900\.00/); assert.doesNotMatch(page.hub, /\$1,500\.00/);
   } finally { page.close(); }
@@ -194,13 +194,13 @@ test("Stop on a first check ends it in the chat it was making, and the page is r
   const page = openShopper(backend);
   try {
     await page.settle(); await page.say("Umbreon VMAX alt art Evolving Skies PSA 9 under $1500"); await page.settle(20); await page.tapIn(CARD, "Compare buying options"); await page.settle(20);
-    await page.tap("Watch"); await page.settle(20); await page.tap("Close panel"); await page.settle(20); await page.tap("New chat", {index: 0}); await page.settle(20); await page.tap("Watchlist", {index: 0}); await page.settle(20);
+    await page.tap("Watch the price"); await page.settle(20); await page.tap("Back"); await page.settle(20); await page.tap("New chat", {index: 0}); await page.settle(20); await page.tap("Watchlist", {index: 0}); await page.settle(20);
     held = true; sent.length = 0; page.tap("Check now").catch(() => {}); await turns(page);
     const made = sent.find(r => r.payload.conversation?.create)?.payload.conversation.id; assert.ok(made); assert.ok(page.buttons(/^Stop/).length, "Stop is offered");
     page.tap(/^Stop/, {index: 0}).catch(() => {}); await turns(page); await page.settle(40);
     assert.deepEqual(sent.filter(r => /^chat-(cancel|get)$/.test(r.route)).map(r => [r.route, r.payload.id]).slice(0, 2), [["chat-cancel", made], ["chat-get", made]]);
     assert.equal((await backend.chats.get(backend.owner, {id: made})).busy, false); assert.match(page.browser.url, new RegExp(made));
-    held = false; await page.tap("Close panel"); await page.settle(20); await page.tap("Find", {index: 0}); await page.settle(20);
+    held = false; await page.back(); await page.tap("Find", {index: 0}); await page.settle(20);
     await page.say("Which Umbreon cards are popular?"); await page.settle(40); assert.equal(sent.filter(r => r.route === "chat-send").length, 1, "the next question goes out"); assert.doesNotMatch(page.text, /still settling/);
   } finally { slow.open(); page.close(); }
 });

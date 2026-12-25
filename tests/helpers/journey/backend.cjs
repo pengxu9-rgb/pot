@@ -56,7 +56,10 @@ function createBackend({catalog, offers = {}, now = Date.now}) {
 
   async function commerce(operation, payload) {
     if (!["research", "reference", "select", "handoff", "psa", "read-certificate", "quote-preview"].includes(operation)) return refuse("route_not_found", 404);
-    if (operation === "reference") return refuse("pokeinvest_disabled", 403); // sold prices are off in journeys unless scripted
+    if (operation === "reference") { // sold prices are off in journeys unless scripted
+      const sold = offers.reference?.(card(payload?.card_id)?.card, payload);
+      return sold ? {status: 200, body: sold} : refuse("pokeinvest_disabled", 403);
+    }
     if (operation !== "research") { unscripted.push("commerce/" + operation); return refuse("commerce_unavailable"); }
     const comparison = typeof payload?.comparison_action === "string";
     if (comparison) { payload = {...payload}; delete payload.comparison_action; }

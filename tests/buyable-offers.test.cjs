@@ -1,14 +1,16 @@
 "use strict";
-// Live 2026-12-16 (Peng): "lots of messy buy options, but none of them is really buyable". Every Shopify row said "Store
+// Live 2026-12-16: "lots of messy buy options, but none of them is really buyable". Every Shopify row said "Store
 // checkout", and each one ended at "Checkout link unavailable": Pot refused every link Shopify gave it.
 const test = require("node:test"), assert = require("node:assert/strict");
-const React = require("react");
+const cardPage = require("./helpers/cardPage.cjs"), {text: words} = require("./helpers/journey/render.cjs");
 const catalog = require("../src/lib/pokemon/shopifyCatalog.cjs"), server = require("../src/lib/pokemon/shopifyCatalogServer.cjs");
 const {fingerprint, cautions} = require("../src/lib/pokemon/shopifyBuying.cjs");
-const {hubBuyLine} = require("../src/lib/pokemon/cardHubOffers.cjs");
 const component = require("./helpers/shopifyBuyingUiHarness.cjs"), hook = require("./helpers/shopifyHookHarness.cjs");
 const {createBackend} = require("./helpers/journey/backend.cjs"), {openShopper} = require("./helpers/journey/shopper.cjs"), scenes = require("./helpers/journey/scenes.cjs");
 const {card, now, product} = require("./shopifyCatalogSamples.cjs");
+const FIRST = /\$1,329\.99/, SECOND = /\$1,495\.00/;
+// The words inside the open offer.
+const open = page => page.find(n => n.type === "li" && n.props["data-open"]).map(words).join();
 const SELLER = "https://synthetic-cards.example.org", ID = "gid://shopify/ProductVariant/90071992547409931234", N = "90071992547409931234";
 const offerWith = link => { const p = product(); p.variants[0].checkout_url = link; return catalog.normalizeCatalog({products: [p]}, card, {now}).offers[0]; };
 
@@ -55,22 +57,6 @@ test("a new tracking value, another link form or no link is no change to confirm
   const old = offerWith(undefined); assert.equal(old.shopify_catalog.checkout_url, null); assert.equal(await fingerprint(old), first);
 });
 
-test("one line says what can be bought here", () => {
-  const rows = (...kinds) => ({exact: kinds.slice(0, 1).map(kind => ({route: {kind}})), check: kinds.slice(1).map(kind => ({route: {kind}})), other: []});
-  assert.equal(hubBuyLine(rows("link", "link")), "Pot can’t check out for any of these. Each opens on the seller’s own site, where you buy it yourself.");
-  assert.equal(hubBuyLine(rows("store", "store")), "You can go straight to the store’s checkout for all of these.");
-  assert.equal(hubBuyLine(rows("store", "link", "link")), "You can go straight to the store’s checkout for 1 of these. The other 2 open on the seller’s own site.");
-  assert.equal(hubBuyLine(rows("store", "forwarder", "forwarder", "link")), "You can go straight to the store’s checkout for 1 of these. Buy&Ship can buy 2 of these for you. The other one opens on the seller’s own site.");
-  // It counts what the heading counts: live-like, 3 to buy among "5 offers", 2 of them set aside.
-  assert.equal(hubBuyLine({...rows("store", "store", "store"), other: [{route: {kind: "link"}}, {route: {kind: "link"}}]}), "You can go straight to the store’s checkout for 3 of these. The other 2 open on the seller’s own site.");
-  // A forwarder listing read too long ago may be buyable again once refreshed.
-  const old = {route: {kind: "link"}, offer: {source: "mercari"}, fresh: {stale: true}};
-  assert.equal(hubBuyLine({exact: [old], check: [], other: []}), "Refresh offers to see how you can buy this one: it was checked too long ago.");
-  assert.equal(hubBuyLine({exact: [old, old], check: [{route: {kind: "store"}}, {route: {kind: "link"}, offer: {source: "ebay"}, fresh: {stale: true}}], other: []}),
-    "You can go straight to the store’s checkout for 1 of these. Refresh offers to see how you can buy 2 of these: they were checked too long ago. The other one opens on the seller’s own site.");
-  assert.equal(hubBuyLine({exact: [], check: [], other: [{route: {kind: "store"}}]}), null, "set-aside rows are not for buying");
-});
-
 test("the panel gives one caution, and a second only for what this listing discloses", () => {
   assert.equal(cautions(undefined).length, 1); assert.equal(cautions(offerWith(undefined)).length, 1);
   const both = offerWith(undefined); both.shopify_catalog.stock_photo_disclosed = true; both.shopify_catalog.certificate_varies = true;
@@ -83,10 +69,9 @@ test("a shopper opens the store's checkout from the offer in one tap, and nothin
     await page.settle();
     await page.say("Umbreon VMAX alt art Evolving Skies PSA 9 under $1500");
     await page.tapIn("215/203 Secret Rare · Alternate art", "Compare buying options");
-    assert.match(page.hub, /5 offers .*You can go straight to the store’s checkout for 3 of these\. The other 2 open on the seller’s own site\./);
-    assert.doesNotMatch(page.hub, /Buying options|Your saved Shopify listing/);
-    await page.tap(/^Shopify offer, \$1,329\.99/);
-    const links = page.find(n => n.type === "a" && /Check out on the store/.test(n.children?.join?.("") || ""));
+    assert.match(page.hub, /3 offers/); assert.doesNotMatch(page.hub, /Buying options|Your saved listing/);
+    await page.row(FIRST);
+    const links = page.find(n => n.type === "a" && /Buy for \$1,329\.99/.test(n.children?.join?.("") || ""));
     assert.equal(links.length, 1);
     assert.match(links[0].props.href, /^https:\/\/journey-cards-1\.example\.org\/cart\/\d+:1\?_gsid=journey&utm_source=shopify&utm_medium=catalog$/);
     assert.equal(links[0].props.target, "_blank");
@@ -99,13 +84,12 @@ test("a shopper opens the store's checkout from the offer in one tap, and nothin
     await page.tap("Cancel"); await page.settle(50);
     assert.doesNotMatch(page.hub, /Prepare Buy&Ship details|Cancel/); await page.tap("Ask Buy&Ship to buy it"); await page.settle(50);
     assert.match(page.hub, /Prepare Buy&Ship details/);
-    // Kept as this chat's saved listing: folded above the list, and nowhere in another open offer.
-    await page.tap("All offers"); assert.match(page.hub, /Your saved Shopify listing/);
-    await page.tap(/^Shopify offer, \$1,495\.00/);
-    assert.doesNotMatch(page.hub, /Prepare Buy&Ship details|Your saved Shopify listing/);
+    // Kept as this chat's saved listing: folded under the list, and nowhere in another open offer.
+    assert.doesNotMatch(page.hub, /Your saved listing/, "not a second time while its own offer is open");
+    await page.row(SECOND); assert.match(page.hub, /Your saved listing/); assert.doesNotMatch(open(page), /Prepare Buy&Ship details/);
     // The tab hidden while Pot reads this listing: the read is let go, and the button is there to ask again.
     const asking = page.tap("Ask Buy&Ship to buy it"); page.browser.hide(); await asking; await page.settle(50); page.browser.show(); await page.settle(50);
-    assert.equal(page.buttons("Ask Buy&Ship to buy it").length, 1); assert.doesNotMatch(page.hub, /Prepare Buy&Ship details/);
+    assert.equal(page.buttons("Ask Buy&Ship to buy it").length, 1); assert.doesNotMatch(open(page), /Prepare Buy&Ship details/);
   } finally { page.close(); }
 });
 
@@ -117,11 +101,11 @@ test("a declined request says why in its offer, and is no saved listing in the l
   const page = openShopper(backend);
   try {
     await page.settle(); await page.say("Umbreon VMAX alt art Evolving Skies PSA 9 under $1500");
-    await page.tapIn("215/203 Secret Rare · Alternate art", "Compare buying options"); await page.tap(/^Shopify offer, \$1,329\.99/);
+    await page.tapIn("215/203 Secret Rare · Alternate art", "Compare buying options"); await page.row(FIRST);
     await page.tap("Ask Buy&Ship to buy it"); await page.settle(50);
     assert.match(page.hub, /Shopify doesn’t confirm this listing’s stock and price right now\..*Try again/);
-    await page.tap("All offers"); assert.match(page.hub, /5 offers/);
-    assert.doesNotMatch(page.hub, /Your saved Shopify listing|doesn’t confirm this listing/);
+    await page.row(FIRST); assert.match(page.hub, /3 offers/);
+    assert.doesNotMatch(page.hub, /Your saved listing|doesn’t confirm this listing/);
   } finally { page.close(); }
 });
 
@@ -130,60 +114,44 @@ test("a saved listing cleared in another tab says so, in its offer and in the li
   const choice = async payload => (await backend.fetch("/api/creator-agent/pokemon-collector/shopify-choice", {body: JSON.stringify(payload)})).json();
   try {
     await page.settle(); await page.say("Umbreon VMAX alt art Evolving Skies PSA 9 under $1500");
-    await page.tapIn("215/203 Secret Rare · Alternate art", "Compare buying options"); await page.tap(/^Shopify offer, \$1,329\.99/);
+    await page.tapIn("215/203 Secret Rare · Alternate art", "Compare buying options"); await page.row(FIRST);
     await page.tap("Ask Buy&Ship to buy it"); await page.settle(50);
     // Reopened, so the request shows because it is saved, not because it was just asked for.
-    await page.tap("All offers"); await page.tap(/^Shopify offer, \$1,329\.99/);
+    await page.row(FIRST); await page.row(FIRST);
     const conversation_id = backend.requests.filter(r => r.route === "shopify-choice").at(-1).payload.conversation_id, saved = await choice({action: "current", conversation_id});
     assert.equal((await choice({action: "clear", conversation_id, choice_id: saved.choice.choice_id, version: saved.version})).status, "empty");
     await page.tap("Prepare Buy&Ship details"); await page.settle(50);
-    assert.match(page.hub, /Your choice changed in another tab or check\. Pot has read it again; try once more\..*Try again/);
-    await page.tap("All offers"); assert.match(page.hub, /Your saved Shopify listing.*Your choice changed in another tab/);
+    assert.match(open(page), /Your choice changed in another tab or check\. Pot has read it again; try once more\..*Try again/);
+    await page.row(FIRST); assert.match(page.hub, /Your saved listing.*Your choice changed in another tab/);
     // It belongs to that listing: another one just has its button.
-    await page.tap(/^Shopify offer, \$1,495\.00/); assert.doesNotMatch(page.hub, /changed in another tab/); assert.equal(page.buttons("Ask Buy&Ship to buy it").length, 1);
+    await page.row(SECOND); assert.doesNotMatch(open(page), /changed in another tab/); assert.equal(page.buttons("Ask Buy&Ship to buy it").length, 1);
   } finally { page.close(); }
 });
 
 // The open offer, as the page renders it.
-const HUB = {identity: null, cardId: card.card_id, clock: now, requestedPsaGrade: "10", gradeLabel: "PSA 10", shipToLabel: "Hong Kong", budget: null, budgetLabel: "Not set",
-  watching: false, onWatch() {}, onEditTerms() {}, quotable: () => false, storeCheckout: true, onQuote() {}, busy: false};
-const text = html => html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
-function opened(offer, extra = {}) {
-  const h = component("CardHub.tsx", {...HUB, offers: [offer], ...extra});
-  h.find(n => typeof n.props?.onOpen === "function")[0].props.onOpen(); h.update({});
-  return h;
-}
-// The links with an action inside the open offer: the harness walks host elements only, so the offer is rendered here.
-function actions(h) {
-  const d = h.find(n => typeof n.type === "function" && n.type.name === "OfferDetail")[0], out = [];
-  (function walk(n) { if (Array.isArray(n)) n.forEach(walk); else if (React.isValidElement(n)) { if (n.type === "a" && n.props.onClick) out.push(n); walk(n.props.children); } })(d.type(d.props));
-  return out;
-}
+const HUB = {cardId: card.card_id, clock: now, requestedPsaGrade: "10"};
+const opened = (offer, extra = {}) => cardPage({...HUB, offers: [offer], ...extra}).toggle();
 
 test("an offer with a link opens the checkout itself; Orders keeps the listing's page", () => {
-  const left = [], offer = offerWith(`${SELLER}/cart/1:1?_gsid=x`), h = opened(offer, {onOutside: (o, platform, url) => left.push([o.offer_id, platform, url])}), page = text(h.html);
-  assert.match(page, /Check out on the store ↗ Opens the store’s own checkout with one of this item\. Check there that it ships to Hong Kong: Pot only looks for stores that ship to the United States\./);
-  assert.ok(h.html.includes(`href="${offer.shopify_catalog.checkout_url}"`)); assert.doesNotMatch(page, /Continue to store checkout|Buying options/);
-  assert.equal((page.match(/See listing/g) || []).length, 1); assert.doesNotMatch(page, /View on the store/, "one way to buy, and the listing under its title");
-  const [link, ...more] = actions(h); assert.equal(more.length, 0);
+  const left = [], offer = offerWith(`${SELLER}/cart/1:1?_gsid=x`), page = opened(offer, {onOutside: (o, platform, url) => left.push([o.offer_id, platform, url])});
+  assert.match(page.open.text, /Buy for \$100\.00 You pay on the shop’s own checkout\. .*See the shop’s own page for it/);
+  assert.ok(page.open.html.includes(`href="${offer.shopify_catalog.checkout_url}"`)); assert.doesNotMatch(page.open.text, /Buying options/);
+  const [link, ...more] = page.open.links; assert.equal(more.length, 0, "one way to buy, and the listing under it");
   link.props.onClick(); assert.deepEqual(left, [["shopify:1", "Shopify", offer.url]]);
 });
 
-test("an offer without a link, or with buying off, only offers the listing", () => {
-  const list = component("CardHub.tsx", {...HUB, offers: [offerWith(undefined)]});
-  assert.match(text(list.html), /View on store ↗/); assert.doesNotMatch(text(list.html), /Store checkout/); assert.match(text(list.html), /Pot can’t check out for any of these/);
-  for (const [h, none] of [[opened(offerWith(undefined)), true], [opened(offerWith(`${SELLER}/cart/1:1`), {storeCheckout: false}), false]]) {
-    assert.equal(/Pot has no checkout link for this one/.test(text(h.html)), none, "said only when it is so");
-    assert.match(text(h.html), /View on the store ↗/); assert.doesNotMatch(text(h.html), /Check out on the store|Store checkout/); assert.doesNotMatch(h.html, /\/cart\//);
+test("an offer without a link, or with buying off, only opens the shop's own page for it", () => {
+  for (const page of [opened(offerWith(undefined)), opened(offerWith(`${SELLER}/cart/1:1`), {storeCheckout: false})]) {
+    assert.match(page.open.text, /Buy for \$100\.00 You pay on the shop’s own site\./); assert.doesNotMatch(page.open.text, /own checkout/); assert.doesNotMatch(page.open.html, /\/cart\//);
+    assert.equal(page.open.links[0].props.href, offerWith(undefined).url);
   }
 });
 
-test("the saved listing's panel shows once: folded above the list, and never on another open offer", () => {
-  const offer = offerWith(undefined), saved = "SAVED-PANEL";
-  const list = component("CardHub.tsx", {...HUB, offers: [offer], savedChoice: saved});
-  assert.equal(list.html.split(saved).length - 1, 1); assert.match(list.html, /<details[^>]*><summary>Your saved Shopify listing<\/summary>SAVED-PANEL/); assert.doesNotMatch(list.html, /<details[^>]*open[^>]*><summary>Your saved/);
-  assert.doesNotMatch(opened(offer, {savedChoice: saved}).html, /SAVED-PANEL/);
-  assert.match(component("CardHub.tsx", {...HUB, offers: [], savedChoice: saved, savedOpen: true}).html, /<details[^>]*open=""[^>]*><summary>Your saved/, "open for a shopper who came to review it");
+test("the saved listing's panel shows once: folded under the list, and never in an open offer", () => {
+  const offer = offerWith(undefined), saved = "SAVED-PANEL", list = cardPage({...HUB, offers: [offer], savedChoice: saved}).ui.html;
+  assert.equal(list.split(saved).length - 1, 1); assert.match(list, /<details[^>]*><summary>Your saved listing<\/summary>SAVED-PANEL/); assert.doesNotMatch(list, /<details[^>]*open[^>]*><summary>Your saved/);
+  assert.doesNotMatch(opened(offer, {savedChoice: saved}).open.html, /SAVED-PANEL/);
+  assert.match(cardPage({...HUB, offers: [], savedChoice: saved, savedOpen: true}).ui.html, /<details[^>]*open=""[^>]*><summary>Your saved/, "open for a shopper who came to review it");
 });
 
 const CHAT = "11111111-1111-4111-8111-111111111111";

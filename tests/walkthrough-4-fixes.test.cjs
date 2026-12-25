@@ -1,29 +1,27 @@
 "use strict";
 // Walkthrough 4 (2026-12-09) fixes.
 const test = require("node:test"), assert = require("node:assert/strict");
-const {cardHubOffers, hubHeadline} = require("../src/lib/pokemon/cardHubOffers.cjs");
+const {cardHubOffers} = require("../src/lib/pokemon/cardHubOffers.cjs");
 const W = require("../src/lib/pokemon/watchlist.cjs");
 const {cardId, clock, listing} = require("./comparisonQualitySamples.cjs");
 
 const {shop} = require("./helpers/shopifyAskSamples.cjs");
 
-test("an ask far below the other asks in its currency is marked, listed last and never the cheapest or the Watchlist price", () => {
+test("an ask far below the other asks is marked, listed last and never the cheapest or the Watchlist price", () => {
   const offers = [shop("too-cheap", 40), shop("a", 172), shop("b", 277), shop("c", 360)];
   const list = cardHubOffers(offers, {cardId, clock, requestedPsaGrade: "10"});
   const rows = [...list.exact, ...list.check];
   const low = rows.find(r => r.id === "too-cheap");
-  assert.equal(low.farBelow.text, "Far below the other 3 USD asks · check it’s genuine and the same card");
+  assert.equal(low.farBelow.text, "Far below the other 3 asks · check it’s genuine and the same card");
   assert.ok(rows.filter(r => r.id !== "too-cheap").every(r => !r.farBelow), "only the outlier is marked");
   assert.equal(list.check[list.check.length - 1].id, "too-cheap", "listed after the rest");
   const check = W.lastCheckFrom(list, cardId, clock);
   assert.deepEqual(check.prices.map(p => p.minor), [17200], "the Watchlist keeps $172, not $40");
 });
 
-test("a far-below exact match is not the headline's cheapest exact match", () => {
-  const offers = [shop("too-cheap", 40, true), shop("a", 172, true), shop("b", 277, true), shop("c", 360, true)];
-  const list = cardHubOffers(offers, {cardId, clock, requestedPsaGrade: "10"});
-  assert.equal(list.cheapest.id, "a");
-  assert.match(hubHeadline(list, null), /Cheapest exact match \$172\.00/);
+test("a far-below exact match is not the best offer", () => {
+  const list = cardHubOffers([shop("too-cheap", 40, true), shop("a", 172, true), shop("b", 277, true), shop("c", 360, true)], {cardId, clock, requestedPsaGrade: "10"});
+  assert.equal(list.best.row.id, "a"); assert.deepEqual(list.aside.map(r => r.id), ["too-cheap"]);
 });
 
 test("with fewer than three other asks, or a price only somewhat lower, nothing is marked", () => {

@@ -32,7 +32,7 @@ function storage() {
 test("the last check keeps the cheapest exact match per currency, never another grade, and a listing to check only when nothing is exact", () => {
   const list = cardHubOffers(offers, {cardId, clock, requestedPsaGrade: "10"});
   const check = W.lastCheckFrom(list, cardId, clock);
-  assert.deepEqual(check.prices, [
+  assert.deepEqual([...check.prices].sort((a, b) => a.currency.localeCompare(b.currency)), [
     {minor: 152000, currency: "JPY", platform: "SNKRDUNK", fee_minor: 157320},
     {minor: 103500, currency: "USD", platform: "eBay"},
   ]);

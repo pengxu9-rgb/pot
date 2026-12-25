@@ -25,6 +25,8 @@ test("every listing reads the same line on the card hub and on the offer board",
         const article = shown[row.offer.native_id];
         assert.ok(article, `the board shows ${row.offer.native_id}`);
         if (cardLayout && /^[^>]*data-recommended/.test(article)) continue; // its card says why it is recommended instead
+        // On the card's page a copy in another grade says which, beside the grade the shopper is looking at.
+        if (/copy; you’re looking at PSA 10$/.test(row.match.text)) { assert.match(unescape(article), /differs from the requested PSA grade/); tones.add(row.match.tone); continue; }
         assert.ok(unescape(article).includes(row.match.text), `${row.offer.native_id}${cardLayout ? " (cards)" : ""}: the board says “${row.match.text}”`);
         tones.add(row.match.tone);
       }

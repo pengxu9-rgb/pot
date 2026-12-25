@@ -17,7 +17,7 @@ const REASONS = {
   grade_mismatch: "Seller grade claim differs from the requested PSA grade",
   grade_filter_invalid: "The requested PSA grade cannot be interpreted",
   printing_unverified: "Exact printing, language, finish and edition are not established",
-  quantity_unknown: "Number of cards in this listing is not established",
+  quantity_unknown: "The seller doesn’t say how many cards are included",
   grade_unknown: "Seller grade claim is missing or ambiguous",
   grade_unsupported: "Grader or grade value is outside the supported comparison groups",
   raw_condition_unknown: "Raw-card condition is not reported",

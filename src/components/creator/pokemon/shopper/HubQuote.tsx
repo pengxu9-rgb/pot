@@ -7,8 +7,8 @@ export type QuoteStep={step:string;title?:string;note?:string;retry?:boolean;wat
 
 // The exact-price step inside the card hub's offer detail. The quote review and
 // order form are passed in as children and keep their own controls and checks.
-export default function HubQuote({state,busy,onRetry,onWatch,watching,onBack,children}:{
-  state:QuoteStep;busy:boolean;onRetry?:()=>void;onWatch?:()=>void;watching?:boolean;onBack?:()=>void;children?:ReactNode;
+export default function HubQuote({state,busy,onRetry,retryLabel="Get a new price",onWatch,watching,onBack,children}:{
+  state:QuoteStep;busy:boolean;onRetry?:()=>void;retryLabel?:string;onWatch?:()=>void;watching?:boolean;onBack?:()=>void;children?:ReactNode;
 }){
   const [now,setNow]=useState(()=>Date.now());
   const ticking=state.step==="ready"&&Number.isFinite(state.endsAt);
@@ -40,7 +40,7 @@ export default function HubQuote({state,busy,onRetry,onWatch,watching,onBack,chi
     <strong className={s.problem}>{view.title}</strong>
     <p className={s.note}>{view.note}</p>
     <div className={s.actions}>
-      {view.retry&&onRetry&&<button type="button" className={s.primary} disabled={busy} onClick={onRetry}>Get a new price</button>}
+      {view.retry&&onRetry&&<button type="button" className={s.primary} disabled={busy} onClick={onRetry}>{retryLabel}</button>}
       {view.watch&&onWatch&&!watching&&<button type="button" className={view.retry?s.secondary:s.primary} disabled={busy} onClick={onWatch}>Watch this card</button>}
       {onBack&&<button type="button" className={s.secondary} onClick={onBack}>Back to offers</button>}
     </div>

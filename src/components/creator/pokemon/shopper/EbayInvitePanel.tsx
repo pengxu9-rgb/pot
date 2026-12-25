@@ -75,7 +75,7 @@ function errorMessage(status: number) {
 // Live walkthrough (2026-12-08): eBay was the one platform the hub checked only on request.
 // othersShown: the hub already shows an eBay listing of this card, from the search it was opened from.
 // onListings: the card hub lists the listings as its own rows (ebayHubOffers.cjs); this panel then only searches, says
-// how the search went and pages. Peng, 2026-12-09: list them in Pot with their buying options, not as a summary line.
+// how the search went and pages. 2026-12-09: list them in Pot with their buying options, not as a summary line.
 export type EbayListings = Results;
 export function PrintingEbayOffers({card,grade="",standalonePage=false,referenceArtwork,comparisonSlot,autoSearch=false,onListings,othersShown=false}:{card:Card;grade?:string;standalonePage?:boolean;referenceArtwork?:ReactNode;comparisonSlot?:HTMLElement|null;autoSearch?:boolean;onListings?:(results:Results|null)=>void;othersShown?:boolean}) {
   const target=printingSearch(card,grade);

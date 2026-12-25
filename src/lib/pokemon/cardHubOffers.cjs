@@ -1,6 +1,6 @@
 "use strict";
-// One offer list per card for the card hub: every platform in one list, grouped
-// by how sure the match is, cheapest first, each row naming how it is bought.
+// One offer list per card for its page: every shop's offers together, in US dollars, cheapest first, with the best one
+// named and the ones that don't belong set aside with their reason (product decision, 2026-12-25).
 // Pure and display-only: it never decides that an offer may be ordered; the
 // quote and order paths keep their own checks.
 const {comparisonQuality, comparisonAssessment} = require("./comparisonQuality.cjs");
@@ -12,6 +12,8 @@ const {sourceReadAllowed} = require("./sourceReadiness.cjs");
 const {FAR_BELOW, FAR_MINIMUM_ASKS} = require("./priceExplanation.cjs");
 const {rowLine, rowDetails, platformLabel} = require("./offerRowText.cjs");
 const {wordingDoubt} = require("./originalCard.cjs");
+const {usdMinor} = require("./usdRates.cjs");
+const {printingSearch, matchesPrinting} = require("./ebayPrintingMatch.cjs");
 
 const FORWARDED = ["snkrdunk", "mercari"];
 
@@ -24,24 +26,6 @@ function ago(iso, clock) {
   const hours = Math.floor(minutes / 60);
   if (hours < 48) return `Checked ${hours} h ago`;
   return `Checked ${Math.floor(hours / 24)} days ago`;
-}
-
-// How the shopper would buy this offer. A forwarder quote is only offered
-// where the caller says the listing can be quoted right now. A set-aside or sold listing is never offered to buy: the
-// store checkout refuses it anyway (shopifyBuying.cjs), and live (2026-12-10) such rows still said "Store checkout".
-function buyRoute(offer, {quotable, storeCheckout, section}) {
-  const source = offer?.source;
-  if (section === "excluded" || section === "sold") return {kind: "link", label: /^https:\/\//.test(offer?.url || "") ? "See listing ↗" : "Set aside"};
-  if (FORWARDED.includes(source)) {
-    return quotable ? {kind: "forwarder", label: "Buy&Ship buys it"} : {kind: "link", label: "See listing ↗"};
-  }
-  // "Store checkout" opens a checkout, so only a listing with a checkout link says it. Live 2026-12-16: every Shopify
-  // row said it, and each one ended at "Checkout link unavailable".
-  if (source === "shopify") {
-    return storeCheckout && offer.shopify_catalog?.checkout_url ? {kind: "store", label: "Store checkout ↗"} : {kind: "link", label: "View on store ↗"};
-  }
-  if (source === "ebay" || source === "ebay_us") return {kind: "link", label: "Buy on eBay ↗"};
-  return {kind: "link", label: "See listing ↗"};
 }
 
 // Whether the hub offers Buy&Ship's exact price for this offer. It reads the offer and the session, never whether a
@@ -64,14 +48,14 @@ function hubHasQuotableOffer(offers, {research, cardId, clock, certificateResult
 // Why a SNKRDUNK or Mercari offer has no Buy&Ship route, or null where it has one (or is not forwarded at all).
 // Live walkthrough (2026-12-08): an offer that needs checking said only "More forwarders are on the way".
 function unquotedReason(row) {
-  if (!row || !FORWARDED.includes(row.offer?.source) || row.route?.kind === "forwarder") return null;
+  if (!row || !FORWARDED.includes(row.offer?.source) || row.quotable) return null;
   if (row.section === "sold") return "This listing is sold, so there is no price to get.";
-  if (row.fresh?.stale) return "No exact price for this one yet: its price and availability were checked too long ago. Refresh offers to check it again.";
+  if (row.fresh?.stale) return "No exact price for this one yet: its price and availability were checked too long ago. Check prices again first.";
   if (row.reasons?.includes("not_original")) return "No exact price for this one: by the seller’s own words it isn’t an original card.";
   if (row.section === "excluded") return "No exact price for this one: it isn’t the printing or grade you asked for.";
   if (row.section === "review")
     return `No exact price for this one yet: Pot asks Buy&Ship only about listings it can match to your card, and this one needs a check (${row.match?.text || "Needs a check before buying"}). Check the listing yourself, or open an exact match.`;
-  return "Buy&Ship can’t be asked about this listing right now. Refresh offers to check it again.";
+  return "Buy&Ship can’t be asked about this listing right now. Check prices again to try once more.";
 }
 
 function priceOf(offer) {
@@ -80,12 +64,16 @@ function priceOf(offer) {
 
 function row(entry, options) {
   const {offer, section, reasons, labels} = entry;
-  const {clock, quotable = () => false, storeCheckout = false, budget = null} = options;
+  const {clock, quotable = () => false, budget = null} = options;
   const minor = priceOf(offer);
   const fee = snkrdunkReferenceEstimate(offer, true);
   const freshUntil = Date.parse(offer?.fresh_until || "");
   const seller = sellerView(offer);
-  const match = rowLine(entry, {requestedPsaGrade: options.requestedPsaGrade});
+  const names = !!options.target && matchesPrinting(options.target, offer.title);
+  const match = section === "excluded" && entry.reasons[0] === "grade_mismatch" && options.asked && gradeName(offer.grade) ?
+    {tone: "other", text: `${gradeName(offer.grade)} copy; you’re looking at ${options.asked === "Ungraded" ? "ungraded ones" : options.asked}`, said: ["grade_mismatch"]} :
+    rowLine(entry, {requestedPsaGrade: options.requestedPsaGrade, names});
+  const usd = minor === null ? null : usdMinor(fee ? fee.estimatedMinor : minor, fee ? fee.currency : offer.currency, options.rates);
   return {
     id: offer.offer_id,
     offer,
@@ -103,98 +91,100 @@ function row(entry, options) {
     labels,
     details: rowDetails(entry, match),
     doubt: section === "available" || section === "review" ? wordingDoubt(offer) : "",
-    route: buyRoute(offer, {quotable: quotable(offer), storeCheckout, section}),
+    // Whether a forwarder can be asked for its exact price right now: never for one set aside or sold.
+    quotable: (section === "available" || section === "review") && !!quotable(offer),
     fresh: {label: ago(offer.observed_at, clock), stale: Number.isFinite(freshUntil) && freshUntil <= clock},
-    overBudget: !!(budget && minor !== null && budget.currency === offer.currency && (fee ? fee.estimatedMinor : minor) > budget.minor),
+    // The price every offer is compared by, SNKRDUNK's with its fee: what the shopper would pay before delivery.
+    usd: usd && {...usd, label: (usd.about ? "about " : "") + dollars(usd.minor, usd.about)},
+    grade: gradeName(offer.grade),
+    // Whether the listing names this very printing, by the card's number and set: only then is it ever called the best.
+    sure: section === "available" || (section === "review" && namesPrinting(offer, match, names)),
+    overBudget: !!(budget && minor !== null && (budget.currency === offer.currency ? (fee ? fee.estimatedMinor : minor) > budget.minor :
+      budget.currency === "USD" && usd && usd.minor > budget.minor)),
   };
+}
+
+// Converted prices are close, not exact: no cents.
+const dollars = (minor, about) => "$" + (about ? Math.max(1, Math.round(minor / 100)).toLocaleString("en-US") : (minor / 100).toLocaleString("en-US", {minimumFractionDigits: 2, maximumFractionDigits: 2}));
+
+// The seller's grade in a few words; "" when the listing names none.
+function gradeName(grade) {
+  if (grade?.kind === "slab" && grade.company && grade.value) return `${grade.company} ${grade.value}`;
+  return grade?.kind === "raw" ? "Ungraded" : "";
 }
 
 function sortKey(r) {
   return r.estimate ? r.estimate.minor : r.price ? r.price.minor : Number.MAX_SAFE_INTEGER;
 }
 
-// Rows are ordered by currency (the budget's first, then the most common) and
-// then by price. Prices in different currencies are never ranked against each
-// other: there is no stated exchange rate yet.
-function rank(rows, currencyOrder) {
-  const place = c => { const i = currencyOrder.indexOf(c); return i < 0 ? currencyOrder.length : i; };
-  // An ask far below the rest is listed after them, so it never reads as the best price.
-  return [...rows].sort((a, b) => place(a.price?.currency) - place(b.price?.currency) || !!a.farBelow - !!b.farBelow || sortKey(a) - sortKey(b) ||
-    String(a.id).localeCompare(String(b.id)));
+// By US dollars. A price Pot has no rate for can't be compared: it comes last.
+function byPrice(a, b) {
+  return (a.usd ? a.usd.minor : Number.MAX_SAFE_INTEGER) - (b.usd ? b.usd.minor : Number.MAX_SAFE_INTEGER) || sortKey(a) - sortKey(b) || String(a.id).localeCompare(String(b.id));
 }
 
 // Walkthrough 4 (2026-12-09): a Shopify "PSA10 Mew ex SAR" at $40, against every other ask at $172 or more, was listed
-// first and became the Watchlist's price. An ask at or under half the middle of the other asks for this card in its
-// currency (at least FAR_MINIMUM_ASKS of them, exact or needing a check) is marked: it may be a fake, a deposit, a
-// different card or a typo. The row stays, with the reason, after the rest.
-function markFarBelow(rows) {
-  const byCurrency = new Map();
-  for (const r of rows) if (r.price && (r.section === "available" || r.section === "review"))
-    byCurrency.set(r.price.currency, [...(byCurrency.get(r.price.currency) || []), r]);
-  for (const [currency, group] of byCurrency) {
-    for (const r of group) {
-      // eBay listings matched by title alone are no baseline: they never mark a checked listing far below (pot#116 review).
-      const others = group.filter(o => o !== r && o.offer?.ebay_title_match !== true).map(sortKey).sort((a, b) => a - b);
-      if (others.length < FAR_MINIMUM_ASKS) continue;
-      const m = Math.floor(others.length / 2), middle = others.length % 2 ? others[m] : (others[m - 1] + others[m]) / 2;
-      if (middle > 0 && sortKey(r) <= middle * FAR_BELOW)
-        r.farBelow = {text: `Far below the other ${others.length} ${currency} asks · check it’s genuine and the same card`};
-    }
+// first and became the Watchlist's price. An ask at or under half the middle of the other asks for this card (at least
+// FAR_MINIMUM_ASKS of them, exact or needing a check), or half of what it sells for in this grade, is set aside: it may
+// be a fake, a deposit, a different card or a typo. Every currency counts together: two shops asked $47 for an Umbreon
+// that SNKRDUNK's sellers asked ¥80,000 for, and neither was marked (live 2026-12-25).
+// Without a grade asked for, a copy is held to the ones in its own grade.
+const inGrade = (r, asked) => r.grade === asked || (asked === "Ungraded" && !r.grade); // few sellers write "ungraded"
+function markFarBelow(rows, asked, soldMinor) {
+  const group = rows.filter(r => r.usd && (r.section === "available" || r.section === "review"));
+  for (const r of group) {
+    // eBay listings matched by title alone are no baseline: they never mark a checked listing far below (pot#116 review).
+    const others = group.filter(o => o !== r && (asked || o.grade === r.grade) && o.offer?.ebay_title_match !== true).map(o => o.usd.minor).sort((a, b) => a - b);
+    const m = Math.floor(others.length / 2), middle = others.length % 2 ? others[m] : (others[m - 1] + others[m]) / 2;
+    if (others.length >= FAR_MINIMUM_ASKS && middle > 0 && r.usd.minor <= middle * FAR_BELOW)
+      r.farBelow = {text: `Far below the other ${others.length} asks · check it’s genuine and the same card`};
+    else if (soldMinor > 0 && inGrade(r, asked) && r.usd.minor <= soldMinor * FAR_BELOW)
+      r.farBelow = {text: `Far below what it sells for (${dollars(soldMinor, true)}) · check it’s genuine and the same card`};
   }
 }
 
+function namesPrinting(offer, match, names) {
+  if (offer.ebay_title_match === true) return offer.ebay_title_names !== "number";
+  if (names || match.text.startsWith("Set and number match")) return true;
+  const missing = offer.identity_evidence?.missing_fields;
+  return Array.isArray(missing) && !missing.includes("set_code") && !missing.includes("collector_number");
+}
+
+// options.ungraded: the shopper wants copies nobody graded (a PSA grade is options.requestedPsaGrade).
+// options.soldMinor: the middle price it sold for in that grade, in US cents, where there are enough sales.
 function cardHubOffers(offers, options = {}) {
-  const {cardId, clock = Date.now(), certificateResults = {}, requestedPsaGrade = "", budget = null} = options;
-  const quality = comparisonQuality(Array.isArray(offers) ? offers : [], cardId, clock, certificateResults, requestedPsaGrade);
-  const rows = quality.rows.map(entry => row(entry, {...options, clock}));
-  markFarBelow(rows);
-  const counts = {};
-  for (const r of rows) if (r.price) counts[r.price.currency] = (counts[r.price.currency] || 0) + 1;
-  const currencyOrder = Object.keys(counts).sort((a, b) =>
-    (b === budget?.currency) - (a === budget?.currency) || counts[b] - counts[a] || a.localeCompare(b));
-  const exact = rank(rows.filter(r => r.section === "available"), currencyOrder);
-  const check = rank(rows.filter(r => r.section === "review"), currencyOrder);
-  const other = rank(rows.filter(r => r.section === "excluded" || r.section === "sold"), currencyOrder);
-  const cheapest = exact.find(r => r.price && !r.farBelow) || null;
-  const fits = budget ? exact.find(r => r.price && !r.farBelow && r.price.currency === budget.currency && !r.overBudget) || null : null;
-  return {exact, check, other, cheapest, fits, currencies: currencyOrder, total: rows.length};
+  const {cardId, clock = Date.now(), certificateResults = {}, requestedPsaGrade = "", ungraded = false, soldMinor = null} = options;
+  const wanted = ungraded ? "" : requestedPsaGrade, asked = ungraded ? "Ungraded" : wanted && `PSA ${wanted}`, target = options.card ? printingSearch(options.card) : null;
+  const quality = comparisonQuality(Array.isArray(offers) ? offers : [], cardId, clock, certificateResults, wanted);
+  const rows = quality.rows.map(entry => ungraded && entry.offer.grade?.kind === "slab" && (entry.section === "available" || entry.section === "review") ?
+    {...entry, section: "excluded", reasons: ["grade_mismatch"], labels: [""]} : entry).map(entry => row(entry, {...options, clock, asked, target, requestedPsaGrade: wanted}));
+  markFarBelow(rows, asked, soldMinor);
+  const of = (...sections) => rows.filter(r => sections.includes(r.section)).sort((a, b) => !!a.farBelow - !!b.farBelow || byPrice(a, b));
+  const exact = of("available"), check = of("review"), other = of("excluded", "sold");
+  const list = [...exact, ...check].filter(r => !r.farBelow).sort(byPrice), aside = [...[...exact, ...check].filter(r => r.farBelow), ...other];
+  const sound = list.filter(r => r.usd && !r.doubt && r.sure), named = asked ? sound.filter(r => inGrade(r, asked)) : sound;
+  const pick = named[0] || (asked ? sound.find(r => !r.grade) : null) || null;
+  // Cheaper ones that may be the best offer but don't name the card well enough: the page says so beside its pick.
+  const unsure = pick ? list.filter(r => r.usd && r.usd.minor < pick.usd.minor && (r.doubt || !r.sure) && (!asked || inGrade(r, asked))).length : 0;
+  return {exact, check, other, list, aside, asked: asked || "", best: pick && {row: pick, named: !asked || named[0] === pick, unsure}, converted: list.some(r => r.usd?.about), total: rows.length};
 }
 
-// One sentence for the top of the list.
-function hubHeadline(result, budget) {
-  if (!result.total) return "No offers in this check yet.";
-  const best = result.cheapest;
-  if (!best) {
-    // Nothing to buy or check, only listings set aside: "check them before buying" sent the shopper to those.
-    if (!result.check.length && !result.exact?.length) return "No offer for this card yet. The listings below are set aside, and each one says why.";
-    // Walkthrough 8 (2026-12-09): with "under $1500" kept for Umbreon VMAX 215/203, the one US dollar listing to check
-    // was $2,200, marked "Over budget" far down the row, and the headline said only "No exact match yet".
-    const priced = budget ? result.check.filter(r => r.price && r.price.currency === budget.currency) : [];
-    if (priced.length && priced.every(r => r.overBudget))
-      return `No exact match yet, and every ${budget.currency} listing to check is above your budget of ${money(budget.minor, budget.currency)}. Check the listings below before buying.`;
-    return "No exact match yet. Check the listings below before buying.";
-  }
-  const price = best.estimate ? `about ${best.estimate.label}` : best.price.label;
-  const lead = `Cheapest exact match ${price} on ${best.platform}.`;
-  if (budget && !result.fits && best.price.currency === budget.currency) return `Nothing exact fits your budget of ${money(budget.minor, budget.currency)}. ${lead}`;
-  return lead;
+// Every way to buy one offer, the best one first, for a shopper in `country`. A new way (another forwarder, ordering
+// inside Japan, paying in Pot) is one more entry here; a set-aside or sold listing gets none but its own page.
+const FORWARDER = {name: "Buy&Ship", countries: ["HK", "US"]};
+const forwards = country => FORWARDER.countries.includes(country);
+function buyRoutes(r, {storeCheckout = false, country = ""} = {}) {
+  // The button names what the shop itself charges, in its own currency.
+  const source = r.offer.source, url = /^https:\/\//.test(r.offer.url || "") ? r.offer.url : null, price = r.price?.label || "", routes = [];
+  const see = label => url && {kind: "link", label, note: `It opens on ${r.platform} in a new tab; this page stays open.`};
+  if (r.section === "excluded" || r.section === "sold" || r.farBelow) return [see(`See it on ${r.platform}`)].filter(Boolean);
+  const abroad = FORWARDED.includes(source) && country !== "JP";
+  if (r.quotable && forwards(country)) routes.push({kind: "forwarder", label: `${FORWARDER.name} buys it for me`, note: `${FORWARDER.name} buys it on ${r.platform} and sends it to you. You see the exact price before you pay.`});
+  const checkout = storeCheckout && source === "shopify" && r.offer.shopify_catalog?.checkout_url;
+  if (checkout) routes.push({kind: "store", label: `Buy for ${price}`, note: "You pay on the shop’s own checkout. It opens in a new tab; this page stays open."});
+  else if (url && abroad) routes.push({...see(`See it on ${r.platform}`), note: source === "mercari" ? "Mercari sells inside Japan only." : `You pay on ${r.platform}, with your own account. It opens in a new tab; this page stays open.`});
+  else if (url) routes.push({kind: "link", label: price ? `Buy for ${price}` : `Buy on ${r.platform}`,
+    note: `You pay on ${source === "shopify" ? "the shop’s own site" : r.platform}. It opens in a new tab; this page stays open.`});
+  return routes;
 }
 
-// What the shopper can buy from here, in one line under the headline, so nobody opens every row to find out. It counts
-// every offer in the heading, by how its row says it is bought; a set-aside one opens on its seller's site. A forwarder
-// listing checked too long ago can't say yet: refreshing decides, so the line asks for that and claims nothing.
-function hubBuyLine(result) {
-  const rows = [...(result?.exact || []), ...(result?.check || [])], total = rows.length + (result?.other || []).length;
-  if (!rows.length) return null;
-  const count = is => rows.filter(is).length;
-  const store = count(r => r.route.kind === "store"), forwarder = count(r => r.route.kind === "forwarder");
-  const old = count(r => r.route.kind === "link" && FORWARDED.includes(r.offer?.source) && !!r.fresh?.stale);
-  const rest = total - store - forwarder - old;
-  const some = n => n === total ? (n === 1 ? "this one" : "all of these") : `${n} of these`;
-  if (rest === total) return "Pot can’t check out for any of these. Each opens on the seller’s own site, where you buy it yourself.";
-  return [store && `You can go straight to the store’s checkout for ${some(store)}.`, forwarder && `Buy&Ship can buy ${some(forwarder)} for you.`,
-    old && `Refresh offers to see how you can buy ${some(old)}: ${old === 1 ? "it was" : "they were"} checked too long ago.`,
-    rest && `${rest === 1 ? "The other one opens" : `The other ${rest} open`} on the seller’s own site.`].filter(Boolean).join(" ");
-}
-
-module.exports = {cardHubOffers, hubHeadline, hubBuyLine, platformLabel, buyRoute, hubQuotable, unquotedReason, hubHasQuotableOffer};
+module.exports = {cardHubOffers, platformLabel, buyRoutes, forwards, hubQuotable, unquotedReason, hubHasQuotableOffer};

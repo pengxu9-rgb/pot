@@ -76,7 +76,7 @@
 .iconTool {display:none}
 .srOnly {position:absolute;width:1px;height:1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 .main {flex:1;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:var(--pot-outline) transparent}
-.main[data-view=chat] {display:flex;flex-direction:column}
+.main:is([data-view=chat],[data-view=card]) {display:flex;flex-direction:column}
 .chat {display:flex;flex:1;flex-direction:column;min-width:0;min-height:0}
 
 /* Phone tab bar and the "More" sheet */

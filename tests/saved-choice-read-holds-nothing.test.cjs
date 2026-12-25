@@ -36,7 +36,7 @@ test("a chat this page has just made has nothing saved, and isn't asked: its fir
   const at = shop(), {page} = at; at.held = true;
   try {
     await page.settle(); await page.say(QUESTION); await page.settle(20); page.tapIn(CARD, "Compare buying options").catch(() => {}); await turns(page, 120);
-    assert.match(page.browser.url, /conversation=/); assert.equal(at.reads, 0); assert.doesNotMatch(page.hub, /Checking seller listings/); assert.ok(enabled(page, "Refresh offers"));
+    assert.match(page.browser.url, /conversation=/); assert.equal(at.reads, 0); assert.doesNotMatch(page.hub, /Checking every shop/); assert.ok(enabled(page, "Check prices again"));
   } finally { at.open(); page.close(); }
 });
 

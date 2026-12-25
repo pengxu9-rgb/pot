@@ -31,6 +31,7 @@ export default function PrivateShopper({partnerOrigin,...props}:Props) {
     // Shopify with no grade, and only raw copies came back).
     researchGrade:independentGrade||"",
     showAll:()=>setChoices(defaultOfferFilters()),
+    anyGrade:()=>setChoices(current=>current.grades===null?current:{...current,grades:null}),
     selectPsaGrade:(grade:string)=>{
       const id="PSA:"+grade;
       if(!gradeChoices.includes(id))return false;

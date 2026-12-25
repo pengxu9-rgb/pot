@@ -511,6 +511,20 @@ export default function useMobileAgent({selectedMarketSources,customGradeFilter,
     await task("catalog",async(signal,current)=>{const d=await api<{card:Card}>("catalog/card",{card_id:id},signal);if(current())value=d.card;});
     if(value)await researchCard(value,[]);
   }
+  // A card's page opened by its address. True once its card is known; false when Pot can't open it.
+  async function openCard(id:string,still:()=>boolean):Promise<boolean>{
+    let value:Card|undefined;
+    // The catalog keeps a card's set beside its record: without it the page says "SWSH7", not the set's name.
+    await task("catalog",async(signal,current)=>{const d=await api<{card:Card;set?:{name?:string|null}|null}>("catalog/card",{card_id:id},signal);if(current())value=d.card&&!d.card.set_name&&d.set?.name?{...d.card,set_name:d.set.name}:d.card;});
+    if(value?.card_id!==id)return false;
+    if(still())void researchCard(value,[]);
+    return true;
+  }
+  // The same card in its other sets and versions, in its language.
+  async function otherVersions(value:Card):Promise<Card[]>{
+    const found=await api<{cards:Card[]}>("catalog/search",{q:value.name,offset:0});
+    return found.cards.filter(other=>other.card_id!==value.card_id&&other.language===value.language&&other.name===value.name).slice(0,8);
+  }
   function openCertificateEvidence(offer:Offer){if(!canAct())return;setCertificateEvidenceOffer(offer);setSheet("certificate-evidence");}
   function useCertificateNumber(number:string){if(!certificateEvidenceOffer||readOnlyOffers)return;setCertificateOfferId(certificateEvidenceOffer.offer_id);setCertificate(number);setSheet("psa");}
   function openCertificate(offer:Offer){setCertificateOfferId(offer.offer_id);setCertificate(offer.certificate?.number_claim||offer.certificate_number_claim||"");setSheet("psa");}
@@ -669,5 +683,5 @@ export default function useMobileAgent({selectedMarketSources,customGradeFilter,
     : typedGradeShown?`PSA ${typedGradeShown} · this chat`:"Any grade · this chat";
   // personalApi: the owner-state API, for panels that read and save the shopper's own records (Watchlist targets).
   return {madeHere:madeHere.current,bookmarksLoaded,personalApi:api,readQuotePreview,notice,localTurn,sending,watchIntent,selectedSources,requestedMarkets,temporaryComparison:transport.isTemporaryComparison?.()===true,gradedOfferSearch,gradeBrief,typedGrade:typedGradeShown??"",typedBudget,ready,restoringConversation,error:error||flow.error,pending:pending||flow.pending||(shopify.pending?"shopify":"")||(transportPending?"commerce":"")||(psaPending?"psa":""),thread,history,bookmarks,bookmarkUnverified,messages,cards,draft,card,sheet,restoredResearchAnchor,certificate,certificateOfferId,openCertificate,certificateEvidenceOffer,openCertificateEvidence,useCertificateNumber,budget,budgetCurrency,gradePreference,compareIds,feedback,latestCatalogMessage,flow,shopify,soldReference,
-    transport,setPsaPending,setSheet,setError,setCertificate,send,searchCatalog,researchCard,researchPsa10,historicalResearch,prepareHandoff,saveCard,updatePreferences,newChat,resume,toggleCompare,catalogAction,refreshConversation,stop};
+    transport,setPsaPending,setSheet,setError,setCertificate,send,searchCatalog,researchCard,openCard,otherVersions,researchPsa10,historicalResearch,prepareHandoff,saveCard,updatePreferences,newChat,resume,toggleCompare,catalogAction,refreshConversation,stop};
 }
