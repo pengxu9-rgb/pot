@@ -28,6 +28,7 @@ const FINISHES = [
   printing("en", "SWSH7", "Evolving Skies", "095/203", "Umbreon VMAX", "Holo Rare", "holo"), printing("en", "BASE1", "Base Set", "010/102", "Mewtwo", "Holo Rare", "holo_unlimited"),
   printing("ja", "SV2A", "ポケモンカード151", "025/165", "ピカチュウ", "C", "normal"), printing("ja", "SV2A", "ポケモンカード151", "025/165", "ピカチュウ", "C", "reverse_pokeball"), printing("ja", "SV2A", "ポケモンカード151", "025/165", "ピカチュウ", "C", "reverse_masterball"),
   printing("ja", "M2A", "MEGAドリームex", "237/193", "ロケット団のミュウツーex", "SAR", "holo"), printing("ja", "M2A", "MEGAドリームex", "234/193", "ピカチュウex", "SAR", "holo"), printing("ja", "M2", "インフェルノX", "110/080", "メガリザードンXex", "MA", "holo"),
+  printing("ja", "SV9", "バトルパートナーズ", "020/100", "ホゲータ", "C", "normal"), printing("ja", "SV9", "バトルパートナーズ", "020/100", "ホゲータ", "C", "reverse_pokeball"),
   printing("ja", "S3A", "伝説の鼓動", "056/076", "レックウザ", "A", "unverified"), printing("ja", "S10A", "ダークファンタズマ", "074/071", "ゲンガー", "CHR", "holo"),
 ];
 const found = async (rows, language) => { const {live} = service(FINISHES), out = await live.search({listings: rows, ...(language ? {language} : {})}); assert.deepEqual(out.unread, []); return out.cards.map(card => card && card.card_id.split(":").slice(1).join(" ")); };
@@ -50,9 +51,10 @@ test("another card, more than one, or no card at all is left as a listing of its
     "PSA 10 Rayquaza 056/076 x2 Sequential Cert Japanese Pokemon", "2x PSA 10 Rayquaza 056/076 Japanese Pokemon", "Lot of 2 PSA 10 Rayquaza 056/076 Japanese Pokemon", "Japanese PSA 10 Choose Your Card Gengar 074/071 Dark Phantasma CHR",
     "Charizard 4/102 PSA 9 Jumbo Oversized Base Set", "Charizard 4/102 Gold Metal Card PSA 9 Celebrations UPC", "World Championship Deck Mewtwo 10/102 Base Set PSA 9", "Charizard 4/102 Base Set Staff Stamped Prerelease PSA 10", "PSA 10 Slab Case for Rayquaza 056/076 S3a Japanese",
     "Rayquaza 056/076 S3a Japanese PSA 10 Sticker", "Umbreon VMAX 095/203 PSA 10 Reverse Holo Evolving Skies", "Rayquaza 056/076 S3a Japanese PSA 10 Graded Card Extended Art Case",
-    "Mega Charizard 4/102 Base Set PSA 9", "Charizard 4/102 Base Set 1999 Italiano PSA 8", "Charizard 4/102 Base Set II Holo PSA 1", "Pikachu 025/165 SV2a Reverse Holo Japanese PSA 10"];
+    "Mega Charizard 4/102 Base Set PSA 9", "Charizard 4/102 Base Set 1999 Italiano PSA 8", "Charizard 4/102 Base Set II Holo PSA 1", "Pikachu 025/165 SV2a Reverse Holo Japanese PSA 10",
+    "Amazing Rare 056/076 S3a Japanese PSA 10", "メガレックウザ 056/076 S3a PSA10", "Fuecoco 020/100 Reverse Holo Japanese PSA 10"];
   assert.deepEqual(await found(titles), titles.map(() => null));
-  assert.deepEqual(await found(["Umbreon VMAX 095/203 PSA 10 Evolving Skies", "PSA 9 Mewtwo 10/102 Base Set"]), ["SWSH7 095/203 holo", "BASE1 010/102 holo_unlimited"], "the same cards, plainly named");
+  assert.deepEqual(await found(["Umbreon VMAX 095/203 PSA 10 Evolving Skies", "PSA 9 Mewtwo 10/102 Base Set", "Fuecoco 020/100 Japanese PSA 10", "Fuecoco 020/100 Poke Ball Japanese PSA 10"]), ["SWSH7 095/203 holo", "BASE1 010/102 holo_unlimited", "SV9 020/100 normal", "SV9 020/100 reverse_pokeball"], "the same cards, plainly named");
 });
 
 test("one catalog read that fails or never answers leaves only its own titles unread, in time", async () => {
