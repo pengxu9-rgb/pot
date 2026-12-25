@@ -11,10 +11,10 @@ const reference = card => ({schema: "pot.sold-reference.v1", card_id: card.card_
   rule: {min_sales: 3, max_window_days: 90}, source: {name: "Synthetic Sales", attribution: "Sold prices from Synthetic Sales", url: "https://sales.example.org"},
   pokeinvest: {id: "synthetic", name: card.name, set: card.set_code, page_url: null}, values: [sale("10", 30000), sale("9", null), sale(null, 9000)]});
 // Mew ex SAR 205/165, searched as a PSA 10, opened on its page.
-async function atMew() {
-  const backend = createBackend({catalog: scenes.catalog(), offers: {...scenes.offers({ebay: true}), reference}}), page = openShopper(backend);
+async function atMew(change = {}) {
+  const offers = {...scenes.offers({ebay: true}), reference, ...change}, backend = createBackend({catalog: scenes.catalog(), offers}), page = openShopper(backend);
   await page.settle(); await page.say("Mew ex SAR 151 Japanese PSA 10 under $500"); await page.tapIn("205/165", "Compare buying options"); await page.settle(20);
-  return {backend, page, place: async country => { page.find(n => n.type === "select" && /Hong Kong/.test(text(n)) && !n.props["aria-label"])[0].props.onChange({target: {value: country}}); await page.settle(20); },
+  return {backend, page, offers, place: async country => { page.find(n => n.type === "select" && /Hong Kong/.test(text(n)) && !n.props["aria-label"])[0].props.onChange({target: {value: country}}); await page.settle(20); },
     offer: () => page.find(n => n.type === "li" && n.props["data-open"]).map(text).join()};
 }
 
@@ -66,12 +66,61 @@ test("an exact price that can't be got says so in its own offer, with what to do
   } finally { page.close(); }
 });
 
+test("a failed exact price on one card never hides what went wrong on the next", async () => {
+  // Review 2026-12-25: the next card's own error was taken for the exact price's, and nobody said it.
+  const {page, offers} = await atMew();
+  try {
+    await page.row(/about \$1,035 ¥150,000/); await page.tap("Buy&Ship buys it for me"); await page.settle(20); assert.match(page.hub, /No exact price this time/);
+    offers.sidecar = () => null; await page.back(); await page.back(); await page.say("Umbreon VMAX 215/203 PSA 9"); await page.tapIn("215/203", "Compare buying options"); await page.settle(20);
+    assert.match(page.hub, /215\/203/); assert.match(page.hub, /Pot couldn’t get an answer just now\. Please try again\./); assert.doesNotMatch(page.hub, /No exact price this time/);
+  } finally { page.close(); }
+});
+
+test("sales of the 1st Edition, picked to look at, never judge the offers of a card that isn't one", async () => {
+  // Review 2026-12-25: $32,000 for the 1st Edition set every ordinary copy aside as "far below what it sells for".
+  const {page} = await atMew({reference: (card, payload) => ({...reference(card), edition_choices: ["first", "unlimited"], ...(payload.edition ? {edition: payload.edition} : {}), ...(payload.history_grade ? {history: {grade: payload.history_grade, points: []}} : {}),
+    ...(payload.edition === "first" ? {values: [sale("10", 3200000), sale("9", null), sale(null, 900000)]} : {})})});
+  try {
+    const before = page.rows; assert.match(page.hub, /PSA 10 Sold for \$300/);
+    await page.tap("1st Edition"); await page.settle(20); assert.match(page.hub, /Recent sales 1st Edition/);
+    assert.deepEqual(page.rows, before); assert.match(page.hub, /Best PSA 10 offer \$277\.00/); assert.doesNotMatch(page.hub, /Sold for \$32,000/);
+    await page.tap("Unlimited"); await page.settle(20); assert.match(page.hub, /PSA 10 Sold for \$300/);
+  } finally { page.close(); }
+});
+
+test("eBay's listings leave after their five minutes, also while its next page is still being read", async () => {
+  const {ebay} = scenes.offers({ebay: true}); let first;
+  const {page} = await atMew({ebay: payload => { if (payload.offset) return new Promise(done => setTimeout(done, 3600)); const read = ebay(payload); return {...read, observedAt: first ??= new Date(Date.now() - 5 * 60_000 + 2500).toISOString(),
+    coverage: {source: "ebay_us", maxListings: 3, offset: 0, nextOffset: 3, pageStatus: "more"}}; }});
+  try {
+    const ebayRows = () => page.rows.filter(row => /eBay/.test(row)).length; assert.ok(ebayRows() > 0);
+    const wait = ms => new Promise(done => setTimeout(done, ms)), next = page.tap("Check more eBay listings"); // its answer takes 3.6 seconds
+    await wait(300); assert.ok(ebayRows() > 0, "they stay while they are current"); assert.match(page.hub, /Checking eBay US…/);
+    await wait(2700); assert.match(page.hub, /Checking eBay US…/, "still being read"); assert.equal(ebayRows(), 0); assert.ok(page.rows.length > 2, "the other shops' stay");
+    await next;
+  } finally { page.close(); }
+});
+
 test("a question about other cards, asked on a card opened from the Watchlist, is answered on Find", async () => {
   const {page} = await atMew();
   try {
     await page.tap("Watch the price"); await page.settle(20); await page.back(); await page.tap("Watchlist", {index: 0}); await page.settle(20); await page.tap("Check now"); await page.settle(20); assert.match(page.hub, /^Watchlist /);
     await page.say("Pikachu ex SAR"); await page.settle(20); assert.equal(page.hub, ""); assert.match(page.text, /Pikachu ex SAR .*Super Electric Breaker SV8 · 132\/106/); assert.doesNotMatch(page.browser.url, /#(card|watchlist)/);
   } finally { page.close(); }
+});
+
+test("a Watchlist opened before any chat existed is the page again two steps back from that answer", async () => {
+  const {backend, page} = await atMew();
+  await page.tap("Watch the price"); await page.settle(20); page.close();
+  // As live: the card is on screen a moment before its first check has made the chat.
+  const answer = backend.fetch; backend.fetch = async (...a) => { await new Promise(resolve => setTimeout(resolve, 15)); return answer(...a); };
+  const later = openShopper(backend, {url: "https://pot.journey/creator/pokemon-collector/shopper#watchlist"});
+  try {
+    await later.settle(); assert.doesNotMatch(later.browser.url, /conversation/); await later.tap("Check now"); await later.settle(20); assert.match(later.hub, /^Watchlist .*205\/165/);
+    await later.say("Pikachu ex SAR"); await later.settle(20); assert.equal(later.hub, ""); assert.equal(later.buttons("Check now").length, 0);
+    await later.back(); assert.match(later.hub, /205\/165/); await later.back();
+    assert.equal(later.hub, ""); assert.match(later.browser.url, /conversation=.*#watchlist$/); assert.equal(later.buttons("Check now").length, 1, "the Watchlist, as its address says");
+  } finally { later.close(); }
 });
 
 test("a search for graded cards typed on a card's page shows its results on Find", async () => {

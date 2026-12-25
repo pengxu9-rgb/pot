@@ -125,8 +125,8 @@ test("walkthrough 10: a limit typed in another currency is the chat's budget, ke
     await page.say("Umbreon VMAX alt art Evolving Skies PSA 9 under HK$12,000");
     await page.tapIn("215/203 Secret Rare · Alternate art", "Compare buying options");
     assert.match(page.hub, /Your limit: HK\$12,000\.00 · this chat/, "not dropped");
-    // Listings in US dollars are never compared with a Hong Kong dollar limit.
-    assert.doesNotMatch(page.hub, /Over your limit|above your limit/);
+    // The page's prices are in US dollars, so the limit is held to them at the page's own rates (about $1,540).
+    assert.deepEqual(page.rows.map(row => /\$[\d,.]+(?: Over your limit)?$/.exec(row)?.[0]), ["$1,329.99", "$1,495.00", "$1,899.00 Over your limit"]);
     const sent = backend.requests.find(r => r.route === "chat-send");
     assert.ok(!/budget|minor|currency/.test(Object.keys(sent.payload).join()), "the page sends the words; the server reads the limit");
     const after = await page.reload();

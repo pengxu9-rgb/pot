@@ -16,6 +16,7 @@ const ebay = listing("ebay-1035", {source: "ebay_us", url: "https://www.ebay.com
 const psa9 = listing("snkr-psa9", {source: "snkrdunk", price_minor: 62000, grade: {kind: "slab", company: "PSA", value: "9", certificate_verified: false}});
 const raw = (id, price_minor, extra = {}) => listing(id, {source: "ebay_us", price_minor, currency: "USD", grade: {kind: "raw", company: null, value: null}, ...extra});
 const usd = (id, price_minor, extra = {}) => listing(id, {source: "ebay_us", url: `https://www.ebay.com/itm/${id}`, price_minor, currency: "USD", ...extra});
+const snkrAt = (id, price_minor) => listing(id, {source: "snkrdunk", url: "https://snkrdunk.com/apparels/" + id, price_minor, currency: "JPY"});
 const offers = [snkrHigh, ebay, mercariCheck, psa9, shopify, snkr];
 const quotable = offer => offer.source === "snkrdunk" || offer.source === "mercari";
 const read = (list, options = {}) => cardHubOffers(list, {cardId, clock, requestedPsaGrade: "10", quotable, rates, ...options});
@@ -74,13 +75,74 @@ test("an ask at half the others or less is set aside, whatever currency the othe
 });
 
 test("an ask at half of what the card sells for, or less, is set aside even with nothing to compare it to", () => {
-  const cheap = usd("cheap", 4700), r = read([cheap, usd("fair", 60000)], {soldMinor: 100000});
-  assert.deepEqual(ids(r.aside), ["cheap"]); assert.equal(by(r, "cheap").farBelow.text, "Far below what it sells for ($1,000) · check it’s genuine and the same card");
+  const cheap = usd("cheap", 4700), sold = {"PSA 10": 100000}, r = read([cheap, usd("fair", 60000)], {sold});
+  assert.deepEqual(ids(r.aside), ["cheap"]); assert.equal(by(r, "cheap").farBelow.text, "Far below what PSA 10 copies sell for ($1,000) · check it’s genuine and the same card");
   assert.deepEqual(ids(read([cheap]).aside), [], "without sold prices nothing says so");
   // The sold price is this grade's: a copy naming no grade isn't held to a slab's.
   const unnamed = usd("unnamed", 4700, {grade: {kind: "unknown", company: null, value: null}});
-  assert.deepEqual(read([unnamed], {soldMinor: 100000}).aside, []);
-  assert.deepEqual(ids(read([unnamed], {soldMinor: 100000, ungraded: true, requestedPsaGrade: ""}).aside), ["unnamed"]);
+  assert.deepEqual(read([unnamed], {sold}).aside, []);
+  assert.deepEqual(ids(read([unnamed], {sold: {Ungraded: 100000}, ungraded: true, requestedPsaGrade: ""}).aside), ["unnamed"]);
+  // With no grade picked each copy still has its own grade's price (review 2026-12-25: $47 was "Best offer" beside "Sold for $1,000").
+  const any = read([cheap, usd("fair", 60000), raw("raw", 30000)], {sold: {...sold, Ungraded: 50000}, requestedPsaGrade: ""});
+  assert.deepEqual([ids(any.aside), any.best.row.id], [["cheap"], "raw"]);
+});
+
+test("where Pot knows what it sells for, a fair ask stays however much the others ask", () => {
+  // Review 2026-12-25: a $1,200 copy of a card that sells for $1,250 was set aside under one shop's three dear ones.
+  const dear = [250000, 260000, 270000].map((price, i) => usd("dear-" + i, price)), r = read([usd("fair", 120000), ...dear], {sold: {"PSA 10": 125000}});
+  assert.deepEqual([r.aside, r.best.row.id, r.best.unsure], [[], "fair", 0]);
+});
+
+test("three listings of one seller are one opinion of the price", () => {
+  const seller = {...usd("x", 1).seller, id: "one-shop"}, same = [250000, 260000, 270000].map((price, i) => usd("same-" + i, price, {seller}));
+  assert.deepEqual(read([usd("low", 120000), ...same]).aside, []);
+  assert.deepEqual(ids(read([usd("low", 120000), ...same, usd("b", 260000), usd("c", 260000)]).aside), ["low"]);
+});
+
+test("a yen ask is held to yen ones: prices in Japan are often well under those abroad", () => {
+  const abroad = [16500, 17000, 17500, 18000].map((price, i) => usd("us-" + i, price)), japan = snkrAt("japan", 12000), r = read([japan, ...abroad]);
+  assert.deepEqual([r.aside, r.best.row.id, by(r, "japan").quotable, by(r, "japan").doubt], [[], "japan", true, ""]);
+  const others = [30000, 31000, 32000].map((price, i) => snkrAt("jp-" + i, price)); assert.deepEqual(ids(read([japan, ...others, ...abroad]).aside), ["japan"]);
+  assert.match(by(read([snkrAt("fake", 3000), ...abroad]), "fake").doubt, /^Much cheaper than the other 4 asks/, "a sixth of them is no market gap");
+});
+
+test("one much cheaper than the few others there are stays in the list, never as the best offer", () => {
+  const few = read([usd("low", 60000), usd("a", 172000), usd("b", 175000)]);
+  assert.deepEqual([ids(few.list), few.best.row.id, few.best.unsure], [["low", "a", "b"], "a", 1]); assert.equal(by(few, "low").doubt, "Much cheaper than the other 2 asks · check it’s genuine and the same card");
+  const one = read([usd("low", 4700), usd("a", 172000)]); assert.equal(one.best.row.id, "a"); assert.equal(by(one, "low").doubt, "Much cheaper than the other ask · check it’s genuine and the same card");
+  assert.equal(read([usd("low", 80000), usd("a", 172000)]).best.row.id, "low", "one dear ask says little");
+  // Copies naming no grade say nothing about a PSA 10's price.
+  const unnamed = [55000, 58000, 60000, 64000].map((price, i) => usd("unnamed-" + i, price, {grade: {kind: "unknown", company: null, value: null}}));
+  assert.equal(read([usd("low", 60000), usd("a", 172000), usd("b", 175000), ...unnamed]).best.row.id, "a");
+});
+
+test("eBay listings matched by title are held to each other", () => {
+  const title = (id, price) => { const o = usd(id, price, {ebay_title_match: true}); delete o.identity_evidence; o.identity_status = "unverified_candidate"; return o; };
+  const r = read([title("cheap", 4900), ...[170000, 172000, 175000, 179000].map((price, i) => title("e" + i, price))]);
+  assert.deepEqual([ids(r.aside), r.best.row.id], [["cheap"], "e0"]);
+});
+
+test("a price of $0 is no price", () => {
+  const r = read([usd("free", 0), usd("a", 172000), usd("b", 175000)]);
+  assert.deepEqual([ids(r.aside), r.best.row.id, by(r, "free").farBelow.text], [["free"], "a", "Its price says $0, which can’t be right"]);
+  assert.deepEqual(ways(by(r, "free")), [["link", "See it on eBay"]]);
+});
+
+test("a printing that shares its set and number is the best only when its seller says which one it is", () => {
+  const card = (card_id, name, set_code, set_name, collector_number, language) => ({card_id, language, name, set_code, set_name, collector_number, finish: "holo"});
+  const plain = (id, title, price) => ({...usd(id, price), title, card_id: undefined, identity_evidence: undefined, identity_status: "unverified_candidate"});
+  const mirror = card("ja:SV2a:025/165:reverse_masterball", "ピカチュウ", "SV2a", "ポケモンカード151", "025/165", "ja");
+  const r = read([plain("plain", "Pikachu 025/165 SV2a Japanese PSA 10", 100000), plain("mirror", "Pikachu 025/165 SV2a Master Ball Mirror Japanese PSA 10", 160000)], {card: mirror, cardId: mirror.card_id});
+  assert.deepEqual([r.best.row.id, r.best.unsure, by(r, "plain").doubt], ["mirror", 1, "The seller’s title doesn’t say it’s the Master Ball mirror · look at the photo"]);
+  const first = card("en:BASE1:4/102:holo_1st_edition", "Charizard", "BASE1", "Base Set", "4/102", "en");
+  const c = read([plain("any", "Charizard 4/102 Base Set Holo PSA 10", 2500000), plain("first", "Charizard 4/102 Base Set 1st Edition Holo PSA 10", 4000000)], {card: first, cardId: first.card_id});
+  assert.deepEqual([c.best.row.id, by(c, "any").doubt], ["first", "The seller’s title doesn’t say it’s 1st Edition · look at the photo"]);
+  const common = {...first, card_id: "en:BASE1:4/102:holo"}; assert.equal(by(read([plain("any", "Charizard 4/102 Base Set Holo PSA 10", 2500000)], {card: common, cardId: common.card_id}), "any").doubt, "", "an ordinary printing needs no word for it");
+});
+
+test("one its shop may no longer have is never the best offer", () => {
+  const r = read([usd("maybe", 100000, {availability: "unknown", listing_status: "unknown"}), usd("a", 172000)]);
+  assert.deepEqual([r.best.row.id, by(r, "maybe").doubt], ["a", "The shop doesn’t say whether it’s still for sale"]);
 });
 
 test("with no grade asked for, a copy is held only to asks in its own grade", () => {
@@ -89,10 +151,11 @@ test("with no grade asked for, a copy is held only to asks in its own grade", ()
   assert.deepEqual(ids(read([...slabs, usd("slab-cheap", 20000)], {requestedPsaGrade: ""}).aside), ["slab-cheap"]);
 });
 
-test("a limit counts in its own currency, and a dollar limit for every shop", () => {
+test("a limit counts in its own currency, and in dollars for a shop that asks in another", () => {
   const over = (budget, list = offers) => ids(read(list, {budget}).list.filter(r => r.overBudget));
   assert.deepEqual(over({minor: 104000, currency: "USD"}), ["snkr-152k", "shop-1049", "snkr-171k"]);
-  assert.deepEqual(over({minor: 155000, currency: "JPY"}), ["snkr-152k", "snkr-171k"], "SNKRDUNK’s fee counts; dollars aren’t held to a yen limit");
+  assert.deepEqual(over({minor: 155000, currency: "JPY"}), ["ebay-1035", "snkr-152k", "shop-1049", "snkr-171k"], "SNKRDUNK’s fee counts, and ¥155,000 is $1,033");
+  assert.deepEqual(over({minor: 500000, currency: "HKD"}, [ebay]), ["ebay-1035"], "HK$5,000 is $641"); assert.deepEqual(over({minor: 100, currency: "SEK"}, [ebay]), [], "no rate, no claim");
   assert.deepEqual(over(null), []);
 });
 

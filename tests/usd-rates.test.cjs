@@ -9,7 +9,7 @@ const file = (date, change = {}) => {
   const perEuro = {USD: 1.0701, JPY: 174.02, HKD: 8.39, GBP: 0.8371, AUD: 1.6412, CAD: 1.5362, SGD: 1.3894, KRW: 1427.52, CHF: 0.9249, CNY: 7.1433, SEK: 11.2, ...change};
   return `<?xml version="1.0" encoding="UTF-8"?><gesmes:Envelope><Cube><Cube time='${date}'>${Object.entries(perEuro).map(([c, r]) => `<Cube currency='${c}' rate='${r}'/>`).join("")}</Cube></Cube></gesmes:Envelope>`;
 };
-const reply = (text, ok = true) => ({ok, text: async () => text});
+const reply = (text, ok = true) => new Response(text, {status: ok ? 200 : 503}), NOW = Date.parse("2026-12-30T08:00:00Z");
 
 test("each currency is worth its own number of cents; yen has none of its own", () => {
   const rates = fromEuro("2026-12-24", {EUR: 1, USD: 1.2, JPY: 180, HKD: 9.36});
@@ -24,18 +24,27 @@ test("no rate, no price: nothing is guessed", () => {
 });
 
 test("the bank's file is read; one that is broken, or far from what Pot knows, is not", () => {
-  const rates = parse(file("2026-12-28")); assert.equal(rates.date, "2026-12-28"); assert.ok(Math.abs(rates.usd.JPY - 1.0701 / 174.02) < 1e-9); assert.equal(rates.usd.SEK, undefined, "only the currencies Pot's shops use");
-  for (const bad of ["", "<html>Maintenance</html>", file("2026-12-28", {USD: 0}), file("2026-12-28", {JPY: 1.7402}), file("2026-12-28", {HKD: 83.9}), file("28 December")]) assert.equal(parse(bad), null, bad.slice(0, 60));
+  const rates = parse(file("2026-12-28"), NOW); assert.equal(rates.date, "2026-12-28"); assert.ok(Math.abs(rates.usd.JPY - 1.0701 / 174.02) < 1e-9); assert.equal(rates.usd.SEK, undefined, "only the currencies Pot's shops use");
+  for (const bad of ["", "<html>Maintenance</html>", file("2026-12-28", {USD: 0}), file("2026-12-28", {JPY: 1.7402}), file("2026-12-28", {HKD: 83.9}), file("28 December"),
+    // Review 2026-12-25: a file with only the dollar in it, a day that doesn't exist and one far ahead were all taken.
+    file("2026-12-28", {JPY: ""}), file("2026-99-99"), file("2026-02-30"), file("2099-01-01")]) assert.equal(parse(bad, NOW), null, bad.slice(0, 160));
+  assert.equal(parse(file("2026-12-31"), Date.parse("2026-12-30T22:30:00Z")).date, "2026-12-31", "the bank's day begins before UTC's");
 });
 
 test("a page gets the last rates at once; an old set is read again behind it, never twice at a time", async () => {
-  let at = 0, reads = 0, answer = async () => reply(file("2026-12-28")); const rates = createRates({now: () => at, enabled: () => true, fetch: (...a) => { reads++; return answer(...a); }});
+  const start = Date.parse("2026-12-29T16:00:00Z"); let at = start, reads = 0, answer = async () => reply(file("2026-12-28")); const rates = createRates({now: () => at, enabled: () => true, fetch: (...a) => { reads++; return answer(...a); }});
   assert.equal(rates.current(), FALLBACK_RATES); assert.equal(rates.current(), FALLBACK_RATES); assert.equal(reads, 1); await rates.settled(); assert.equal(rates.current().date, "2026-12-28"); assert.equal(reads, 1);
   // Six hours later it is read again; a failure keeps the rates there are, and is tried again in ten minutes.
-  at = 6 * 3600_000; answer = async () => { throw Error("down"); }; assert.equal(rates.current().date, "2026-12-28"); await rates.settled(); assert.equal(rates.current().date, "2026-12-28"); assert.equal(reads, 2);
+  at = start + 6 * 3600_000; answer = async () => { throw Error("down"); }; assert.equal(rates.current().date, "2026-12-28"); await rates.settled(); assert.equal(rates.current().date, "2026-12-28"); assert.equal(reads, 2);
   for (const broken of [reply("", false), reply("x".repeat(70_000)), reply(file("2026-12-29", {JPY: 9}))]) { at += 10 * 60_000; answer = async () => broken; rates.current(); await rates.settled(); assert.equal(rates.current().date, "2026-12-28"); }
   at += 10 * 60_000; answer = async () => reply(file("2026-12-22")); rates.current(); await rates.settled(); assert.equal(rates.current().date, "2026-12-28", "never an older day");
   at += 6 * 3600_000; answer = async () => reply(file("2026-12-29")); rates.current(); await rates.settled(); assert.equal(rates.current().date, "2026-12-29"); assert.equal(reads, 7);
+});
+
+test("a file too long is dropped as it arrives, never read to its end", async () => {
+  let sent = 0; const endless = new ReadableStream({pull(c) { sent += 16_000; c.enqueue(new Uint8Array(16_000)); }});
+  const rates = createRates({now: () => NOW, enabled: () => true, fetch: async () => new Response(endless)}); rates.current(); await rates.settled();
+  assert.equal(rates.current(), FALLBACK_RATES); assert.ok(sent <= 112_000, sent + " bytes");
 });
 
 test("only the live server asks the bank, and the page passes its rates on", () => {

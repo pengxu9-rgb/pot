@@ -89,6 +89,8 @@ function createBrowser({url, fetch, renderer, persisted = {}, width = 390}) {
     navigator: {userAgent: "pot-journey", language: "en-US", languages: ["en-US"], onLine: true, clipboard: {async writeText() {}}, share: undefined},
     fetch, crypto: globalThis.crypto, alert() { throw Error("the page opened an alert"); }, confirm() { throw Error("the page opened a confirm"); },
   });
+  // The tab's entries and which one it is on (Chrome, Safari 26.2 and Firefox 147 have it; `navigation: false` is an older one).
+  if (persisted.navigation !== false) win.navigation = {entries: () => entries.map((entry, index) => ({url: entry.url, index, sameDocument: true})), get currentEntry() { return {index: at, url: entries[at].url}; }};
   win.window = win; win.self = win; win.globalThis = win; win.History = {prototype: native};
   win.addEventListener("popstate", event => { if (!event.state) return; if (!event.state.__NA) { reloads++; return; } restore(location.href); });
   commit(); // the page's first render

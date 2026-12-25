@@ -114,11 +114,12 @@ export function useGradedListingSearch(available:boolean, filterAllows?:(grade:s
       if (active.current?.controller === controller) active.current = null;
     }
   }
-  function submit(question:string) {
+  // onCard: asked on a card's own page. Only a new search is for the results; anything else is about the card.
+  function submit(question:string,onCard=false) {
     const initial = parseBroadShoppingIntent(question);
-    const intent = initial || (turn && refineBroadShoppingIntent(question,turn.intent));
+    const intent = initial || (!onCard && turn && refineBroadShoppingIntent(question,turn.intent));
     if (!intent) {
-      if (!turn) return false;
+      if (!turn || onCard) return false;
       if (/\d+\/[0-9]+|^(?:find|search|compare|look up|show)(?: me)? (?:sellers? |offers? |cards? )?(?:for )?[A-Z][a-z]+/.test(question) ||
           /(?:查|搜|找).*(?:卡号|卡號|皮卡丘|喷火龙|噴火龍)/u.test(question)) { clear();return false; }
       setNeedsContext(true);

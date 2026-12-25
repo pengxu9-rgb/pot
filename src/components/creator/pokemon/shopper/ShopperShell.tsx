@@ -68,9 +68,9 @@ export default function ShopperShell({
   useEffect(() => {
     if (view !== priorView.current) {
       priorView.current = view;
-      heading.current?.focus({ preventScroll: true });
+      if (!card) heading.current?.focus({ preventScroll: true }); // a card's page has a heading of its own
     }
-  }, [view]);
+  }, [view, card]);
 
   useEffect(() => {
     const compact = window.matchMedia("(max-width: 820px)");

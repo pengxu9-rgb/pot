@@ -91,7 +91,7 @@ const sellerPhotos=(row:Row,research:Research|null|undefined,clock:number):strin
   (offerEvidence(row.offer,clock).listingPhotos||[]).map((photo:{url:string})=>photo.url);
 // The shop's own price, beside a converted one or one with a fee in it.
 const ownPrice=(row:Row)=>!row.price?"":row.estimate?`${row.price.label} + 3.5% fee`:row.usd?.about||!row.usd?row.price.label:"";
-const deliveryText=(row:Row,country:string,label:string)=>["snkrdunk","mercari"].includes(row.offer.source)?country==="JP"?`${row.platform} shows it before you pay`:forwards(country)?"Part of Buy&Ship’s price":`Pot has no way to send it to ${label} yet`:
+const deliveryText=(row:Row,country:string,label:string)=>["snkrdunk","mercari"].includes(row.offer.source)?country==="JP"?`${row.platform} shows it before you pay`:!forwards(country)?`Pot has no way to send it to ${label} yet`:row.quotable?"Part of Buy&Ship’s price":"Not known: Buy&Ship can’t price this one yet":
   isShopify(row)?country==="US"?"The shop shows it at checkout":`Check at checkout that it ships to ${label}: Pot only looks for shops that ship to the United States`:"eBay shows it before you pay";
 
 function Photo({url,alt,className,onGone}:{url?:string;alt:string;className?:string;onGone?:(url:string)=>void}){
@@ -103,7 +103,8 @@ function OfferDetail({row,p,photos,onClose}:{row:Row;p:CardHubProps;photos:strin
   const [asked,setAsked]=useState(false);
   const link=listingLink(row.offer),checkout=storeLink(row.offer);
   const routes:Route[]=buyRoutes(row,{storeCheckout:p.storeCheckout,country:p.shipTo.country}).filter((route:Route)=>route.kind==="link"?link:route.kind==="store"?checkout:true);
-  const unquoted:string|null=setAside(row)||p.shipTo.country==="JP"?null:unquotedReason(row);
+  // Buy&Ship is only spoken of where it delivers.
+  const unquoted:string|null=setAside(row)||!forwards(p.shipTo.country)?null:unquotedReason(row);
   const mayAsk=isShopify(row)&&!!row.offer.shopify_catalog&&!setAside(row);
   const request=mayAsk?p.forwarderPanel?.(row.offer,asked)??null:null;
   const panel=row.quotable&&!setAside(row)?p.quotePanel?.(row.offer,onClose)??null:null;
@@ -142,7 +143,7 @@ function OfferDetail({row,p,photos,onClose}:{row:Row;p:CardHubProps;photos:strin
         </div>;})}</div>
       {!routes.length&&<p className={s.fine}>This offer can’t be bought from here right now.</p>}
       {unquoted&&<p className={s.fine} role="note">{unquoted}</p>}
-      {request||mayAsk&&p.onAskForwarder&&<div className={s.ask}>
+      {request||mayAsk&&p.onAskForwarder&&forwards(p.shipTo.country)&&<div className={s.ask}>
         <p className={s.fine}>Shop doesn’t ship to you?</p>
         <button type="button" className={s.secondary} disabled={p.busy} onClick={()=>{setAsked(true);p.onAskForwarder!(row.offer);}}>Ask Buy&amp;Ship to buy it</button>
       </div>}
@@ -153,14 +154,14 @@ function OfferDetail({row,p,photos,onClose}:{row:Row;p:CardHubProps;photos:strin
 function OfferRow({row,p,open,best,asked,onToggle,hold}:{row:Row;p:CardHubProps;open:boolean;best:boolean;asked:string;onToggle:()=>void;hold?:(node:HTMLButtonElement|null)=>void}){
   const id=useId(),photos=sellerPhotos(row,p.research,p.clock);
   // One line on what is unusual about it; the rest is a tap away. The row's grade already says when none is named.
-  const note=(row.farBelow?.text||(row.section==="excluded"||row.section==="sold"||!row.sure?row.match.text:row.doubt||(asked&&!p.ungraded&&!row.grade?"Look at the photo for the grade":""))||"").replace(row.grade?"":" · the seller’s text names no grade","");
+  const note=(row.farBelow?.text||(row.section==="excluded"||row.section==="sold"?row.match.text:row.doubt||(!row.sure?row.match.text:asked&&!p.ungraded&&!row.grade?"Look at the photo for the grade":""))||"").replace(row.grade?"":" · the seller’s text names no grade","");
   return <li className={s.item} data-open={open||undefined}>
     <button ref={hold} type="button" className={s.row} aria-expanded={open} aria-controls={open?id:undefined} onClick={onToggle}>
       <Photo url={photos[0]} alt="" className={s.thumb}/>
       <span className={s.rowWhat}>
         <span className={s.rowGrade} data-unnamed={!row.grade||undefined}>{row.grade||NO_GRADE}{best&&<em>Best</em>}</span>{" "}
         {note&&<><span className={s.rowNote}>{note}</span>{" "}</>}
-        <span className={s.fine}>{seller(row)}</span>{" "}
+        <span className={s.fine}>{seller(row)}{row.fresh.stale&&!setAside(row)?" · "+row.fresh.label.toLowerCase():""}</span>{" "}
       </span>
       <span className={s.rowPrice}><strong>{row.usd?.label||row.price?.label||"No price"}</strong>{" "}
         {row.usd&&ownPrice(row)&&<small>{ownPrice(row)}</small>}{row.overBudget&&<small className={s.over}> Over your limit</small>}</span>
@@ -200,9 +201,10 @@ export default function CardHub(p:CardHubProps){
   const heading=useRef<HTMLHeadingElement>(null),rows=useRef(new Map<string,HTMLButtonElement>());
   const adding=p.watchIntent?p.watchIntent==="add":!p.watching;
   const settling=!!p.watchPending&&(p.watchIntent?(adding?!p.watching:p.watching):true);
-  const wanted=p.sold?.values?.find(v=>p.ungraded?v.kind==="raw":v.kind==="slab"&&v.company==="PSA"&&v.grade===p.requestedPsaGrade);
+  // What it sells for by grade, whichever grade is asked for: each offer is held to its own.
+  const sold=Object.fromEntries((p.sold?.values||[]).filter(v=>v.enough&&v.median_minor).map(v=>[v.kind==="raw"?"Ungraded":`${v.company} ${v.grade}`,v.median_minor]));
   const terms={cardId:p.cardId,card:p.card,clock:p.clock,certificateResults:p.certificateResults||{},requestedPsaGrade:p.requestedPsaGrade,ungraded:p.ungraded,rates:p.rates,
-    soldMinor:wanted?.enough?wanted.median_minor:null,budget:p.budget,quotable:p.quotable};
+    sold,budget:p.budget,quotable:p.quotable};
   const list:List=cardHubOffers(p.offers,terms),{asked,best}=list;
   // An open offer stays open when Pot's newer read of it no longer fits the search: a price that rose past the budget
   // closed it under the shopper, without a word (review 2026-12-24).
@@ -211,8 +213,9 @@ export default function CardHub(p:CardHubProps){
   const openRow=openId?[...list.list,...list.aside].find(r=>r.id===openId)||stray:undefined,requestOpen=!!openRow&&!!p.forwarderPanel?.(openRow.offer,false);
   const asideShown=showAside||list.aside.some(r=>r.id===openId);
   const snkrRead=p.offers.filter(o=>o.source==="snkrdunk"&&o.scope==="listing").length;
-  // Runs when a check settles: keyed on what the offers say, since the caller builds a new array each render.
-  const listedKey=p.busy?"":p.cardId+"|"+p.offers.map(o=>`${o.offer_id}:${o.price_minor}:${o.observed_at}`).join("|");
+  // Runs when a check settles, with the sold prices that may set an offer aside: keyed on what they say, since the caller
+  // builds a new array each render.
+  const listedKey=p.busy||p.sold?.pending?"":p.cardId+"|"+JSON.stringify(sold)+"|"+p.offers.map(o=>`${o.offer_id}:${o.price_minor}:${o.observed_at}`).join("|");
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(()=>{if(listedKey&&p.offers.length)p.onListed?.(list);},[listedKey]);
   // Another card's page starts from its top, with nothing open; the page that opens takes the focus.
@@ -244,12 +247,13 @@ export default function CardHub(p:CardHubProps){
         <p className={s.identity}>{p.facts}</p>
         <Grades p={p} asked={asked}/>
         <section className={s.best} aria-label="Best offer">
-          <h3>{best?best.named?`Best ${asked?inWords+" ":""}offer`:`No ${inWords} offer right now`:p.busy?"Looking for offers…":asked&&list.list.length?`No ${inWords} offer Pot is sure about`:"No offers right now"}</h3>
+          <h3>{best?best.named?`Best ${asked?inWords+" ":""}offer`:`No ${inWords} offer ${list.list.some(r=>r.grade===asked)?"Pot is sure about":"right now"}`:p.busy?"Looking for offers…":list.list.length?`No ${asked?inWords+" ":""}offer Pot is sure about`:"No offers right now"}</h3>
           {best&&<><p className={s.bestPrice}><strong>{best.row.usd!.label}</strong>{ownPrice(best.row)&&<small> {ownPrice(best.row)}</small>}</p>
             <p>{why} {seller(best.row)}.</p>
-            {best.unsure>0&&<p className={s.fine}>{best.unsure===1?"A cheaper one is":`${best.unsure} cheaper ones are`} in the list, but {best.unsure===1?"its seller doesn’t":"their sellers don’t"} say enough to be sure it’s this card.</p>}
+            {best.row.fresh.stale&&!p.recheckRequired&&<p className={s.match} data-tone="check">{best.row.fresh.label}. Check prices again before you buy.</p>}
+            {best.unsure>0&&<p className={s.fine}>{best.unsure===1?"A cheaper one is in the list, with something to check first: its row says what.":`${best.unsure} cheaper ones are in the list, with something to check first: their rows say what.`}</p>}
             {best.row.overBudget&&<p className={s.match} data-tone="check">That’s above your limit of {p.budgetLabel}.</p>}</>}
-          {!best&&!p.busy&&list.list.length>0&&<p>Check the offers below: their sellers don’t say enough to be sure it’s this card.</p>}
+          {!best&&!p.busy&&list.list.length>0&&<p>Each offer below has something to check first: its row says what.</p>}
           <div className={s.actions}>{best&&<button type="button" className={s.primary} onClick={()=>see(best.row.id)}>See this offer</button>}{watch}</div>
         </section>
         <div className={s.terms}>

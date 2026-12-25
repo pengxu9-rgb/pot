@@ -37,7 +37,7 @@ test("the page says what the card is, its best offer and why, then every shop's 
   const {page} = hub(), p = page();
   assert.match(p, /Charizard ex Shiny Treasure ex \(SV4A\) · 349\/190 · SAR · Japanese · Holo/);
   assert.match(p, /Best PSA 10 offer \$1,035\.00 The cheapest whose seller says PSA 10\. Synthetic ebay-1035 · eBay\./);
-  assert.match(p, /A cheaper one is in the list, but its seller doesn’t say enough to be sure it’s this card\./);
+  assert.match(p, /A cheaper one is in the list, with something to check first: its row says what\./);
   assert.match(p, /4 offers .*Cheapest first, all shops together, shown in US dollars, before delivery\. “About” prices are converted at the European Central Bank’s rates of 2 Nov; the shop charges its own currency\./);
   const at = ["about $927 ¥139,000", "$1,035.00", "about $1,049 ¥152,000 + 3.5% fee", "$1,049.00"].map(price => p.indexOf(price, p.indexOf("4 offers")));
   assert.ok(at.every((v, i) => v > 0 && (!i || v > at[i - 1])), "one list, in order of price: " + at);
@@ -60,7 +60,7 @@ test("the best offer's button opens that offer in its row", () => {
 
 test("nothing sure enough is never called the best offer", () => {
   const check = hub({offers: [mercariCheck]}).page();
-  assert.match(check, /No PSA 10 offer Pot is sure about Check the offers below: their sellers don’t say enough to be sure it’s this card\./); assert.doesNotMatch(check, /See this offer/);
+  assert.match(check, /No PSA 10 offer Pot is sure about Each offer below has something to check first: its row says what\./); assert.doesNotMatch(check, /See this offer/);
   const unnamed = listing("unnamed", {source: "ebay_us", price_minor: 60000, currency: "USD", grade: {kind: "unknown", company: null, value: null}});
   assert.match(hub({offers: [unnamed]}).page(), /No PSA 10 offer right now \$600\.00 The cheapest one that doesn’t name a grade\. Look at its photo first\./);
   assert.match(hub({offers: []}).page(), /No offers right now .*0 offers .*No offers for this card right now\./);
@@ -80,11 +80,24 @@ test("grades are buttons with what each sells for; pressing the chosen one clear
   assert.match(hub({requestedPsaGrade: ""}).page(), /Pick a grade to compare the same thing\. Best offer/);
 });
 
+test("a PSA 10 in the list is never denied: the page says what is unsure", () => {
+  // Review 2026-12-25: "No PSA 10 offer right now" stood over a PSA 10 row.
+  const unnamed = listing("unnamed", {source: "ebay_us", price_minor: 60000, currency: "USD", grade: {kind: "unknown", company: null, value: null}});
+  assert.match(hub({offers: [unnamed, mercariCheck]}).page(), /No PSA 10 offer Pot is sure about \$600\.00 The cheapest one that doesn’t name a grade/);
+});
+
+test("a price read a while ago says so on its row and beside the best offer", () => {
+  const old = listing("old", {source: "snkrdunk", url: "https://snkrdunk.com/apparels/8", price_minor: 12000, currency: "JPY", observed_at: "2026-11-02T23:54:00Z", fresh_until: "2026-11-02T23:59:00Z"});
+  const {page} = hub({offers: [old]}), p = page();
+  assert.match(p, /Best PSA 10 offer about \$83 .*Checked 6 min ago\. Check prices again before you buy\./); assert.match(p, /PSA 10 Best SNKRDUNK · checked 6 min ago/);
+  assert.doesNotMatch(hub().page(), /checked just now|Check prices again before you buy/i, "a fresh one needs no word");
+});
+
 test("half of what the card sells for sets an offer aside, and the page says what it sells for", () => {
   const cheap = listing("cheap", {source: "ebay_us", url: "https://www.ebay.com/itm/2", price_minor: 4700, currency: "USD"});
   const sold = {values: [{kind: "slab", company: "PSA", grade: "10", median_minor: 100000, enough: true}], pending: false}, {h, page} = hub({offers: [cheap, ebay], sold});
   assert.match(page(), /Best PSA 10 offer \$1,035\.00/); press(h, "set aside"); h.update({});
-  assert.match(page(), /Far below what it sells for \(\$1,000\) · check it’s genuine and the same card/);
+  assert.match(page(), /Far below what PSA 10 copies sell for \(\$1,000\) · check it’s genuine and the same card/);
   open(h, "cheap"); assert.match(detail(h), /See it on eBay/); assert.doesNotMatch(detail(h), /Buy for/);
 });
 
@@ -104,6 +117,9 @@ test("the ways to buy follow the place the card goes to", () => {
   const to = (country, label) => { const {h} = hub({shipTo: {country, region: "", label, onCountry() {}}}); open(h, "snkr-152k"); return detail(h); };
   assert.match(to("JP", "Japan"), /Delivery to Japan SNKRDUNK shows it before you pay .*Buy for ¥152,000 You pay on SNKRDUNK\./); assert.doesNotMatch(to("JP", "Japan"), /Buy&Ship/);
   assert.match(to("KR", "South Korea"), /Delivery to South Korea Pot has no way to send it to South Korea yet .*See it on SNKRDUNK/); assert.doesNotMatch(to("KR", "South Korea"), /Buy&Ship buys it/);
+  // Review 2026-12-25: "Part of Buy&Ship’s price" stood over "Buy&Ship can’t be asked", and Singapore was told to try again.
+  const none = {quotable: () => false}, hk = hub(none).h; open(hk, "snkr-152k"); assert.match(detail(hk), /Delivery to Hong Kong Not known: Buy&Ship can’t price this one yet .*can’t be asked about this listing right now/);
+  for (const country of ["SG", "GB", "JP"]) { const {h} = hub({...none, shipTo: {country, region: "", label: country, onCountry() {}}}); open(h, "snkr-152k"); assert.doesNotMatch(detail(h), /Buy&Ship/, country); }
   const {h, calls, page} = hub(); assert.match(page(), /Deliver to Hong Kong United States Japan South Korea Singapore United Kingdom/);
   h.find(n => n.type === "select")[0].props.onChange({target: {value: "JP"}}); assert.deepEqual(calls.country, ["JP"]);
   const typed = [], us = hub({shipTo: {country: "US", region: "", label: "United States", askState: true, onCountry() {}, onRegion: v => typed.push(v)}}).h;
@@ -142,6 +158,9 @@ test("the list handed to the Watchlist is one per settled check, not one per ren
   h.update({busy: false}); h.update({offers: [...offers]}); assert.equal(listed.length, 1, "a new array with the same offers is not a new check");
   assert.deepEqual([...listed[0]], ["ebay-1035", "snkr-152k", "shop-1049"]);
   h.update({offers: offers.filter(o => o.offer_id !== "ebay-1035")}); assert.equal(listed.length, 2);
+  // What the card sold for is still being read: it may set an offer aside, so the list isn't settled yet.
+  const later = [], {h: waiting} = hub({busy: false, sold: {values: null, pending: true}, onListed: list => later.push(list)});
+  assert.equal(later.length, 0); waiting.update({sold: {values: null, pending: false}}); assert.equal(later.length, 1);
 });
 
 test("Watch says it is saving, and never names the opposite action while its save settles", () => {

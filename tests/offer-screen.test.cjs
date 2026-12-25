@@ -96,7 +96,7 @@ test("a price Pot reads anew is the price everywhere: the offer, its checkout an
     assert.match(page.hub, /The offer changed/); assert.match(page.hub, /Buy for \$1,699\.99/); assert.doesNotMatch(page.hub, /\$1,329\.99/);
     await page.tap("Confirm changes"); await page.settle(40);
     assert.match(page.hub, /Buy for \$1,699\.99/); assert.doesNotMatch(page.hub, /\$1,329\.99/); assert.match(page.hub, /Prepare Buy&Ship details/);
-    assert.match(page.rows[1], /\$1,699\.99 Over your limit$/, "it takes its new place, and is held to the limit"); assert.match(page.hub, /Best PSA 9 offer \$1,699\.99 .*A cheaper one is in the list, but its seller doesn’t say enough .*above your limit of \$1,500\.00/);
+    assert.match(page.rows[1], /\$1,699\.99 Over your limit$/, "it takes its new place, and is held to the limit"); assert.match(page.hub, /Best PSA 9 offer \$1,699\.99 .*A cheaper one is in the list, with something to check first: its row says what\. .*above your limit of \$1,500\.00/);
   } finally { page.close(); }
 });
 
@@ -116,9 +116,10 @@ test("the Buy&Ship request starts from the place the card goes to", async () => 
     await page.row(FIRST); await page.tap("Ask Buy&Ship to buy it"); await page.settle(40); assert.equal(to(), "HK");
     // Another place, chosen on the card's own page: a request asked for after it starts there.
     await page.tap("Cancel"); await page.settle(40);
-    page.find(n => n.type === "select" && page.hub && /Hong Kong/.test(words(n)) && !n.props["aria-label"])[0].props.onChange({target: {value: "SG"}}); await page.settle(20);
-    assert.match(page.hub, /Delivery to Singapore/); await page.tap("Ask Buy&Ship to buy it"); await page.settle(40);
-    assert.equal(to(), ""); assert.match(page.hub, /Buy&Ship takes requests for Hong Kong and the United States only/);
+    const send = async value => { page.find(n => n.type === "select" && page.hub && /Hong Kong/.test(words(n)) && !n.props["aria-label"])[0].props.onChange({target: {value}}); await page.settle(20); };
+    // Buy&Ship doesn't deliver to Singapore: it isn't offered there.
+    await send("SG"); assert.match(page.hub, /Delivery to Singapore/); assert.equal(page.buttons("Ask Buy&Ship to buy it").length, 0);
+    await send("US"); await page.tap("Ask Buy&Ship to buy it"); await page.settle(40); assert.equal(to(), "US");
   } finally { page.close(); }
 });
 
@@ -217,7 +218,7 @@ test("an offer outside the filters stays open, and says so, until the shopper cl
   page.toggle(); assert.match(page.text, /0 offers/); assert.doesNotMatch(page.text, /leave this one out|Buy for/);
   assert.equal(opened(offer, {known: [offer]}).update({offers: [], known: []}).open, null, "Pot no longer has it");
   // Kept open, it is still weighed against the others.
-  const many = [["1", 4000], ["2", 32000], ["3", 33000], ["4", 34000]].map(([id, amount]) => offerOf((v, p) => { p.id = "gid://shopify/p/far" + id; v.id = "gid://shopify/ProductVariant/9" + id; v.price.amount = amount; }));
+  const many = [["1", 4000], ["2", 32000], ["3", 33000], ["4", 34000]].map(([id, amount]) => offerOf((v, p) => { p.id = "gid://shopify/p/far" + id; v.seller = {...v.seller, name: "Synthetic seller " + id, id: "gid://shopify/Shop/" + id}; v.id = "gid://shopify/ProductVariant/9" + id; v.price.amount = amount; }));
   const low = opened(many[0], {known: many}).update({offers: many.slice(1)}); assert.match(low.text, /\$40\.00/); assert.match(low.open.text, /Far below the other 3 asks/);
 });
 

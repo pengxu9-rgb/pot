@@ -28,7 +28,7 @@ function cardFromHash(hash) {
 
 function createBackSteps(win, stepTo, openCard = () => {}) {
   const history = win?.history;
-  if (typeof history?.pushState !== "function" || typeof history.go !== "function") return {update() {}, listen: () => () => {}, owns: () => false, release() {}};
+  if (typeof history?.pushState !== "function" || typeof history.go !== "function") return {update() {}, listen: () => () => {}, owns: () => false, release() {}, toFind() {}};
   const write = (name, state, url) => (win.History?.prototype?.[name] || history[name]).call(history, state, "", url);
   // below: for each open layer with an entry of ours under it, that entry's state. floor: 1 when the lowest layer has none.
   // want: layers on screen. travelling: the place in `below` our own history.go is on its way to. handled: the last Back
@@ -36,11 +36,24 @@ function createBackSteps(win, stepTo, openCard = () => {}) {
   const below = [];
   let floor = 0, want = 0, travelling = null, handled = null, page = "", base = "", top = "";
 
+  // Whether the entry under a card opened by its address (a reload, Forward) is a page of Pot in the same chat: then its
+  // Back goes there and leaves no second one behind. Browsers without the Navigation API don't say.
+  function openedFrom() {
+    const all = win.navigation?.entries?.() || [], entry = all[(win.navigation?.currentEntry?.index ?? 0) - 1];
+    if (!entry?.url || entry.sameDocument === false) return false;
+    const url = new URL(entry.url);
+    return url.pathname + url.search === win.location.pathname + win.location.search && !cardFromHash(url.hash);
+  }
   function reconcile() {
     if (travelling !== null) return;
     const entries = Math.max(0, want - floor);
     if (entries < below.length) { travelling = entries; history.go(entries - below.length); return; }
-    if (want < floor) { floor = 0; write("replaceState", history.state, page + base); return; }
+    if (want < floor) {
+      floor = 0;
+      if (openedFrom()) history.go(-1); // the page follows the address, as for the browser's own Back
+      else write("replaceState", history.state, page + base);
+      return;
+    }
     while (below.length < entries) {
       const step = floor + below.push(history.state ?? null);
       write("replaceState", STEPS[step - 1]);
@@ -61,7 +74,7 @@ function createBackSteps(win, stepTo, openCard = () => {}) {
       // Not a step down our own entries: a long press on Back past all of them, Forward to one that was closed, one left
       // by a menu, or an entry from before a reload. The page follows the address: a card's opens that card.
       const open = below.length > 0 || floor > 0;
-      if (open && step >= 0) handled = event;
+      if (open && step >= 0 && card) handled = event; // any other address says itself which page it is of (Find, Watchlist)
       if (open && step >= 0 && !card) write("replaceState", null, page + win.location.hash); // the chat now open, on the page that entry shows
       else if (step >= 0) history.replaceState(null, "", win.location.href); // the router takes its address
       forgetSteps();
@@ -102,6 +115,8 @@ function createBackSteps(win, stepTo, openCard = () => {}) {
     owns,
     // The shopper goes on to another page from here (a menu): the layers' entries stay behind, to come back to.
     release: forgetSteps,
+    // The layers about to close lead to Find, whichever page they were opened from.
+    toFind() { base = ""; },
   };
 }
 

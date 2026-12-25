@@ -130,13 +130,16 @@ export default function EbayInvitePanel({mode,printing,standalonePage=false,refe
     };
   }, [state]);
 
-  // The hub's rows follow this search: current listings while they are current, none once they fail or expire.
+  // The hub's rows follow this search: current listings while they are current, none once they fail or expire. They stay
+  // while the next page is read, but never past their own five minutes, however long that read takes (review 2026-12-25).
+  const gone = useRef<number | undefined>(undefined);
   useEffect(() => {
-    if (!onListings) return;
-    if (state.status === "results") onListings(state.results);
-    else if (state.status !== "searching") onListings(null);
+    if (!onListings || state.status === "searching") return;
+    window.clearTimeout(gone.current);
+    onListings(state.status === "results" ? state.results : null);
+    if (state.status === "results") gone.current = window.setTimeout(() => onListings(null), Math.max(0, Math.min(Date.now(), Date.parse(state.results.observedAt)) + freshnessMs - Date.now()));
   }, [state]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => () => onListings?.(null), []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => { window.clearTimeout(gone.current); onListings?.(null); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // One search per opened printing panel (it is keyed by card and query). A page coming back from the back/forward
   // cache is cleared above and waits for the shopper.

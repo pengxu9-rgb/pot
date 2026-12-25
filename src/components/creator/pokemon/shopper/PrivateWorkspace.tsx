@@ -32,7 +32,9 @@ export type WorkspaceProps={
   agent:Agent;
   // The open card's own page, shown in place of the page under it, which keeps its place. onCloseCard: back to that page.
   // onLeaveCard: on to another one, with the card's page left in the browser's history.
-  cardPage?:ReactNode;onCloseCard?:()=>void;onLeaveCard?:()=>void;onPreferences?:()=>void; cardHub?:boolean; watchlist?:ReactNode; conversation:ReactNode; dialog:ReactNode; resume:ReactNode;
+  cardPage?:ReactNode;onCloseCard?:()=>void;onLeaveCard?:()=>void;onPreferences?:()=>void;
+  // Conversation history over a card's page; without it, it opens over Find. chosenChats: goes up when one is chosen there.
+  onHistory?:()=>void; chosenChats?:number; cardHub?:boolean; watchlist?:ReactNode; conversation:ReactNode; dialog:ReactNode; resume:ReactNode;
   input:string; onInput:(text:string)=>void; onSubmit:(text:string)=>void; onStop:()=>void;
   busy:boolean; canAct:boolean; soldEnabled:boolean; canFindSellers:boolean; orderPartition:string|null; ebaySearch:boolean; ebayStandalonePage?:boolean;
 };
@@ -40,7 +42,7 @@ export type WorkspaceProps={
 const { viewFromHash } = require("@/lib/pokemon/shopperSections.cjs") as {viewFromHash:(hash:string,cardHub:boolean)=>ShopperView};
 
 const useCommitEffect=typeof window==="undefined"?useEffect:useLayoutEffect;
-export default function PrivateWorkspace({ownBack,onListing,onMarketResearch,listingFilters,offerCount,agent:a,cardHub=false,watchlist,conversation,dialog,resume,input,onInput,onSubmit,onStop,busy,canAct,soldEnabled,canFindSellers,orderPartition,ebaySearch,ebayStandalonePage=true,cardPage=null,onCloseCard,onLeaveCard,onPreferences}:WorkspaceProps) {
+export default function PrivateWorkspace({ownBack,onListing,onMarketResearch,listingFilters,offerCount,agent:a,cardHub=false,watchlist,conversation,dialog,resume,input,onInput,onSubmit,onStop,busy,canAct,soldEnabled,canFindSellers,orderPartition,ebaySearch,ebayStandalonePage=true,cardPage=null,onCloseCard,onLeaveCard,onPreferences,onHistory,chosenChats=0}:WorkspaceProps) {
   const [view,setView]=useState<ShopperView>("chat"), [visitedResearch,setVisitedResearch]=useState(false);
   const labels:Record<string,string>={snkrdunk:"SNKRDUNK",mercari:"Mercari",shopify:"Shopify stores",ebay:"eBay US",ebay_us:"eBay US"};
   const markets=listingFilters?.marketSources?.map(id=>labels[id]||id) || [];
@@ -59,7 +61,9 @@ export default function PrivateWorkspace({ownBack,onListing,onMarketResearch,lis
   useCommitEffect(()=>{
     if(!askedHere||cardPage)return;
     setAskedHere(null);
-    if(!a.card&&view!=="chat"){onLeaveCard?.();navigate("chat");}
+    if(a.card)return;
+    clearGraded(); // the answer is under the results of an earlier search
+    if(view!=="chat"){onLeaveCard?.();navigate("chat");}
   },[askedHere,cardPage,a.card]);// eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if(previousThread.current===a.thread?.id)return;
@@ -93,6 +97,19 @@ export default function PrivateWorkspace({ownBack,onListing,onMarketResearch,lis
     const field=textarea.current;
     if(field){field.style.height="auto";field.style.height=Math.min(140,field.scrollHeight)+"px";}
   },[input,view,welcome]);
+  // The Watchlist and Orders scroll in the shell's own frame, which a card's page takes over: their place is put back.
+  const under=useRef<HTMLDivElement>(null),covered=useRef(false),place=useRef({view,top:0}),onCard=!!cardPage;
+  useCommitEffect(()=>{
+    covered.current=onCard;
+    const frame=under.current?.closest("main");
+    if(!onCard&&frame&&place.current.view===view)frame.scrollTop=place.current.top;
+  },[onCard]);// eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(()=>{
+    const frame=under.current?.closest("main");if(!frame)return;
+    const keep=()=>{if(!covered.current)place.current={view,top:frame.scrollTop};};
+    keep();frame.addEventListener("scroll",keep,{passive:true});
+    return()=>frame.removeEventListener("scroll",keep);
+  },[view]);
   function navigate(next:ShopperView){
     if(cardPage){if(next===view){onCloseCard?.();return;}onLeaveCard?.();}
     if(next===view)return;
@@ -101,6 +118,8 @@ export default function PrivateWorkspace({ownBack,onListing,onMarketResearch,lis
     window.location.hash=next==="chat"?"chat":next;
     setView(next);
   }
+  // A chat chosen over a card's page is shown on Find, not under the results or the Watchlist the card came from.
+  useCommitEffect(()=>{if(!chosenChats)return;clearGraded();setView("chat");},[chosenChats]);// eslint-disable-line react-hooks/exhaustive-deps
   function searchPartner(query:string){
     if(!canAct)return;
     clearGraded();
@@ -123,7 +142,7 @@ export default function PrivateWorkspace({ownBack,onListing,onMarketResearch,lis
       navigate("orders");
       return;
     }
-    if (submitGraded(question)) {
+    if (submitGraded(question,!!cardPage)) {
       if(cardPage&&view==="chat")onCloseCard?.();
       else if(cardPage){searchedHere.current=true;navigate("chat");}
       onInput("");
@@ -144,7 +163,7 @@ export default function PrivateWorkspace({ownBack,onListing,onMarketResearch,lis
     <button type="submit" aria-label="Send message" disabled={!canAct || !input.trim()}><ArrowUp size={19}/></button>
   </form>;
   return <ShopperShell view={view} busy={busy} cardHub={cardHub} card={!!cardPage} onNavigate={navigate} onNewChat={()=>{if(a.newChat()){if(cardPage)onLeaveCard?.();clearGraded();onInput("");setVisitedResearch(false);navigate("chat");}}}
-    onShortlist={()=>cardHub?navigate("watchlist"):a.setSheet("saved")} shortlistLabel={cardHub?"Watchlist":"Shortlist"} onHistory={()=>{navigate("chat");a.setSheet("history");}} onPreferences={()=>onPreferences?onPreferences():a.setSheet("preferences")}>
+    onShortlist={()=>cardHub?navigate("watchlist"):a.setSheet("saved")} shortlistLabel={cardHub?"Watchlist":"Shortlist"} onHistory={()=>{if(onHistory){onHistory();return;}navigate("chat");a.setSheet("history");}} onPreferences={()=>onPreferences?onPreferences():a.setSheet("preferences")}>
     {cardPage&&<section className={s.cardPage} aria-label="Card">
       <div className={s.cardScroll} key={a.card?.card_id||"opening"}><div className={s.cardInner}>
         <button type="button" className={s.cardBack} onClick={()=>onCloseCard?.()}><ArrowLeft size={16} aria-hidden="true"/><span>{turn?turn.question:view==="watchlist"?"Watchlist":view==="orders"?"Orders":"Back"}</span></button>
@@ -157,7 +176,7 @@ export default function PrivateWorkspace({ownBack,onListing,onMarketResearch,lis
       </footer>
     </section>}
     {/* The page the card was opened from stays as it was, out of sight. */}
-    <div className={cardPage?s.behind:s.shown} hidden={!!cardPage}>
+    <div ref={under} className={cardPage?s.behind:s.shown} hidden={!!cardPage}>
     <PartnerRequestBanner disabled={!canAct} onSearch={searchPartner}/>
     {view==="chat"&&<section className={shopperStyles.chat} aria-label="Chat with Pot">
       {!turn && resume}

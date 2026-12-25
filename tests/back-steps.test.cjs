@@ -131,7 +131,7 @@ test("a link to a card opens it, named with its set; its own Back goes to Find",
 test("an address naming no card Pot knows opens Find, and one that is no card at all is left alone", async () => {
   for (const id of ["en:SWSH7:999/203:holo", "nonsense", "en:a:b", "%E0%A4%A"]) {
     const {page} = shop({url: "https://pot.journey/creator/pokemon-collector/shopper#card=" + id});
-    try { await page.settle(60); assert.equal(page.hub, "", id); assert.doesNotMatch(page.text, /Opening the card/, id); assert.match(page.text, id === "en:SWSH7:999/203:holo" ? /This exact card is unavailable in the connected catalog\./ : /What’s on your wantlist\?/, id); } finally { page.close(); }
+    try { await page.settle(60); assert.equal(page.hub, "", id); assert.doesNotMatch(page.text, /Opening the card|couldn’t open yet/, id); assert.match(page.text, id === "en:SWSH7:999/203:holo" ? /This exact card is unavailable in the connected catalog\./ : /What’s on your wantlist\?/, id); } finally { page.close(); }
   }
   assert.equal(cardFromHash(cardHash(UMBREON)), UMBREON); assert.equal(cardFromHash(cardHash("ja:SV-P:001/SV-P:non holo")), ""); assert.equal(cardFromHash("#watchlist"), "");
 });
@@ -185,4 +185,14 @@ test("a card's check running in the background never holds up another card, nor 
 
 test("a page without a history (a preview, a test) is left alone", () => {
   for (const win of [undefined, {}, {history: {}}]) { const b = createBackSteps(win, () => assert.fail()); b.update(2); b.listen()(); assert.equal(b.owns({}), false); }
+});
+
+test("back from a card opened by its address to a page of Pot: that page is shown, as its address says", () => {
+  // The step is the workspace's to follow: called one of the card's own, it left the chat on screen under #watchlist (preview, 2026-12-25).
+  const heard = [], at = new URL("https://pot.journey/shopper?conversation=1#card=en:SWSH7:215/203:holo"), stepped = [], opened = [];
+  const write = (state, _t, url) => { if (url) at.href = new URL(url, at).href; }, win = {location: at, addEventListener: (_, fn) => heard.push(fn), removeEventListener() {}, history: {state: null, go() {}, pushState: write, replaceState: write}};
+  const steps = createBackSteps(win, layer => stepped.push(layer), id => opened.push(id)); steps.listen(); assert.deepEqual(opened, ["en:SWSH7:215/203:holo"]);
+  steps.update(1, "en:SWSH7:215/203:holo"); at.search = ""; at.hash = "#watchlist";
+  const back = {type: "popstate", state: 0}; heard[0](back); assert.deepEqual(stepped, [0], "the card closes"); assert.equal(steps.owns(back), false);
+  assert.equal(at.search + at.hash, "?conversation=1#watchlist", "with the chat that is open now");
 });

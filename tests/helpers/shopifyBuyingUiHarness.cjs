@@ -29,6 +29,7 @@ module.exports=function componentHarness(name,initial,dependencies={},environmen
    }});
   return m.exports;
  }
+ hooks.useLayoutEffect=hooks.useEffect;
  const component=load(path.resolve(directory,name))[environment.exportName || "default"];
  function render(){let attempts=0;do{if(++attempts>12)throw Error('component did not settle');cursor=0;dirty=false;tree=component(props);while(effects.length)effects.shift()();}while(dirty);}
  render();return {get tree(){return tree;},get html(){return renderToStaticMarkup(tree);},find:fn=>walk(tree,fn),update(next){props={...props,...next};render();},click(label){const node=walk(tree,n=>n.type==='button'&&(renderToStaticMarkup(React.createElement(React.Fragment,null,n.props.children))===label||walk(n.props.children,c=>c.type==='strong'&&c.props.children===label).length))[0];if(!node||node.props.disabled)throw Error('No enabled button: '+label);node.props.onClick();render();},dispose(){for(const cell of cells)cell?.cleanup?.();}};

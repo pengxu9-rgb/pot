@@ -17,8 +17,9 @@ test('stops without reading once the page has moved on, and ignores a read that 
  let current=false;assert.equal((await run([{busy:false}],{isCurrent:()=>current})).reads.length,0);
  let calls=0;const r=await run([{busy:false}],{isCurrent:()=>++calls<2});assert.equal(r.value,null);assert.equal(r.reads.length,1);
 });
-test('a failed read ends the wait without retrying',async()=>{
- const r=await run([Error('private read failed'),{busy:false}]);assert.equal(r.value,null);assert.equal(r.reads.length,1);
+test('a failed read or two do not end the wait; three in a row do',async()=>{
+ const no=Error('private read failed');let r=await run([no,no,{busy:true},no,no,{busy:false,version:3}]);assert.equal(r.value.version,3);assert.equal(r.reads.length,6);
+ r=await run([{busy:true},no,no,no,{busy:false}]);assert.equal(r.value,null);assert.equal(r.reads.length,4);
 });
 test('by default the wait covers the 75 s a pending check may stay recorded',async()=>{
  let reads=0,slept=0;

@@ -99,7 +99,7 @@ test("the card page sets it aside, with the seller's word, and gives no way to b
 
 test("a listing that only asks to look says so on its row and in its offer, can be bought, and is never the best", () => {
   const page = cardPage({offers: [listing("Umbreon VMAX 215/203 Evolving Skies English, not a proxy", 210000, 4), real], cardId: UMBREON.card_id, card: UMBREON, clock: NOW});
-  assert.match(page.text, /Best offer \$2,200\.00 .*A cheaper one is in the list, but its seller doesn’t say enough/);
+  assert.match(page.text, /Best offer \$2,200\.00 .*A cheaper one is in the list, with something to check first: its row says what\./);
   assert.match(page.rows["shopify:4"], /The title has a word sellers use for copies · check it’s an original card/);
   assert.match(page.toggle("shopify:4").open.text, /The title has a word sellers use for copies · check it’s an original card .*Buy for \$2,100\.00/);
 });
