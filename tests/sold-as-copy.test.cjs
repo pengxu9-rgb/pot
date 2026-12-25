@@ -65,3 +65,11 @@ test("the offer list shows it last and folded, with the seller's word, and no wa
   const detail = text(h.html); assert.match(detail, /Why it’s set aside The seller’s title says “Proxy”: not an original card/); assert.match(detail, /See the listing ↗ Pot won’t open its checkout or ask Buy&amp;Ship for it\. It opens on Shopify\./);
   assert.doesNotMatch(detail, /Why this is your card|Check out on the store|Ask Buy&amp;Ship to buy it|Get exact price|doesn’t fit your search/);
 });
+
+test("a listing that only asks to look says so in the list and on its own screen, and keeps its checkout", () => {
+  const h = harness("CardHub.tsx", {identity: null, offers: [listing("Umbreon VMAX 215/203 Evolving Skies English, not a proxy", 210000, 4)], cardId: UMBREON.card_id, clock: NOW, requestedPsaGrade: "", gradeLabel: "Any", shipToLabel: "Hong Kong", budget: null, budgetLabel: "Not set", watching: false,
+    onWatch: () => {}, onEditTerms: () => {}, quotable: () => false, storeCheckout: true, onQuote: () => {}, onAskForwarder: () => {}, busy: false});
+  assert.match(text(h.html), /The title has a word sellers use for copies · check it’s an original card Store checkout ↗/);
+  h.find(n => typeof n.props?.onOpen === "function")[0].props.onOpen(); h.update({});
+  assert.match(text(h.html), /Why this is your card .*The title has a word sellers use for copies · check it’s an original card .*Check out on the store ↗/);
+});
