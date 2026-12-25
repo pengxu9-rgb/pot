@@ -3,7 +3,7 @@
 // $1,950 and more, with "Store checkout" and no word about it. Titles as sellers write them; the shops are synthetic.
 const test = require("node:test"), assert = require("node:assert/strict");
 const harness = require("./helpers/shopifyBuyingUiHarness.cjs");
-const {normalizeCatalog} = require("../src/lib/pokemon/shopifyCatalog.cjs");
+const {normalizeCatalog, validateShopifyEvidence} = require("../src/lib/pokemon/shopifyCatalog.cjs");
 const {soldAsCopy, copyLine, wordingDoubt} = require("../src/lib/pokemon/originalCard.cjs");
 const {comparisonAssessment} = require("../src/lib/pokemon/comparisonQuality.cjs");
 const {cardHubOffers, hubHeadline, unquotedReason} = require("../src/lib/pokemon/cardHubOffers.cjs");
@@ -118,10 +118,16 @@ test("no title holds up the page or the server", () => {
   }
 });
 test("the second review's titles, both ways", () => {
-  for (const title of ["Umbreon VMAX 215/203 Proxy Slab", "Fake Charizard VMAX Rainbow Slab", "Mew ex Proxy Orders Welcome", "ブラッキーVMAX オリカ 返品不可", "Not a reprint, Proxy - Charizard 4/102", "No PSA Proxy Umbreon VMAX", "Rayquaza VMAX Proxy Toploader Included", "ピカチュウ ファンメイドカード", "喷火龙 高仿 假卡包退"]) assert.ok(soldAsCopy({title}), title);
-  for (const title of ["Pikachu PR [XY-P 208]", "Charizard ex SAR 201/165 Approx PSA 9 grade", "Umbreon VMAX HR 095/069 S6a Japanese US Customs Paid", "Iono 269/193 - custom offers welcome", "ポケモンセンターオリジナル カード ピカチュウ プロモ", "ピカチュウ 複製原画展 記念プロモ カード", "Not a copy, replica or proxy: Umbreon", "リザードンex 偽物なら返金します", "ゲンガー 074/071 PSA10 偽物・レプリカなし", "Sylveon ex 156/131 with handmade thank you card"]) assert.equal(soldAsCopy({title}), null, title);
+  for (const title of ["Umbreon VMAX 215/203 Proxy Slab", "Fake Charizard VMAX Rainbow Slab", "Mew ex Proxy Orders Welcome", "ブラッキーVMAX オリカ 返品不可", "Not a reprint, Proxy - Charizard 4/102", "No PSA Proxy Umbreon VMAX", "Rayquaza VMAX Proxy Toploader Included", "ピカチュウ ファンメイドカード", "喷火龙 高仿 假卡包退", "Custom Pokemon Proxy Card Bundle - Pick Your Card", "Handmade Charizard Proxy Card Display Gift", "Custom Charizard Base Set Card Gift for Him", "P R O X Y Umbreon VMAX 215/203", "Umbreon VMAX 215/203 Faux Graded Slab"]) assert.ok(soldAsCopy({title}), title);
+  for (const title of ["Pikachu PR [XY-P 208]", "Charizard ex SAR 201/165 Approx PSA 9 grade", "Umbreon VMAX HR 095/069 S6a Japanese US Customs Paid", "Iono 269/193 - custom offers welcome", "ポケモンセンターオリジナル カード ピカチュウ プロモ", "ピカチュウ 複製原画展 記念プロモ カード", "Not a copy, replica or proxy: Umbreon", "リザードンex 偽物なら返金します", "ゲンガー 074/071 PSA10 偽物・レプリカなし", "Sylveon ex 156/131 with handmade thank you card", "ポケモンカード レックウザVMAX SA 偽物でしたら返金します", "ゲッコウガ 旧裏 本物保証 レプリカ一切なし", "Mewtwo ex 231/182 SIR + free custom token", "World Championships 2010 Luxray GL LV.X facsimile signature deck card"]) assert.equal(soldAsCopy({title}), null, title);
 });
-test("a variant with a title of its own is never given another's words", () => {
-  const product = shopifyProduct({title: "Umbreon VMAX 215/203 Evolving Skies Proxy", amount: 22900}), titled = variant => normalizeCatalog({products: [{...product, variants: [{...product.variants[0], title: variant}]}]}, UMBREON, {now: NOW, cardNames: ["Umbreon VMAX"]}).offers[0]?.title;
-  assert.match(titled("Near Mint"), /Proxy · Near Mint$/); assert.equal(titled("Umbreon VMAX 215/203 Evolving Skies English card"), "Umbreon VMAX 215/203 Evolving Skies English card");
+// Shopify groups shops under one product, and a shop of copies names its product, not each card.
+test("a product called a proxy: its options are set aside in the product's name, a full title of its own only warns", () => {
+  const product = shopifyProduct({title: "Umbreon VMAX 215/203 Evolving Skies Proxy", amount: 22900}), read = variant => normalizeCatalog({products: [{...product, variants: [{...product.variants[0], title: variant}]}]}, UMBREON, {now: NOW, cardNames: ["Umbreon VMAX"]}).offers[0];
+  const option = read("Near Mint"), own = read("Umbreon VMAX 215/203 Evolving Skies English card"), said = read("Umbreon VMAX 215/203 Evolving Skies Proxy card");
+  assert.match(option.title, /Proxy · Near Mint$/); assert.equal(copyLine(soldAsCopy(option)), "This product is listed as “Proxy”: not an original card");
+  assert.equal(own.title, "Umbreon VMAX 215/203 Evolving Skies English card"); assert.equal(soldAsCopy(own), null); assert.equal(wordingDoubt(own), "The product is listed as “Proxy” · check it’s an original card");
+  assert.equal(said.shopify_catalog.listed_as, undefined); assert.equal(copyLine(soldAsCopy(said)), "The seller’s title says “Proxy”: not an original card");
+  for (const offer of [option, own, said]) assert.doesNotThrow(() => validateShopifyEvidence(offer));
+  for (const listed_as of ["", " ", 7, "x".repeat(1001), null]) assert.throws(() => validateShopifyEvidence({...own, shopify_catalog: {...own.shopify_catalog, listed_as}}));
 });
