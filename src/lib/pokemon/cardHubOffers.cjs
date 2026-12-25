@@ -11,6 +11,7 @@ const {bnsSandboxListingAllowed} = require("./bnsChatState.cjs");
 const {sourceReadAllowed} = require("./sourceReadiness.cjs");
 const {FAR_BELOW, FAR_MINIMUM_ASKS} = require("./priceExplanation.cjs");
 const {rowLine, rowDetails, platformLabel} = require("./offerRowText.cjs");
+const {wordingDoubt} = require("./originalCard.cjs");
 
 const FORWARDED = ["snkrdunk", "mercari"];
 
@@ -66,6 +67,7 @@ function unquotedReason(row) {
   if (!row || !FORWARDED.includes(row.offer?.source) || row.route?.kind === "forwarder") return null;
   if (row.section === "sold") return "This listing is sold, so there is no price to get.";
   if (row.fresh?.stale) return "No exact price for this one yet: its price and availability were checked too long ago. Refresh offers to check it again.";
+  if (row.reasons?.includes("not_original")) return "No exact price for this one: by the seller’s own words it isn’t an original card.";
   if (row.section === "excluded") return "No exact price for this one: it isn’t the printing or grade you asked for.";
   if (row.section === "review")
     return `No exact price for this one yet: Pot asks Buy&Ship only about listings it can match to your card, and this one needs a check (${row.match?.text || "Needs a check before buying"}). Check the listing yourself, or open an exact match.`;
@@ -100,6 +102,7 @@ function row(entry, options) {
     reasons,
     labels,
     details: rowDetails(entry, match),
+    doubt: section === "available" || section === "review" ? wordingDoubt(offer) : "",
     route: buyRoute(offer, {quotable: quotable(offer), storeCheckout, section}),
     fresh: {label: ago(offer.observed_at, clock), stale: Number.isFinite(freshUntil) && freshUntil <= clock},
     overBudget: !!(budget && minor !== null && budget.currency === offer.currency && (fee ? fee.estimatedMinor : minor) > budget.minor),
@@ -162,6 +165,8 @@ function hubHeadline(result, budget) {
   if (!result.total) return "No offers in this check yet.";
   const best = result.cheapest;
   if (!best) {
+    // Nothing to buy or check, only listings set aside: "check them before buying" sent the shopper to those.
+    if (!result.check.length && !result.exact?.length) return "No offer for this card yet. The listings below are set aside, and each one says why.";
     // Walkthrough 8 (2026-12-09): with "under $1500" kept for Umbreon VMAX 215/203, the one US dollar listing to check
     // was $2,200, marked "Over budget" far down the row, and the headline said only "No exact match yet".
     const priced = budget ? result.check.filter(r => r.price && r.price.currency === budget.currency) : [];

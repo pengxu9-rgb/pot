@@ -5,6 +5,7 @@
 const SOURCE="shopify",TTL=60000,MAX_OFFERS=60,SCHEMA="pokemon.shopify-evidence.v1";
 const FIELDS=["language","set_code","collector_number","finish","edition"];
 const {readTitle,printingTarget,compareTitle,gradeClaim,titleCertificate}=require("./titleClaims.cjs");
+const {soldAsCopy}=require("./originalCard.cjs");
 // A refused catalog response names which check refused it, as one fixed word (REFUSALS), for the server's diagnostic
 // line; the caller still sees only invalid_commerce_response. Live check (2026-12-10): one listing's every re-read was
 // refused, and nothing said which check.
@@ -189,13 +190,17 @@ function normalizeCatalog(sc,card,{now=Date.now(),detail=null,product=null,cardN
    relevant=false;
    // The exact read checks only the chosen variant: a broken sibling of it is no reason to refuse (review 2026-12-11).
    if(detail&&(!v||typeof v!=="object"||v.id!==detail.variant_id))continue;
-   const shaped=!!v&&typeof v==="object"&&!Array.isArray(v),title=shaped?clean(v.title||p.title,2000):null;
+   const shaped=!!v&&typeof v==="object"&&!Array.isArray(v);let title=shaped?clean(v.title||p.title,2000):null;
    relevant=title?relevantCardVariant(p.title,title,names):productRelevant;
    if(!shaped){bad("variant_shape");continue;}
    if(!variantId(v.id)){bad("variant_id");continue;}
    if(!title){bad("variant_title");continue;}
    readable++;
    if(!relevant)continue;
+   // The product's name says "Proxy" and the variant's doesn't: the offer keeps it (listed_as). A variant called only "Near
+   // Mint" or "PSA 10" is that product; one with a title of its own may be another shop's card (reviews of pot#151).
+   const listedAs=typeof p.title==="string"&&!soldAsCopy({title})&&soldAsCopy({title:p.title})?p.title.trim().slice(0,1000):null;
+   if(listedAs&&isVariantOption(title))title=(listedAs+" · "+title).slice(0,2000);
    if(!merchantId(v.seller?.id)){bad("seller_id");continue;}
    if(!publicUrl(v.url)){bad("listing_url");continue;}
    const sellerUrl=publicUrl(v.seller.url,{root:true}),listing=new URL(v.url),seller=sellerUrl?new URL(sellerUrl):null;
@@ -218,7 +223,7 @@ function normalizeCatalog(sc,card,{now=Date.now(),detail=null,product=null,cardN
    const productImages=[...new Set((Array.isArray(p.media)?p.media:[]).filter(m=>m?.type==='image'&&publicUrl(m.url,{image:true})&&!photos.some(a=>a.url===m.url)).map(m=>m.url))].slice(0,8);
    const checkout=variantCheckout(v,sellerUrl);if(checkout.refused)links[checkout.refused]=(links[checkout.refused]||0)+1;
    const evidence={schema:SCHEMA,product_id:p.id,variant_id:v.id,merchant_id:v.seller.id,stock_photo_disclosed:stock,certificate_varies:varies,physical_copy_verified:false,certificate_record_verified:false,product_images:productImages,
-    checkout_url:checkout.url};
+    checkout_url:checkout.url,...(listedAs?{listed_as:listedAs}:{})};
    offers.push({offer_id:"shopify:"+v.id.split("/").at(-1),source:SOURCE,native_id:v.id.split("/").at(-1),title,url:v.url,price_minor:price?.amount??null,currency:price?.currency??null,availability:v.availability?.available===true?"available":v.availability?.available===false?"unavailable":"unknown",observed_at:stamp,fresh_until:until,scope:"listing",identity_status:proof.status==="conflict"?"identity_conflict":"unverified_candidate",card_id:card.card_id,identity_evidence:proof,listing_photos:photos,listing_quantity:null,seller:{id:v.seller.id,display_name:clean(v.seller.name,160),url:sellerUrl,evidence_ref:ref,observed_at:stamp,reputation:null},grade,certificate_number_claim:cert,certificate:{number_claim:cert,status:cert?"not_checked":"number_missing",physical_authenticity:"not_verified"},evidence_ref:ref,shopify_catalog:evidence});
   }
  }
@@ -237,7 +242,9 @@ function validateShopifyEvidence(o){
  const e=o?.shopify_catalog;if(e===undefined){if(o?.source===SOURCE)fail();return;}
  const legacy="certificate_record_verified,certificate_varies,merchant_id,physical_copy_verified,product_id,product_images,schema,stock_photo_disclosed,variant_id";
  const current="certificate_record_verified,certificate_varies,checkout_url,merchant_id,physical_copy_verified,product_id,product_images,schema,stock_photo_disclosed,variant_id";
- if(o.source!==SOURCE||!e||![legacy,current].includes(Object.keys(e).sort().join())||e.schema!==SCHEMA||!productId(e.product_id)||!variantId(e.variant_id)||!merchantId(e.merchant_id)||o.native_id!==e.variant_id.split('/').at(-1)||o.offer_id!=="shopify:"+o.native_id||o.seller?.id!==e.merchant_id||o.listing_quantity!==null||Object.hasOwn(o,"lot_quantity")||e.physical_copy_verified!==false||e.certificate_record_verified!==false||typeof e.stock_photo_disclosed!=="boolean"||typeof e.certificate_varies!=="boolean"||!Array.isArray(e.product_images)||e.product_images.length>8||e.product_images.some(u=>!publicUrl(u,{image:true}))||new Set(e.product_images).size!==e.product_images.length||o.identity_status==="exact_match"||o.synthetic===true||Object.hasOwn(e,'checkout_url')&&e.checkout_url!==null&&merchantCheckoutUrl(e.checkout_url,o.seller?.url,e.variant_id)!==e.checkout_url)fail();
+ const listed=Object.hasOwn(e||{},"listed_as");
+ if(listed&&(typeof e.listed_as!=="string"||!e.listed_as.trim()||e.listed_as.length>1000))fail();
+ if(o.source!==SOURCE||!e||![legacy,current].includes(Object.keys(e).filter(k=>k!=="listed_as").sort().join())||e.schema!==SCHEMA||!productId(e.product_id)||!variantId(e.variant_id)||!merchantId(e.merchant_id)||o.native_id!==e.variant_id.split('/').at(-1)||o.offer_id!=="shopify:"+o.native_id||o.seller?.id!==e.merchant_id||o.listing_quantity!==null||Object.hasOwn(o,"lot_quantity")||e.physical_copy_verified!==false||e.certificate_record_verified!==false||typeof e.stock_photo_disclosed!=="boolean"||typeof e.certificate_varies!=="boolean"||!Array.isArray(e.product_images)||e.product_images.length>8||e.product_images.some(u=>!publicUrl(u,{image:true}))||new Set(e.product_images).size!==e.product_images.length||o.identity_status==="exact_match"||o.synthetic===true||Object.hasOwn(e,'checkout_url')&&e.checkout_url!==null&&merchantCheckoutUrl(e.checkout_url,o.seller?.url,e.variant_id)!==e.checkout_url)fail();
 }
 function mergeResearch(base,shopify,cardId,{requestedSources=[],primaryPending=false,primaryError="",primaryNotStarted=false,shopifyPending=false,shopifyError=""}={}){
  const a=base?.card_id===cardId?base:null,b=shopify?.card_id===cardId?shopify:null;

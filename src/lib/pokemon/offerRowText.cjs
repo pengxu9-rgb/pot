@@ -6,6 +6,7 @@
 // entry: {offer, section, reasons, labels}, as comparisonAssessment (comparisonQuality.cjs) returns it with its offer.
 // Display only: it never decides that an offer may be bought.
 const {catalogCoordinateView, platformProductView} = require("./listingEvidence.cjs");
+const {soldAsCopy, copyLine} = require("./originalCard.cjs");
 
 const PLATFORMS = {snkrdunk: "SNKRDUNK", mercari: "Mercari JP", shopify: "Shopify", ebay: "eBay", ebay_us: "eBay"};
 const FIELD_NAMES = {language: "language", set_code: "set", collector_number: "number", finish: "finish", edition: "edition"};
@@ -32,6 +33,8 @@ function matchLine({offer, section, reasons = [], labels = []}) {
     const matched = listedFields(e?.matched_fields);
     return {tone: "ok", text: matched ? `Matches ${matched}` : "Exact match", said: []};
   }
+  const copy = section === "excluded" && reasons[0] === "not_original" && soldAsCopy(offer);
+  if (copy) return {tone: "other", text: copyLine(copy), said: ["not_original"]};
   // Live check (2026-12-10): a set-aside "Mew ex SR #195/165" said only "Printing or language evidence conflicts".
   // It names what the listing says differently, where the evidence records it.
   // A product page or catalog coordinates that disagree too keep the reason's own label (it covers both).

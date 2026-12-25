@@ -129,3 +129,12 @@ test("a remembered offer counts only for the same choice version and listing", a
   assert.equal(h.value.result.choice.version, 3);
   assert.equal(h.value.setAside, null);
 });
+
+test("a saved listing its seller calls a proxy is set aside for good, not for this search", async t => {
+  const {h} = await chosen(t, (o, p) => response(p.action === "recheck" ? {...o, title: o.title + " Proxy"} : o));
+  const ui = component("ShopifyBuyingPaths.tsx", {controller: h.value}); t.after(() => ui.dispose());
+  assert.match(ui.html, /Buy from the store/);
+  await h.value.recheck(); await h.settle(); ui.update({controller: h.value});
+  assert.match(ui.html, /Set aside<\/strong><p>The seller’s title says “Proxy”: not an original card\. Pot won’t check out or prepare Buy&amp;Ship details for it\./);
+  assert.doesNotMatch(ui.html, /for this search|Buy from the store|Use Buy&amp;Ship/);
+});

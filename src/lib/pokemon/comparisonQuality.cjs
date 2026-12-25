@@ -2,9 +2,11 @@
 const {offerEvidence, listingObservations, groupComparableOffers} = require("./offerEvidence.cjs");
 const {certificateRecordView} = require("./certificateRecordView.cjs");
 const {platformIdentity} = require("./sellerEvidence.cjs");
+const {soldAsCopy} = require("./originalCard.cjs");
 
 const SECTIONS = ["available", "review", "excluded", "sold"];
 const REASONS = {
+  not_original: "The seller’s own words say this isn’t an original card",
   target_missing: "No catalog printing is bound to this comparison",
   target_mismatch: "This listing refers to a different catalog card",
   target_dimensions_unknown: "The catalog variant cannot be interpreted safely for comparison",
@@ -85,6 +87,8 @@ function comparisonAssessment(offer, cardId, clock = Date.now(), certificateResu
   const target = typeof cardId === "string" && cardId.trim() === cardId && cardId ? cardId : null;
   const coordinates = targetCoordinates(target);
   const excluded = () => ({section: "excluded", reasons, labels: reasons.map(code => REASONS[code])});
+  // First, so it is the reason shown. The server refuses to choose or check out a set-aside listing too (shopifyBuyingServer.cjs).
+  if (soldAsCopy(offer)) add("not_original");
   if (e.identityStatus === "identity_conflict" || e.identityEvidence?.status === "conflict" ||
       e.catalogCoordinates?.status === "conflict" || e.platformProduct?.status === "conflict" ||
       ["Card identity evidence is invalid", "Card identity evidence conflicts", "Platform product and exact listing fields disagree", "Catalog coordinate evidence is invalid"].some(r => e.reviewReasons.includes(r))) add("identity_conflict");

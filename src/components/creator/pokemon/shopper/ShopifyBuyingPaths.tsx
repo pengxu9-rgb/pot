@@ -115,7 +115,7 @@ export default function ShopifyBuyingPaths({controller, disabled = false, filter
   const recheckNote = needsRecheck && !confirmation && <div className={s.recheck} role="status"><p>{expired ? setAside ? "This choice expired." : "This choice expired. Refresh Shopify and choose the listing again." : unread ? "Refresh this listing to check it still fits your search, and for its current price and photos." : "Refresh this listing for its current price and photos."}</p>{!expired && <button type="button" disabled={busy} onClick={controller.recheck}>Refresh this listing</button>}</div>;
   const changedNote = confirmation && !setAside && <div className={s.changed} role="alert"><strong>The offer changed</strong><p>Review the updated price, availability and listing details before you continue.</p>
         <button type="button" disabled={busy || !offer} onClick={() => void controller.confirm()}>Confirm changes</button></div>;
-  const asideNote = setAside && <div className={s.changed} role="status"><strong>Set aside for this search</strong>
+  const asideNote = setAside && <div className={s.changed} role="status"><strong>{setAside.reasons.includes("not_original") ? "Set aside" : "Set aside for this search"}</strong>
         <p>{rowLine(setAside).text}. Pot won’t check out or prepare Buy&amp;Ship details for it.</p>
         {offer && <a href={offer.url} target="_blank" rel="noopener noreferrer" onClick={event => follow(event)}>See the listing ↗</a>}
       </div>;

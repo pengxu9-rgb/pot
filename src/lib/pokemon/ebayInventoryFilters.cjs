@@ -2,6 +2,7 @@
 
 const { LISTINGS_PER_SEARCH } = require('./ebaySearchConfig.cjs');
 const { gradeChoices } = require('./shopperOfferFilters.cjs');
+const { soldAsCopy } = require('./originalCard.cjs');
 
 const languageNames = { ja: 'Japanese', en: 'English' };
 const psaGrades = new Set(gradeChoices.filter(id => id.startsWith('PSA:')).map(id => id.slice(4)));
@@ -80,7 +81,7 @@ function conflictingTitle(rawTitle, filters) {
   const otherGrader = /\b(?:BGS|CGC|ARS|PGC|SGC)(?![a-z])/i;
   const disclaimed = /\b(?:not|non)[ -]*(?:PSA|Japanese|English|graded)/i;
   const emptySlab = /\b(?:empty|cracked)\s*(?:out|slab|case|holder)|out of (?:the )?slab|未鑑定|ケース割/i;
-  if ([wrongItem, digitalOnly, noCard, fanProxy, formerGrade, otherGrader, disclaimed, emptySlab].some(pattern => pattern.test(title))) return true;
+  if ([wrongItem, digitalOnly, noCard, fanProxy, formerGrade, otherGrader, disclaimed, emptySlab].some(pattern => pattern.test(title)) || soldAsCopy({title})) return true;
   for (const mention of title.matchAll(/\bPSA\s*[-:]?\s*(?:graded\s*)?(?:(?:gem[ -]?(?:mt|mint)|mint|nm(?:[ -]?mt)?)\s*)?((?:10|[1-9])(?:\.[05])?)(?![\d.])/gi)) {
     if (Number(mention[1]) !== Number(filters.grade) || /^\s*(?:[?+]|candidate\b|potential\b|contender\b|ready\b)/i.test(title.slice(mention.index + mention[0].length))) return true;
   }
