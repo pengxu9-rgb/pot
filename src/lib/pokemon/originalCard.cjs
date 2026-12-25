@@ -1,32 +1,62 @@
 "use strict";
 // What a seller says about a card that is not an original one: "Proxy", "Replica", "Fan made", オリカ. Live 2026-12-25: the
-// top offer for Umbreon VMAX 215/203 was "Graded PSA Style … Slab … Proxy" from "OP PROXIES TCG", $229 with a Store
-// checkout button, for a card that sells for about $1,700. Only the seller's own words count, and Pot quotes them: it
-// can't judge a card itself, and a listing that says nothing stays a listing to check.
-
+// top offer for Umbreon VMAX 215/203 was "Graded PSA Style … Slab … Proxy" from a proxy shop, $229 with a Store checkout
+// button, for a card that sells for about $1,700. Only the seller's own words count, and Pot quotes them: it can't judge
+// a card itself, and a listing that says nothing stays a listing to check. Calling an honest seller's card a copy is as
+// wrong, so what is not said of the card itself is taken out first: a denial, a warning about fakes, a custom case, a
+// card's own name (review of pot#151: 356 titles).
 const START = "(?<![\\p{L}\\p{N}])", END = "(?![\\p{L}\\p{N}])";
-// "Custom case", "handmade stand": the thing beside the card, not the card.
-const BESIDE = "(?!\\s+(?:[\\p{L}\\p{N}'’]+\\s+){0,2}(?:cases?|slabs?|labels?|frames?|holders?|stands?|displays?|sleeves?|box(?:es)?|toploaders?)" + END + ")";
-const COPY = "pr[o0]x(?:y|ies)|replicas?|reproductions?|counterfeits?|fakes?|bootlegs?|knock[\\s-]?offs?|orica|aceo|fan[\\s-]?(?:made|art)|unofficial|inauthentic";
-const WORDS = new RegExp(`${START}(?:${COPY}|(?:custom|hand|home)[\\s-]?made${BESIDE}|custom(?:i[sz]ed)?${BESIDE}\\s+(?:[\\p{L}\\p{N}'’]+\\s+){0,4}?cards?|(?:psa|bgs|cgc|beckett)[\\s-]+style|non[\\s-]?(?:authentic|genuine|official|original)|not\\s+(?:an?\\s+)?(?:authentic|genuine|official|real\\s+cards?))${END}|オリカ|プロキシ|レプリカ|自作|非公式|偽物|贋作|コピー品|假卡|高仿|仿制|仿製|[盗盜]版`, "giu");
-// "Not a proxy", "no fakes or proxies", "anti-counterfeit label". Only right before the word: "No Grade, Proxy" and "Proxy
-// Free Shipping" are proxies. Such a listing is no surer for saying so: it keeps the line below.
-const DENIED = new RegExp(`(?:${START}(?:not|no|non|never|zero|anti|without|isn['’]?t|ain['’]?t)(?:\\s+(?:an?|any|the))?[\\s-]+(?:(?:${COPY})\\s*(?:,|/|&|\\+|or${END}|and${END}|nor${END})\\s*(?:(?:no|not|an?|any)\\s+)*){0,3}|(?:不是|非|无|無|絕非|绝非)\\s*)$`, "iu");
-const DENIED_AFTER = /^\s*(?:では|じゃ)(?:ない|ありません|ございません)|^\s*(?:なし|無し|以外)/u;
-const PLAIN = new RegExp(`^(?:${COPY})$`, "iu");
-const SHOP = new RegExp(`${START}(?:pr[o0]x(?:y|ies)|replicas?|fakes?|orica|custom\\s+cards?)${END}|オリカ|プロキシ|レプリカ`, "iu");
-const text = value => typeof value === "string" ? value.normalize("NFKC") : "";
+const word = source => `${START}(?:${source})${END}`;
+const PROXY = "p[\\W_]?r[\\W_]?[o0*]?[\\W_]?x[\\W_]?y|pr[o0]xies?(?!d)|pr[o0]x(?![\\p{L}\\p{N}])"; // also inside a word: "ProxyCard", "TCGproxy"
+const COPY = "replicas?|replicated|repro|reproductions?|counterfeits?|fake|bootlegs?|knock[\\s-]?offs?|orica|aceo|imitations?|facsimiles?|fan[\\s-]?(?:made|art)|unofficial|inauthentic|(?:high[\\s-]quality|collector['’]?s|museum)\\s+copy|carte\\s+fausse|fausse\\s+carte|f[äa]lschung";
+const MADE = "(?:custom|hand|home)[\\s-]?(?:made|crafted)|custom(?:i[sz]ed|s)?|novelty|(?:tribute|placeholder|fantasy)\\s+(?:card|art)";
+// "PSA Style Slab", "PSA 10 Style", "graded style". Not "PSA style grading" nor a holder.
+const STYLE = "(?:(?:psa|bgs|cgc|beckett)(?:[\\s-]*(?:10|[1-9](?:\\.5)?))?|graded)[\\s-]*(?:(?:style|inspired)(?!\\s+(?:grad\\w+|holders?|cases?|labels?))|like(?=\\s+slab))";
+const UNREAL = "(?:not|isn['’]?t|non|(?:this|it)\\s+is\\s+not)[\\s-]*(?:an?\\s+|the\\s+)?(?:real|authentic|genuine|official|original)(?!\\s+(?:mint|error|owner|pack\\w*|sleeves?|cases?|box(?:es)?|grades?|graded|sizes?|photos?|pictures?|images?|gold|slab|art\\s+rare)" + END + ")";
+const EAST = "オリカ(?!ルコス|ビト)|プロキシ(?!マ)|レプリカ|自作|ハンドメイド|非公式(?!大会|戦|イベント)|偽物|にせもの|ニセモノ|贋作|模造品?|複製品?|イミテーション|海賊版|コピー(?:品|カード)|カスタムカード|オリジナル\\s*(?:ホロ)?カード|ファンアート|パロディ|非正規品|(?:正規品|本物|公式|純正品?)(?:では|じゃ)(?:ありません|ございません|御座いません|ない)|高仿|仿品|仿卡|仿制|仿製|仿真|假卡|[盗盜]版|同人|自制|自製|山寨|代打|非(?:原版|官方|正版|正品)|diy\\s*卡";
+const G = "giu";
 
-// {word, where: "title" | "shop"} when the seller says so, else null.
+// Not said of the card. Each is taken out before the words are read.
+const THING = "cases?|slabs?|labels?|frames?|framed|holders?|stands?|displays?|sleeves?|box(?:es)?|toploaders?|acrylics?|magnetics?|binders?|albums?|protectors?|play\\s?mats?|light\\s?box|listings?|orders?|bundles?|requests?";
+const JOIN = "with|w|in|for|and|plus|of";
+const DENY = "not|no|non|never|zero|without|isn['’]?t|ain['’]?t|aint|don['’]?t|doesn['’]?t|cannot|can['’]?t|avoid|beware|against|anti|versus|vs\\.?";
+const ALSO = `(?:${PROXY})|${COPY}|${MADE}|cop(?:y|ies)|reprints?|repacks?|altered|fakes?`;
+const ASIDE = [
+  // Cards and official products named so.
+  new RegExp(word("custom\\s+catcher|fake\\s+(?:tears|out)|fan\\s+art\\s+(?:contest|winner)|fake['’\"]?\\s+error|unofficial\\s+(?:name\\s+)?error|ditto(?=[^,;|]*fake)[^,;|]*fake['’\"]?(?:\\s+[\\p{L}]+\\))?"), G),
+  /(?<![\p{L}\p{N}])(?:(?:world\s+championships?|worlds?)[^,;|]*replicas?|replica\s+decks?|metal\s+replica[^,;|]*(?:celebrations|upc|official))(?![\p{L}\p{N}])/giu,
+  // "Not a proxy", "no fakes or customs", "we don't sell replicas", "non-proxy". Only words that lead there may stand between:
+  // "No Grade Proxy", "No Returns, Replica" and "Proxy Free Shipping" are copies.
+  new RegExp(`${START}(?:${DENY})(?:\\s+|(?<=non|anti)-|-(?=proxy))(?:(?:an?|any|the|some|these|this|one|of|cheap|sell|selling|sold|buy|buying|accept|have|do|ever|psa|style)\\s+){0,4}(?:${ALSO})(?:\\s+(?:[\\p{L}]+\\s+)?cards?)?(?:\\s*(?:[,/&+]|(?:or|and|nor)${END})\\s*(?:(?:no|not|an?|any)\\s+)*(?:${ALSO})(?:\\s+(?:[\\p{L}]+\\s+)?cards?)?)*${END}`, G),
+  new RegExp(`${START}not\\s+(?:an?\\s+)?(?:psa|bgs|cgc)\\s+style${END}`, G),
+  // "Reproduction? No", "real or fake?", "fake-proof", "with free proxy".
+  new RegExp(`${START}(?:${ALSO})\\s*\\?\\s*(?:no|nope|not)${END}|${START}real\\s+or\\s+(?:${ALSO})${END}|${START}(?:${ALSO})[\\s-]+proof${END}|${START}(?:w/|with|plus)\\s*(?:an?\\s+)?free\\s+(?:${ALSO})${END}`, G),
+  // "Fakes" are other people's.
+  new RegExp(word("fakes"), G),
+  // A custom case, a handmade stand, a fan art sleeve.
+  new RegExp(`${START}(?:${MADE}|${COPY}|${PROXY})(?:\\s+(?!(?:${JOIN})${END})[\\p{L}\\p{N}'’-]+){0,5}?\\s+(?:${THING})${END}`, G),
+  /(?:オリカ|自作|レプリカ|プロキシ|ハンドメイド|ファンアート)(?:の)?[^\s、。,|]{0,8}?(?:ケース|スリーブ|スタンド|ローダー|フレーム|風呂敷|梱包|プレイマット|台座)/gu,
+  // "オリカ・レプリカではございません", "偽物は扱っておりません", "偽物なら返金", "不是高仿", "假卡包退".
+  new RegExp(`(?:(?:${EAST}|コピー)(?:[・、/／,&や]|\\s+)*)+(?:等|など|品)*\\s*(?:では|じゃ|で)(?:ありません|ございません|御座いません|ない|なく)|(?:${EAST})(?:品)?\\s*(?:なし|無し|以外|は(?:扱|一切|出品し)|の場合|なら|対策|\\s*返品|は?お断り|ご遠慮|勿[扰擾]|包[退赔賠]|必[赔賠])`, G),
+  new RegExp(`(?:不是|[并並絕绝]?非|[絕绝]?[无無]|杜[绝絕]|拒[绝絕]|不[卖賣]|防|反)\\s*(?:高仿|仿品|仿卡|仿制|仿製|假卡|[盗盜]版|山寨|代打)`, G),
+];
+const SAYS = new RegExp(`(?:${PROXY})|${word(COPY)}|${word(UNREAL)}|${word(STYLE)}|${EAST}|${word(MADE)}`, G);
+// Said outright, rather than of how it was made.
+const PLAIN = new RegExp(`^(?:${PROXY}|${COPY}|${UNREAL}|${EAST})$`, "iu");
+const SHOP = new RegExp(`pr[o0]x(?:y|ies)|${word("orica|fan[\\s-]?made")}|オリカ(?!ルコス)|プロキシ(?!マ)`, "iu");
+const text = value => typeof value === "string" ? value.normalize("NFKC").slice(0, 600) : "";
+const aboutCard = value => ASIDE.reduce((rest, pattern) => rest.replace(pattern, match => " ".repeat(match.length)), text(value));
+
+// {word, where: "title" | "shop", plain} when the seller says so, else null.
 function soldAsCopy(offer) {
-  const title = text(offer?.title);
-  const said = [...title.matchAll(WORDS)].filter(match => !DENIED.test(title.slice(0, match.index)) && !DENIED_AFTER.test(title.slice(match.index + match[0].length))).map(match => match[0]);
-  // The plainest word of several: "Proxy" says more than "PSA Style".
-  if (said.length) return {word: said.find(word => PLAIN.test(word)) || said[0], where: "title"};
-  const shop = text(offer?.seller?.display_name), named = SHOP.exec(shop);
-  return named && !DENIED.test(shop.slice(0, named.index)) ? {word: shop.trim(), where: "shop"} : null;
+  const title = text(offer?.title), rest = aboutCard(title), said = [...rest.matchAll(SAYS)].map(match => match[0].trim());
+  const plain = said.find(own => PLAIN.test(own));
+  if (said.length) return {word: plain || said[0], where: "title", plain: !!plain};
+  const shop = text(offer?.seller?.display_name);
+  return SHOP.test(aboutCard(shop)) ? {word: shop.trim(), where: "shop", plain: false} : null;
 }
-const copyLine = said => said.where === "title" ? `The seller’s title says “${said.word}”: not an original card` : `Sold by “${said.word}”: probably not an original card`;
+const copyLine = said => said.where === "shop" ? `Sold by “${said.word}”: probably not an original card` :
+  `The seller’s title says “${said.word}”: ${said.plain ? "" : "probably "}not an original card`;
 
 // A word that is sometimes said of real cards too ("reprint" of the official 25th set, "metal card", "altered"), or a copy
 // the title denies: the listing stays where it is, and says to look.

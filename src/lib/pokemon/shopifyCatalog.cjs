@@ -5,6 +5,7 @@
 const SOURCE="shopify",TTL=60000,MAX_OFFERS=60,SCHEMA="pokemon.shopify-evidence.v1";
 const FIELDS=["language","set_code","collector_number","finish","edition"];
 const {readTitle,printingTarget,compareTitle,gradeClaim,titleCertificate}=require("./titleClaims.cjs");
+const {soldAsCopy}=require("./originalCard.cjs");
 // A refused catalog response names which check refused it, as one fixed word (REFUSALS), for the server's diagnostic
 // line; the caller still sees only invalid_commerce_response. Live check (2026-12-10): one listing's every re-read was
 // refused, and nothing said which check.
@@ -189,13 +190,15 @@ function normalizeCatalog(sc,card,{now=Date.now(),detail=null,product=null,cardN
    relevant=false;
    // The exact read checks only the chosen variant: a broken sibling of it is no reason to refuse (review 2026-12-11).
    if(detail&&(!v||typeof v!=="object"||v.id!==detail.variant_id))continue;
-   const shaped=!!v&&typeof v==="object"&&!Array.isArray(v),title=shaped?clean(v.title||p.title,2000):null;
+   const shaped=!!v&&typeof v==="object"&&!Array.isArray(v);let title=shaped?clean(v.title||p.title,2000):null;
    relevant=title?relevantCardVariant(p.title,title,names):productRelevant;
    if(!shaped){bad("variant_shape");continue;}
    if(!variantId(v.id)){bad("variant_id");continue;}
    if(!title){bad("variant_title");continue;}
    readable++;
    if(!relevant)continue;
+   // The product says "Proxy" and its variant only "Near Mint" or "PSA 10": the offer keeps the seller's word (review of pot#151).
+   if(!soldAsCopy({title})&&soldAsCopy({title:p.title}))title=(p.title.trim()+" · "+title).slice(0,2000);
    if(!merchantId(v.seller?.id)){bad("seller_id");continue;}
    if(!publicUrl(v.url)){bad("listing_url");continue;}
    const sellerUrl=publicUrl(v.seller.url,{root:true}),listing=new URL(v.url),seller=sellerUrl?new URL(sellerUrl):null;

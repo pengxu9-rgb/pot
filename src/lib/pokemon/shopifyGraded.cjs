@@ -4,6 +4,7 @@ const {TTL, publicUrl, variantId, productId, merchantId, gradeClaim, claimsFromT
 const {singleTitleSpecies}=require('./shopperCatalogPrinting.cjs');
 const {readCatalog, logRefused, logSkipped} = require('./shopifyCatalogServer.cjs');
 const {wordingCautions} = require('./likelyMatch.cjs');
+const {soldAsCopy} = require('./originalCard.cjs');
 const limit = 20;
 const disqualifyingCautions = new Set(['more than one card or a choice of cards','not the card itself','not an original card']);
 const merchandise = /\b(?:pair|duo|trio|accessor(?:y|ies)|case|holder|display stand|sleeves?|packs?|collection box|plush|repacks?|booster|video\s?game|cartridge|pre[- ]?order|(?:replacement|replica|reproduction|custom) (?:slab )?label|grading service|set of \d+)\b|セット|オリパ|スリーブ|ケース/iu;
@@ -47,7 +48,7 @@ function gradedOffers(catalog, filters, now, onSkip) {
       const normalized = title.normalize('NFKC');
       const combined = (product.title + ' ' + normalized).normalize('NFKC');
       if (nonCardMerchandise(combined) || merchandise.test(combined) || multipleUnits.test(combined) ||
-          wordingCautions(combined).some(reason=>disqualifyingCautions.has(reason)) || conflictingTitle(combined, filters) ||
+          soldAsCopy({title: combined, seller: {display_name: seller.name}}) || wordingCautions(combined).some(reason=>disqualifyingCautions.has(reason)) || conflictingTitle(combined, filters) ||
           !/(?:\bpok[eé]mon\b|ポケモンカード|ポケカ)/iu.test(normalized)) continue;
       const grade = gradeClaim(normalized), claims = claimsFromTitle(normalized);
       if (grade.company !== 'PSA' || grade.value !== filters.grade || claims.language !== filters.language) continue;

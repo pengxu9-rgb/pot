@@ -165,6 +165,8 @@ function hubHeadline(result, budget) {
   if (!result.total) return "No offers in this check yet.";
   const best = result.cheapest;
   if (!best) {
+    // Nothing to buy or check, only listings set aside: "check them before buying" sent the shopper to those.
+    if (!result.exact.length && !result.check.length) return "No offer for this card yet. The listings below are set aside, and each one says why.";
     // Walkthrough 8 (2026-12-09): with "under $1500" kept for Umbreon VMAX 215/203, the one US dollar listing to check
     // was $2,200, marked "Over budget" far down the row, and the headline said only "No exact match yet".
     const priced = budget ? result.check.filter(r => r.price && r.price.currency === budget.currency) : [];

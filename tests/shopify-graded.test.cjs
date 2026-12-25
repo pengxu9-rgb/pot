@@ -103,3 +103,10 @@ test('graded Shopify results keep the timestamped observation across expiry and 
   requests[4].resolve(result(5000));await tick();assert.doesNotMatch(ui.html,/\$50\.00/);
   requests[5].resolve(result(13000,Date.now()-61000));await tick();assert.match(ui.html,/Last seen <time/);assert.match(ui.html,/\$130\.00/);
 });
+
+test('a copy is no graded match, by its title or by its shop (review of pot#151)', async()=>{
+  const own = listing(1), seller = own.variants[0].seller;
+  const products = [own, listing(2,{title:'Japanese Pokémon Pikachu SV4a 236/190 PSA 10 Style'}), listing(3,{seller:{...seller,name:'Synthetic Proxies TCG'}})];
+  const result = await queryGraded(payload,{fetchImpl:async()=>Response.json(response(products)),clock:()=>now});
+  assert.equal(result.checkedVariants,3);assert.deepEqual(result.offers.map(o=>o.variantId),[own.variants[0].id]);
+});
